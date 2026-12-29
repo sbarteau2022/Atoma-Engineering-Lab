@@ -20,12 +20,25 @@
 //!
 //! A search here is exact: no index is built unless the caller asks
 //! ([`Memory::optimize`]), and the engine runs no optimizer of its own.
+//!
+//! The order of a write (a commit, or a withdrawal, which is one batch):
+//! 1. the ledger as it will be is written beside the ledger (`ledger.next`);
+//! 2. the engine gets the whole batch as one operation of its log;
+//! 3. the engine is flushed;
+//! 4. `ledger.next` is renamed over the ledger.
+//!
+//! A stop between any two steps leaves a shard that adds up to the ledger (the
+//! batch is wholly out, and `ledger.next` is dropped at the next open) or to
+//! `ledger.next` (wholly in, and the open finishes steps 3 and 4). A shard
+//! that adds up to neither has lost, gained or changed an entry and is refused.
 
 use crate::entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SOURCES};
 use crate::identity::{
-    parse_hex32, Identity, BM25_AVG_LEN, BM25_B, BM25_K, IDENTITY_FILE, LANGUAGE, SCHEMA_VERSION,
+    parse_hex32, Identity, BM25_AVG_LEN, BM25_B, BM25_K, IDENTITY_FILE, LANGUAGE, POINT_SCHEMA,
     SHARD_DIR, TEXT_VECTOR,
 };
+use crate::ledger::{self, Totals, LEDGER_FILE, NEXT_FILE};
+use crate::stop;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use qdrant_edge::bm25_embed::{EdgeBm25, EdgeBm25Config};
@@ -37,11 +50,12 @@ use qdrant_edge::{
     JsonPath, Match, Memory as EngineMemory, Modifier, NamedQuery, PointId, PointInsertOperations,
     PointOperations, PointStruct, QueryEnum, QueryRequestBuilder, RetrieveRequestBuilder,
     ScoredPoint, ScoringQuery, ScrollRequestBuilder, SparseVector, UpdateOperation, Vector,
-    VectorInternal, Vectors, WithPayloadInterface,
+    VectorInternal, VectorStructInternal, Vectors, WithPayloadInterface, WithVector,
 };
 use std::cmp::Ordering;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
 /// Threads of the engine's search pool. The engine's default is four per core;
@@ -85,8 +99,17 @@ pub struct Memory {
     bm25: EdgeBm25,
     identity: Identity,
     dir: PathBuf,
-    /// The refusal of the first call the engine panicked in.
+    /// The first refusal after which the shard is not used again: the engine
+    /// panicked, or the shard did not add up to the ledger.
     broken: OnceLock<String>,
+    /// What the ledger on disk records.
+    recorded: Totals,
+    /// True from the moment a write reaches the engine until the ledger records
+    /// it; left true by a write that failed, and then only an open can settle.
+    unfinished: bool,
+    migrated: Option<usize>,
+    /// Cleared by a flush, set by everything that changes the shard.
+    unflushed: AtomicBool,
 }
 
 impl std::fmt::Debug for Memory {
@@ -157,39 +180,74 @@ fn unpanicked<T>(site: &str, dir: &Path, call: impl FnOnce() -> T) -> Result<T, 
 
 /// Opens the memory at `dir`, creating it when `dir` holds none.
 ///
-/// A new directory gets an identity record (schema version and configuration
-/// digest) and then a shard. An existing one is reopened only if its identity
-/// record equals this build's: a record of another schema or configuration is
-/// refused with an error that names both. A shard with no identity record is
-/// refused too, and so is a shard whose own stored configuration is not the
-/// one the record says (no dense vector, one sparse field with the `Idf`
-/// modifier).
+/// A new directory gets a ledger, an identity record (schema version and
+/// configuration digest) and then a shard. An existing one is reopened only if
+/// its identity record equals this build's: a record of another configuration
+/// or of a newer version is refused with an error that names both. A shard
+/// with no identity record is refused too, and so is a shard whose own stored
+/// configuration is not the one the record says (no dense vector, one sparse
+/// field with the `Idf` modifier).
+///
+/// Every entry is then read back, checked ([`Memory::verify`]) and added up,
+/// and the directory is refused if the sum is not the ledger's: an entry is
+/// missing, changed or extra. A directory of version 1, which has no ledger,
+/// gets one from what it holds, and [`Memory::migrated`] says so.
 pub fn open(dir: &Path) -> Result<Memory, OmError> {
     let expected = Identity::current();
     // A link to the directory is followed here: `keep` refuses one.
     let dir = &dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    // The memory holds what past runs said: only this account may enter it.
-    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
+    // The record and the ledger are read before anything is changed.
+    let found = Identity::read(dir, "om-memory open")?;
+    let old = found == Some(Identity::previous());
+    if let Some(found) = found.filter(|f| *f != expected && !old) {
+        return Err(refused(
+            "open",
+            "the directory was made under another schema or configuration and is not reopened",
+            format!("found={found}, expected={expected}"),
+        ));
+    }
     let shard_path = dir.join(SHARD_DIR);
-    match Identity::read(dir, "om-memory open")? {
-        Some(found) if found != expected => {
+    let (mut recorded, mut next) = (Totals::default(), None);
+    if found == Some(expected) {
+        recorded = ledger::read(dir, LEDGER_FILE, "om-memory open")?.ok_or_else(|| {
+            refused(
+                "open",
+                "the ledger is missing, so what the directory holds cannot be checked",
+                format!("file={LEDGER_FILE}, dir={}", dir.display()),
+            )
+        })?;
+        next = ledger::read(dir, NEXT_FILE, "om-memory open")?;
+        if recorded.count > 0 && !shard_path.is_dir() {
             return Err(refused(
                 "open",
-                "the directory was made under another schema or configuration and is not reopened",
-                format!("found={found}, expected={expected}"),
+                "the shard is missing",
+                format!("dir={}, found=0, wanted={}", dir.display(), recorded.count),
             ));
         }
-        Some(_) => {}
-        None => {
-            if shard_path.exists() {
-                return Err(refused(
-                    "open",
-                    format!("a shard directory has no identity record `{IDENTITY_FILE}`"),
-                    format!("expected={expected}, dir={}", dir.display()),
-                ));
-            }
-            expected.write(dir, "om-memory open")?;
+    }
+    // The memory holds what past runs said: only this account may enter it.
+    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
+    if found.is_none() {
+        if shard_path.exists() {
+            return Err(refused(
+                "open",
+                format!("a shard directory has no identity record `{IDENTITY_FILE}`"),
+                format!("expected={expected}, dir={}", dir.display()),
+            ));
         }
+        // A ledger that records entries was left by a directory that lost its
+        // record and its shard: it is not written over.
+        if ledger::read(dir, LEDGER_FILE, "om-memory open")?.is_some_and(|t| t.count > 0) {
+            return Err(refused(
+                "open",
+                format!("a ledger of entries has no identity record `{IDENTITY_FILE}`"),
+                format!("dir={}", dir.display()),
+            ));
+        }
+        // The ledger first: a directory with this record always has one.
+        write_file(dir, LEDGER_FILE, &recorded.encode())?;
+        remove_file(dir, NEXT_FILE)?;
+        write_file(dir, IDENTITY_FILE, expected.encode().as_bytes())?;
     }
     let shard = unpanicked("open", dir, || {
         if shard_path.is_dir() {
@@ -218,12 +276,50 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
             ));
         }
     }
-    Ok(Memory {
+    let mut memory = Memory {
         shard: Arc::new(shard),
         bm25: bm25_model()?,
         identity: expected,
         dir: dir.to_path_buf(),
         broken: OnceLock::new(),
+        recorded,
+        unfinished: false,
+        migrated: None,
+        // The engine may have replayed its log.
+        unflushed: AtomicBool::new(true),
+    };
+    let settled = if old {
+        memory.migrate()
+    } else {
+        memory.reconcile(next)
+    };
+    match settled {
+        Ok(()) => Ok(memory),
+        Err(e) => {
+            // Nothing is written into a directory that is refused.
+            let _ = memory.broken.set(e.to_string());
+            Err(e)
+        }
+    }
+}
+
+fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), OmError> {
+    ledger::replace(dir, name, bytes).map_err(|e| {
+        refused(
+            "open",
+            format!("a record cannot be written: {e}"),
+            format!("file={name}, dir={}", dir.display()),
+        )
+    })
+}
+
+fn remove_file(dir: &Path, name: &str) -> Result<(), OmError> {
+    ledger::remove(&dir.join(name)).map_err(|e| {
+        refused(
+            "open",
+            format!("a record cannot be removed: {e}"),
+            format!("file={name}, dir={}", dir.display()),
+        )
     })
 }
 
@@ -233,7 +329,7 @@ fn point_id(id: EntryId) -> PointId {
 
 fn payload_of(entry: &Entry) -> Map<String, Value> {
     let mut map = Map::new();
-    map.insert(KEY_SCHEMA.to_string(), Value::from(SCHEMA_VERSION));
+    map.insert(KEY_SCHEMA.to_string(), Value::from(POINT_SCHEMA));
     map.insert(
         KEY_SUMMARY.to_string(),
         Value::String(entry.summary().to_string()),
@@ -290,12 +386,12 @@ fn read_point(
         }
     };
     match map.get(KEY_SCHEMA).and_then(Value::as_u64) {
-        Some(v) if v == u64::from(SCHEMA_VERSION) => {}
+        Some(v) if v == u64::from(POINT_SCHEMA) => {}
         Some(v) => {
             return Err(refused(
                 site,
                 "the point was written under another schema",
-                format!("point={entry_id}, found={v}, expected={SCHEMA_VERSION}"),
+                format!("point={entry_id}, found={v}, expected={POINT_SCHEMA}"),
             ))
         }
         None => return Err(bad("payload key `schema` is missing or not a number")),
@@ -367,7 +463,7 @@ impl Memory {
         if let Some(first) = self.broken.get() {
             return Err(refused(
                 site,
-                "the engine panicked earlier and the shard is not used again",
+                "an earlier call failed and the shard is not used again",
                 format!("first={first}"),
             ));
         }
@@ -380,12 +476,193 @@ impl Memory {
         }
     }
 
+    /// Reads every point back and checks it: its payload as a recall does, and
+    /// its stored BM25 vector against the one its summary gives (a changed
+    /// vector makes a recall pass the entry over without a word). Returns what
+    /// the shard adds up to.
+    fn scan(&self, site: &str) -> Result<Totals, OmError> {
+        let mut totals = Totals::default();
+        let mut offset: Option<PointId> = None;
+        loop {
+            let mut request = ScrollRequestBuilder::new()
+                .limit(SCAN_PAGE)
+                .with_payload(WithPayloadInterface::Bool(true))
+                .with_vector(WithVector::Bool(true));
+            if let Some(from) = offset {
+                request = request.offset(from);
+            }
+            let (page, next) = self.call(site, |shard| shard.scroll(request.build()))?;
+            for record in &page {
+                let (id, entry) = read_point(site, &record.id, record.payload.as_ref())?;
+                let stored = match &record.vector {
+                    Some(VectorStructInternal::Named(named)) => named.get(TEXT_VECTOR),
+                    _ => None,
+                };
+                let wanted = self.bm25.embed_document(entry.summary());
+                let same = matches!(stored, Some(VectorInternal::Sparse(v))
+                    if v.indices == wanted.indices
+                        && v.values.iter().map(|x| x.to_bits())
+                            .eq(wanted.values.iter().map(|x| x.to_bits())));
+                if !same {
+                    return Err(refused(
+                        site,
+                        "the stored search terms are not the summary's, so a recall could pass \
+                         the entry over",
+                        format!("point={id}"),
+                    ));
+                }
+                totals = totals.with(entry.content_digest());
+            }
+            match next {
+                Some(from) => offset = Some(from),
+                None => return Ok(totals),
+            }
+        }
+    }
+
+    /// [`Memory::scan`], with a failure naming the directory and both counts.
+    fn scan_against(&self, site: &str, wanted: Totals) -> Result<Totals, OmError> {
+        self.scan(site).map_err(|e| {
+            let found = self
+                .len()
+                .map_or_else(|_| "unknown".to_string(), |n| n.to_string());
+            refused(
+                site,
+                format!("an entry is not as it was committed: {e}"),
+                format!(
+                    "dir={}, found={found}, wanted={}",
+                    self.dir.display(),
+                    wanted.count
+                ),
+            )
+        })
+    }
+
+    /// The refusal of a shard that does not add up to the ledger `wanted`.
+    fn differs(&self, site: &str, found: Totals, wanted: Totals, next: Option<Totals>) -> OmError {
+        let what = match found.count.cmp(&wanted.count) {
+            Ordering::Less => "entries are missing",
+            Ordering::Greater => "there are entries that were not committed",
+            Ordering::Equal => "an entry is changed or replaced",
+        };
+        let under_way = next.map_or_else(String::new, |n| {
+            format!(", or wanted={} with the write under way", n.count)
+        });
+        refused(
+            site,
+            format!("the shard does not hold what the ledger records: {what}"),
+            format!(
+                "dir={}, found={}, wanted={}{under_way}",
+                self.dir.display(),
+                found.count,
+                wanted.count
+            ),
+        )
+    }
+
+    /// At open: the shard adds up to the ledger, or to the ledger of the write
+    /// that was under way, which is then finished; anything else is refused.
+    fn reconcile(&mut self, next: Option<Totals>) -> Result<(), OmError> {
+        let found = self.scan_against("open", self.recorded)?;
+        if found == self.recorded {
+            // The write under way never reached the shard.
+            if next.is_some() {
+                remove_file(&self.dir, NEXT_FILE)?;
+            }
+        } else if next == Some(found) {
+            self.flush()?;
+            self.promote("open", found)?;
+        } else {
+            return Err(self.differs("open", found, self.recorded, next));
+        }
+        Ok(())
+    }
+
+    /// Makes the ledger of a version 1 directory from what it holds, then says
+    /// version 2 in its record. A stop before the record leaves version 1, and
+    /// the next open does it all again.
+    fn migrate(&mut self) -> Result<(), OmError> {
+        let found = self.scan("open")?;
+        self.flush()?;
+        stop::point();
+        remove_file(&self.dir, NEXT_FILE)?;
+        write_file(&self.dir, LEDGER_FILE, &found.encode())?;
+        stop::point();
+        write_file(&self.dir, IDENTITY_FILE, self.identity.encode().as_bytes())?;
+        self.recorded = found;
+        self.migrated = Some(usize::try_from(found.count).unwrap_or(usize::MAX));
+        Ok(())
+    }
+
+    /// Step 4 of a write: the ledger of the write under way becomes the ledger.
+    fn promote(&mut self, site: &str, next: Totals) -> Result<(), OmError> {
+        ledger::rename(&self.dir, &self.dir.join(NEXT_FILE), LEDGER_FILE).map_err(|e| {
+            refused(
+                site,
+                format!("the ledger cannot be written: {e}"),
+                format!("file={LEDGER_FILE}, dir={}", self.dir.display()),
+            )
+        })?;
+        self.recorded = next;
+        Ok(())
+    }
+
+    /// Refuses a write after one that did not finish: what the shard holds is
+    /// not known until it is opened again.
+    fn settled(&self, site: &str) -> Result<(), OmError> {
+        if self.unfinished {
+            return Err(refused(
+                site,
+                "an earlier write did not finish; open the directory again",
+                format!("dir={}", self.dir.display()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// One write, in the order the head of this file gives. `next` is what the
+    /// shard adds up to after `operation`.
+    fn write(
+        &mut self,
+        site: &str,
+        next: Totals,
+        operation: UpdateOperation,
+    ) -> Result<(), OmError> {
+        stop::point();
+        ledger::replace(&self.dir, NEXT_FILE, &next.encode()).map_err(|e| {
+            refused(
+                site,
+                format!("the ledger cannot be written: {e}"),
+                format!("file={NEXT_FILE}, dir={}", self.dir.display()),
+            )
+        })?;
+        stop::point();
+        self.unfinished = true;
+        self.unflushed.store(true, AtomicOrdering::SeqCst);
+        self.call(site, |shard| shard.update(operation))?;
+        stop::point();
+        self.flush()?;
+        stop::point();
+        self.promote(site, next)?;
+        stop::point();
+        self.unfinished = false;
+        Ok(())
+    }
+
+    /// What the version 1 directory held, if this open made its ledger: the
+    /// number of entries. Those were each checked, but whether entries were
+    /// lost before cannot be known, so the caller should say this.
+    pub fn migrated(&self) -> Option<usize> {
+        self.migrated
+    }
+
     /// The identity this directory was opened under.
     pub fn identity(&self) -> Identity {
         self.identity
     }
 
-    /// Stores `entry`, or confirms it is already stored.
+    /// Stores `entry`, or confirms it is already stored. A stored entry is on
+    /// disk, and in the ledger, when this returns.
     ///
     /// The point id is the entry's content digest prefix, so committing the
     /// same entry again writes nothing: the stored point is read back, checked
@@ -404,6 +681,7 @@ impl Memory {
                 entry.sources().len()
             )));
         }
+        self.settled("commit")?;
         let id = entry.id();
         let request = RetrieveRequestBuilder::new(vec![point_id(id)])
             .with_payload(WithPayloadInterface::Bool(true))
@@ -437,7 +715,8 @@ impl Memory {
         let upsert = UpdateOperation::PointOperation(PointOperations::UpsertPoints(
             PointInsertOperations::PointsList(vec![point.into()]),
         ));
-        self.call("commit", |shard| shard.update(upsert))?;
+        let next = self.recorded.with(entry.content_digest());
+        self.write("commit", next, upsert)?;
         Ok(Committed {
             id,
             already_present: false,
@@ -478,6 +757,8 @@ impl Memory {
                     .to_string(),
             ));
         }
+        // After a write that did not finish the shard is not known to be whole.
+        self.settled("recall")?;
         let total = self.len()?;
         let mut scored = self.search(&terms, k, total)?;
         scored.sort_by(|a, b| {
@@ -546,60 +827,64 @@ impl Memory {
                 "om-memory withdraw: the receipt digest is zero (receipt=zero)".to_string(),
             ));
         }
+        self.settled("withdraw")?;
         let filter = receipt_filter(receipt)?;
+        let mut next = self.recorded;
         let mut ids: Vec<PointId> = Vec::new();
         let mut offset: Option<PointId> = None;
         loop {
             let mut request = ScrollRequestBuilder::new()
                 .limit(SCAN_PAGE)
                 .filter(filter.clone())
-                .with_payload(WithPayloadInterface::Bool(false));
-            if let Some(from) = offset {
-                request = request.offset(from);
-            }
-            let (page, next) = self.call("withdraw", |shard| shard.scroll(request.build()))?;
-            ids.extend(page.into_iter().map(|r| r.id));
-            match next {
-                Some(from) => offset = Some(from),
-                None => break,
-            }
-        }
-        if ids.is_empty() {
-            // An earlier call may have deleted them and failed to flush.
-            self.flush()?;
-            return Ok(0);
-        }
-        let count = ids.len();
-        let delete = UpdateOperation::PointOperation(PointOperations::DeletePoints { ids });
-        self.call("withdraw", |shard| shard.update(delete))?;
-        self.flush()?;
-        Ok(count)
-    }
-
-    /// Reads every point and checks it as a recall does (and that its id is
-    /// its content digest's prefix); returns how many points were checked.
-    /// The first point that fails ends the scan with an error naming it. Use
-    /// it after a restore or before relying on a shard of unknown history.
-    pub fn verify(&self) -> Result<usize, OmError> {
-        let mut checked = 0usize;
-        let mut offset: Option<PointId> = None;
-        loop {
-            let mut request = ScrollRequestBuilder::new()
-                .limit(SCAN_PAGE)
                 .with_payload(WithPayloadInterface::Bool(true));
             if let Some(from) = offset {
                 request = request.offset(from);
             }
-            let (page, next) = self.call("verify", |shard| shard.scroll(request.build()))?;
-            for record in &page {
-                read_point("verify", &record.id, record.payload.as_ref())?;
-                checked += 1;
+            let (page, more) = self.call("withdraw", |shard| shard.scroll(request.build()))?;
+            for record in page {
+                let (_, entry) = read_point("withdraw", &record.id, record.payload.as_ref())?;
+                next = next.without(entry.content_digest());
+                ids.push(record.id);
             }
-            match next {
+            match more {
                 Some(from) => offset = Some(from),
-                None => return Ok(checked),
+                None => break,
             }
         }
+        // Nothing to flush either: every write that returned was flushed.
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let count = ids.len();
+        let delete = UpdateOperation::PointOperation(PointOperations::DeletePoints { ids });
+        self.write("withdraw", next, delete)?;
+        Ok(count)
+    }
+
+    /// Reads every point, checks it as a recall does, checks its stored search
+    /// terms and that its id is its content digest's prefix, and compares what
+    /// they add up to with the ledger on disk; returns how many points there
+    /// are. The first failure ends it with an error naming the directory and
+    /// the found and wanted counts. After a shard that does not add up, this
+    /// `Memory` refuses every call. [`open`] does the same, so call this for a
+    /// memory that has stayed open.
+    pub fn verify(&self) -> Result<usize, OmError> {
+        self.settled("verify")?;
+        let recorded =
+            ledger::read(&self.dir, LEDGER_FILE, "om-memory verify")?.ok_or_else(|| {
+                refused(
+                    "verify",
+                    "the ledger is missing",
+                    format!("file={LEDGER_FILE}, dir={}", self.dir.display()),
+                )
+            })?;
+        let found = self.scan_against("verify", recorded)?;
+        if found != recorded || recorded != self.recorded {
+            let e = self.differs("verify", found, recorded, None);
+            let _ = self.broken.set(e.to_string());
+            return Err(e);
+        }
+        usize::try_from(found.count).map_err(|e| refused("verify", e, "count"))
     }
 
     /// The number of entries stored (exact).
@@ -619,14 +904,20 @@ impl Memory {
     /// and after is the same answer digest (tested) and may differ in score
     /// bits (measured, see the tests).
     pub fn optimize(&mut self) -> Result<bool, OmError> {
+        self.unflushed.store(true, AtomicOrdering::SeqCst);
         self.call("optimize", |shard| shard.optimize())
     }
 
-    /// Makes every committed entry durable now. Dropping a `Memory` flushes
-    /// too (the engine has no `close`); call this at a step boundary when the
-    /// process might die before the drop.
+    /// Makes what the shard holds durable now. Every commit and withdrawal
+    /// does this before it returns, so after one there is nothing to flush and
+    /// this does nothing.
     pub fn flush(&self) -> Result<(), OmError> {
-        self.call("flush", |shard| shard.flush())
+        if !self.unflushed.load(AtomicOrdering::SeqCst) && self.broken.get().is_none() {
+            return Ok(());
+        }
+        self.call("flush", |shard| shard.flush())?;
+        self.unflushed.store(false, AtomicOrdering::SeqCst);
+        Ok(())
     }
 }
 

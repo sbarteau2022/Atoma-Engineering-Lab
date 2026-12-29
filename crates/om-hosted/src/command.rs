@@ -188,7 +188,17 @@ fn query(f: &BTreeMap<String, String>) -> Result<(), Bad> {
     // The memory is opened before anything is asked, so a build without the
     // engine refuses before the network is used.
     let mut memory = match f.get("--memory") {
-        Some(dir) => Some(om_memory::open(Path::new(dir))?),
+        Some(dir) => {
+            let memory = om_memory::open(Path::new(dir))?;
+            if let Some(entries) = memory.migrated() {
+                eprintln!(
+                    "om-loop library: warning: the memory had no ledger and was given one \
+                     from what it holds; a loss before now cannot be seen \
+                     (entries={entries}, dir={dir})"
+                );
+            }
+            Some(memory)
+        }
         None => None,
     };
     let lib = Library::new(client(f, KEY_HEADER)?, collection)?;

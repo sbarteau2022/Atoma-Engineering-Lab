@@ -31,6 +31,11 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
 
 impl Memory {
     /// See the `edge` build.
+    pub fn migrated(&self) -> Option<usize> {
+        match self.0 {}
+    }
+
+    /// See the `edge` build.
     pub fn identity(&self) -> Identity {
         match self.0 {}
     }

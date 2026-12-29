@@ -15,6 +15,11 @@
 //! without a receipt digest, and [`Memory::withdraw`] removes exactly the
 //! entries one receipt admitted.
 //!
+//! Every commit and withdrawal is flushed and recorded in a ledger before it
+//! returns, and [`open`] refuses a directory whose shard does not hold what the
+//! ledger records (below). A directory of an earlier version has no ledger:
+//! the open makes one from what it finds and [`Memory::migrated`] says so.
+//!
 //! What it is not. It is not the GlobalMind and gets no hyperbolic ranking
 //! (rule 5 of ONE_MIND.md §3.5.1): ranking is BM25 and nothing else. It is
 //! not the research library either; that is hosted (A-1). It holds no dense
@@ -48,18 +53,27 @@
 //! Damage. The engine can panic on a damaged shard file. That becomes a refusal
 //! that names the folder and the engine's words, and a [`Memory`] that has seen
 //! one refuses every later call and is dropped without the engine, so the
-//! process keeps the shard's lock until it ends. The
-//! engine can also drop entries without a word when a file that maps them is
-//! damaged, and then [`Memory::len`] and [`Memory::verify`] count what is left:
-//! the crate keeps no account of its own. Counting the engine's files before it
-//! opens them would not tell, since a crash between the steps of a flush leaves
-//! the same disagreement, which the engine's log then repairs.
+//! process keeps the shard's lock until it ends. The engine can also drop or
+//! change entries without a word when a file of it is damaged. The crate keeps
+//! its own account for that: a ledger beside the identity record holds the
+//! number of entries and the sum of their content digests modulo 2^256, and
+//! [`open`] and [`Memory::verify`] refuse a shard that does not add up to it, or
+//! whose stored search terms are not those of its summaries. So every entry is
+//! read at each open. The order of a write, which lets a stop at any point be
+//! told from damage, is at the head of `store.rs`.
+//!
+//! Not covered: a damaged file on which the engine aborts the process (a failed
+//! allocation), and the index files the engine writes only after
+//! [`Memory::optimize`].
 
 #![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 mod entry;
 mod identity;
+mod ledger;
 
+#[cfg(feature = "edge")]
+mod stop;
 #[cfg(feature = "edge")]
 mod store;
 
@@ -71,6 +85,8 @@ pub use identity::{
     config_description, Identity, ENGINE_VERSION, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR,
     TEXT_VECTOR,
 };
+
+pub use ledger::{LEDGER_FILE, NEXT_FILE};
 
 #[cfg(feature = "edge")]
 pub use store::{open, Memory};

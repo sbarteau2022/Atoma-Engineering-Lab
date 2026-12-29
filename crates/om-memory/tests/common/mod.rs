@@ -107,3 +107,26 @@ pub fn rss_kb() -> u64 {
         })
         .unwrap_or(0)
 }
+
+/// The identity record the builds of folder version 1 wrote.
+pub const V1_IDENTITY: &str = "om-memory-identity\nschema=1\nconfig_digest=\
+    087ab16a090a6b63b4d99db00d0ae42b50429df1c898eb294322004e4d830db3\n";
+
+/// Turns the folder at `dir` into one of version 1, which is version 2 without
+/// the ledger.
+pub fn make_v1(dir: &Path) {
+    std::fs::remove_file(dir.join("om-memory.ledger")).expect("there is a ledger");
+    std::fs::write(dir.join("om-memory.identity"), V1_IDENTITY).expect("written");
+}
+
+/// Writes `bytes` at `at` into the file at `path` without cutting it, so a
+/// process that has the file mapped sees them.
+pub fn overwrite(path: &Path, at: u64, bytes: &[u8]) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("the file opens");
+    file.seek(SeekFrom::Start(at)).expect("seek");
+    file.write_all(bytes).expect("written");
+}

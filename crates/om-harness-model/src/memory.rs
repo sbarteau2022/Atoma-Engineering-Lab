@@ -83,6 +83,12 @@ impl ShardMemory {
         let identity = shard_memory_identity(memory.identity(), name);
         Ok(ShardMemory { memory, identity })
     }
+
+    /// The entries a shard of an earlier version held, if this open gave it its
+    /// ledger ([`om_memory::Memory::migrated`]).
+    pub fn migrated(&self) -> Option<usize> {
+        self.memory.migrated()
+    }
 }
 
 impl MemoryPort for ShardMemory {

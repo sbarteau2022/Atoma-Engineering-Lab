@@ -3964,6 +3964,12 @@ fn run_in(
         None => None,
         Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
     };
+    if let Some(entries) = memory.as_ref().and_then(ShardMemory::migrated) {
+        eprintln!(
+            "om-loop: warning: the memory had no ledger and was given one from what it holds; \
+             a loss before now cannot be seen (entries={entries})"
+        );
+    }
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
     let mut bus = match (stood, &args.coord) {
