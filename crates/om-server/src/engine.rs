@@ -27,6 +27,7 @@
 //! model's output and carries no label.
 
 use crate::edge_log::Gated;
+use om_gate::CredentialDigest;
 use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_ir::text::Span;
@@ -305,6 +306,9 @@ pub struct Submission {
     pub events: mpsc::Sender<Event>,
     /// What the edge log states beside the ticket.
     pub asked: Asked,
+    /// Whose prefix cache the request reads and fills, where a server tells
+    /// principals apart ([`crate::auth`]); `None`: everyone's one.
+    pub(crate) owner: Option<CredentialDigest>,
     /// Set by the backend to the driver's ticket once the driver admitted
     /// the request, before its first event is sent (packet SEAL).
     pub ticket: Ticket,
@@ -412,6 +416,17 @@ impl EngineHandle {
         event_buffer: usize,
         asked: Asked,
     ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
+        self.try_submit_owned(request, event_buffer, asked, None)
+    }
+
+    /// The same, saying whose prefix cache the request is for.
+    pub(crate) fn try_submit_owned(
+        &self,
+        request: GenerateRequest,
+        event_buffer: usize,
+        asked: Asked,
+        owner: Option<CredentialDigest>,
+    ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
             Link::Linked(tx) | Link::Driven(tx, _) => tx,
@@ -431,6 +446,7 @@ impl EngineHandle {
             request,
             events,
             asked,
+            owner,
             ticket: Arc::clone(&ticket),
         });
         Ok((id, rx, ticket))

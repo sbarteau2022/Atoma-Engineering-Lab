@@ -130,6 +130,7 @@ use om_edge::listen::{accept, Framing};
 use om_edge::request::field;
 use om_engine_ir::substrate::Substrate;
 use om_gate::origin::{Field, HostPolicy};
+use om_gate::CredentialDigest;
 use om_gate::Role;
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
@@ -709,6 +710,16 @@ fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
     }
 }
 
+/// Whose prefix cache the request reads and fills: its principal's own where
+/// the gate names more than one, so that the count of prompt tokens a reply
+/// says were cached tells nothing of another's prompts (ONE_MIND 3.9: a store
+/// serves one principal). `None`: there is one caller to keep it from nobody.
+fn cache_owner(state: &State, req: &Admitted<Request<Incoming>>) -> Option<CredentialDigest> {
+    let gate = state.cfg.auth.as_ref()?;
+    let many = gate.policy().principals().len() > 1;
+    req.principal().filter(|_| many).map(|p| p.credential())
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
 /// coded, too large, no room left in the body budget, too slow to arrive,
 /// unreadable, or not a JSON object.
@@ -813,6 +824,7 @@ async fn text_route(
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let gated = gated(&req);
+    let owner = cache_owner(state, &req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -836,9 +848,10 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra), asked).await;
+        let by = (asked, owner);
+        return run(state, prepared.request, prepared.stream, Some(extra), by).await;
     }
-    run_text(state, edge.clone(), prepared, asked).await
+    run_text(state, edge.clone(), prepared, (asked, owner)).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -948,7 +961,7 @@ async fn run_text(
     state: &State,
     edge: Arc<TextEdge>,
     prepared: Prepared,
-    asked: Asked,
+    (asked, owner): (Asked, Option<CredentialDigest>),
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
@@ -968,7 +981,7 @@ async fn run_text(
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, asked)
+            .try_submit_owned(request, cfg.event_buffer, asked, owner)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1044,6 +1057,7 @@ async fn run_text(
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
     let gated = gated(&req);
+    let owner = cache_owner(state, &req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -1102,7 +1116,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         lane,
         forced: None,
     };
-    run(state, request, stream, None, asked).await
+    run(state, request, stream, None, (asked, owner)).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -1113,14 +1127,14 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
-    asked: Asked,
+    (asked, owner): (Asked, Option<CredentialDigest>),
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, asked)
+            .try_submit_owned(request, cfg.event_buffer, asked, owner)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1418,8 +1432,86 @@ fn text(status: StatusCode, body: &'static str) -> Response<Body> {
 }
 
 #[cfg(test)]
+mod test_vocab;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every way of asking hands the engine the principal whose cache the
+    /// request is for, the text routes of a real engine among them.
+    #[tokio::test]
+    async fn every_generating_route_says_whose_cache_the_request_is_for() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tokens = [
+            "a-first-person-0123456789-0123456789-abcdef",
+            "a-third-person-0123456789-0123456789-abcdef",
+        ];
+        let mut file = format!("{}\n", om_gate::FILE_HEADER);
+        for (name, token) in ["alice", "carol"].iter().zip(tokens) {
+            let digest = om_gate::CredentialDigest::of(token.as_bytes()).digest();
+            file += &format!("operator {name} {digest}\n");
+        }
+        let who = om_gate::Principals::parse(file.as_bytes()).unwrap();
+        let dir = std::env::temp_dir().join(format!("om-server-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        om_private::keep(&dir).unwrap();
+        let gate = Gate::open(&who, &dir.join("auth.log")).unwrap();
+        let vocabulary = test_vocab::vocabulary();
+        let text = TextEdge::new(
+            om_transduce::compile(&vocabulary).unwrap(),
+            test_vocab::template(),
+            vec![259],
+        );
+        let cfg = ServerConfig {
+            auth: Some(Arc::new(gate)),
+            text: Some(Arc::new(text)),
+            ..ServerConfig::default()
+        };
+        let (engine, mut submitted) = EngineHandle::channel(8);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, engine, cfg, std::future::pending()));
+        for (route, body) in [
+            (
+                "/v1/generate",
+                r#"{"prompt_tokens":[1,2],"max_new_tokens":2}"#,
+            ),
+            (
+                "/v1/completions",
+                r#"{"prompt":"hi","temperature":0,"max_tokens":2}"#,
+            ),
+            (
+                "/v1/chat/completions",
+                r#"{"messages":[{"role":"user","content":"hi"}],"temperature":0,"max_tokens":2}"#,
+            ),
+        ] {
+            for token in tokens {
+                let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let request = format!(
+                    "POST {route} HTTP/1.1\r\nhost: {addr}\r\nconnection: close\r\n\
+                     authorization: Bearer {token}\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(request.as_bytes()).await.unwrap();
+                let wait = Duration::from_secs(20);
+                let sub = tokio::time::timeout(wait, submitted.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("{route}: nothing was submitted"))
+                    .unwrap();
+                let want = om_gate::CredentialDigest::of(token.as_bytes());
+                assert!(sub.owner == Some(want), "{route}");
+                drop(sub);
+                let mut answer = Vec::new();
+                tokio::time::timeout(wait, client.read_to_end(&mut answer))
+                    .await
+                    .unwrap_or_else(|_| panic!("{route}: the answer did not end"))
+                    .unwrap();
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_an_event_reports_is_a_typed_status_with_its_code_and_retry_hint() {

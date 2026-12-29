@@ -1,0 +1,29 @@
+om-server: what the predictions became.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). The fixed code, probes in probe/, debug build of
+the tests, cloud machine of 4 CPUs with other work running.
+
+A1  WRONG, by one offset in one of its two halves.
+    edge.log: the two sealed fixtures (1 frame) and a served run of 5 frames, each cut at each of the 196 bytes inside the last
+    frame: every earlier frame read, the cut named, every time.
+    relay.log: the two committed records of acp-1, cut at each byte of the last line (367 and 368 cuts). All refused but one in
+    each: the cut that takes only the final newline. The line is then whole and its chain meets the head; nothing it says is
+    lost. Left as it is.
+A2  HOLDS. 200,000 bodies to the three generate routes over the reference engine, one at a time: 2,085 answered 200, 193,894
+    400, 4,021 422. No panic, no 500, no engine fault in a reply.
+A3  NOT MEASURED here: the crate is over 3,000 lines, and planted faults are left to GitHub.
+A4  HOLDS. 100,000 chat replies with tools offered, fed to the stream's own splitter in pieces cut at random at character
+    boundaries: 8,648 with calls read, 60,609 refused as calls, 0 where the streamed words, calls, finish reason or account
+    differ from the whole reply's.
+A5  NOT MEASURED: needs a certified M1. The command is in the SITREP.
+
+RECORDS ALREADY IN THE REPOSITORY, on the fixed code (a temporary test, not committed)
+  The logs of 9 closed runs (om-drive's fixture, om-seal's fixtures a and b, six runs under evidence/m1) each decode against
+  the heads their manifest binds; the edge.log and record-id.bin of fixtures a and b read.
+  relay-verify on all 15 committed relay records: all verify, with the same words from the program before the fixes and after.
+  The files named edge.log under evidence/harness/acp-1 are another program's (they do not start with this header).
+
+OTHER MACHINES (scripts/verify/crate_bits.sh, run for what it can show; om-server has no math certificate)
+  ARM64 under qemu: tests record_writers and reuse_principals pass; library tests 147 of 150, the three that fail are
+  intel::tests, which expect the receipts of x86_64.
+  s390x under qemu: record_writers passes; library tests 137 of 150 and reuse_principals 0 of 2, each for the same reason: the
+  substrate probe does not name that CPU, so no engine starts.

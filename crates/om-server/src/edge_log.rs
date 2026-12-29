@@ -85,6 +85,7 @@
 
 use crate::auth::RouteClass;
 use crate::engine::Asked;
+use crate::record_file::{append_whole, read_regular, MAX_RECORD_BYTES};
 use om_gate::verify::visit_frames;
 use om_gate::{Principals, Role, Route, Verdict, Who};
 use om_ir::digest::Digest32;
@@ -230,19 +231,18 @@ impl RecordId {
         })
     }
 
-    /// Writes `record-id.bin` into `dir`, which must not hold one, and syncs it.
+    /// Writes `record-id.bin` into `dir`, which must not hold one, and syncs it
+    /// and its name. A write that fails leaves no file.
     pub fn write(&self, dir: &Path) -> Result<(), OmError> {
         let path = dir.join(FILE_RECORD_ID);
-        let mut f = om_private::new_own(&path).map_err(|e| io(&path, "cannot create", &e))?;
-        f.write_all(&self.encode())
-            .and_then(|()| f.sync_all())
-            .map_err(|e| io(&path, "cannot write", &e))
+        om_private::write_new_own(&path, &self.encode()).map_err(|e| io(&path, "cannot write", &e))
     }
 
     /// Reads and checks `record-id.bin` of `dir`.
     pub fn read(dir: &Path) -> Result<RecordId, OmError> {
         let path = dir.join(FILE_RECORD_ID);
-        let bytes = std::fs::read(&path).map_err(|e| io(&path, "cannot read", &e))?;
+        let bytes =
+            read_regular(&path, MAX_RECORD_BYTES).map_err(|e| io(&path, "cannot read", &e))?;
         RecordId::decode(&bytes)
     }
 }
@@ -330,6 +330,10 @@ pub struct EdgeWriter {
     next_seq: u64,
     prev: Digest32,
     path: std::path::PathBuf,
+    /// Bytes of the header and the whole frames.
+    end: u64,
+    /// A frame was left part written: a frame after it could not be read.
+    torn: bool,
 }
 
 impl EdgeWriter {
@@ -350,11 +354,14 @@ impl EdgeWriter {
             next_seq: 1,
             prev: record,
             path,
+            end: EDGE_HEADER_LEN as u64,
+            torn: false,
         })
     }
 
     /// Appends one admission and syncs it. The frame is on disk when this
-    /// returns `Ok`.
+    /// returns `Ok`; when it does not, the log is cut back to the frames it
+    /// had, and where that fails too every later append is refused.
     pub fn append(
         &mut self,
         edge_id: u64,
@@ -362,6 +369,12 @@ impl EdgeWriter {
         asked: Asked,
         prompt: &[u32],
     ) -> Result<EdgeFrame, OmError> {
+        if self.torn {
+            return Err(refuse(
+                "edge.log is left with a part of a frame and takes no more",
+                format!("path={}", self.path.display()),
+            ));
+        }
         let Asked { body, gated } = asked;
         let prompt_tokens = u32::try_from(prompt.len())
             .map_err(|_| refuse("a prompt has more than 2^32 tokens", prompt.len()))?;
@@ -379,10 +392,15 @@ impl EdgeWriter {
         let mut bytes = frame_bytes(&f);
         f.digest = frame_digest(&bytes);
         bytes.extend_from_slice(&f.digest.0);
-        self.file
-            .write_all(&bytes)
-            .and_then(|()| self.file.sync_data())
-            .map_err(|e| io(&self.path, &format!("cannot append frame {} to", f.seq), &e))?;
+        append_whole(&mut self.file, self.end, &bytes, || Ok(())).map_err(|e| {
+            self.torn = e.left_torn;
+            io(
+                &self.path,
+                &format!("cannot append frame {} to", f.seq),
+                &e.why,
+            )
+        })?;
+        self.end += bytes.len() as u64;
         self.next_seq += 1;
         self.prev = f.digest;
         Ok(f)
@@ -605,7 +623,7 @@ pub fn served_by(
 /// Reads `edge.log` of `dir`.
 pub fn read_edge_log(dir: &Path) -> Result<EdgeLog, OmError> {
     let path = dir.join(FILE_EDGE_LOG);
-    let bytes = std::fs::read(&path).map_err(|e| io(&path, "cannot read", &e))?;
+    let bytes = read_regular(&path, MAX_RECORD_BYTES).map_err(|e| io(&path, "cannot read", &e))?;
     decode_edge_log(&bytes)
 }
 
@@ -666,6 +684,17 @@ mod tests {
             out.extend(prev.0);
         }
         out
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_cut_back_takes_no_more_frames() {
+        let d = tmp("stuck");
+        let mut w = EdgeWriter::create(&d.0, Digest32::ZERO).unwrap();
+        // A handle that can neither write nor cut.
+        w.file = File::open(d.0.join(FILE_EDGE_LOG)).unwrap();
+        assert!(w.append(1, 1, asked(1, b"a"), &[1]).is_err());
+        let said = w.append(2, 2, asked(2, b"b"), &[1]).unwrap_err();
+        assert!(said.to_string().contains("takes no more"), "{said}");
     }
 
     /// Every rule about the decision a frame names, on whole logs whose chain

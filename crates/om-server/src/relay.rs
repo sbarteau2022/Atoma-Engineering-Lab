@@ -53,7 +53,10 @@
 //!   at once and the exchange is recorded then: a call that was made is in
 //!   the record whether or not anyone waited for its answer.
 //! - **Verify** ([`verify`]): re-reads a record, recomputes every file digest
-//!   and the chain, and answers the head.
+//!   and the chain, and answers the head. The chain has no key and
+//!   `relay.head` stands beside the log, so this finds damage and not a record
+//!   written again whole: what `--replay` answers from is as good as the
+//!   folder it reads. Only a sealed run proves the head.
 //!
 //! What it is not: the relay drafts nothing, caches nothing and schedules
 //! nothing; the upstream runs on someone else's machine. It answers whole
@@ -64,6 +67,7 @@
 //! `user-agent` names the relay.
 //! It is outside the model boundary, as the whole crate is: JSON stays here.
 
+use crate::record_file::{append_whole, read_regular, MAX_RECORD_BYTES};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{
@@ -480,6 +484,8 @@ pub struct Record {
     head: [u8; 32],
     /// Exchanges recorded so far.
     count: u64,
+    /// A line was left part written: a line after it could not be read.
+    torn: bool,
 }
 
 impl Record {
@@ -496,8 +502,7 @@ impl Record {
         let mode = match &cfg.mode {
             Mode::Live { url, .. } => format!("mode=live\tupstream={}", url.display()),
             Mode::Replay { from } => {
-                let head = std::fs::read_to_string(from.join("relay.head"))
-                    .map_err(|e| format!("{}: {e}", from.join("relay.head").display()))?;
+                let head = read_text(&from.join("relay.head"))?;
                 format!("mode=replay\tof={}", field(head.trim()))
             }
         };
@@ -510,27 +515,40 @@ impl Record {
             dir: dir.to_path_buf(),
             head: [0u8; 32],
             count: 0,
+            torn: false,
         };
         r.append(&line)?;
         Ok(r)
     }
 
     fn append(&mut self, line: &str) -> Result<(), String> {
-        let next = chain_next(&self.head, line);
         let log = self.dir.join("relay.log");
+        let failed = |e: std::io::Error| format!("{}: {e}", log.display());
+        if self.torn {
+            return Err(format!(
+                "{}: left with a part of a line, takes no more",
+                log.display()
+            ));
+        }
+        let next = chain_next(&self.head, line);
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&log)
-            .map_err(|e| format!("{}: {e}", log.display()))?;
-        writeln!(f, "{line}\tchain={}", hex(&next))
-            .and_then(|()| f.sync_data())
-            .map_err(|e| format!("{}: {e}", log.display()))?;
+            .map_err(failed)?;
+        let end = f.metadata().map_err(failed)?.len();
+        let full = format!("{line}\tchain={}\n", hex(&next));
+        // The line counts once the head names it.
         let tmp = self.dir.join("relay.head.tmp");
         let head = self.dir.join("relay.head");
-        std::fs::write(&tmp, format!("{}\n", hex(&next)))
-            .and_then(|()| std::fs::rename(&tmp, &head))
-            .map_err(|e| format!("{}: {e}", head.display()))?;
+        let seal = || {
+            std::fs::write(&tmp, format!("{}\n", hex(&next)))
+                .and_then(|()| std::fs::rename(&tmp, &head))
+        };
+        append_whole(&mut f, end, full.as_bytes(), seal).map_err(|e| {
+            self.torn = e.left_torn;
+            failed(e.why)
+        })?;
         self.head = next;
         Ok(())
     }
@@ -608,6 +626,13 @@ impl Record {
     }
 }
 
+/// A text file of a record.
+fn read_text(path: &Path) -> Result<String, String> {
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let bytes = read_regular(path, MAX_RECORD_BYTES).map_err(|e| said(&e))?;
+    String::from_utf8(bytes).map_err(|e| said(&e))
+}
+
 /// One exchange as [`verify`] read it back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exchange {
@@ -647,10 +672,9 @@ fn get<'a>(f: &'a [(String, String)], key: &str) -> Option<&'a str> {
 /// the head file against the last line. The first thing that does not hold
 /// is the error, by line.
 pub fn verify(dir: &Path) -> Result<Verified, String> {
-    let log = std::fs::read_to_string(dir.join("relay.log"))
-        .map_err(|e| format!("{}: {e}", dir.join("relay.log").display()))?;
+    let log = read_text(&dir.join("relay.log"))?;
     let mut timings: HashMap<u64, u64> = HashMap::new();
-    if let Ok(t) = std::fs::read_to_string(dir.join("timings.log")) {
+    if let Ok(t) = read_text(&dir.join("timings.log")) {
         for l in t.lines() {
             let f = fields(l);
             if let (Some(s), Some(ms)) = (
@@ -695,7 +719,8 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         }
         let read = |suffix: &str, key: &str| -> Result<Vec<u8>, String> {
             let p = dir.join("exchanges").join(format!("{seq:06}.{suffix}"));
-            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let bytes =
+                read_regular(&p, MAX_RECORD_BYTES).map_err(|e| format!("{}: {e}", p.display()))?;
             let want =
                 get(&f, key).ok_or_else(|| format!("relay.log line {at}: no {key} digest"))?;
             if hex(&sha(&bytes)) != want {
@@ -753,8 +778,7 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         });
     }
     let header = header.ok_or("relay.log: empty")?;
-    let stated = std::fs::read_to_string(dir.join("relay.head"))
-        .map_err(|e| format!("{}: {e}", dir.join("relay.head").display()))?;
+    let stated = read_text(&dir.join("relay.head"))?;
     if stated.trim() != hex(&head) {
         return Err("relay.head is not the chain digest of relay.log's last line".into());
     }

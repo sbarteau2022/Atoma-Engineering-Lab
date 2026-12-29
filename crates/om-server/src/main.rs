@@ -51,6 +51,7 @@ const USAGE: &str =
                   [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N | --gpu-throughput] [--max-waiting N]
+                  [--piece-tokens N|page]
                   [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--recurrence library|one-token]
@@ -233,7 +234,8 @@ const USAGE: &str =
                   dag (the typed DAG: found by span path, only state the
                   request's own planned prefill wrote; text routes submit the
                   chat template's spans). --engine mlx takes off (default) or
-                  dag, and refuses pages.
+                  dag, and refuses pages. Where --principals names more than
+                  one, each reuses its own prefixes and no other's.
   --checkpoint-stride
                   on a model with recurrent layers: keep a reuse checkpoint
                   every PAGES pages (reuse ends only at one; 1 lets it end at
@@ -446,7 +448,9 @@ const USAGE: &str =
                   give (the live client left with nothing), so that exchange
                   is held until this client leaves too or the server is
                   stopped. A request the record does not hold is a 404
-                  replay_miss.
+                  replay_miss. The record's chain has no key and its head
+                  stands beside it: a replay shows damage, not a record that
+                  was written again whole. Only a sealed run proves the head.
   auth-issue      add one principal to FILE, which is made if nothing stands
                   there. --new-token draws a token and writes it to the new
                   file OUT, mode 0600, to be carried to who will use it and
@@ -621,7 +625,10 @@ impl AuthArgs {
             );
         }
         if let (Some(log), Some(run_dir)) = (&self.log, run_dir) {
-            if log.starts_with(run_dir) {
+            // Absolute, so that no spelling tells two names apart (`..` and
+            // links are not resolved). Where that fails, as written.
+            let placed = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+            if placed(log).starts_with(placed(run_dir)) {
                 return Err(format!(
                     "--auth-log {}: inside --run-dir {}; the run record's directory holds only the record",
                     log.display(),
@@ -3865,6 +3872,38 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Command, String> {
         parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_usage_lines_of_the_mlx_engine_name_the_piece_flag() {
+        let (_, mlx) = USAGE.split_once("[--engine mlx ").unwrap();
+        let (mlx, _) = mlx.split_once("om-server verify-run").unwrap();
+        assert!(mlx.contains("[--piece-tokens N|page]"), "{mlx}");
+    }
+
+    #[test]
+    fn an_auth_log_inside_the_run_folder_is_refused_however_it_is_spelled() {
+        let here = std::env::current_dir().unwrap();
+        let absolute = here.join("p/auth.log");
+        for log in [
+            "p/auth.log",
+            "./p/auth.log",
+            "p//./auth.log",
+            absolute.to_str().unwrap(),
+        ] {
+            for run_dir in ["p", "./p", "p/"] {
+                let args = AuthArgs {
+                    principals: Some("principals".into()),
+                    log: Some(log.into()),
+                    ..AuthArgs::default()
+                };
+                let said = args.checked(Some(Path::new(run_dir))).map(|_| ());
+                assert!(
+                    said.as_ref().is_err_and(|e| e.contains("inside --run-dir")),
+                    "{log} under {run_dir}: {said:?}"
+                );
+            }
+        }
     }
 
     #[test]

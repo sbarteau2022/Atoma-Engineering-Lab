@@ -247,12 +247,11 @@ fn read(path: &Path, key: bool) -> Result<Vec<u8>, TlsRefusal> {
     if !meta.is_file() {
         return Err(TlsRefusal::NotAFile { path: path.into() });
     }
-    #[cfg(unix)]
     if key {
         use std::os::unix::fs::MetadataExt;
         let (mode, owner) = (meta.mode() & 0o777, meta.uid());
-        let me = om_private::user().unwrap_or(owner);
-        if !key_is_closed(mode, owner, me) {
+        // Where no account can be read, the key counts as another's.
+        if !om_private::user().is_some_and(|me| key_is_closed(mode, owner, me)) {
             return Err(TlsRefusal::KeyOpen {
                 path: path.into(),
                 mode,
@@ -260,8 +259,6 @@ fn read(path: &Path, key: bool) -> Result<Vec<u8>, TlsRefusal> {
             });
         }
     }
-    #[cfg(not(unix))]
-    let _ = key;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)

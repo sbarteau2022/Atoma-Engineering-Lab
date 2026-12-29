@@ -94,11 +94,13 @@ use om_drive::{
     SubmitError, SubmitSpec, TokenStream,
 };
 use om_engine_ir::substrate::Substrate;
+use om_gate::CredentialDigest;
 use om_intel::EngineDigest;
 use om_ir::OmError;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -618,8 +620,8 @@ struct Bridge {
 pub enum PrefixChoice {
     /// No reuse.
     Off,
-    /// The page index: blocks found by their token-chain hash, whoever wrote
-    /// them.
+    /// The page index: blocks found by their token-chain hash, whoever of
+    /// one principal wrote them (the salt, [`cache_salt`]).
     Pages,
     /// The typed DAG (ONE_MIND.md §3.5.2): blocks found by span path, only
     /// those a request's planned prefill wrote (never a decode step's); text
@@ -645,6 +647,20 @@ impl PrefixChoice {
             PrefixChoice::Dag => (true, PrefixIndex::Dag),
         }
     }
+}
+
+/// The salt a request's cached prefix is filed under: the run's own, or one
+/// made of it and the principal's credential digest, which the log then holds
+/// in neither form. The submit records it, so a replay needs nothing more.
+fn cache_salt(run: &[u8], owner: Option<CredentialDigest>) -> Vec<u8> {
+    let Some(owner) = owner else {
+        return run.to_vec();
+    };
+    let mut h = Sha256::new();
+    h.update(b"om-server-prefix-owner-v1");
+    h.update(run);
+    h.update(owner.digest().0);
+    h.finalize().to_vec()
 }
 
 /// The engine side of the seam: takes the edge's submissions in order and
@@ -685,6 +701,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         request,
         events,
         asked,
+        owner,
         ticket,
         id,
     } = sub;
@@ -717,7 +734,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             Some(tokens) => RequestSampling::Forced(tokens),
         },
         stop_tokens: request.stop_tokens,
-        cache_salt: b.salt.clone(),
+        cache_salt: cache_salt(&b.salt, owner),
         deadline: None,
         spans: if b.typed { request.spans } else { None },
         lane: request.lane,

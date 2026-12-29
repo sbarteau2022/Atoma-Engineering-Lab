@@ -48,6 +48,7 @@ mod intake;
 pub mod intel;
 pub mod mlx;
 pub mod private;
+mod record_file;
 pub mod reference;
 pub mod relay;
 pub mod relay_load;

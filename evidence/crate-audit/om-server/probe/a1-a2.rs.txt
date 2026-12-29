@@ -1,0 +1,199 @@
+//! Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+//! Probes for predictions A1 and A2 of om-server. Copied to
+//! `crates/om-server/tests/` to run; `A2_N` sets the number of bodies.
+mod common;
+use common::*;
+use hyper::Version;
+use om_server::edge_log::{read_edge_log, FILE_EDGE_LOG};
+use std::path::PathBuf;
+
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copy(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::write(to.join(e.file_name()), std::fs::read(e.path()).unwrap()).unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a1() {
+    let srv = start("a1", Options::default()).await;
+    for k in 0..5 {
+        let body = generate_body(&prompt(k, 9), 2, false);
+        assert_eq!(post_json(Version::HTTP_11, srv.addr, "/v1/generate", &body).await.status, 200);
+    }
+    let (_, served, _) = srv.shutdown().await;
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for rel in [
+        "crates/om-seal/tests/fixtures/a/server",
+        "crates/om-seal/tests/fixtures/b/server",
+        served.0.to_str().unwrap(),
+    ] {
+        let tmp = Dir::new("a1-edge");
+        let whole = std::fs::read(repo.join(rel).join(FILE_EDGE_LOG)).unwrap();
+        let at = tmp.file(FILE_EDGE_LOG);
+        std::fs::write(&at, &whole).unwrap();
+        let all = read_edge_log(&tmp.0).unwrap();
+        let frames = all.frames.len();
+        let mut cut = 0;
+        let mut len = whole.len() - 1;
+        loop {
+            std::fs::write(&at, &whole[..len]).unwrap();
+            let log = read_edge_log(&tmp.0).unwrap_or_else(|e| panic!("{rel} len {len}: {e}"));
+            assert_eq!(log.frames.len(), frames - 1, "{rel} len {len}");
+            assert_eq!(log.frames[..], all.frames[..frames - 1], "{rel} len {len}");
+            if log.torn == 0 {
+                break;
+            }
+            cut += 1;
+            len -= 1;
+        }
+        println!("A1 edge {rel}: {frames} frames, {cut} cuts inside the last, all read {} frames and named the cut", frames - 1);
+    }
+    for rel in [
+        "evidence/harness/acp-1/live-1/relay",
+        "evidence/harness/acp-1/live-2/relay",
+    ] {
+        let tmp = Dir::new("a1-relay");
+        copy(&repo.join(rel), &tmp.0);
+        let whole = std::fs::read(tmp.file("relay.log")).unwrap();
+        om_server::relay::verify(&tmp.0).map(|_| ()).unwrap();
+        let start = whole[..whole.len() - 1].iter().rposition(|&b| b == b'\n').unwrap() + 1;
+        let passed: Vec<usize> = (start..whole.len())
+            .filter(|&len| {
+                std::fs::write(tmp.file("relay.log"), &whole[..len]).unwrap();
+                om_server::relay::verify(&tmp.0).is_ok()
+            })
+            .map(|len| whole.len() - len)
+            .collect();
+        println!(
+            "A1 relay {rel}: {} cuts, verified after cutting this many bytes from the end: {passed:?}",
+            whole.len() - start
+        );
+    }
+}
+
+fn next(s: &mut u64) -> u64 {
+    *s ^= *s << 13;
+    *s ^= *s >> 7;
+    *s ^= *s << 17;
+    *s
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a2() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PANICS: AtomicUsize = AtomicUsize::new(0);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        PANICS.fetch_add(1, Ordering::SeqCst);
+        hook(i)
+    }));
+    let srv = start("a2", Options::default()).await;
+    let routes = [
+        (
+            "/v1/generate",
+            r#"{"prompt_tokens":[5,42,79,116],"max_new_tokens":3,"stream":false}"#,
+        ),
+        (
+            "/v1/completions",
+            r#"{"model":"m","prompt":"ab","max_tokens":3,"temperature":0,"stop":["x"],"stream":true}"#,
+        ),
+        (
+            "/v1/chat/completions",
+            r#"{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":"hi"}],"max_tokens":3,"temperature":0,"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],"stream":false}"#,
+        ),
+    ];
+    let odd = [
+        "null", "true", "-1", "0", "1.5", "1e400", "18446744073709551616", "4294967296", "\"\"",
+        "\"<tool_call>\"", "[]", "{}", "[null]", "[[[[[[[[[[]]]]]]]]]]", "\"\\ud800\"",
+    ];
+    let client = client(Version::HTTP_11);
+    let n: u32 = std::env::var("A2_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000);
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    let mut statuses = std::collections::BTreeMap::new();
+    let mut bad = Vec::new();
+    for k in 0..n {
+        let (route, base) = routes[(k % 3) as usize];
+        let mut b = base.as_bytes().to_vec();
+        match next(&mut s) % 6 {
+            0 => {
+                let len = (next(&mut s) % 200) as usize;
+                b = (0..len).map(|_| next(&mut s) as u8).collect();
+            }
+            1 => b.truncate((next(&mut s) as usize) % b.len()),
+            2 => {
+                for _ in 0..1 + next(&mut s) % 4 {
+                    let i = (next(&mut s) as usize) % b.len();
+                    b[i] = next(&mut s) as u8;
+                }
+            }
+            3 => {
+                let i = (next(&mut s) as usize) % b.len();
+                let j = i + (next(&mut s) as usize) % (b.len() - i);
+                let piece = b[i..j].to_vec();
+                b.splice(i..i, piece);
+            }
+            _ => {
+                // One value becomes an odd one.
+                let mut v: serde_json::Value = serde_json::from_str(base).unwrap();
+                let mut paths = Vec::new();
+                walk(&v, String::new(), &mut paths);
+                let p = &paths[(next(&mut s) as usize) % paths.len()];
+                *v.pointer_mut(p).unwrap() = "@@".into();
+                let o = odd[(next(&mut s) as usize) % odd.len()];
+                b = v.to_string().replace("\"@@\"", o).into_bytes();
+            }
+        }
+        let req = hyper::Request::post(format!("http://{}{route}", srv.addr))
+            .header("content-type", "application/json")
+            .body(http_body_util::Full::new(bytes::Bytes::from(b.clone())))
+            .unwrap();
+        let got = tokio::time::timeout(WAIT, async {
+            use http_body_util::BodyExt;
+            let r = client.request(req).await?;
+            let status = r.status().as_u16();
+            let body = r.into_body().collect().await?.to_bytes();
+            Ok::<_, Box<dyn std::error::Error>>((status, body))
+        })
+        .await;
+        match got {
+            Ok(Ok((status, body))) => {
+                *statuses.entry(status).or_insert(0u32) += 1;
+                let text = String::from_utf8_lossy(&body);
+                if status == 500 || text.contains("engine_fault") || text.contains("egress_refused") {
+                    bad.push(format!("{status} {route} {} -> {text}", String::from_utf8_lossy(&b)));
+                }
+            }
+            other => bad.push(format!("no answer: {route} {other:?} {}", String::from_utf8_lossy(&b))),
+        }
+        if bad.len() > 5 {
+            break;
+        }
+    }
+    println!("A2 {n} bodies, statuses {statuses:?}, panics {}", PANICS.load(Ordering::SeqCst));
+    for b in &bad {
+        println!("A2 bad: {b}");
+    }
+}
+
+fn walk(v: &serde_json::Value, at: String, out: &mut Vec<String>) {
+    out.push(at.clone());
+    match v {
+        serde_json::Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                walk(x, format!("{at}/{i}"), out);
+            }
+        }
+        serde_json::Value::Object(o) => {
+            for (k, x) in o {
+                walk(x, format!("{at}/{k}"), out);
+            }
+        }
+        _ => {}
+    }
+}
