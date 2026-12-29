@@ -3831,6 +3831,7 @@ name = "om-mind"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-mind",
  "om-private",
  "sha2 0.10.9",
  "surrealdb",

@@ -42,4 +42,10 @@ shows the crate as it was before.
 
 Limits. A row damaged so that it still decodes, under its own id (an atom's placement, a link's counts), is kept when no other
 copy holds that record: its bucket is reported once, then summed again over it. A payload whose atom row is damaged when it is
-withdrawn is not erased. An erasure waits while an atom bucket is refused. A server home is not tested against a real server.
+withdrawn is not erased. A server home is not tested against a real server.
+
+After the review (same day). While an atom bucket is refused nothing is erased and the note stays, and a line of the note that
+cannot be read stops the open. A withdrawal that takes a bucket's damaged rows away, or writes them again, sums the bucket from
+its rows where every other row passes; the other rows are then taken unchecked, as the sync's repair takes them. A row replaced
+by the home's at an equal version is a conflict in the report. A source bucket that fails is read again up to 64 times. A mind
+directory reached by a symbolic link opens; one under a folder others can write is still refused.

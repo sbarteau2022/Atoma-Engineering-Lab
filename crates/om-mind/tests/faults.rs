@@ -72,6 +72,26 @@ fn local(cfg: &MindConfig) -> Store {
     Store::open(&format!("surrealkv://{}", cfg.dir.join("store").display())).unwrap()
 }
 
+/// Overwrites one row's bytes and not its bucket's summary.
+fn corrupt_row(s: &Store, table: Table, id: &Digest32, body: Vec<u8>) {
+    let q = format!("UPDATE type::record('{}', $k) SET body = $y;", table.name());
+    s.raw(&q, &id.to_string(), &body).unwrap();
+}
+
+fn drop_summaries(s: &Store, table: Table) {
+    let q = format!("DELETE summary WHERE tab = {};", table.code());
+    s.raw(&q, "", &[]).unwrap();
+}
+
+fn corrupt_summary(s: &Store, table: Table, bucket: u8) {
+    let q = format!(
+        "UPSERT type::record('summary', $k) SET key = $k, tab = {}, body = $y;",
+        table.code()
+    );
+    let key = format!("{}-{bucket:03}", table.name());
+    s.raw(&q, &key, b"damaged").unwrap();
+}
+
 /// `atom`'s encoding with one byte of its placement changed: it still decodes,
 /// its summary no longer matches.
 fn bent(atom: &Atom) -> Vec<u8> {
@@ -120,9 +140,7 @@ fn a_damaged_row_does_not_cost_the_unsent_atoms_of_its_bucket() {
         (sent, m.mint(d(1), d(2), &[more], false).unwrap()[0])
     };
     let atom = *open(&s.cfg("a", None)).view().atom(&sent).unwrap();
-    local(&cfg)
-        .corrupt_row_for_test(Table::Atom, &sent, bent(&atom))
-        .unwrap();
+    corrupt_row(&local(&cfg), Table::Atom, &sent, bent(&atom));
     let m = open(&cfg);
     assert!(m.view().atom(&unsent).is_some(), "the unsent atom is gone");
     assert!(m.view().atom(&sent).is_some(), "the home's copy is served");
@@ -144,9 +162,7 @@ fn a_damaged_withdrawal_not_yet_sent_still_holds() {
         m.withdraw(w).unwrap();
     }
     let id = Record::Withdrawal(w).id();
-    local(&cfg)
-        .corrupt_row_for_test(Table::Withdrawal, &id, b"damaged".to_vec())
-        .unwrap();
+    corrupt_row(&local(&cfg), Table::Withdrawal, &id, b"damaged".to_vec());
     for _ in 0..2 {
         let mut m = open(&cfg);
         assert!(
@@ -162,7 +178,7 @@ fn rows_without_their_summaries_are_refused_and_not_dropped_in_silence() {
     let s = Scratch::new("mnd3");
     let cfg = s.cfg("a", None);
     let ids = open(&cfg).mint(d(1), d(2), &batch("s", 5), false).unwrap();
-    local(&cfg).drop_summaries_for_test(Table::Atom).unwrap();
+    drop_summaries(&local(&cfg), Table::Atom);
     let (m, rep) = Mind::open(&cfg).unwrap();
     for id in &ids {
         let named = rep
@@ -180,7 +196,7 @@ fn rows_without_their_summaries_are_refused_and_not_dropped_in_silence() {
         m.write_behind().unwrap();
         ids
     };
-    local(&cfg).drop_summaries_for_test(Table::Atom).unwrap();
+    drop_summaries(&local(&cfg), Table::Atom);
     let (m, rep) = Mind::open(&cfg).unwrap();
     assert!(rep.refused.is_empty(), "{:?}", rep.refused);
     assert!(ids.iter().all(|id| m.view().atom(id).is_some()));
@@ -286,9 +302,7 @@ fn a_damaged_row_is_repaired_from_a_home_whose_summary_is_equal() {
         id
     };
     let atom = *open(&s.cfg("a", None)).view().atom(&id).unwrap();
-    local(&cfg)
-        .corrupt_row_for_test(Table::Atom, &id, bent(&atom))
-        .unwrap();
+    corrupt_row(&local(&cfg), Table::Atom, &id, bent(&atom));
     let (m, rep) = Mind::open(&cfg).unwrap();
     assert!(rep.refused.is_empty(), "{:?}", rep.refused);
     assert_eq!(m.view().atom(&id), Some(&atom));
@@ -312,9 +326,7 @@ fn a_damaged_withdrawal_does_not_close_the_mind() {
         kept
     };
     let id = Record::Withdrawal(w).id();
-    local(&cfg)
-        .corrupt_row_for_test(Table::Withdrawal, &id, b"damaged".to_vec())
-        .unwrap();
+    corrupt_row(&local(&cfg), Table::Withdrawal, &id, b"damaged".to_vec());
     // Without the home: it serves the rest and writes nothing new.
     {
         let mut m = open(&s.cfg("a", None));
@@ -335,9 +347,7 @@ fn a_write_into_a_refused_bucket_is_refused() {
     let cfg = s.cfg("a", None);
     let id = open(&cfg).mint(d(1), d(2), &batch("b", 1), false).unwrap()[0];
     let atom = *open(&cfg).view().atom(&id).unwrap();
-    local(&cfg)
-        .corrupt_row_for_test(Table::Atom, &id, bent(&atom))
-        .unwrap();
+    corrupt_row(&local(&cfg), Table::Atom, &id, bent(&atom));
     let mut m = open(&cfg);
     let more = in_bucket(d(1), d(2), bucket_of(&id));
     let e = m.mint(d(1), d(2), &[more], false).unwrap_err().to_string();
@@ -417,10 +427,7 @@ fn a_damaged_summary_at_the_home_refuses_one_bucket_and_not_the_open() {
         m.write_behind().unwrap();
         id
     };
-    Store::open(&home)
-        .unwrap()
-        .corrupt_summary_for_test(Table::Atom, bucket_of(&id))
-        .unwrap();
+    corrupt_summary(&Store::open(&home).unwrap(), Table::Atom, bucket_of(&id));
     let (m, _) = Mind::open(&cfg).unwrap();
     assert!(m.view().atom(&id).is_some());
     let mut fresh = Mind::open(&s.cfg("b", Some(&home))).unwrap().1;
@@ -428,6 +435,198 @@ fn a_damaged_summary_at_the_home_refuses_one_bucket_and_not_the_open() {
         panic!("{:?}", fresh.home)
     };
     assert_eq!(report.refused.len(), 1, "{report:?}");
+}
+
+#[test]
+fn a_damaged_row_keeps_every_noted_payload_until_it_is_repaired() {
+    let s = Scratch::new("erase-waits");
+    let home = s.url("home");
+    let cfg = s.cfg("a", Some(&home));
+    let said = || text("said by both".to_string());
+    let kept = {
+        let mut m = open(&cfg);
+        m.mint(d(1), d(2), &[said()], false).unwrap();
+        let kept = m.mint(d(3), d(4), &[said()], false).unwrap()[0];
+        m.write_behind().unwrap();
+        kept
+    };
+    corrupt_row(&local(&cfg), Table::Atom, &kept, b"damaged".to_vec());
+    let mut alone = open(&s.cfg("a", None));
+    alone
+        .withdraw(Withdrawal {
+            run: d(1),
+            receipt: d(5),
+        })
+        .unwrap();
+    drop(alone);
+    drop(open(&s.cfg("a", None)));
+    assert!(cfg.dir.join("erase").exists(), "the note was dropped");
+    let (m, report) = Mind::open(&cfg).unwrap();
+    assert_eq!(report.payloads_missing, 0);
+    let a = *m.view().atom(&kept).unwrap();
+    assert_eq!(m.payload(&a).unwrap(), b"said by both");
+    assert!(!cfg.dir.join("erase").exists());
+}
+
+#[test]
+fn an_unreadable_line_of_the_erase_note_erases_nothing() {
+    let s = Scratch::new("erase-line");
+    let cfg = s.cfg("a", None);
+    open(&cfg).mint(d(1), d(2), &batch("c", 1), false).unwrap();
+    std::fs::write(cfg.dir.join("erase"), "not a digest\n").unwrap();
+    let e = Mind::open(&cfg).unwrap_err().to_string();
+    assert!(e.contains("line 1 of the note"), "{e}");
+    assert_eq!(blobs(&cfg.dir), 1);
+    assert!(cfg.dir.join("erase").exists());
+}
+
+#[test]
+fn a_row_the_source_replaces_at_an_equal_version_is_a_conflict() {
+    let s = Scratch::new("conflict");
+    let home = s.url("home");
+    let cfg = s.cfg("a", Some(&home));
+    let (moved, broken) = {
+        let mut m = open(&cfg);
+        let moved = m.mint(d(1), d(2), &batch("here", 1), false).unwrap()[0];
+        let more = in_bucket(d(1), d(2), bucket_of(&moved));
+        let broken = m.mint(d(1), d(2), &[more], false).unwrap()[0];
+        m.write_behind().unwrap();
+        (moved, broken)
+    };
+    let mut atom = *open(&s.cfg("a", None)).view().atom(&moved).unwrap();
+    atom.address.phase = [7, 7];
+    {
+        let store = local(&cfg);
+        store.apply(&[Record::Atom(atom)], &[]).unwrap();
+        corrupt_row(&store, Table::Atom, &broken, b"damaged".to_vec());
+    }
+    let (_, report) = Mind::open(&cfg).unwrap();
+    let om_mind::HomeState::Cloned(rep) = report.home else {
+        panic!("{:?}", report.home)
+    };
+    assert_eq!(rep.conflicts.len(), 1, "{rep:?}");
+    assert_eq!(rep.conflicts[0].id, moved);
+}
+
+#[test]
+fn a_withdrawal_that_takes_the_damaged_row_away_brings_the_bucket_back() {
+    let s = Scratch::new("back-atom");
+    let cfg = s.cfg("a", None);
+    let (gone, stays) = {
+        let mut m = open(&cfg);
+        let gone = m.mint(d(1), d(2), &batch("g", 1), false).unwrap()[0];
+        let more = in_bucket(d(3), d(4), bucket_of(&gone));
+        (gone, m.mint(d(3), d(4), &[more], false).unwrap()[0])
+    };
+    corrupt_row(&local(&cfg), Table::Atom, &gone, b"damaged".to_vec());
+    let mut m = open(&cfg);
+    assert!(m.view().atom(&stays).is_none());
+    m.withdraw(Withdrawal {
+        run: d(1),
+        receipt: d(5),
+    })
+    .unwrap();
+    assert!(m.view().atom(&stays).is_some(), "not served again");
+    let more = in_bucket(d(6), d(7), bucket_of(&gone));
+    m.mint(d(6), d(7), &[more], false).unwrap();
+    drop(m);
+    assert!(Mind::open(&cfg).unwrap().1.refused.is_empty());
+}
+
+#[test]
+fn a_damaged_withdrawal_written_again_opens_the_mind_to_writes() {
+    let s = Scratch::new("back-withdrawal");
+    let cfg = s.cfg("a", None);
+    let w = Withdrawal {
+        run: d(1),
+        receipt: d(5),
+    };
+    open(&cfg).withdraw(w).unwrap();
+    let id = Record::Withdrawal(w).id();
+    corrupt_row(&local(&cfg), Table::Withdrawal, &id, b"damaged".to_vec());
+    let mut m = open(&cfg);
+    let e = m.mint(d(6), d(7), &batch("n", 1), false).unwrap_err();
+    assert!(e.to_string().contains("withdraw that run again"), "{e}");
+    m.withdraw(w).unwrap();
+    m.mint(d(6), d(7), &batch("n", 1), false).unwrap();
+    drop(m);
+    assert!(Mind::open(&cfg).unwrap().1.refused.is_empty());
+}
+
+#[test]
+fn a_source_written_while_it_is_read_is_not_refused() {
+    let s = Scratch::new("busy-source");
+    let from = Store::open(&s.url("from")).unwrap();
+    let to = Store::open(&s.url("to")).unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let refused = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0..300u32 {
+                let a = Atom {
+                    class: AtomClass::Text,
+                    payload: om_mind::sha256(&i.to_le_bytes()),
+                    payload_len: 4,
+                    run: d(1),
+                    receipt: d(9),
+                    address: Address::UNPLACED,
+                };
+                from.apply(&[Record::Atom(a)], &[]).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let mut refused = Vec::new();
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            refused.extend(om_mind::sync::sync(&from, &to).unwrap().refused);
+        }
+        refused
+    });
+    assert!(
+        refused.is_empty(),
+        "{}: {:?}",
+        refused.len(),
+        refused.first()
+    );
+}
+
+#[test]
+fn the_second_read_of_the_home_names_nothing_twice() {
+    let s = Scratch::new("twice");
+    let home = s.url("home");
+    let cfg = s.cfg("a", Some(&home));
+    let (here, there) = {
+        let mut m = open(&cfg);
+        let here = m.mint(d(1), d(2), &batch("here", 1), false).unwrap()[0];
+        let there = (0..)
+            .map(|i| {
+                m.mint(d(1), d(2), &batch(&format!("t{i}"), 1), false)
+                    .unwrap()[0]
+            })
+            .find(|t| bucket_of(t) != bucket_of(&here))
+            .unwrap();
+        m.write_behind().unwrap();
+        (here, there)
+    };
+    corrupt_summary(&Store::open(&home).unwrap(), Table::Atom, bucket_of(&there));
+    corrupt_row(&local(&cfg), Table::Atom, &here, b"damaged".to_vec());
+    let (m, report) = Mind::open(&cfg).unwrap();
+    assert!(m.view().atom(&here).is_some());
+    let om_mind::HomeState::Cloned(rep) = report.home else {
+        panic!("{:?}", report.home)
+    };
+    // The home's bucket and the local one, each once.
+    assert_eq!(rep.refused.len(), 2, "{rep:?}");
+    assert_eq!(rep.merged, 1, "{rep:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mind_directory_reached_by_a_link_opens() {
+    let s = Scratch::new("linked");
+    drop(open(&s.cfg("real", None)));
+    std::os::unix::fs::symlink(s.0.join("real"), s.0.join("link")).unwrap();
+    open(&s.cfg("link", None))
+        .mint(d(1), d(2), &batch("l", 1), false)
+        .unwrap();
 }
 
 /// A server that takes the connection and then says nothing.

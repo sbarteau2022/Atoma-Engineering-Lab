@@ -12,10 +12,11 @@
 //!    mind starts from the local copy alone (§3.5.1 rule 3);
 //! 3. loads every bucket of the local copy, checks each row and each bucket
 //!    summary, and REFUSES a bad bucket by name instead of serving it; a
-//!    refused bucket is read from the home again, whatever its summaries say;
+//!    refused bucket the sync skipped is read from the home after all;
 //! 4. builds the in-memory [`MindView`], which every read goes to (rule 1);
-//! 5. finishes any erasure a withdrawal left (`withdraw`), and counts the
-//!    served atoms whose payload this copy lacks.
+//! 5. finishes any erasure a withdrawal left (`withdraw`), unless an atom
+//!    bucket is refused, and counts the served atoms whose payload this copy
+//!    lacks.
 //!
 //! Writes ([`Mind::mint`], [`Mind::link`], [`Mind::withdraw`]) go to the
 //! local copy and then to the view; [`Mind::write_behind`] syncs local →
@@ -104,9 +105,6 @@ struct Loaded {
     refused: Vec<Refused>,
     /// Buckets read (non-empty ones).
     read: usize,
-    /// Payloads of the whole atoms in refused buckets: not served, and not to
-    /// be erased under them.
-    unserved: BTreeSet<[u8; 32]>,
 }
 
 impl Loaded {
@@ -120,7 +118,6 @@ fn load(store: &Store) -> Result<Loaded, OmError> {
         records: Vec::new(),
         refused: Vec::new(),
         read: 0,
-        unserved: BTreeSet::new(),
     };
     for table in Table::ALL {
         let sums = store.stored_summaries(table)?;
@@ -137,16 +134,12 @@ fn load(store: &Store) -> Result<Loaded, OmError> {
                 out.records.extend(c.good);
                 continue;
             };
-            for r in c.good {
-                match r {
-                    // A whole withdrawal holds wherever it lies.
-                    Record::Withdrawal(_) => out.records.push(r),
-                    Record::Atom(a) => {
-                        out.unserved.insert(a.payload.0);
-                    }
-                    _ => {}
-                }
-            }
+            // A whole withdrawal holds wherever it lies.
+            out.records.extend(
+                c.good
+                    .into_iter()
+                    .filter(|r| matches!(r, Record::Withdrawal(_))),
+            );
             out.refused.push(Refused {
                 table,
                 bucket,
@@ -157,34 +150,32 @@ fn load(store: &Store) -> Result<Loaded, OmError> {
     Ok(out)
 }
 
-/// Adds the second sync of an open to the first.
-fn add(first: &mut SyncReport, more: SyncReport) {
-    first.equal = more.equal;
-    first.merged += more.merged;
-    first.records_written += more.records_written;
-    first.refused.extend(more.refused);
-    first.conflicts.extend(more.conflicts);
-    first.withdrawn_removed += more.withdrawn_removed;
-}
-
 impl Mind {
     /// Opens the mind. See the module docs for the order of steps.
     pub fn open(cfg: &MindConfig) -> Result<(Mind, OpenReport), OmError> {
-        let store_dir = cfg.dir.join("store");
+        // A link to the directory is followed here: `keep` refuses one.
+        let dir = cfg.dir.canonicalize().unwrap_or_else(|_| cfg.dir.clone());
+        let store_dir = dir.join("store");
         // The mind holds what past runs said: only this account may enter it.
-        om_private::keep(&cfg.dir).map_err(|e| OmError::Refused(format!("om-mind open: {e}")))?;
+        om_private::keep(&dir).map_err(|e| OmError::Refused(format!("om-mind open: {e}")))?;
         let local = Store::open(&format!("surrealkv://{}", store_dir.display()))?;
-        let blobs = Blobs::open(&cfg.dir.join("blobs"))?;
+        let blobs = Blobs::open(&dir.join("blobs"))?;
         let (home, held) = match &cfg.home {
             None => (HomeState::NotConfigured, load(&local)?),
             Some(url) => match Store::open(url) {
                 Err(e) => (HomeState::Unreachable(e.to_string()), load(&local)?),
                 Ok(h) => {
-                    let dir = Some(cfg.dir.as_path());
-                    let mut rep = sync_into(&h, &local, &BTreeSet::new(), dir)?;
+                    let mut rep = SyncReport::default();
+                    sync_into(&h, &local, None, Some(&dir), &mut rep)?;
                     let mut held = load(&local)?;
-                    if !held.refused.is_empty() {
-                        add(&mut rep, sync_into(&h, &local, &held.refused_set(), dir)?);
+                    // Rows damaged under a summary both sides hold were skipped.
+                    let mut skipped = held.refused_set();
+                    for r in &rep.refused {
+                        skipped.remove(&(r.table, r.bucket));
+                    }
+                    if !skipped.is_empty() {
+                        rep.equal = rep.equal.saturating_sub(skipped.len());
+                        sync_into(&h, &local, Some(&skipped), Some(&dir), &mut rep)?;
                         held = load(&local)?;
                     }
                     (HomeState::Cloned(rep), held)
@@ -193,9 +184,7 @@ impl Mind {
         };
         let refused = held.refused_set();
         let view = MindView::build(held.records);
-        let mut named = held.unserved;
-        named.extend(view.atoms().map(|(_, a)| a.payload.0));
-        withdraw::finish_erasures(&cfg.dir, &blobs, &named)?;
+        withdraw::finish_erasures(&dir, &blobs, &refused, &view)?;
         let report = OpenReport {
             home,
             refused: held.refused,
@@ -211,7 +200,7 @@ impl Mind {
         };
         Ok((
             Mind {
-                dir: cfg.dir.clone(),
+                dir,
                 refused,
                 local,
                 home: cfg.home.clone(),
@@ -303,14 +292,17 @@ impl Mind {
         if let Some((_, b)) = self.refused.iter().find(|(t, _)| *t == Table::Withdrawal) {
             return Err(OmError::Refused(format!(
                 "om-mind {what}: withdrawal bucket {b} is refused, so which runs are withdrawn is \
-                 not known"
+                 not known; withdraw that run again under the same receipt, or open with a home \
+                 that holds its withdrawal"
             )));
         }
         for r in recs {
             let at = (r.table(), bucket_of(&r.id()));
             if self.refused.contains(&at) {
                 return Err(OmError::Refused(format!(
-                    "om-mind {what}: {} bucket {} is refused; nothing is written into it (record={})",
+                    "om-mind {what}: {} bucket {} is refused; nothing is written into it. Open \
+                     with a home that holds its rows, or withdraw the run of its damaged row \
+                     (record={})",
                     at.0.name(),
                     at.1,
                     r.id()
@@ -360,50 +352,24 @@ impl Mind {
             }
             ids.push(id);
         }
-        let replaced: BTreeSet<[u8; 32]> = ids.iter().map(|d| d.0).collect();
         let recs: Vec<Record> = links.iter().map(|l| Record::Link(*l)).collect();
         self.may_write("link", &recs)?;
         self.local.apply(&recs, &[])?;
-        // A link replaces the copy with its id: drop the old ones from the view.
-        let mut all: Vec<Record> = self
-            .view
-            .records()
-            .into_iter()
-            .filter(|r| !matches!(r, Record::Link(l) if replaced.contains(&l.id().0)))
-            .collect();
-        all.extend(recs);
-        self.view = MindView::build(all);
+        self.rebuild(recs);
         Ok(ids)
     }
 
     /// Withdraws everything `w.run` put in the mind, and erases the payload
-    /// files no other served atom names. Returns how many records were removed
-    /// from the local copy.
+    /// files no other served atom names (none while an atom bucket is
+    /// refused: a damaged row no longer says which payload is its own). A
+    /// refused bucket whose damage the withdrawal took away is served again.
+    /// Returns how many records were removed from the local copy.
     pub fn withdraw(&mut self, w: Withdrawal) -> Result<usize, OmError> {
         let n = withdraw::withdraw(&self.local, &w, &self.dir)?;
-        // Links of other runs that touched the run's atoms are gone from the
-        // store; the rebuild drops them as dangling, so drop them here first.
-        let gone: BTreeSet<[u8; 32]> = self.view.atoms_of_run(&w.run).iter().map(|d| d.0).collect();
-        let all: Vec<Record> = self
-            .view
-            .records()
-            .into_iter()
-            .filter(|r| match r {
-                Record::Link(l) => !gone.contains(&l.from.0) && !gone.contains(&l.to.0),
-                _ => true,
-            })
-            .chain(std::iter::once(Record::Withdrawal(w)))
-            .collect();
-        self.view = MindView::build(all);
-        // The atoms of refused buckets are read for their payloads again: the
-        // withdrawal may have taken some of them.
-        let mut named = if self.refused.is_empty() {
-            BTreeSet::new()
-        } else {
-            load(&self.local)?.unserved
-        };
-        named.extend(self.view.atoms().map(|(_, a)| a.payload.0));
-        withdraw::finish_erasures(&self.dir, &self.blobs, &named)?;
+        let held = load(&self.local)?;
+        self.refused = held.refused_set();
+        self.view = MindView::build(held.records);
+        withdraw::finish_erasures(&self.dir, &self.blobs, &self.refused, &self.view)?;
         Ok(n)
     }
 

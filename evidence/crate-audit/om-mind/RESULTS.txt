@@ -13,3 +13,8 @@ A5  not run here: the crate is over 3,000 lines, so GitHub runs the planted faul
 
 All thirteen tests of tests/faults.rs failed on the old code, each for its own finding, and pass. crate_bits.sh om-mind
 passes on aarch64 and s390x (without the engine). om-harness-model's tests pass with `mind`.
+
+After the independent review. Eight more tests of tests/faults.rs (the erase note kept and refused, the equal-version
+conflict, two buckets brought back by a withdrawal, a source read while written, the second pass, a linked directory) failed on
+91b618e6 and pass; 21 faults tests, 9 gates and 14 unit tests pass with `surreal`. The gate runs tests/faults.rs from here on;
+before this change it did not. A1 to A4 were not measured again.

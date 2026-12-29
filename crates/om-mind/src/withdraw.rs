@@ -13,13 +13,15 @@
 //!
 //! The payload files are not in that transaction. Before it, the payloads of
 //! the atoms it removes are noted in `DIR/erase` and synced; after it, each
-//! one no served atom names is removed, and then the note. A process that
+//! one no served atom names is removed, and then the note. While an atom
+//! bucket is refused nothing is removed and the note stays. A process that
 //! stops between the two finishes at the next open; one that stops before the
 //! transaction leaves atoms that still name their payloads, so nothing goes.
 
 use crate::blob::Blobs;
 use crate::record::{Atom, Record, Table, Withdrawal};
 use crate::store::{unhex, Store};
+use crate::view::MindView;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -119,11 +121,20 @@ fn noted(dir: &Path) -> Result<BTreeSet<[u8; 32]>, OmError> {
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
         Err(e) => return Err(io(&path, e)),
     };
-    Ok(text
-        .lines()
-        .filter_map(|l| unhex(l).ok())
-        .map(|d| d.0)
-        .collect())
+    // A line that cannot be read is a payload that would stay without a word.
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| {
+            unhex(l).map(|d| d.0).map_err(|_| {
+                OmError::Refused(format!(
+                    "om-mind erase: line {} of the note is not a payload digest, so nothing is \
+                     erased (path={})",
+                    i + 1,
+                    path.display()
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Adds `payloads` to the note, whole or not at all, and on disk on return.
@@ -143,14 +154,22 @@ fn note(dir: &Path, payloads: &[Digest32]) -> Result<(), OmError> {
     om_private::sync_parent(&path).map_err(|e| io(&path, e))
 }
 
-/// Removes every noted payload that no atom in `named` names, then the note.
+/// Removes every noted payload that no atom of `view` names, then the note.
+/// Does neither while an atom bucket is refused.
 pub(crate) fn finish_erasures(
     dir: &Path,
     blobs: &Blobs,
-    named: &BTreeSet<[u8; 32]>,
+    refused: &BTreeSet<(Table, u8)>,
+    view: &MindView,
 ) -> Result<(), OmError> {
-    let all = noted(dir)?;
-    for d in all.difference(named) {
+    let mut gone = noted(dir)?;
+    if refused.iter().any(|(t, _)| *t == Table::Atom) {
+        return Ok(());
+    }
+    for (_, a) in view.atoms() {
+        gone.remove(&a.payload.0);
+    }
+    for d in &gone {
         blobs.remove(&Digest32(*d))?;
     }
     let path = dir.join(ERASE);

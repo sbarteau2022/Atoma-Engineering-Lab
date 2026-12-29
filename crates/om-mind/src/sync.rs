@@ -21,7 +21,8 @@
 //!   trajectories and withdrawals are content-addressed. Where both sides
 //!   hold one id with different bytes (a link whose belief changed, an atom
 //!   re-placed), the higher version wins; equal versions with different bytes
-//!   are a CONFLICT, named, and the target keeps its own.
+//!   are a CONFLICT, named, and the target keeps its own unless its bucket
+//!   fails its checks.
 //!
 //! After the merge, every withdrawal the target holds is enforced in it, so a
 //! copy that still held a withdrawn run's records loses them instead of
@@ -29,16 +30,12 @@
 
 use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
-use crate::store::{moved, summary_of, unhex, Row, Store};
+use crate::store::{moved, summary_of, unhex, Row, Store, TRIES};
 use crate::withdraw::enforce_withdrawals;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// Most times one bucket's merge is worked out again because another writer
-/// moved it.
-const MERGE_TRIES: u32 = 64;
 
 /// A bucket that was not merged, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,34 +128,44 @@ fn version(r: &Record) -> u64 {
 /// `to`. Errors only when a store cannot be read or written; a bad bucket is
 /// a [`Refused`] entry, not an error.
 pub fn sync(from: &Store, to: &Store) -> Result<SyncReport, OmError> {
-    sync_into(from, to, &BTreeSet::new(), None)
+    let mut rep = SyncReport::default();
+    sync_into(from, to, None, None, &mut rep)?;
+    Ok(rep)
 }
 
-/// [`sync`], which also reads the buckets `again` names though both summaries
-/// agree (rows damaged under an unchanged summary), and notes in the mind at
-/// `erase` the payloads its withdrawals remove.
+/// [`sync`], added to `rep`. With `only`, those buckets are read though both
+/// summaries agree (rows damaged under an unchanged summary), and no other.
+/// The payloads its withdrawals remove are noted in the mind at `erase`.
 pub(crate) fn sync_into(
     from: &Store,
     to: &Store,
-    again: &BTreeSet<(Table, u8)>,
+    only: Option<&BTreeSet<(Table, u8)>>,
     erase: Option<&Path>,
-) -> Result<SyncReport, OmError> {
-    let mut rep = SyncReport::default();
+    rep: &mut SyncReport,
+) -> Result<(), OmError> {
     for table in Table::ALL {
         let src = from.stored_summaries(table)?;
         let dst = to.stored_summaries(table)?;
         for b in 0..BUCKETS {
             let bucket = b as u8;
-            if src[b] == dst[b] && !again.contains(&(table, bucket)) {
+            if only.is_some_and(|o| !o.contains(&(table, bucket))) {
+                continue;
+            }
+            if only.is_none() && src[b] == dst[b] {
                 rep.equal += 1;
                 continue;
             }
-            let incoming = check(
-                table,
-                bucket,
-                &from.bucket_rows(table, bucket)?,
-                src[b].as_deref(),
-            );
+            let rows = from.bucket_rows(table, bucket)?;
+            let mut incoming = check(table, bucket, &rows, src[b].as_deref());
+            // A writer may have moved the bucket between the two reads.
+            for _ in 1..TRIES {
+                if incoming.fault.is_none() {
+                    break;
+                }
+                let sums = from.stored_summaries(table)?;
+                let rows = from.bucket_rows(table, bucket)?;
+                incoming = check(table, bucket, &rows, sums[b].as_deref());
+            }
             if let Some(reason) = incoming.fault {
                 rep.refused.push(Refused {
                     table,
@@ -167,11 +174,11 @@ pub(crate) fn sync_into(
                 });
                 continue;
             }
-            merge(to, table, bucket, incoming.good, &mut rep)?;
+            merge(to, table, bucket, incoming.good, rep)?;
         }
     }
-    rep.withdrawn_removed = enforce_withdrawals(to, erase)?;
-    Ok(rep)
+    rep.withdrawn_removed += enforce_withdrawals(to, erase)?;
+    Ok(())
 }
 
 /// Merges the checked records of one source bucket into `to`, working the
@@ -198,12 +205,14 @@ fn merge(
             match merged.get(&id.0) {
                 Some(have) if have.encode() == r.encode() => continue,
                 Some(have) if version(r) < version(have) => continue,
-                // Two whole buckets that differ at one version is a conflict.
-                // In a bucket that fails its own check, the source's row,
-                // which passed one, takes its place.
-                Some(have) if version(r) == version(have) && own.fault.is_none() => {
+                // Different bytes at one version are a conflict. The target
+                // keeps its own, unless its bucket fails its check: then the
+                // source's row, which passed one, takes its place.
+                Some(have) if version(r) == version(have) => {
                     conflicts.push(Conflict { table, id });
-                    continue;
+                    if own.fault.is_none() {
+                        continue;
+                    }
                 }
                 _ => {}
             }
@@ -237,7 +246,7 @@ fn merge(
             }
         };
         match done {
-            Err(e) if moved(&e) && attempt < MERGE_TRIES => continue,
+            Err(e) if moved(&e) && attempt < TRIES => continue,
             done => done?,
         }
         if let Some(reason) = own.fault {

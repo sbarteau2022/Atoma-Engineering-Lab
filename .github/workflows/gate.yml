@@ -654,7 +654,7 @@ jobs:
   # ~345 packages) sits behind the non-default `surreal` feature of om-mind
   # (MIND-1, ONE_MIND.md §3.5.4), as Qdrant Edge sits behind `edge`. This job
   # builds and tests it in its own runner and cache: the gates MIND-G1 to G5
-  # (tests/gates.rs). MIND-G6 (tests/cost.rs, ignored) is run by hand in
+  # (tests/gates.rs) and the fault tests (tests/faults.rs). MIND-G6 (tests/cost.rs, ignored) is run by hand in
   # release.
   mind:
     name: om-mind with the surreal feature
@@ -755,7 +755,7 @@ jobs:
       # om-mind's own tests, and with them om-harness-model's unit tests: `--lib` holds for both.
       - name: Test om-mind with the surreal feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.whole), 'mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
-        run: cargo test $MIND --lib --test gates
+        run: cargo test $MIND --lib --test gates --test faults
 
       # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
       # the mind's engine. A run its gate passed enrols at close (CIRC-1), and

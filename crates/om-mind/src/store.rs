@@ -26,6 +26,7 @@
 
 use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
+use crate::sync::check;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -52,7 +53,7 @@ pub const HOME_WAIT: Duration = Duration::from_secs(30);
 
 /// Most times a write is worked out again because another writer moved what it
 /// was worked out from.
-const TRIES: u32 = 64;
+pub(crate) const TRIES: u32 = 64;
 
 /// What the transaction of a write raises when a summary it read has moved.
 const MOVED: &str = "om-mind summary moved";
@@ -468,9 +469,25 @@ impl Store {
             sums.insert((*t, *b), summary_of(stored, *t, *b).unwrap_or_default());
             guard(&mut stmts, &mut binds, j, (*t, *b), stored);
         }
-        for ((t, _), ids) in &touched {
+        for ((t, b), ids) in &touched {
             for (id, body) in self.bodies(*t, ids)? {
                 old.insert((*t, id), body);
+            }
+            // A damaged row that goes, or is written again, leaves the sum
+            // wrong for good. Where every other row passes, the bucket is
+            // summed again from its rows.
+            let damaged = |id: &Digest32| {
+                old.get(&(*t, *id))
+                    .is_some_and(|body| Record::from_row(*t, id, body).is_err())
+            };
+            if !ids.iter().any(damaged) {
+                continue;
+            }
+            let rows = self.bucket_rows(*t, *b)?;
+            let bad = check(*t, *b, &rows, None).bad;
+            if bad.iter().all(|k| ids.iter().any(|id| hex(id) == *k)) {
+                let now = Summary::of(rows.iter().map(|(_, body)| body.as_slice()));
+                sums.insert((*t, *b), now);
             }
         }
 
@@ -622,57 +639,15 @@ impl Store {
         self.transaction(stmts, binds, "replace bucket")
     }
 
-    /// Test and fault-injection only: overwrite one row's body without
-    /// touching its summary, as disk corruption would.
-    #[doc(hidden)]
-    pub fn corrupt_row_for_test(
-        &self,
-        table: Table,
-        id: &Digest32,
-        body: Vec<u8>,
-    ) -> Result<(), OmError> {
-        let q = format!("UPDATE type::record('{}', $k) SET body = $y;", table.name());
-        self.query(
-            &q,
-            vec![("k", sv(hex(id))), ("y", sv(Bytes::from(body)))],
-            "corrupt for test",
-        )
-        .map(|_| ())
-    }
-
-    /// Test and fault-injection only: delete one row without touching its
-    /// summary.
-    #[doc(hidden)]
-    pub fn drop_row_for_test(&self, table: Table, id: &Digest32) -> Result<(), OmError> {
-        let q = format!("DELETE type::record('{}', $k);", table.name());
-        self.query(&q, vec![("k", sv(hex(id)))], "drop for test")
-            .map(|_| ())
-    }
-
-    /// Test and fault-injection only: delete every bucket summary of one table.
-    #[doc(hidden)]
-    pub fn drop_summaries_for_test(&self, table: Table) -> Result<(), OmError> {
-        self.query(
-            "DELETE summary WHERE tab = $t;",
-            vec![("t", sv(i64::from(table.code())))],
-            "drop summaries for test",
-        )
-        .map(|_| ())
-    }
-
-    /// Test and fault-injection only: overwrite one bucket's summary.
-    #[doc(hidden)]
-    pub fn corrupt_summary_for_test(&self, table: Table, bucket: u8) -> Result<(), OmError> {
-        self.query(
-            "UPSERT type::record('summary', $k) SET key = $k, tab = $t, body = $y;",
-            vec![
-                ("k", sv(summary_key(table, bucket))),
-                ("t", sv(i64::from(table.code()))),
-                ("y", sv(Bytes::from(b"damaged".to_vec()))),
-            ],
-            "corrupt summary for test",
-        )
-        .map(|_| ())
+    /// Fault injection for the tests, which damage a store as a disk would:
+    /// one statement, with `$k` and `$y` bound.
+    #[cfg(feature = "fault-hooks")]
+    pub fn raw(&self, q: &str, key: &str, body: &[u8]) -> Result<(), OmError> {
+        let binds = vec![
+            ("k", sv(key.to_string())),
+            ("y", sv(Bytes::from(body.to_vec()))),
+        ];
+        self.query(q, binds, "fault hook").map(|_| ())
     }
 }
 
