@@ -295,19 +295,9 @@ impl Secret {
 
     /// `text` with every occurrence of the value replaced by [`WITHHELD`],
     /// also where it is escaped: a server may write it as JSON does, and an
-    /// error quotes that again ([`om_json::spelled`]).
+    /// error quotes that again.
     fn scrub(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(c) = rest.chars().next() {
-            let found = om_json::spelled(rest.as_bytes(), &self.value);
-            match found {
-                Some(_) => out.push_str(WITHHELD),
-                None => out.push(c),
-            }
-            rest = &rest[found.unwrap_or(c.len_utf8())..];
-        }
-        out
+        om_json::withhold(text, &self.value, WITHHELD)
     }
 }
 

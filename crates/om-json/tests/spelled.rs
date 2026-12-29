@@ -4,7 +4,7 @@
 //! Provenance: written in this repository for the crate audit (ONE_MIND.md
 //! §3.3.2); the test of the source file, moved here, and the ones it lacked.
 
-use om_json::{spelled, write_string};
+use om_json::{spelled, withhold, write_string};
 
 /// `one` spells `text`, all of it, and nothing shorter or changed does.
 fn found(one: &[u8], text: &str) {
@@ -141,4 +141,11 @@ fn an_empty_text_is_spelled_nowhere() {
 fn a_match_ends_between_characters() {
     assert_eq!(spelled("\\é".as_bytes(), "\u{c3}"), None);
     assert_eq!(spelled("\\é".as_bytes(), "\\é"), Some(3));
+}
+
+#[test]
+fn every_spelling_of_a_secret_is_withheld() {
+    let text = r"é a/b, a\/b; a\\/ba\u002fb é a/";
+    assert_eq!(withhold(text, "a/b", "[x]"), "é [x], [x]; [x][x] é a/");
+    assert_eq!(withhold(text, "", "[x]"), text);
 }

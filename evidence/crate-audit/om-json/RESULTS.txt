@@ -24,10 +24,10 @@ JSN-4   the memory a text takes was said nowhere                       stated: l
 JSN-5   the loop over digits three times                               once
 JSN-6   a value that must not be shown was not found where a server     found, one or two escapes deep; om-hosted's own second search is gone
         had escaped it in a way our writer does not (\/, \u00e9) and
-        an error quoted that again (found by the review, in om-hosted)
+        an error quoted that again (found by the review, in om-hosted)  `withhold` puts a word in its place for every caller
 
 BYTES: what is taken, the spans, the canonical form and its numbers are as on main.
-SIZE: src 919 lines before, 650 now.
+SIZE: src 919 lines before, 669 now.
 TIME of the search for a value (JSN-6): 20 MB, a value that is not in it: 478 ms before, 389 ms now.
 
 MATH CERTIFICATE: a number is kept as its text, and canonical numbers are whole. No float in the crate (clippy::float_arithmetic is denied,

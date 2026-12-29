@@ -74,6 +74,21 @@ pub fn spelled(at: &[u8], text: &str) -> Option<usize> {
     })
 }
 
+/// `text` with `with` wherever it spells `secret` ([`spelled`]).
+pub fn withhold(text: &str, secret: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let found = spelled(rest.as_bytes(), secret);
+        match found {
+            Some(_) => out.push_str(with),
+            None => out.push(c),
+        }
+        rest = &rest[found.unwrap_or(c.len_utf8())..];
+    }
+    out
+}
+
 /// The first character of `at` and how many bytes write it, when what is
 /// there was escaped `times` times.
 fn character(at: &[u8], times: u8) -> Option<(char, usize)> {

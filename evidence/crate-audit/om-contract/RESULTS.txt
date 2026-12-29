@@ -30,7 +30,7 @@ CON-9   a law took two refutations whose evidence was one file          evidence
 BYTES: no recorded record changes its text or digest.
 NEW REFUSALS: a record that holds one of the characters of CON-2 raw (in a path they stand as % and two hex digits); an empty `writes:`; a law on
 evidence of the same bytes; "holds" for a line now further in or out than it was.
-SIZE: src 1,520 lines before, 1,650 now.
+SIZE: src 1,520 lines before, 1,653 now.
 
 MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none).
 All 36 tests pass on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-contract).
