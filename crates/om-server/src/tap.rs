@@ -291,7 +291,9 @@ mod live {
         let mut prompts = Vec::with_capacity(args.prompts.len());
         for file in &args.prompts {
             let named = |e: String| format!("{}: {e}", file.display());
-            let bytes = std::fs::read(file).map_err(|e| named(e.to_string()))?;
+            let bytes =
+                crate::record_file::read_regular(file, crate::record_file::MAX_RECORD_BYTES)
+                    .map_err(|e| named(e.to_string()))?;
             let digest = sha256(&bytes);
             let text = String::from_utf8(bytes).map_err(|e| named(e.to_string()))?;
             let request = ChatRequest::new(vec![ChatMessage::text(Role::User, text)], true);

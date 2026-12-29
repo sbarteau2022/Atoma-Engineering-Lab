@@ -1553,7 +1553,9 @@ async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins
     for (edge, ticket, record, body, prompt) in seen {
         assert_eq!(record, id.record.to_string());
         let f = log
-            .by_edge_id(edge)
+            .frames
+            .iter()
+            .find(|f| f.edge_id == edge)
             .expect("an admitted request has a frame");
         assert_eq!(f.ticket, ticket);
         assert_eq!(f.body, body);

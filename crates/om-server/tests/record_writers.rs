@@ -158,3 +158,107 @@ fn a_pipe_where_a_record_file_should_be_is_refused() {
         assert_eq!(read, Ok(false), "{name}");
     }
 }
+
+/// Sets or lifts the immutable flag, which makes a file refuse both a write
+/// and a cut. Only root may, and not on every filesystem.
+#[cfg(target_os = "linux")]
+fn immutable(path: &Path, on: bool) -> bool {
+    let flag = if on { "+i" } else { "-i" };
+    let done = std::process::Command::new("chattr")
+        .arg(flag)
+        .arg(path)
+        .status();
+    done.is_ok_and(|s| s.success())
+}
+
+/// Once the edge log can take no more, a request is not submitted, the health
+/// answer says so, and no answer names the run's folder.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_whose_edge_log_takes_no_more_submits_nothing() {
+    use common::{generate_body, post_json, prompt, start, Options};
+    use hyper::{Method, Request, Version};
+    let srv = start("edge-closed", Options::default()).await;
+    let run = srv.run_dir.0.clone();
+    let log = run.join("edge.log");
+    let addr = srv.addr;
+    let ask = || async move {
+        let body = generate_body(&prompt(1, 5), 2, false);
+        let a = post_json(Version::HTTP_11, addr, "/v1/generate", &body).await;
+        (
+            a.status.as_u16(),
+            String::from_utf8_lossy(&a.body).into_owned(),
+        )
+    };
+    let health = || async move {
+        let get = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/healthz"))
+            .body(Default::default())
+            .unwrap();
+        common::send(Version::HTTP_11, get).await.status.as_u16()
+    };
+    assert_eq!(ask().await.0, 200);
+    if !immutable(&log, true) {
+        eprintln!("NOT CHECKED (needs root and a filesystem with the immutable flag)");
+        return;
+    }
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        said.push(ask().await);
+    }
+    let healthz = health().await;
+    assert!(immutable(&log, false), "the flag must come off again");
+    let (_, run_dir, _) = srv.shutdown().await;
+    let inputs = std::fs::read(run_dir.file("inputs.log")).unwrap();
+    let manifest = std::fs::read(run_dir.file("manifest.bin")).unwrap();
+    let head = om_drive::run::RunManifest::decode(&manifest)
+        .unwrap()
+        .heads
+        .input;
+    let inputs = om_sched::InputLog::decode_verified(&inputs, head).unwrap();
+    let submits = inputs
+        .receipts()
+        .iter()
+        .filter(|r| matches!(r.body().event, om_sched::InputEvent::Submit(_)))
+        .count();
+    // The one served, and the one whose frame could not be written.
+    assert_eq!(submits, 2);
+    assert_eq!(healthz, 503);
+    for (status, answer) in &said {
+        assert_eq!(*status, 503, "{answer}");
+        assert!(!answer.contains(run.to_str().unwrap()), "{answer}");
+    }
+}
+
+/// Every file the offline commands and the reports read by name is refused
+/// when it is a pipe, which would otherwise be waited on for ever.
+#[test]
+fn a_pipe_where_a_file_is_read_is_refused_by_the_commands() {
+    let dir = Dir::new("pipes");
+    let pipe = dir.file("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let p = pipe.to_str().unwrap();
+    let out = dir.file("out");
+    for args in [
+        vec!["auth-verify", p, "--without-head"],
+        vec!["recall-store", "--out", out.to_str().unwrap(), p],
+    ] {
+        let (code, _, err) = common::process::run_env(&args, &[]);
+        assert!(
+            code.is_some() && err.contains("not a regular file"),
+            "{args:?}: {code:?} {err}"
+        );
+    }
+
+    for name in ["atoms.txt", "manifest.bin"] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.file(name))
+            .status();
+        assert!(made.unwrap().success());
+    }
+    let d = dir.0.clone();
+    let export = answers(move || om_server::atom_store::read_export(&d).is_ok());
+    assert_eq!(export, Ok(false), "atoms.txt");
+}

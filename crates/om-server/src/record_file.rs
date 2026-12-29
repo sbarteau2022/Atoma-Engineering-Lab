@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// The most bytes read of one file of a record: an `edge.log` of about five
 /// million requests.
-pub(crate) const MAX_RECORD_BYTES: u64 = 1 << 30;
+pub const MAX_RECORD_BYTES: u64 = 1 << 30;
 
 /// An append that did not happen.
 pub(crate) struct NotAppended {
@@ -39,15 +39,18 @@ pub(crate) fn append_whole(
         })
 }
 
-/// The bytes of the regular file at `path`, `max` at most. A pipe or a device
-/// is refused before it is opened: opening a pipe waits for a writer.
-pub(crate) fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+/// The bytes of the regular file at `path`, `max` at most ([`u64::MAX`]: any
+/// size). A pipe or a device is refused before it is opened: opening a pipe
+/// waits for a writer.
+pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let refused = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
     if !std::fs::metadata(path)?.is_file() {
         return Err(refused("not a regular file"));
     }
     let mut bytes = Vec::new();
-    File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    File::open(path)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Err(refused("larger than a record's file may be"));
     }

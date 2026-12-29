@@ -49,6 +49,7 @@ pub mod intel;
 pub mod mlx;
 pub mod private;
 mod record_file;
+pub use record_file::{read_regular, MAX_RECORD_BYTES};
 pub mod reference;
 pub mod relay;
 pub mod relay_load;

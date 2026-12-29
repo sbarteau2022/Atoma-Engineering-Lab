@@ -6,8 +6,9 @@ A1  WRONG, by one offset in one of its two halves.
     edge.log: the two sealed fixtures (1 frame) and a served run of 5 frames, each cut at each of the 196 bytes inside the last
     frame: every earlier frame read, the cut named, every time.
     relay.log: the two committed records of acp-1, cut at each byte of the last line (367 and 368 cuts). All refused but one in
-    each: the cut that takes only the final newline. The line is then whole and its chain meets the head; nothing it says is
-    lost. Left as it is.
+    each: the cut that takes only the final newline.
+    After the review (finding R12) verify refuses a log whose last line has no end, so that cut is refused too
+    (tests/relay.rs, a_log_changed_under_the_relay_is_not_written_after; the probe was not run again).
 A2  HOLDS. 200,000 bodies to the three generate routes over the reference engine, one at a time: 2,085 answered 200, 193,894
     400, 4,021 422. No panic, no 500, no engine fault in a reply.
 A3  NOT MEASURED here: the crate is over 3,000 lines, and planted faults are left to GitHub.
@@ -27,3 +28,9 @@ OTHER MACHINES (scripts/verify/crate_bits.sh, run for what it can show; om-serve
   intel::tests, which expect the receipts of x86_64.
   s390x under qemu: record_writers passes; library tests 137 of 150 and reuse_principals 0 of 2, each for the same reason: the
   substrate probe does not name that CPU, so no engine starts.
+
+AFTER THE REVIEW (the findings are in the SITREP)
+  Tests: om-server 394 passed, 13 ignored; om-seal, om-reuse and om-harness-model 625 passed, 5 ignored.
+  relay-verify on all 15 committed relay records: all verify.
+  The test of a server whose edge.log takes no more needs root and the immutable flag; without them it says NOT CHECKED.
+  crate_bits.sh was not run again.

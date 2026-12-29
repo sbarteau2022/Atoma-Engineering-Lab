@@ -43,6 +43,7 @@
 //! - **harness** (`--harness-run`): the `om-loop` run folder's requests are
 //!   matched to the record's by digest, and its `run.txt` is quoted.
 
+use crate::record_file::{read_regular, MAX_RECORD_BYTES};
 use crate::relay::{verify, Answer};
 use crate::text::{TextEdge, TextRoute};
 use om_ir::digest::hex;
@@ -515,7 +516,8 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
         let mut joined = 0u64;
         let mut missing = Vec::new();
         for n in &names {
-            let bytes = std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"))?;
+            let bytes =
+                read_regular(&dir.join(n), MAX_RECORD_BYTES).map_err(|e| format!("{n}: {e}"))?;
             if digests.contains_key(&hex(&Sha256::digest(&bytes))) {
                 joined += 1;
             } else {
@@ -530,7 +532,9 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
         if !missing.is_empty() {
             let _ = writeln!(out, "  not in this record: {}", missing.join(", "));
         }
-        match std::fs::read_to_string(run.join("run.txt")) {
+        match read_regular(&run.join("run.txt"), MAX_RECORD_BYTES)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+        {
             Ok(text) => {
                 let _ = writeln!(out, "  run.txt:");
                 for l in text.lines() {

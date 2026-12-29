@@ -2029,3 +2029,125 @@ fn a_waiting_exchange_holds_its_body_s_bytes_and_no_more_of_the_budget() {
     drop(waiting);
     assert_eq!(srv.terminate().0, 0);
 }
+
+const ASK: &str = r#"{"messages":[]}"#;
+
+fn one_reply_each(n: usize) -> Upstream {
+    Upstream::start(
+        (0..n)
+            .map(|_| Reply::Json(200, completion("four", 11, 1)))
+            .collect(),
+    )
+}
+
+/// `/dev/full` in the log's place stands for a disk that refuses the write.
+/// Once the record takes no more, no further upstream call is made, which may
+/// cost money, the health answer says so, and no answer names the record's
+/// folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_record_that_takes_no_more_stops_the_upstream_calls_and_the_health_answer() {
+    let upstream = one_reply_each(3);
+    let run = Dir::new("relay-closed");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let ask = || http(addr, "POST", "/v1/chat/completions", ASK);
+    assert_eq!(ask().0, "HTTP/1.1 200 OK");
+    assert_eq!(http(addr, "GET", "/healthz", "").0, "HTTP/1.1 200 OK");
+    std::fs::remove_file(run.0.join("relay.log")).unwrap();
+    std::os::unix::fs::symlink("/dev/full", run.0.join("relay.log")).unwrap();
+    let refused = [ask(), ask()];
+    for (status, _, answer) in &refused {
+        assert_eq!(status, "HTTP/1.1 500 Internal Server Error", "{answer}");
+    }
+    assert_eq!(upstream.requests().len(), 2);
+    let (status, _, said) = http(addr, "GET", "/healthz", "");
+    assert_eq!(status, "HTTP/1.1 503 Service Unavailable", "{said}");
+    assert!(said.starts_with("record closed"), "{said}");
+    for (_, _, answer) in &refused {
+        assert!(!answer.contains(run.0.to_str().unwrap()), "{answer}");
+    }
+    assert_eq!(srv.terminate().0, 0);
+}
+
+/// A log that lost its last newline is not whole: verify refuses it, and a
+/// relay does not put its next line on the end of the one before.
+#[test]
+fn a_log_changed_under_the_relay_is_not_written_after() {
+    let upstream = one_reply_each(2);
+    let run = Dir::new("relay-no-end");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    assert_eq!(
+        http(addr, "POST", "/v1/chat/completions", ASK).0,
+        "HTTP/1.1 200 OK"
+    );
+    let log = run.0.join("relay.log");
+    let mut bytes = std::fs::read(&log).unwrap();
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    std::fs::write(&log, &bytes).unwrap();
+    let cut = relay::verify(&run.0).map(|v| v.exchanges.len());
+    let (status, _, _) = http(addr, "POST", "/v1/chat/completions", ASK);
+    assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+    assert_eq!(std::fs::read(&log).unwrap(), bytes);
+    assert!(cut.is_err(), "{cut:?}");
+    assert_eq!(srv.terminate().0, 0);
+}
+
+/// The exchange is recorded before its duration is written, so a duration
+/// that cannot be written is a warning. A verify reads a record without the
+/// file, and not one whose file cannot be read.
+#[test]
+fn a_duration_that_cannot_be_written_does_not_fail_a_recorded_exchange() {
+    let upstream = one_reply_each(1);
+    let run = Dir::new("relay-no-timing");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let timings = run.0.join("timings.log");
+    std::fs::create_dir(&timings).unwrap();
+    let (status, _, answer) = http(addr, "POST", "/v1/chat/completions", ASK);
+    assert_eq!(status, "HTTP/1.1 200 OK", "{answer}");
+    assert_eq!(srv.terminate().0, 0);
+    let said = relay::verify(&run.0).map(|v| v.exchanges.len());
+    assert!(
+        said.as_ref().is_err_and(|e| e.contains("timings.log")),
+        "{said:?}"
+    );
+    std::fs::remove_dir(&timings).unwrap();
+    assert_eq!(relay::verify(&run.0).unwrap().exchanges.len(), 1);
+}
+
+/// What a crash between the steps of one exchange leaves: the files, then the
+/// line, then the head. Each state is read or refused by name. A relay never
+/// starts on an earlier record, so verify is what meets these.
+#[test]
+fn a_crash_between_the_steps_of_an_exchange_is_read_or_named_by_verify() {
+    let upstream = one_reply_each(2);
+    let run = Dir::new("relay-crash");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for _ in 0..2 {
+        assert_eq!(
+            http(addr, "POST", "/v1/chat/completions", ASK).0,
+            "HTTP/1.1 200 OK"
+        );
+    }
+    assert_eq!(srv.terminate().0, 0);
+    let at = |f: &str| run.0.join(f);
+    let log = std::fs::read_to_string(at("relay.log")).unwrap();
+    let lines: Vec<&str> = log.split_inclusive('\n').collect();
+    let head_before_the_last = lines[1].rsplit_once("chain=").unwrap().1;
+    let verified = || relay::verify(&run.0).map(|v| v.exchanges.len());
+
+    // The second exchange's files are there, its line is not yet.
+    let head = std::fs::read(at("relay.head")).unwrap();
+    std::fs::write(at("relay.log"), lines[..2].concat()).unwrap();
+    std::fs::write(at("relay.head"), head_before_the_last).unwrap();
+    std::fs::write(at("relay.head.tmp"), &head).unwrap();
+    assert_eq!(verified(), Ok(1));
+    // Part of the line.
+    std::fs::write(at("relay.log"), &log[..log.len() - 9]).unwrap();
+    assert!(verified().is_err_and(|e| e.starts_with("relay.log")));
+    // The whole line, the head of the one before.
+    std::fs::write(at("relay.log"), &log).unwrap();
+    assert!(verified().is_err_and(|e| e.starts_with("relay.head is not")));
+    // The new head in place.
+    std::fs::write(at("relay.head"), &head).unwrap();
+    assert_eq!(verified(), Ok(2));
+}

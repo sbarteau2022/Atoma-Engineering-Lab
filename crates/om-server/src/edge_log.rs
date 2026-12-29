@@ -359,6 +359,20 @@ impl EdgeWriter {
         })
     }
 
+    /// Whether another frame can be appended: the log ends in a whole one, and
+    /// with one more it is still a file that is read ([`MAX_RECORD_BYTES`]).
+    /// Asked before the work a frame is for is begun.
+    pub fn takes(&self) -> Result<(), OmError> {
+        let why = if self.torn {
+            "edge.log is left with a part of a frame and takes no more"
+        } else if self.end + EDGE_FRAME_LEN as u64 > MAX_RECORD_BYTES {
+            "edge.log is at the most a record's file may be and takes no more"
+        } else {
+            return Ok(());
+        };
+        Err(refuse(why, format!("path={}", self.path.display())))
+    }
+
     /// Appends one admission and syncs it. The frame is on disk when this
     /// returns `Ok`; when it does not, the log is cut back to the frames it
     /// had, and where that fails too every later append is refused.
@@ -369,12 +383,7 @@ impl EdgeWriter {
         asked: Asked,
         prompt: &[u32],
     ) -> Result<EdgeFrame, OmError> {
-        if self.torn {
-            return Err(refuse(
-                "edge.log is left with a part of a frame and takes no more",
-                format!("path={}", self.path.display()),
-            ));
-        }
+        self.takes()?;
         let Asked { body, gated } = asked;
         let prompt_tokens = u32::try_from(prompt.len())
             .map_err(|_| refuse("a prompt has more than 2^32 tokens", prompt.len()))?;
@@ -420,16 +429,6 @@ impl EdgeLog {
     /// The last frame's digest; the record id when there is no frame.
     pub fn head(&self) -> Digest32 {
         self.frames.last().map_or(self.record, |f| f.digest)
-    }
-
-    /// The frame of a ticket.
-    pub fn by_ticket(&self, ticket: u64) -> Option<&EdgeFrame> {
-        self.frames.iter().find(|f| f.ticket == ticket)
-    }
-
-    /// The frame of an edge number.
-    pub fn by_edge_id(&self, edge_id: u64) -> Option<&EdgeFrame> {
-        self.frames.iter().find(|f| f.edge_id == edge_id)
     }
 }
 
@@ -768,8 +767,9 @@ mod tests {
         assert_eq!(log.record, r.record);
         assert_eq!(log.frames, vec![a, b]);
         assert_eq!(log.head(), b.digest);
-        assert_eq!(log.by_edge_id(5).unwrap().ticket, 2);
-        assert_eq!(log.by_ticket(1).unwrap().prompt, prompt_digest(&[1, 2, 3]));
+        let ids: Vec<(u64, u64)> = log.frames.iter().map(|f| (f.edge_id, f.ticket)).collect();
+        assert_eq!(ids, [(3, 1), (5, 2)]);
+        assert_eq!(log.frames[0].prompt, prompt_digest(&[1, 2, 3]));
         assert_eq!(RecordId::read(&d.0).unwrap(), r);
         // A kill mid-append leaves a part of a frame: dropped, counted.
         let mut bytes = std::fs::read(d.0.join(FILE_EDGE_LOG)).unwrap();
@@ -805,5 +805,17 @@ mod tests {
         swapped[f1 + EDGE_FRAME_LEN - 32..f1 + EDGE_FRAME_LEN].copy_from_slice(&d1.0);
         let e = decode_edge_log(&swapped).unwrap_err().to_string();
         assert!(e.contains("frame=2"), "{e}");
+    }
+
+    /// A frame that would pass the most a record's file may be is refused:
+    /// the log would no longer be read.
+    #[test]
+    fn a_log_at_the_most_a_file_may_be_takes_no_more_frames() {
+        let d = tmp("full");
+        let mut w = EdgeWriter::create(&d.0, id().record).unwrap();
+        w.end = MAX_RECORD_BYTES - EDGE_FRAME_LEN as u64;
+        w.append(1, 1, asked(1, b"last"), &[1]).unwrap();
+        let said = w.append(2, 2, asked(2, b"over"), &[1]).unwrap_err();
+        assert!(said.to_string().contains("takes no more"), "{said}");
     }
 }

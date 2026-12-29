@@ -82,7 +82,8 @@
 
 use crate::edge_log::{EdgeWriter, RecordId};
 use crate::engine::{
-    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, Submission,
+    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, RecordClosed,
+    Submission,
 };
 use crate::width_store::WidthFile;
 use om_core::Identity;
@@ -406,6 +407,7 @@ impl Backend {
         record.write(run_dir)?;
         let edge = EdgeWriter::create(run_dir, record.record)?;
         info.record = Some(record.record);
+        let closed = info.liveness.record();
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let engine = engine.with_memory(service.handle().memory());
         let (stop, stopped) = oneshot::channel();
@@ -419,6 +421,7 @@ impl Backend {
                 max_positions,
                 faults,
                 edge: std::sync::Mutex::new(edge),
+                closed,
             },
             stopped,
         ));
@@ -613,6 +616,28 @@ struct Bridge {
     faults: Arc<Faults>,
     /// The edge's admission log (packet SEAL). Only the bridge task appends.
     edge: std::sync::Mutex<EdgeWriter>,
+    /// Set when `edge` can take no more.
+    closed: RecordClosed,
+}
+
+impl Bridge {
+    /// [`EdgeWriter::takes`], noting the first time it does not. What a client
+    /// is told names no path; the server's error output does.
+    fn record_takes(&self) -> bool {
+        let takes = match self.edge.lock() {
+            Ok(w) => w.takes().map_err(|e| e.to_string()),
+            Err(_) => Err("server.edge_log: the edge log's lock was poisoned by a panic".into()),
+        };
+        match takes {
+            Ok(()) => true,
+            Err(e) => {
+                if self.closed.set("the edge log takes no more").is_ok() {
+                    eprintln!("om-server: {e}; no further request is taken");
+                }
+                false
+            }
+        }
+    }
 }
 
 /// Prefix reuse a backend is started with (`--prefix`, packet DAG-2b).
@@ -725,6 +750,12 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     }
+    // Nothing is run that the record could not place.
+    if !b.record_takes() {
+        let words = "server.edge_log: the run record takes no more requests; the server's error output says why";
+        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
+        return;
+    }
     let prompt = request.prompt_tokens.clone();
     let spec = SubmitSpec {
         prompt: request.prompt_tokens,
@@ -758,9 +789,13 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
         )),
     };
+    // Noted here too, so that `/healthz` says it before the next request.
+    b.record_takes();
     if let Err(e) = appended {
         drop(stream);
-        tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
+        eprintln!("om-server: {e}");
+        let words = "server.edge_log: the request could not be written to the run record and is not served; the server's error output says why";
+        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
         return;
     }
     // Set once, here; the edge reads it only after the first event, which is

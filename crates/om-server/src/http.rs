@@ -8,7 +8,7 @@
 //!
 //! | Method and path | What it does |
 //! |---|---|
-//! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
+//! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended, or its run record takes no more |
 //! | `GET /v1/engine` | whether an engine is linked, the limits this server applies, and the working memory the engine needed beside its reserve |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see the private module `reply`); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded. On a relay the chat route is forwarded to the upstream instead (see [`crate::relay`]) |
@@ -411,14 +411,19 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
         "/healthz" => match *method {
             // Packet WAL-1 (audit B1 item 5): a server whose engine thread
             // has ended is not healthy, whatever the edge still answers.
-            Method::GET | Method::HEAD => match engine_stopped(state) {
+            // A record that takes no more is the same to a caller: nothing
+            // further is served.
+            Method::GET | Method::HEAD => match engine_stopped(state)
+                .map(|why| ("engine stopped", why))
+                .or_else(|| record_closed(state).map(|why| ("record closed", why.to_string())))
+            {
                 None => text(StatusCode::OK, "ok\n"),
-                Some(why) => {
+                Some((what, why)) => {
                     // Behind a gate this route alone is public, and a fault's
                     // words may name files: the cause is in GET /v1/engine.
                     let words = match &state.cfg.auth {
-                        Some(gate) if !gate.policy().is_open() => "engine stopped\n".into(),
-                        _ => format!("engine stopped: {why}\n"),
+                        Some(gate) if !gate.policy().is_open() => format!("{what}\n"),
+                        _ => format!("{what}: {why}\n"),
                     };
                     let mut resp = Response::new(Full::new(Bytes::from(words)).boxed());
                     *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
@@ -487,6 +492,13 @@ fn engine_stopped(state: &State) -> Option<String> {
         .engine
         .backend_info()
         .and_then(|b| b.liveness.stopped_why())
+}
+
+fn record_closed(state: &State) -> Option<&'static str> {
+    match &state.cfg.relay {
+        Some(relay) => relay.closed(),
+        None => state.engine.backend_info()?.liveness.record_closed(),
+    }
 }
 
 /// Whether a caller may read what the engine needed (packet AIN-8): the
@@ -581,6 +593,9 @@ fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
         info["engine"]["working_memory"] = memory_json(state.engine.memory(), may_read_memory);
+    }
+    if let Some(why) = record_closed(state) {
+        info["record_closed"] = why.into();
     }
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
@@ -892,7 +907,15 @@ async fn relay_route(
     });
     let relayed = match task.await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return relay_failure(StatusCode::INTERNAL_SERVER_ERROR, "relay_record", &e),
+        Ok(Err(e)) => {
+            // The words name files of the record: they stay here.
+            eprintln!("om-server: relay record: {e}");
+            return relay_failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relay_record",
+                "the exchange could not be recorded and is not answered; the server's error output says why",
+            );
+        }
         Err(e) => {
             return relay_failure(
                 StatusCode::INTERNAL_SERVER_ERROR,

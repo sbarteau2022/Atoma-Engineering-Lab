@@ -187,23 +187,45 @@ pub struct BackendInfo {
 /// reports an end (nothing is watched): only the backend that spawned the
 /// driver thread watches it.
 #[derive(Clone, Default)]
-pub struct Liveness(Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>);
+pub struct Liveness {
+    engine: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    record: RecordClosed,
+}
+
+/// Set once, with the reason, when a run record can take no more: the server
+/// then refuses work before doing it, and `/healthz` answers 503. The reason
+/// names no path.
+pub(crate) type RecordClosed = Arc<std::sync::OnceLock<&'static str>>;
 
 impl Liveness {
     /// Watches the driver thread behind `handle`.
     pub fn watching(handle: om_drive::ServiceHandle) -> Self {
-        Self(Some(Arc::new(move || handle.stopped_why())))
+        Self::from_fn(move || handle.stopped_why())
     }
 
     /// Reads the engine's state from `read`: for an edge test that needs an
     /// engine that has stopped without stopping one.
     pub fn from_fn(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
-        Self(Some(Arc::new(read)))
+        Self {
+            engine: Some(Arc::new(read)),
+            record: RecordClosed::default(),
+        }
     }
 
     /// `None` while the engine runs; why it ended once it has.
     pub fn stopped_why(&self) -> Option<String> {
-        self.0.as_ref().and_then(|read| read())
+        self.engine.as_ref().and_then(|read| read())
+    }
+
+    /// `None` while the run record takes entries; why it does not once it
+    /// stopped.
+    pub fn record_closed(&self) -> Option<&'static str> {
+        self.record.get().copied()
+    }
+
+    /// The backend's end of [`Liveness::record_closed`].
+    pub(crate) fn record(&self) -> RecordClosed {
+        Arc::clone(&self.record)
     }
 }
 

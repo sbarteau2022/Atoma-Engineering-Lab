@@ -56,9 +56,13 @@
 use om_ir::text::ToolCall;
 use om_ir::OmError;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::collections::HashSet;
 use std::fmt;
 
 /// A JSON value with its members in the order they were written.
+/// The most members of an object looked through one by one.
+const FEW_MEMBERS: usize = 32;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Json {
     Null,
@@ -114,8 +118,19 @@ impl<'de> Deserialize<'de> for Json {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Json, A::Error> {
                 let mut out: Vec<(String, Json)> = Vec::new();
+                // As om-json does: the names seen are kept in a set once there
+                // are too many to look through for each new one.
+                let mut names = HashSet::new();
                 while let Some((k, v)) = a.next_entry::<String, Json>()? {
-                    if out.iter().any(|(had, _)| *had == k) {
+                    let twice = if out.len() < FEW_MEMBERS {
+                        out.iter().any(|(had, _)| *had == k)
+                    } else {
+                        if names.is_empty() {
+                            names.extend(out.iter().map(|(had, _)| had.clone()));
+                        }
+                        !names.insert(k.clone())
+                    };
+                    if twice {
                         return Err(serde::de::Error::custom(format!(
                             "a member name appears twice (name={k})"
                         )));
@@ -923,5 +938,21 @@ mod tests {
         let t = json(r#"{"type":"function","function":{"name":"a"}}"#);
         let e = offered(&[t.clone(), t]).unwrap_err();
         assert!(e.to_string().contains("(tool=1, name=a)"), "{e}");
+    }
+
+    /// A schema may name many members: finding one given twice must not look
+    /// through all before it, on a thread that serves others.
+    #[test]
+    fn many_members_are_read_at_once_and_one_given_twice_is_still_refused() {
+        let members: String = (0..200_000).map(|k| format!("\"m{k:07}\":0,")).collect();
+        let started = std::time::Instant::now();
+        let read: Json = serde_json::from_str(&format!("{{{members}\"z\":0}}")).unwrap();
+        assert!(matches!(read, Json::Object(m) if m.len() == 200_001));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        for twice in ["m0000007", "m0100000"] {
+            let text = format!("{{{members}\"{twice}\":0}}");
+            let said = serde_json::from_str::<Json>(&text).unwrap_err();
+            assert!(said.to_string().contains("appears twice"), "{said}");
+        }
     }
 }

@@ -33,6 +33,20 @@ Call graph: `graph.txt` beside this file (its header names the graph it was cut 
 **Looked at, no finding.** Replies under decimals (feature is on). Flags that do not belong to the chosen engine are refused by name. Draft lanes leave nothing from a salted request for another. `EdgeLog::by_ticket` and `by_edge_id` have callers in tests alone: kept, tests use them.
 **Suspected, not measured.** `max_prompt_tokens` is checked after the whole body is tokenised. The streamed tool-call reader looks over the current line again at every piece.
 
+**The independent review (same day) and its fixes.** Twelve points, each read in the code and found to hold. Tests in `tests/relay.rs`, `tests/record_writers.rs` and beside the code; the new ones for R1 to R9 and R12 failed on the code before, but the crash-state test of R6, which states behaviour that was already so.
+- R1: a writer that can take no more now stops the work before it: no submit, no upstream call, `/healthz` 503 with `record closed`.
+- R2: the help of `--draft counted` said earlier requests are used; every server request is salted, so none is.
+- R3: `verify-run` took the other draft flags without `--draft` and ignored them.
+- R4: both writers refuse the line or frame that would pass the 1 GiB a reader takes; no work is begun without room for it (the relay keeps 1 MiB for exchanges already begun).
+- R5: a duration that cannot be written is a warning; `verify` passes over `timings.log` only when it is not there.
+- R6: the new `relay.head` and the exchange files are synced before they are named, then their folders. Seen with strace: the code before synced `relay.log` alone. A crash still leaves a line ahead of the head or part of a line, and `verify` names each.
+- R7: `auth-verify --head` with `--without-head` is refused.
+- R8: every read by name in the crate's own code is of a regular file, bounded where no honest file is large. `mlx.rs` is not touched (another pull request changes it): its one such read stays.
+- R9: a member given twice is found with a set past 32 members, as om-json does.
+- R10: a client is told what failed and not where; the paths go to the server's error output.
+- R11: "four logs" is five; `EdgeLog::by_ticket` and `by_edge_id`, used by tests alone, are gone.
+- R12: a log without its last newline was read, and a relay still running put its next line on the end of the last one, which `verify` then refused. Now `verify` refuses the unended line and the relay writes after its own bytes only.
+
 **Done beside the findings.** `tests/memory.rs` also holds the states of 8 sequences (`at_8_sequences_*`; type-checked here, not run). The test vocabulary and template are in `src/http/test_vocab.rs`, used by the tests of `http.rs` and of `tests/`.
 **Measured against the predictions.** `evidence/crate-audit/om-server/RESULTS.txt`.
 **No float certificate.** About 108 lines of the crate compute or parse floating point, most in `d2.rs`; `clippy::float_arithmetic` names 20 places (`d2.rs` 14, `relay_report.rs` 3, `tap.rs` 3). `tap.rs` takes `exp` from the C library, which need not give the same bits on two machines. So om-server has no entry in `crate_math.toml` and no deny line.
