@@ -1,25 +1,29 @@
 om-harness-model: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2.
 
-STATUS: the findings are the author's own reading and tests; no independent review was made. Every file under src/ was read whole; of the
-tests, the part of each file before its first test.
+STATUS: the findings are the author's own reading and tests. Every file under src/ was read whole; of the tests, the part of each file before
+its first test. The 19 commits of the fixes were then reviewed independently; what that found is at the end, and the text below says what
+is so after it.
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, bytes turned, inserted or taken out): 0 panics, and each
     of the 638 it read is written again byte for byte.
 A2  HOLDS. The two readers, before they were joined, differed on 913 of 100,000: a length written with a + or a leading zero.
 A3  HOLDS. With the joined reader, 936 records read while the dispatch, govern and kit tests ran were each written again byte for byte.
-A4  HOLDS. 39,584 source lines (39,609 before).
+A4  WRONG. 39,666 source lines, 66 over the 39,600 predicted (39,609 before the audit). The fixes stood at 39,584; the changes after the
+    review took it over.
 A5  NOT MEASURED. Planted faults are left to GitHub.
 List B is a forecast to the end of 2028 and stands open.
 
 FIXES. Each fault has a test that failed before its fix, but where said.
 Id      Before                                                          After
-G1      a pipe a jailed command left at a gate's protected file, or at  one opener for such files: it neither waits nor follows a link,
-        .git/config, held the harness past its wall                     checks on the open file that it is regular, and reads a bound
-G2      a work step that grew a file was read whole into memory         hashed and copied in pieces; a step that leaves the copy past
-        (1,500 MiB: 1,518 MiB of memory) and passed                     512 MiB fails and names the limit
-G3      a model's reply was read up to 48 MiB and refused past 32 MiB   read up to 32 MiB; one of 47 MiB took 1,285 MiB of memory, now 111
+G1      a pipe a jailed command left at a gate's protected file, or at  one opener for such files: it does not wait at a pipe, follows no link
+        .git/config, held the harness past its wall                     at the last part of the name, checks on the open file that it is
+                                                                        regular, and reads a bound. The protected file and .git/config
+                                                                        are resolved first, so a link to a regular file is followed
+G2      a work step that grew a file was read whole into memory         hashed and copied in pieces; a change step that leaves more than
+        (1,500 MiB: 1,518 MiB of memory) and passed                     512 MiB in scope fails and names the limit
+G3      a model's reply was read up to 48 MiB and refused past 32 MiB   refused past 32 MiB unparsed; 47 MiB: 1,285 MiB of memory, now 111
 G4      a template option given twice was judged by its first value     judged by the value the run takes, the last
         and run by its last
 MDL-1   dispatch verify panicked on a coordinated record cut short      refused
@@ -27,13 +31,14 @@ MDL-2   a commit sent again after a failed flush flushed nothing        every co
 MDL-3   the help said the memory folder is made at the umask            it says what is so
 MDL-4   the record chain was read and written twice, numbers checked    once, and a number is a plain decimal in every record
         two ways
-MDL-5   a function and two exports only tests used                      gone, but wire::parse_arguments: it is the one public way to the
-                                                                        reading a request with no typed parameter gets
+MDL-5   a function and two exports only tests used                      gone, with wire::parse_arguments, which only tests called and
+                                                                        ONE_MIND does not name
 MDL-6   two new files written by hand                                   om-private's writer; both files are now mode 0600
 MDL-7   template check refused --code and --graph-depth in a            accepted: one list of what a child is given
         coordinated plan, which dispatch takes
 MDL-8   reading the handback of a run with no store made an empty one   nothing is made
-MDL-9   the usage text left out four options                            a test holds it against the parser
+MDL-9   the usage text left out four options                            a test holds it against the parser; the --coord-* options, which
+                                                                        stand in a table of their own, only since the review
 MDL-10  a comment on the wrong item, a function with no caller, two     put right
         fields that never changed
 MDL-11  found while fixing: a template with --no-executor stopped       --executor-label is not given to such a child
@@ -41,12 +46,22 @@ MDL-11  found while fixing: a template with --no-executor stopped       --execut
 
 BYTES: no record, plan, receipt, ledger or template changes, and no byte of a run.txt that was written before. Every recorded run under
 evidence/ that the crate can open gave the same answers before and after: 22 runs (step and context), 5 templates, 3 past-runs files. One of
-the 22 (review/relay-live beam-T2-r2) does not replay, and did not before. What does change: a streamed reply over 32 MiB on the wire is
-refused; a work step over the copy limit fails; a govern record or kit ledger with a + or a leading zero in a length is refused, as a
-dispatch record was (the program writes neither); the texts of the
-errors for a run folder that cannot be opened are one set now; no script or document quoted them.
+the 22 (review/relay-live beam-T2-r2) does not replay, and did not before.
+What does change in behaviour:
+- A reply, assembled from a stream or whole, over 32 MiB is refused and not parsed. A stream may be 48 MiB on the wire.
+- A change step of a work plan fails when the files it leaves in scope are over 512 MiB, or all files of its copy over 8 GiB; its output is
+  kept. A check step has no such bound. A folder a step leaves that cannot be searched is left out, and is no fault of the call.
+- Between the fixes and the review, a protected file that was a link or over 4 MiB read as changed, and a check step that built more than
+  512 MiB (a file and its hard link counted twice) was refused. Both are put right.
+- The files of a run, a dispatch, a governed record and a kit are read by one reader: a link at the last part of the name, a pipe, a device
+  or more than 128 MiB is refused. A file named on the command line that went through the same code (decomposition, manifest, template, task
+  set, coordinator policy, past-runs) may be a link; a pipe there, such as a process substitution, is now refused, as is one over 128 MiB.
+- run.txt is mode 0600 in every case (before: only the one an error left).
+- A govern record or kit ledger with a + or a leading zero in a length is refused, as a dispatch record was (the program writes neither).
+- The texts of the errors for a run folder that cannot be opened are one set now; no script or document quoted them.
+- wire::parse_arguments is gone from the public interface.
 
-SIZE: src 39,609 lines before, 39,584 after. tests 31,581 before, 31,532 after, with the new tests in. No test was removed or weakened.
+SIZE: src 39,609 lines before, 39,666 after. tests 31,581 before, 31,696 after, with the new tests in. No test was removed or weakened.
 Short of the plan: of about 320 duplicated source lines estimated, the record chain, the run-folder opener, the review rules, the tree writer
 and the dead items came out. The --workspace options were not joined (tried: no line gained). The refusals run_in repeats after parse_args
 stay (they keep a later change of the parser from leaving a gate or a slice out in silence). The line rules of three file formats stay.
@@ -58,3 +73,9 @@ MATH CERTIFICATE: two uses of floating point, the seconds of a run written into 
 plan. Nothing decides or compares with either.
 
 LIMITS, stated: the planted faults are not run; the new bounds and the opener were tried on Linux only.
+
+INDEPENDENT REVIEW of the 19 commits of the fixes, and what was done. It found no new hole; two behaviour regressions (the bound after a
+work step failed legitimate steps; a protected file that was a link or over 4 MiB read as changed); a stream bound that refused long streams
+of short replies, under a comment that was not true; a usage test that did not see the --coord-* options; unbounded reads of the files of
+runs, dispatches, records and kits; run.txt with two modes; and repeated text. All are fixed, with tests for the two regressions, the stream,
+a folder that cannot be searched (tried as an ordinary user: it failed the whole call) and the reader.

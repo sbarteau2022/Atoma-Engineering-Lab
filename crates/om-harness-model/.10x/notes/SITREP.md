@@ -30,6 +30,11 @@ stopped every child of its dispatch). Four items first kept outside the reposito
 now, the measurements and what was not done: `evidence/crate-audit/om-harness-model/RESULTS.txt`. The text below the table is as the crate
 stood before the fixes.
 
+**Independent review (of the fixes).** No new hole; two regressions and some small items, all fixed: the bound after a work step (now on what
+a change step leaves), protected files behind a link or over 4 MiB (compared by digest again), the stream bound (48 MiB on the wire, 32 MiB
+assembled), the usage test (`--coord-*`), one bounded reader for the files of runs, dispatches, records and kits, `run.txt` 0600 always,
+`wire::parse_arguments` removed. Every changed behaviour is listed in RESULTS.txt. Source is 39,666 lines, over prediction A4 (39,600).
+
 **Math.** Two uses of floating point: the seconds of a run written into the campaign receipt, and the seconds in one message of a work
 plan. Nothing in this crate decides or compares with either. Search was for `f32`, `f64` and `as_secs_f`.
 **Size.** 39,609 lines of a limit of 39,700. All source files have now been read. No module and no large branch is dead. The crate is large
