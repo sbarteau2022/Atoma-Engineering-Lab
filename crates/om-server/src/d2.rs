@@ -212,7 +212,8 @@ fn handle_k1(
     let delta = hex_f64(need(w, n, "delta")?)?;
     let want = hex_f64(need(w, n, "kernel")?)?;
     let direct = (ops.kernel)(degree, delta);
-    let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
+    let map = |at| phi(degree, at).map_err(|e| format!("phi: {e:?}"));
+    let feature = dot(&map(0.0)?, &map(delta)?);
     // Two notes, not `a.max(b)`: `f64::max` returns the other
     // operand when one is NaN, which would hide a NaN result.
     k1.note((direct - want).abs());

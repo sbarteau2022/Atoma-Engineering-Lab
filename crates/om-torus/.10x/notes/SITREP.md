@@ -29,4 +29,10 @@ Suspected, not proved, not counted: the feed gain loses bits above 2^53 through 
 
 **Questions for the owner.** TOR-5: rebuild of kernel.rs and its Metal twin (already open). TOR-6: may Chain and record go (needs one line of om-server's test and a line in ONE_MIND)?
 
-**Not read.** The bodies of the tests (inline test modules and tests/, about 5,000 lines) beyond the first 80 lines of platform_math.rs and the test names.
+**The tests, looked at in stage 2** (by a script over every test body and by reading what it pointed at, not line by line): one test asserts nothing, `time_of_one_read_on_this_machine` in mind_read_scaled.rs, which prints a time. One body stands twice, `a_one_word_change_is_refused` in kernel_vectors.rs and block_vectors.rs, each over its own vector file, so both stay. The removed items were held by `the_chain_binds_every_field`, the second half of the named store test and `bytes_ff_is_two_d_ff_d`, all gone with them.
+
+**Stage 2.** TOR-1 to TOR-4 and TOR-6 to TOR-8 are done; TOR-5 is left to the owner. One thing stands beside the plan: the Hold read has no closed form that gives the same bits (each step cuts its product), so a read that would take more than 2^24 steps is refused; sweep keeps a record it can not read, and the next query of it is refused by name. `phi` and `coeffs` now return a Result, which changed one line of om-server's d2.rs. Results: `evidence/crate-audit/om-torus/RESULTS.txt`.
+
+**Recorded values were asked before refusing.** The pinned vectors scripts/verify/d2_vectors.txt were decoded: leak rates 0.05, 0.1 and 0.2, degrees 1 to 8, steps up to 40. ONE_MIND.md and evidence/ were searched for a leak written as e-9 or smaller and for a kernel degree above 32: none. The callers in other crates were listed with git grep.
+
+**Not read.** The inline test modules and tests/ line by line.

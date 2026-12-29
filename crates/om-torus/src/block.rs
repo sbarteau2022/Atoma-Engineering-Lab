@@ -167,7 +167,7 @@ impl From<kernel::Refuse> for Refuse {
         match r {
             kernel::Refuse::Degree => Refuse::Degree,
             kernel::Refuse::Floor => Refuse::Floor,
-            kernel::Refuse::Leak => Refuse::Leak,
+            kernel::Refuse::Leak | kernel::Refuse::LeakBelowUnit => Refuse::Leak,
             kernel::Refuse::Input => Refuse::Input,
             kernel::Refuse::Empty => Refuse::Empty,
             kernel::Refuse::Overflow => Refuse::Overflow,
@@ -503,7 +503,7 @@ impl BlockKernel {
         for block in phases.chunks(self.order as usize) {
             let mut cur = vec![1.0f64];
             for theta in block {
-                let f = phi(self.n, reduce(*theta));
+                let f = phi(self.n, reduce(*theta)).expect("new checked the degree");
                 let mut next = Vec::with_capacity(cur.len() * f.len());
                 for a in &cur {
                     for fi in &f {
@@ -525,6 +525,7 @@ impl BlockKernel {
     fn features_q(self, phases: &[f64]) -> Result<Vec<Q32_31>, Refuse> {
         let scale = (1u64 << FINE_BITS) as f64;
         let roots: Vec<i128> = kernel::coeffs(self.n)
+            .expect("new checked the degree")
             .iter()
             .map(|c| (c.sqrt() * scale).round() as i128)
             .collect();

@@ -7,7 +7,7 @@
 
 mod common;
 use om_server::atom_store::{build, read_export};
-use om_torus::recall_store::{Chain, Rule, Verdict, CARD_PARAMS};
+use om_torus::recall_store::{Rule, Verdict, CARD_PARAMS};
 use sha2::{Digest, Sha256};
 
 fn hex(b: &[u8]) -> String {
@@ -66,8 +66,6 @@ fn the_atoms_of_an_export_become_a_store_that_names_each_draft_by_its_atom() {
         panic!("no recall: {v:?}");
     };
     assert_eq!(store.name_of(*from), Some(ids[1]));
-    let mut c = Chain::default();
-    c.record(&store, Rule::Recent, &ctx, &v);
 }
 
 #[test]

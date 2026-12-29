@@ -12,6 +12,7 @@
 //! refusal names both versions (§3.7.6 X-d). Nothing here retrieves, ranks,
 //! or trains.
 
+use crate::checked;
 use crate::memory::{Fingerprint, PredictorVersion, Record};
 use om_fixed::cordic::{exp_neg, from_f64, mul};
 use om_ir::q32::Q32_31;
@@ -33,6 +34,12 @@ pub enum Refuse {
     Overflow,
     /// The step is earlier than the step the record was last touched.
     Step { now: u64, touched: u64 },
+    /// `ρ` is above zero and `1 − ρ` rounds to 1 in Q32.31: no leak would be
+    /// applied.
+    LeakBelowUnit,
+    /// Reading a record `steps` old would take more than [`MAX_READ_STEPS`]
+    /// multiplications. What is held is left as it was.
+    Gap { steps: u64 },
     /// That fingerprint is already held.
     Duplicate,
     /// The query's predictor is not the one the record was measured under.
@@ -56,6 +63,11 @@ impl fmt::Display for Refuse {
                 )
             }
             Refuse::Duplicate => f.write_str("fingerprint is already held"),
+            Refuse::LeakBelowUnit => f.write_str("leak is above zero and under one Q32.31 unit"),
+            Refuse::Gap { steps } => write!(
+                f,
+                "a read {steps} steps on takes more than {MAX_READ_STEPS} steps"
+            ),
             Refuse::Predictor { record, query } => {
                 write!(
                     f,
@@ -65,6 +77,10 @@ impl fmt::Display for Refuse {
         }
     }
 }
+
+/// The most multiplications one read of a leak makes: about a quarter of a
+/// second. A read stops earlier once it is under the floor.
+pub const MAX_READ_STEPS: u64 = 1 << 24;
 
 /// One leak and one floor, shared by every record in `records`.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +95,9 @@ impl Hold {
     pub fn new(rho: f64, theta: f64) -> Result<Self, Refuse> {
         if !rho.is_finite() || !(0.0..1.0).contains(&rho) {
             return Err(Refuse::Leak);
+        }
+        if rho > 0.0 && from_f64(1.0 - rho) == Q32_31::ONE {
+            return Err(Refuse::LeakBelowUnit);
         }
         if !theta.is_finite() || theta <= 0.0 {
             return Err(Refuse::Floor);
@@ -115,7 +134,7 @@ impl Hold {
                     touched: held.touched(),
                 });
             }
-            if self.leaked(held.amplitude(), now - held.touched()) >= self.theta {
+            if self.leaked(held.amplitude(), now - held.touched())? >= self.theta {
                 return Err(Refuse::Duplicate);
             }
             self.records.remove(idx);
@@ -141,7 +160,10 @@ impl Hold {
             .iter()
             .copied()
             .filter(|r| {
-                now < r.touched() || self.leaked(r.amplitude(), now - r.touched()) >= self.theta
+                now < r.touched()
+                    || self
+                        .leaked(r.amplitude(), now - r.touched())
+                        .map_or(true, |a| a >= self.theta)
             })
             .collect();
         self.records = kept;
@@ -161,7 +183,7 @@ impl Hold {
             return Ok(None);
         };
         let record = self.records[idx];
-        let amplitude = self.leaked(record.amplitude(), now - record.touched());
+        let amplitude = self.leaked(record.amplitude(), now - record.touched())?;
         if amplitude < self.theta {
             self.records.remove(idx);
             return Ok(None);
@@ -185,7 +207,7 @@ impl Hold {
             return Ok(None);
         };
         let record = self.records[idx];
-        let leaked = self.leaked(record.amplitude(), now - record.touched());
+        let leaked = self.leaked(record.amplitude(), now - record.touched())?;
         let amplitude = pumped(leaked, surprise)?;
         fits(amplitude)?;
         if amplitude < self.theta {
@@ -239,19 +261,22 @@ impl Hold {
     /// The leak a read uses: one [`om_fixed::cordic::mul`] per step.
     /// `ρ = 0` changes nothing. Below `θ` the loop stops. This is not the
     /// big-integer oracle.
-    fn leaked(&self, amplitude: f64, dt: u64) -> f64 {
+    fn leaked(&self, amplitude: f64, dt: u64) -> Result<f64, Refuse> {
         if self.rho == 0.0 || dt == 0 {
-            return amplitude;
+            return Ok(amplitude);
         }
         let keep = from_f64(1.0 - self.rho);
         let mut q = from_f64(amplitude);
-        for _ in 0..dt {
+        for step in 0..dt {
             if q.to_f64() < self.theta {
                 break;
             }
+            if step == MAX_READ_STEPS {
+                return Err(Refuse::Gap { steps: dt });
+            }
             q = mul(q, keep);
         }
-        q.to_f64()
+        Ok(q.to_f64())
     }
 
     fn locate(
@@ -300,9 +325,8 @@ fn pumped(amplitude: f64, surprise: f64) -> Result<f64, Refuse> {
     }
     fits(amplitude)?;
     let gain = exp_neg(Q32_31(-from_f64(surprise).0));
-    let wide = (i128::from(from_f64(amplitude).0) * i128::from(gain.0)) >> 31;
-    let raw = i64::try_from(wide).map_err(|_| Refuse::Overflow)?;
-    Ok(Q32_31(raw).to_f64())
+    let product = checked::mul(from_f64(amplitude), gain).ok_or(Refuse::Overflow)?;
+    Ok(product.to_f64())
 }
 
 /// The read leak runs in Q32.31, which holds magnitudes below `2^32`. An

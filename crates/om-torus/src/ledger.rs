@@ -20,6 +20,7 @@
 //! After a step, `u + shifts · U` is the log of that balance before the
 //! shifts. This module trains nothing and measures no quality.
 
+use crate::checked;
 use om_fixed::cordic::exp_neg;
 use om_ir::q32::Q32_31;
 use om_ir::surprise::Surprise;
@@ -30,6 +31,9 @@ use om_ir::OmError;
 pub enum Refuse {
     /// ρ was not finite and inside `[0, 1)`.
     Leak,
+    /// `ρ` is above zero and `1 − ρ` rounds to 1 in Q32.31: no leak would be
+    /// applied.
+    LeakBelowUnit,
     /// c was not finite and at least zero.
     Drive,
     /// The amplitude threshold was not finite and strictly positive.
@@ -259,6 +263,9 @@ impl LedgerQ {
         amplitude: f64,
     ) -> Result<Self, Refuse> {
         Ledger::new(rho, c, threshold, octave, amplitude)?;
+        if rho > 0.0 && fixed(1.0 - rho)? == Q32_31::ONE {
+            return Err(Refuse::LeakBelowUnit);
+        }
         let shrink = exp_neg(fixed(octave)?);
         if shrink.0 <= 0 || shrink.0 >= Q32_31::ONE.0 {
             return Err(Refuse::Octave);
@@ -337,17 +344,11 @@ impl LedgerQ {
 }
 
 fn fixed(x: f64) -> Result<Q32_31, Refuse> {
-    if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
-        return Err(Refuse::Overflow);
-    }
-    Ok(om_fixed::cordic::from_f64(x))
+    checked::q(x).ok_or(Refuse::Overflow)
 }
 
 fn product(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
-    i64::try_from(wide)
-        .map(Q32_31)
-        .map_err(|_| Refuse::Overflow)
+    checked::mul(a, b).ok_or(Refuse::Overflow)
 }
 
 #[cfg(test)]

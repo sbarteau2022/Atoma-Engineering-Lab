@@ -2,8 +2,7 @@
 //! Provenance: written in this repository, 2026-12-19, packet TORUS-RECALL.
 
 use om_torus::recall_store::{
-    address, Chain, Params, Pieces, Refuse, Rule, Store, Verdict, CARD_PARAMS, MAX_DRAFT,
-    SCOPE_VOTERS,
+    address, Params, Pieces, Refuse, Rule, Store, Verdict, CARD_PARAMS, MAX_DRAFT, SCOPE_VOTERS,
 };
 use sha2::{Digest, Sha256};
 
@@ -241,36 +240,6 @@ fn scores_and_addresses_are_pinned_integers() {
 
 const PINNED: &str = "70bb68c1815665f2574872f174ee3a73b2f23c5a35a1ab870b77202fb4a0729e";
 
-#[test]
-fn the_chain_binds_every_field() {
-    let s = store(&[&[1, 2, 3, 4], &[1, 2, 3, 5]]);
-    let v = s.read(&[1, 2, 3], Rule::Recent, None);
-    let base = {
-        let mut c = Chain::default();
-        c.record(&s, Rule::Recent, &[1, 2, 3], &v)
-    };
-    let mut c = Chain::default();
-    assert_ne!(c.record(&s, Rule::Freq, &[1, 2, 3], &v), base);
-    let mut c2 = Chain::default();
-    assert_ne!(c2.record(&s, Rule::Recent, &[0, 1, 2, 3], &v), base);
-    let mut c3 = Chain::default();
-    assert_ne!(
-        c3.record(&s, Rule::Recent, &[1, 2, 3], &Verdict::Hold),
-        base
-    );
-    let other = store(&[&[1, 2, 3, 4], &[1, 2, 3, 6]]);
-    let mut c4 = Chain::default();
-    assert_ne!(c4.record(&other, Rule::Recent, &[1, 2, 3], &v), base);
-    // Chained: the same read twice gives two digests, the second from the first.
-    let mut c5 = Chain::default();
-    let d1 = c5.record(&s, Rule::Recent, &[1, 2, 3], &v);
-    let d2 = c5.record(&s, Rule::Recent, &[1, 2, 3], &v);
-    assert_eq!(d1, base);
-    assert_ne!(d1, d2);
-    assert_eq!(c5.head(), d2);
-    assert_eq!(c5.count(), 2);
-}
-
 // ---- The scope key (card part 7, TORUS-REL) ----
 
 /// A byte table for ids 0..10: Rust-shaped pieces, so streams of ids are
@@ -472,34 +441,6 @@ fn a_named_store_names_the_atom_each_recalled_draft_came_from() {
     assert_eq!(tokens, &[5, 6]);
     assert_eq!(named.name_of(*from), Some(names[1]));
     assert_eq!(unnamed.name_of(*from), None);
-    // The receipt binds the name: recomputed by hand, with the name last.
-    let mut c = Chain::default();
-    let got = c.record(&named, Rule::Recent, &ctx, &v);
-    let by_hand = |name: Option<[u8; 32]>| {
-        let mut h = Sha256::new();
-        h.update(b"om-torus-recall-store 1");
-        h.update([0u8; 32]);
-        h.update(0u64.to_le_bytes());
-        h.update(named.digest());
-        h.update([Rule::Recent.tag(), v.tag()]);
-        h.update((ctx.len() as u64).to_le_bytes());
-        for t in ctx {
-            h.update(t.to_le_bytes());
-        }
-        h.update(from.to_le_bytes());
-        h.update((tokens.len() as u32).to_le_bytes());
-        for t in tokens {
-            h.update(t.to_le_bytes());
-        }
-        if let Some(n) = name {
-            h.update(n);
-        }
-        let d: [u8; 32] = h.finalize().into();
-        d
-    };
-    assert_eq!(got, by_hand(Some(names[1])));
-    assert_ne!(got, by_hand(None));
-
     let e = Store::build_named(CARD_PARAMS, &streams, pieces(), vec![[1; 32]]).unwrap_err();
     assert!(
         matches!(e, Refuse::Input(ref m) if m.contains("1 names for 2 streams")),

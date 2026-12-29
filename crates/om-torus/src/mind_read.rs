@@ -173,17 +173,6 @@ pub fn bytes_read_per_token_indexed(d: usize, top_k: usize) -> usize {
     top_k * d * 8 * 2 + top_k * 8 * 2
 }
 
-/// Bytes read per token by a layer's own feed-forward weights `W_in` and
-/// `W_out` at f64 (`d_ff` activation units, hidden dimension `d`).
-///
-/// A feed-forward step reads every entry of `W_in` once to compute `W_in · h`
-/// and every entry of `W_out` once to compute `W_out · σ(W_in · h)`. Both are
-/// `d_ff · d` scalars at f64. The result is this function; a real teacher's
-/// weights at bf16 or int8 report under their own precision.
-pub fn bytes_read_per_token_ff(d: usize, d_ff: usize) -> usize {
-    d_ff * d * 8 * 2
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,10 +330,5 @@ mod tests {
             bytes_read_per_token_indexed(4, 2),
             2 * 4 * 8 * 2 + 2 * 8 * 2
         );
-    }
-
-    #[test]
-    fn bytes_ff_is_two_d_ff_d() {
-        assert_eq!(bytes_read_per_token_ff(4, 8), 8 * 4 * 8 * 2);
     }
 }

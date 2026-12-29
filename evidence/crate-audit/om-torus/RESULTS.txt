@@ -1,0 +1,20 @@
+om-torus: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: no independent review yet.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 10,000 random stores read under the five rules: one digest of every verdict, the same on x86_64, aarch64 and s390x (the two
+    last under qemu), and the same before and after the fixes.
+A2  HOLDS. 200,000 changed store files: 24,729 accepted, 175,271 refused, no panic, none written back otherwise. The same counts before
+    the fixes.
+A3  NOT MEASURED. All faults of recall_store.rs and scope.rs (398) were counted and would take over an hour and a half here; GitHub runs
+    them. See PLANTED FAULTS for what was run.
+A4  HOLDS. Decode of 300 small stores: 25 ms each before, 40 microseconds after, when the table is already built.
+
+PLANTED FAULTS (cargo-mutants, only on the lines the fixes changed): 103 tried, 92 noticed, 5 did not build, 6 not noticed, none out of
+time. The six were in Hold::insert, Hold::sweep and the size of the table list; two tests were added for them (tests/refusals.rs). The
+faults were not planted again after that.
+
+NOT RUN: the Metal twin of kernel.rs (no Mac).

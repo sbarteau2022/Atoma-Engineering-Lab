@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "D-2 kernel of Part K. Degree, floor and leak are required arguments. No caller in the server yet (P6-06)."
+description = "The toroidal kernel memory: kernel reads, content-named recall stores, the two to one clock, the ledger and the hold."
 
 [lints]
 workspace = true

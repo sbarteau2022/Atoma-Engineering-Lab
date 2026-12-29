@@ -50,8 +50,13 @@ pub fn gain(surprise: Surprise) -> Result<Option<Q32_31>, OmError> {
 /// leaves the balance as it was: the receipt named a step with no
 /// probability. [`step`] is the counted form with a receipt.
 pub fn apply(ledger: &mut LedgerQ, surprise: Surprise) -> Result<bool, OmError> {
+    Ok(stepped(ledger, surprise)?.is_some())
+}
+
+/// [`apply`], handing back the ratio it stepped by.
+fn stepped(ledger: &mut LedgerQ, surprise: Surprise) -> Result<Option<Q32_31>, OmError> {
     let Some(ratio) = gain(surprise)? else {
-        return Ok(false);
+        return Ok(None);
     };
     ledger.step(ratio.to_f64()).map_err(|cause| match cause {
         Refuse::Gain => OmError::Refused(format!(
@@ -62,7 +67,7 @@ pub fn apply(ledger: &mut LedgerQ, surprise: Surprise) -> Result<bool, OmError> 
             "regulator.feed: the ledger refused the step ({other:?})"
         )),
     })?;
-    Ok(true)
+    Ok(Some(ratio))
 }
 
 /// What one counted step did to the ledger.
@@ -125,8 +130,7 @@ pub fn step(feed: &mut Feed, surprise: Surprise) -> Result<FeedReceipt, OmError>
         Surprise::None(reason) => Taken::Held(reason),
         other => {
             let mut ledger = feed.ledger;
-            apply(&mut ledger, other)?;
-            let ratio = gain(other)?.ok_or_else(|| {
+            let ratio = stepped(&mut ledger, other)?.ok_or_else(|| {
                 OmError::Refused("regulator.feed: a ratio step carried no ratio".into())
             })?;
             feed.ledger = ledger;

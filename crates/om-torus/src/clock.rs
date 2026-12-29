@@ -21,6 +21,7 @@
 //!
 //! This packet trains nothing and measures no quality.
 
+use crate::checked;
 use om_fixed::cordic::{atan2, from_f64, mul, sin};
 use om_ir::q32::Q32_31;
 
@@ -42,6 +43,9 @@ pub enum Refuse {
     Disturbance,
     /// A disturbance, an offset or a step was not finite, or a count overflowed.
     Input,
+    /// An argument of a Q32.31 path is `2^32` or more in size, which it can
+    /// not hold.
+    Range,
     /// No fixed point to lock to: `K = 0` or `|D| > K`. From
     /// [`Clock::contraction`] and what calls it, also a fixed point that does
     /// not contract: `|D| = K`, or `√(K² − D²) ≥ 2`.
@@ -265,7 +269,7 @@ impl Clock {
             return Err(Refuse::Input);
         }
         let mut fast = PhaseQ::zero();
-        fast.add(from_f64(offset))?;
+        fast.add(ranged(offset)?)?;
         Ok(StateQ {
             clock: self,
             fast,
@@ -498,8 +502,14 @@ impl PhaseQ {
     }
 }
 
+/// `x` in Q32.31, or a refusal where [`from_f64`] would cut it down to the end
+/// of the range.
+fn ranged(x: f64) -> Result<Q32_31, Refuse> {
+    checked::q(x).ok_or(Refuse::Range)
+}
+
 fn q_add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Input)
+    checked::add(a, b).ok_or(Refuse::Input)
 }
 
 fn q_neg(a: Q32_31) -> Q32_31 {
@@ -586,10 +596,10 @@ impl StateQ {
         }
         let from_turn = self.lock_turn()?;
         let psi = Q32_31(self.offset_raw()?);
-        let coupled = q_neg(mul(from_f64(clock.coupling), sin(psi)));
+        let coupled = q_neg(mul(ranged(clock.coupling)?, sin(psi)));
         let dpsi = q_add(
-            q_add(from_f64(clock.detuning), coupled)?,
-            from_f64(disturbance),
+            q_add(ranged(clock.detuning)?, coupled)?,
+            ranged(disturbance)?,
         )?;
         let slow_q = from_f64(clock.step / f64::from(LOCK));
         let fast_q = q_add(q_add(slow_q, slow_q)?, dpsi)?;

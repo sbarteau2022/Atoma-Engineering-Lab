@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub mod block;
+mod checked;
 pub mod clock;
 pub mod feed;
 pub mod ff_read;

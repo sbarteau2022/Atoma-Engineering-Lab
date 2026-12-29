@@ -232,7 +232,10 @@ fn order_one_words_are_the_pair_kernels_words_less_its_losses() {
             b.push(bk, weight, &[base], value).unwrap();
             p.push(pk, weight, base, value).unwrap();
         }
-        let root = coeffs(degree).iter().fold(0.0f64, |m, c| m.max(c.sqrt()));
+        let root = coeffs(degree)
+            .unwrap()
+            .iter()
+            .fold(0.0f64, |m, c| m.max(c.sqrt()));
         let slack = (2.5 * (5.0 * root + 2.0) + 6.0).ceil() as i64;
         let all = b.z().iter().zip(p.z()).chain(b.s().iter().zip(p.s()));
         for (ours, theirs) in all {

@@ -366,7 +366,7 @@ fn t5_all_aligned_kernel_matches_softmax() {
 #[test]
 fn t5_coeffs_positive_for_all_degrees() {
     for n in 1..=MAX_DEGREE {
-        let c = coeffs(n);
+        let c = coeffs(n).unwrap();
         assert_eq!(c.len(), n as usize + 1);
         for (m, &cm) in c.iter().enumerate() {
             assert!(
