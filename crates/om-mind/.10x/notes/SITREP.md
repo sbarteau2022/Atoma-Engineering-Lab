@@ -47,5 +47,5 @@ withdrawn is not erased. A server home is not tested against a real server.
 After the review (same day). While an atom bucket is refused nothing is erased and the note stays, and a line of the note that
 cannot be read stops the open. A withdrawal that takes a bucket's damaged rows away, or writes them again, sums the bucket from
 its rows where every other row passes; the other rows are then taken unchecked, as the sync's repair takes them. A row replaced
-by the home's at an equal version is a conflict in the report. A source bucket that fails is read again up to 64 times. A mind
+by the home's at an equal version is a conflict in the report. A source bucket that fails is read again while its summary moves. A mind
 directory reached by a symbolic link opens; one under a folder others can write is still refused.

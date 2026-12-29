@@ -174,7 +174,8 @@ src_lines = 1450
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
 # + om-energy, ENERGY-1, 2026-12-28: an energy log is made for this account alone.
 # + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
-dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
+# + om-memory, crate audit MEM-5, 2026-12-29: the memory folder holds what past runs said.
+dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.

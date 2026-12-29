@@ -157,14 +157,20 @@ pub(crate) fn sync_into(
             }
             let rows = from.bucket_rows(table, bucket)?;
             let mut incoming = check(table, bucket, &rows, src[b].as_deref());
-            // A writer may have moved the bucket between the two reads.
+            // A writer may have moved the bucket between the two reads. Under
+            // a summary that has not moved, what was read is damaged.
+            let mut read = src[b].clone();
             for _ in 1..TRIES {
                 if incoming.fault.is_none() {
                     break;
                 }
-                let sums = from.stored_summaries(table)?;
+                let now = from.stored_summaries(table)?.swap_remove(b);
+                if now == read {
+                    break;
+                }
                 let rows = from.bucket_rows(table, bucket)?;
-                incoming = check(table, bucket, &rows, sums[b].as_deref());
+                incoming = check(table, bucket, &rows, now.as_deref());
+                read = now;
             }
             if let Some(reason) = incoming.fault {
                 rep.refused.push(Refused {
