@@ -1,0 +1,28 @@
+PR-DISTILL-X1 freeze review (R15, non-author)
+Reviewer: the thread "Freeze the minting pilot's test rules", which wrote none of the block, scripts/bench/mint_x1*.{sh,py}, crates/om-cite or the CITE-1 changes to om-harness / om-harness-model.
+No generation request was sent and no model reply was read.
+
+Round 1, 2026-12-29, at e3b34424: NOT FROZEN.
+  D1 (blocking) P1's replay clause: the replay re-runs shell commands in new folders (om-jail does not remap the
+     folder) and the relay matches by forwarded bytes, so a command that prints a path or a time voids P1 for a cause
+     that is not the minting path.
+  D2 interval of the agreement share not named. D3 P6 silent on a check that passes in a run ended on a bound.
+  N1 mind2 equality not stated; N2 guard blind to untracked files and to the binaries; N3 what `refused` counts.
+  Checked correct: manifest 1a7dbd15... and RUNS.txt 9a03af70... reproduced with mint_x1_tasks.py; models, bounds,
+  relay limit, acceptance and second reading match the driver; tally computes P2-P5, P7 and the agreement formula.
+
+Round 2, 2026-12-29, at aab28edf (diff e3b34424..aab28edf): FREEZES.
+  D1: P1 now reads re-enrolment from stored records into mind3/mind4 (listing byte for byte, tally `rederive`);
+      the exchange replay is reported by unit (exact/diverged) and decides nothing. The author found two more causes
+      (the 30 s notice, a call cut by the wall); the block names all three.
+  D2: Wilson score, 95 %, two-sided, in mint_x1_measures.py, read by no decision.
+  D3: P6 counts runs that end Finished and whose check passes; checks-passed is printed beside it.
+  N1 stated and printed (second minted); N2 guard covers crates, native, third_party, Cargo.toml, Cargo.lock and the
+      four scripts, refuses untracked files, takes no BIN and builds its own binaries (ignored files are not seen,
+      as the block says); N3 stated.
+  Measures script read against the table: P1 clauses, P2 >= 10, P3, P4 2*supported >= accepted, P5 100*both >=
+  80*judged, P6, P7, and the gate (0.80 / 0.50) match the block. It takes no option. Re-run here:
+  mint_x1_measures.py on peer.TALLY.txt gives peer.MEASURES.txt byte for byte. Digests reproduced again.
+  Nothing found left for the author to choose after a result.
+  Operational note, not a defect: `live` diffs the tree against the freeze commit, so run it from a commit whose
+  FROZEN_PATHS equal the freeze commit's (e.g. the commit that adds the freeze entry), not after a merge of main.
