@@ -531,6 +531,12 @@ typedef struct rt_weights_desc {
  * setting (packet DRAFT-M1); no other setting accepts a draft. */
 #define RT_MLX_ARM_VERIFY 4u
 
+/* The gated-delta update of a call of one token (packet GDN-ONE): every decode
+ * step, every row of a pass, every row of a verify pass and its replay. */
+#define RT_MLX_GD_LIBRARY 0u   /* MLX's own kernel, as for a prompt's tokens */
+#define RT_MLX_GD_ONE_TOKEN 1u /* rt_gdn_one.h: Metal and the library, pinned or exact math only; other
+                                * bits than LIBRARY, the same at every number of rows */
+
 typedef struct rt_mlx_settings {
     uint32_t abi_version;          /* RT_ABI_VERSION */
     uint32_t attn_read;            /* RT_MLX_ATTN_* */
@@ -543,7 +549,7 @@ typedef struct rt_mlx_settings {
      * block fixed point, so the page and snapshot sizes depend on it. LIBRARY,
      * PINNED and EXACT may still be changed by rt_engine_set_math. */
     uint32_t math;
-    uint32_t reserved;             /* must be 0 */
+    uint32_t gd_token;             /* RT_MLX_GD_*; the word was reserved and 0 before packet GDN-ONE */
     /* Tensor-name prefixes of towers this executor does not run (a vision
      * tower, for example). A tensor outside weights.prefix and under none of
      * these is RT_INVALID_ARGUMENT naming it. */

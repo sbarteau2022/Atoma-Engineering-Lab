@@ -1847,6 +1847,7 @@ mod tests {
                     moe_path: MoePath::DecodeFast,
                     profile: false,
                     test_arm,
+                    recurrence: Default::default(),
                     math: Default::default(),
                     ignored_prefixes: vec![],
                 },

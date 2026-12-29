@@ -97,7 +97,9 @@ use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 use om_engine_ir::model::{Dtype, LayerKind, ModelFacts};
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
-use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
+use om_engine_sys::engine::{
+    AttnRead, Math, MlxSettings, MoePath, Recurrence, StepProgram, TestArm,
+};
 use om_engine_sys::weights::{GatedDeltaGeometry, NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
@@ -617,6 +619,13 @@ pub struct MlxConfig {
     /// (om-drive does that), and it serves with `--overlap off` and
     /// `--step-program off` only ([`check_math`]).
     pub math: Math,
+    /// The kernel of a recurrent update of one token (`--recurrence`, packet
+    /// GDN-ONE): `Library` (the default, MLX's own) or `OneToken`. One kernel
+    /// serves every decode step at every width, so a reply does not depend on
+    /// what runs beside it. No PR-MLX-3 row has judged `OneToken`: its known
+    /// answer is not the pinned one, and the start refuses it by
+    /// `H-KERNEL-PIN-01` until a row does.
+    pub recurrence: Recurrence,
     /// One `RT_PROFILE` timing line per sequence step on stderr
     /// (`--step-profile`): build, encode (Metal commands recorded on the host),
     /// GPU wait, write-back and the graph's node count. Off by default; it
@@ -696,6 +705,7 @@ impl Default for MlxConfig {
             overlap: true,
             step_program: StepProgram::Off,
             math: Math::Library,
+            recurrence: Recurrence::Library,
             step_profile: false,
             state_residency: true,
             draft: None,
@@ -1165,6 +1175,7 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Off,
+        recurrence: Default::default(),
         math: Math::Library,
         ignored_prefixes: facts.ignored_prefixes.value.clone(),
     }
@@ -1925,6 +1936,13 @@ pub fn check_math(cfg: &MlxConfig) -> Result<(), OmError> {
     if cfg.math != Math::Fixed {
         return Ok(());
     }
+    if cfg.recurrence != Recurrence::Library {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --math fixed with --recurrence {}: fixed-point math has a recurrence of \
+             its own; pass --recurrence library",
+            recurrence_name(cfg.recurrence)
+        )));
+    }
     if cfg.overlap {
         return Err(OmError::Refused(
             "server.mlx: --math fixed with --overlap on: fixed-point math has no overlapped step \
@@ -1958,6 +1976,23 @@ pub fn parse_step_program(v: &str) -> Result<StepProgram, String> {
         "compiled" => Ok(StepProgram::Compiled),
         "fused" => Ok(StepProgram::Fused),
         v => Err(format!("--step-program {v}: need off, compiled or fused")),
+    }
+}
+
+/// The `--recurrence` value of a kernel.
+pub fn recurrence_name(r: Recurrence) -> &'static str {
+    match r {
+        Recurrence::Library => "library",
+        Recurrence::OneToken => "one-token",
+    }
+}
+
+/// A `--recurrence` value (`serve` and `verify-run`).
+pub fn parse_recurrence(v: &str) -> Result<Recurrence, String> {
+    match v {
+        "library" => Ok(Recurrence::Library),
+        "one-token" => Ok(Recurrence::OneToken),
+        v => Err(format!("--recurrence {v}: need library or one-token")),
     }
 }
 
@@ -2025,6 +2060,7 @@ pub fn start(
         source.step_program = cfg.step_program;
         source.math = cfg.math;
         source.settings.profile = cfg.step_profile;
+        source.settings.recurrence = cfg.recurrence;
         source.state_residency = cfg.state_residency;
     }
     spec.draft.clone_from(&cfg.draft);
@@ -2054,6 +2090,11 @@ pub fn start(
             "--step-program",
         ),
         ("math", math_name(cfg.math), "--math"),
+        (
+            "recurrence",
+            recurrence_name(cfg.recurrence),
+            "--recurrence",
+        ),
     ] {
         let fact = AttachFact::new(name, value.to_string(), flag);
         lines.push(fact.clone());
@@ -2187,6 +2228,11 @@ mod tests {
             assert_eq!(parse_math(math_name(m)), Ok(m));
         }
         assert!(parse_math("fast").is_err());
+        for r in [Recurrence::Library, Recurrence::OneToken] {
+            assert_eq!(parse_recurrence(recurrence_name(r)), Ok(r));
+        }
+        assert!(parse_recurrence("packed").is_err());
+        assert_eq!(MlxConfig::default().recurrence, Recurrence::Library);
     }
 
     #[test]
