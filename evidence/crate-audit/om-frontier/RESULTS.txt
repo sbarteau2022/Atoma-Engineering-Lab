@@ -17,3 +17,5 @@ MATH: floats in the readings of gates; no certificate.
 PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
 LIMITS, stated: the target is read before a merge and not locked. A gate word that holds a path inside a longer text is not seen. Over many
 merges a metric may fall by more than the baseline's noise.
+
+APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 37 tests pass (one asks nothing there: the file system refuses the name it is about).

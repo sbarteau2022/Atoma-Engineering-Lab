@@ -34,3 +34,5 @@ AFTER THE REVIEW (the findings are in the SITREP)
   relay-verify on all 15 committed relay records: all verify.
   The test of a server whose edge.log takes no more needs root and the immutable flag; without them it says NOT CHECKED.
   crate_bits.sh was not run again.
+
+APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): 387 tests pass, none fails; 13 are set aside (real models, timings).
