@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-code om-ares
+  CRATES: om-private om-harness-model
   FAULTS_IN: om-harness-model
   SHARDS: 40 # as many as the matrix below lists; 20 machines run at a time
   # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
