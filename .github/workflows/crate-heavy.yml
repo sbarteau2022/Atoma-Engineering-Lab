@@ -48,6 +48,36 @@ jobs:
           for c in ${ONLY:-$CRATES}; do cargo test --locked --no-fail-fast -p "$c" || bad=1; done
           exit $bad
 
+  tokenizer:
+    # The parity tests of om-transduce that need a real tokenizer, which the suites mark ignored. The three files are
+    # those of the branch fixtures/qwen35-tokenizer (Apache-2.0), fetched from their public source at a pinned revision
+    # and checked by digest before anything reads them.
+    name: Real tokenizer parity
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOURCE: https://huggingface.co/mlx-community/Qwen3.5-0.8B-8bit/resolve/87e768fbfa03994095f3d14527c80c5ae70c5758
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch the tokenizer files and check their digests
+        run: |
+          mkdir "$RUNNER_TEMP/tokenizer"
+          cd "$RUNNER_TEMP/tokenizer"
+          for f in tokenizer.json tokenizer_config.json chat_template.jinja; do
+              curl --fail --silent --show-error --location --retry 3 --max-time 300 -o "$f" "$SOURCE/$f"
+          done
+          sha256sum --check --strict <<'SUMS'
+          87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4  tokenizer.json
+          e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182  tokenizer_config.json
+          273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80  chat_template.jinja
+          SUMS
+      - name: The ignored parity tests
+        run: |
+          OM_TOKENIZER_DIR="$RUNNER_TEMP/tokenizer" cargo test --locked --release -p om-transduce \
+              --test real_tokenizer --test template_parity -- --include-ignored
+
   faults:
     name: Planted faults ${{ matrix.crate }} ${{ matrix.shard }}
     if: ${{ !github.event.repository.private && !inputs.only_m1 }}
