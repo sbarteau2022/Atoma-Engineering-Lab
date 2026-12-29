@@ -49,9 +49,9 @@ R3      a width the pages never let a step reach is never measured and stays ans
 BYTES: no format, no policy text and no recorded result changes. Runs written by the code before the audit (with and without the recall
 lane, closed and unclosed) verify with the same digests and counts, and 442 damaged and whole activation files are read as before. The
 recorded runs of om-drive's and om-seal's fixtures pass their tests. The real-model runs under evidence/m1 cannot be replayed here.
-SIZE: src 19,150 lines before, 19,430 now; tests/ 16,320 and 16,731.
+SIZE: src 19,150 lines before, 19,431 now; tests/ 16,320 and 16,731.
 
-MATH CERTIFICATE: clippy::float_arithmetic is denied; the floats that remain are five fields of the ledger's settings, to be listed in
+MATH CERTIFICATE: clippy::float_arithmetic is denied; the floats that remain are five fields of the ledger's settings, listed in
 scripts/checks/crate_math.toml. tests/activation.rs and tests/journal.rs, which hold the pinned digests and the journal, pass on ARM64 and
 on big-endian s390x (crate_bits.sh). The whole of the crate's tests was not run there.
 
