@@ -80,7 +80,20 @@ def transcript(log, code):
     )
 
 
-def execute(root, binary, switch=""):
+def sites(log):
+    coverage = {}
+    for section in re.finditer(
+        r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----|\Z)",
+        log,
+        re.MULTILINE | re.DOTALL,
+    ):
+        name, body = section.groups()
+        for index in re.findall(r"^SHADOW-HIT-(\d+)$", body, re.MULTILINE):
+            coverage.setdefault(int(index), set()).add(name)
+    return coverage
+
+
+def execute(root, binary, switch="", subset=None, trace=None):
     args = command(root / "repo", root / "build", [])
     args = args[: args.index("--")] + [
         "--setenv",
@@ -88,8 +101,14 @@ def execute(root, binary, switch=""):
         switch,
         "--",
         binary,
-        "--test-threads=1",
+        "--test-threads=8",
     ]
+    if trace is not None:
+        args.append("--show-output")
+    if subset is not None:
+        if not subset:
+            raise ValueError("empty filter")
+        args.extend(["--exact", *subset])
     start = time.monotonic()
     try:
         p = subprocess.run(
@@ -101,11 +120,18 @@ def execute(root, binary, switch=""):
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
-            timeout=10,
+            timeout=60,
         )
     except subprocess.TimeoutExpired:
-        return "timeout", [], 10
+        return "timeout", [], 60
     status, names = transcript(p.stdout, p.returncode)
+    if trace is not None:
+        trace.update(sites(p.stdout))
+    if status == "failed" and not switch:
+        print(
+            [x for x in p.stdout.splitlines() if x.endswith("... FAILED")][:5],
+            flush=True,
+        )
     if status == "invalid":
         print(p.stdout[-450:], flush=True)
     return status, names, round(time.monotonic() - start, 4)
@@ -118,7 +144,7 @@ def baseline(root):
         status, names, secs = execute(root, binary)
         print(c, status, len(names), secs, flush=True)
         if status != "passed" or not any(not ignored for _, ignored in names):
-            raise RuntimeError(c)
+            names = None
         data[c] = names
         (root / "baseline.json").write_text(json.dumps(data))
 
@@ -160,11 +186,15 @@ def switch_expr(token, index, slot):
         )
         arms.append(f"{patterns} => ({left}) {op} {right},")
     return (
-        '(match ::std::env::var("SHADOW_PLAN").as_deref() {'
+        "({ ::std::thread_local! { static HIT: ::std::cell::Cell<bool> = const { ::std::cell::Cell::new(false) }; } "
+        + 'HIT.with(|h| if !h.replace(true) { ::std::eprintln!("SHADOW-HIT-'
+        + str(index)
+        + '"); }); '
+        + '(match ::std::env::var("SHADOW_PLAN").as_deref() {'
         + "".join(arms)
         + "_ => "
         + token.parent.text.decode()
-        + "})"
+        + "})})"
     ).encode()
 
 

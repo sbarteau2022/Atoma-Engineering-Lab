@@ -35,3 +35,14 @@ survive both challenges, use the entire surviving bank for every query
 and label this as frequency replay without geometric discrimination.
 Abort if fewer than two survive. No replacement examples or duplicate
 padding. Store plans and witnesses before evaluating either split.
+
+## Execution amendment after unmodified baseline probes
+
+Exclude suites without a passing unmodified run in isolation. Use eight
+test threads and a 60 second timeout. A full instrumented baseline must
+match the full original list. Capture per-test site markers with libtest
+show-output. For each two-site task rerun the union of tests reaching
+either site, including a switched reference run. Exclude functions with
+no recorded coverage. Require exact name and status accounting for every
+selected test. Report the full-suite and per-site scopes separately.
+This change precedes all mutation scoring.

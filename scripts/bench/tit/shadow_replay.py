@@ -62,7 +62,9 @@ def audit(root, binary, expected, t, plans):
     evidence = {}
     for p in dict.fromkeys(plans):
         key = flag(t["id"], p)
-        result, names, secs = execute(root, binary, key)
+        result, names, secs = execute(
+            root, binary, key, subset=[n for n, _ in expected]
+        )
         if result in ("passed", "failed") and names != expected:
             raise ValueError("test drift")
         if result == "invalid":
@@ -90,13 +92,46 @@ def stage(root, part, tasks, bank, baselines):
         save(root, part + "-predictions", proposals)
     scores = []
     for crate in crates:
+        if not baselines[crate]:
+            scores.extend(
+                {
+                    "id": t["id"],
+                    "crate": crate,
+                    "eligible": False,
+                    "excluded": "baseline",
+                    "runs": [],
+                }
+                for t in rows
+                if t["crate"] == crate
+            )
+            continue
         binary = build(root, crate)
-        expected = [tuple(pair) for pair in baselines[crate]]
-        status, names, _ = execute(root, binary)
-        if status != "passed" or names != expected:
+        baseline_names = [tuple(pair) for pair in baselines[crate]]
+        coverage = {}
+        status, names, _ = execute(root, binary, trace=coverage)
+        if status != "passed" or names != baseline_names:
             raise ValueError("baseline drift " + crate)
         for t in rows:
             if t["crate"] != crate:
+                continue
+            reached = coverage.get(t["id"], set())
+            expected = [
+                (n, ignored)
+                for n, ignored in baseline_names
+                if n in reached and not ignored
+            ]
+            if len(expected) != len(reached):
+                raise ValueError("unmatched test marker")
+            if not reached:
+                scores.append(
+                    {
+                        "id": t["id"],
+                        "crate": crate,
+                        "eligible": False,
+                        "excluded": "no trace",
+                        "runs": [],
+                    }
+                )
                 continue
             answer = tuple(t["answer"])
             probes = challenge(answer)
@@ -112,6 +147,7 @@ def stage(root, part, tasks, bank, baselines):
                 "id": t["id"],
                 "crate": crate,
                 "eligible": eligible,
+                "tests": sorted(reached),
                 "runs": [
                     {"plan": p, "outcome": v, "seconds": s}
                     for p, (v, s) in evidence.items()
@@ -136,6 +172,7 @@ def stage(root, part, tasks, bank, baselines):
             scores.append(score)
             save(root, part + "-scores", scores)
         print(part, crate, len(scores), sum(r["eligible"] for r in scores), flush=True)
+    save(root, part + "-scores", scores)
     return scores
 
 
