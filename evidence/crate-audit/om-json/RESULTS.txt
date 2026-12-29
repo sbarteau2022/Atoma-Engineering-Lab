@@ -1,0 +1,36 @@
+om-json: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on bf1cc8ba. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 17 to 19 was finished (evidence/crate-audit/om-calc/review-1.txt); it broke nothing here. What
+was fixed after it (JSN-6) was checked by tests, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 1,000,000 random texts against serde_json: 0 other differences than those named.
+A2  HOLDS. The old and the new reader and writer on the same texts: 0 differences but JSN-1 and JSN-3.
+A3  HOLDS for strings without escapes, 20 MB, ms: read 34 -> 4.3, write 80 -> 3.2; of longer characters read 60 -> 16, write 55 -> 3.3.
+    Where one character in ten is escaped: read 35 -> 37, write 79 -> 30; one in three: read 39 -> 62 (SLOWER), write 75 -> 57; all: read
+    49 -> 54, write 37 -> 41.
+A4  HOLDS. 6 of 238 planted faults unnoticed (2.5 %). One has a test now; the other five change nothing that can be seen.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+JSN-1   `spelled` took a sign inside a \u escape, and an empty text      neither
+JSN-2   strings copied a byte at a time, then checked again            runs without an escape are copied whole
+JSN-3   where an error stands was told wrongly for two cases           told as it is
+JSN-4   the memory a text takes was said nowhere                       stated: lists keep at most 32 bytes for one of text (103 before), 72 at
+                                                                      the worst moment (103 before)
+JSN-5   the loop over digits three times                               once
+JSN-6   a value that must not be shown was not found where a server     found, one or two escapes deep; om-hosted's own second search is gone
+        had escaped it in a way our writer does not (\/, \u00e9) and
+        an error quoted that again (found by the review, in om-hosted)
+
+BYTES: what is taken, the spans, the canonical form and its numbers are as on main.
+SIZE: src 919 lines before, 650 now.
+TIME of the search for a value (JSN-6): 20 MB, a value that is not in it: 478 ms before, 389 ms now.
+
+MATH CERTIFICATE: a number is kept as its text, and canonical numbers are whole. No float in the crate (clippy::float_arithmetic is denied,
+scripts/checks/crate_math.toml lists none). All tests pass on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-json).
+
+LIMITS, stated: a value escaped three times over is not found. A backslash and a nought is the zero character and no longer also the digit 0.
