@@ -48,6 +48,7 @@ fn the_turn_tool_serves_turns_and_the_end_and_is_hidden_from_the_tools() {
     let (mut shared, mut port) = port_for(config, 20_000);
     let listed = shared.tools();
     assert_eq!(listed.len(), 7, "the seven honest tools, not next_turn");
+    assert_eq!(port.tool_name(), "next_turn");
     assert_eq!(
         port.next_turn(2, b"first reply").unwrap(),
         TurnAnswer::Turn {

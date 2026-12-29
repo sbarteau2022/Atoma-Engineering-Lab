@@ -54,28 +54,26 @@
 //! - The transport's bytes go through [`HttpPost`]; the TLS client is the
 //!   edge's (`om-hosted`'s, in `om-loop`), so this crate stays free of TLS.
 
-use crate::json;
-use crate::rpc::{self, Message};
-use crate::stdio::{put, refuse, Answer, Exchange, McpClient, Wire, PROTOCOL_ACCEPTED};
+use crate::rpc::{self, Wait};
+use crate::stdio::{put, refuse, Exchange, McpClient, Wire, PROTOCOL_ACCEPTED};
 use om_harness::ir::harness::Digest32;
 use om_ir::OmError;
+use om_json as json;
 use sha2::{Digest, Sha256};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 /// The identity scheme of an HTTP server's executor.
-pub const HTTP_IDENTITY_SCHEME: &str = "om-harness-mcp-http-v1";
+const HTTP_IDENTITY_SCHEME: &str = "om-harness-mcp-http-v1";
 
 /// The longest URL accepted.
-pub const MAX_URL_BYTES: usize = 2048;
+const MAX_URL_BYTES: usize = 2048;
 
 /// The longest session id accepted.
-pub const MAX_SESSION_ID: usize = 256;
+const MAX_SESSION_ID: usize = 256;
 
 /// How much of an error body a refusal shows (C32).
 const ERROR_BODY_SHOWN: usize = 300;
-
-const MAX_NOTIFICATIONS_PER_ANSWER: usize = 64;
 
 /// Room for SSE framing and other messages beside an answer that is bounded.
 const FRAMING_SLACK: usize = 64 * 1024;
@@ -224,10 +222,14 @@ fn is_loopback(authority: &str) -> bool {
         return true;
     }
     host.eq_ignore_ascii_case("localhost")
-        && (host, port).to_socket_addrs().is_ok_and(|addrs| {
-            let addrs: Vec<_> = addrs.collect();
-            !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
-        })
+        && (host, port)
+            .to_socket_addrs()
+            .is_ok_and(|addrs| all_loopback(&addrs.collect::<Vec<_>>()))
+}
+
+/// At least one address, and every one of them loopback.
+fn all_loopback(addrs: &[SocketAddr]) -> bool {
+    !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
 }
 
 fn session_id_ok(id: &str) -> bool {
@@ -289,7 +291,7 @@ pub fn sse_events(body: &[u8]) -> Vec<SseEvent> {
 /// The messages of an SSE body: each event's data with the offset of the
 /// event in the body. An event whose data is empty (the specification's
 /// priming event: an id and an empty data field) is left out.
-pub fn sse_messages(body: &[u8]) -> Vec<(usize, Vec<u8>)> {
+pub(crate) fn sse_messages(body: &[u8]) -> Vec<(usize, Vec<u8>)> {
     sse_events(body)
         .into_iter()
         .filter(|e| !e.data.is_empty())
@@ -455,8 +457,7 @@ impl Wire for HttpWire {
                 format!("stream_offset={base}, content_type={kind:?}"),
             ));
         };
-        let mut found: Option<Answer> = None;
-        let mut notifications = 0usize;
+        let mut wait = Wait::new(id);
         for (offset, bytes) in &messages {
             let at = base + *offset as u64;
             let message = match rpc::classify(bytes) {
@@ -476,60 +477,13 @@ impl Wire for HttpWire {
                     ))
                 }
             };
-            match message {
-                Message::Response {
-                    id: got,
-                    is_error,
-                    start,
-                    end,
-                } => {
-                    if found.is_some() {
-                        return Err(self.fault(
-                            Duration::ZERO,
-                            "the server sent a second response after the answer",
-                            format!("stream_offset={at}, id={got}, answered_id={id}"),
-                        ));
-                    }
-                    if got != id {
-                        return Err(self.fault(
-                            Duration::ZERO,
-                            "the server answered an id that is not the outstanding request",
-                            format!("stream_offset={at}, id={got}, expected_id={id}"),
-                        ));
-                    }
-                    found = Some(Answer {
-                        is_error,
-                        raw: bytes[start..end].to_vec(),
-                        stream_offset: at + start as u64,
-                    });
-                }
-                Message::Notification { method } => {
-                    notifications += 1;
-                    if method == "notifications/tools/list_changed" {
-                        return Err(self.fault(
-                            Duration::ZERO,
-                            "the server's tool list changed during the session",
-                            format!("stream_offset={at}, method={method}"),
-                        ));
-                    }
-                    if notifications > MAX_NOTIFICATIONS_PER_ANSWER {
-                        return Err(self.fault(
-                            Duration::ZERO,
-                            "the server sent too many notifications",
-                            format!("stream_offset={at}, max={MAX_NOTIFICATIONS_PER_ANSWER}"),
-                        ));
-                    }
-                }
-                Message::ServerRequest { method } => {
-                    return Err(self.fault(
-                        Duration::ZERO,
-                        "the server sent a request of its own, which this client does not answer",
-                        format!("stream_offset={at}, method={method}"),
-                    ));
-                }
+            if let Err((what, detail)) =
+                wait.take(message, bytes, at, format_args!("stream_offset={at}"))
+            {
+                return Err(self.fault(Duration::ZERO, what, detail));
             }
         }
-        let Some(found) = found else {
+        let Some(found) = wait.answer else {
             return Err(self.fault(
                 Duration::ZERO,
                 "the server's answer ended without the response (resumption is not built)",
@@ -559,15 +513,14 @@ impl Wire for HttpWire {
         Ok(Exchange::Answered(found))
     }
 
-    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    fn send(&mut self, bytes: Vec<u8>, deadline: Instant) -> Result<(), OmError> {
         let answer =
             match self.post(&bytes, 4096, deadline)? {
                 Posted::Answer(a) => a,
                 Posted::TimedOut | Posted::TooLarge(_) => return Err(self.fault(
                     Duration::ZERO,
                     "the server did not take a notification in time, or answered it with a body",
-                    "timeout=10s, max_body=4096".to_string(),
+                    "max_body=4096".to_string(),
                 )),
             };
         let base = self.consumed;
@@ -723,6 +676,15 @@ mod tests {
                 "{bad}: {e}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_is_loopback_only_if_it_has_addresses_and_all_are() {
+        let near: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let far: SocketAddr = "10.0.0.1:1".parse().unwrap();
+        assert!(all_loopback(&[near]));
+        assert!(!all_loopback(&[]));
+        assert!(!all_loopback(&[near, far]));
     }
 
     #[test]

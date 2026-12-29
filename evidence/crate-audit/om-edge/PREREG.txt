@@ -1,0 +1,23 @@
+om-edge: predictions, written before they were measured.
+Written 2026-12-28 on 022af912.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (EDG-1 to EDG-5, so not predictions): crates/om-edge/.10x/notes/SITREP.md.
+If this layer fails, a request may reach the gate unframed or a flood may fill the process; the gate still decides who is let in.
+
+LIST A. Checked before the fixes are merged.
+
+A1  Every record `check` lets through can be applied and served without a panic: each field at its least, its most and one past it, one
+    connection of each protocol. Predicted: 0 panics on a 64-bit machine. Wrong with one.
+A2  Before new tests, over half of the planted faults in admit.rs, listen.rs and request.rs pass this crate's own tests unnoticed.
+    Wrong if under half.
+A3  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries only.
+
+B1  hyper has no stable HTTP/3 server by itself; an edge in Rust still takes it from another crate.                  (60 %, end of 2028)
+    Pattern: each HTTP version came to servers years after it came to proxies. Wrong if a hyper release documents HTTP/3 serving as stable.
+B2  A model server's edge limits work done and not streams opened: a client's budget is counted in tokens and time.   (50 %, end of 2028)
+    Pattern: Rapid Reset, then MadeYouReset: every bound on a count was answered by a cheaper way to make work.
+    The step not taken: the edge refuses by the predicted cost of a request, and the receipt says which budget paid.
+    Wrong if neither vLLM nor SGLang documents a per-client budget in tokens or time by 31 Dec 2028.

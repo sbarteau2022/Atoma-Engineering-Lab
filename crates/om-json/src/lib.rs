@@ -38,10 +38,61 @@
 //! a sub-value (`&input[node.start..node.end]`) can be hashed, stored or
 //! compared without re-serializing.
 
+use std::collections::HashSet;
 use std::fmt;
 
 /// The deepest nesting of arrays and objects the reader accepts.
 pub const MAX_DEPTH: usize = 64;
+
+/// How many bytes of `at` spell `text`, when it starts with it: as it is, or
+/// with characters escaped as JSON or Rust's `{:?}` escape them. For what must
+/// not be shown, however a server or an error message writes it.
+pub fn spelled(at: &[u8], text: &str) -> Option<usize> {
+    if at.starts_with(text.as_bytes()) {
+        return Some(text.len());
+    }
+    let hex = |b: &[u8]| u32::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok();
+    let mut i = 0;
+    for c in text.chars() {
+        let mut buf = [0; 4];
+        let plain = c.encode_utf8(&mut buf).as_bytes();
+        let rest = at.get(i..)?;
+        i += match rest {
+            [b'\\', b'u', b'{', more @ ..] => {
+                let n = more.iter().position(|b| *b == b'}')?;
+                (hex(&more[..n])? == c as u32).then_some(n + 4)?
+            }
+            [b'\\', b'u', ..] => {
+                let mut units = [0; 2];
+                let units = c.encode_utf16(&mut units);
+                for (n, unit) in units.iter().enumerate() {
+                    let six = rest.get(6 * n..6 * n + 6)?;
+                    if !six.starts_with(b"\\u") || hex(&six[2..])? != u32::from(*unit) {
+                        return None;
+                    }
+                }
+                6 * units.len()
+            }
+            [b'\\', e, ..] => {
+                let is = match e {
+                    b'n' => '\n',
+                    b'r' => '\r',
+                    b't' => '\t',
+                    b'b' => '\u{8}',
+                    b'f' => '\u{c}',
+                    e => char::from(*e),
+                };
+                (is == c).then_some(2)?
+            }
+            _ if rest.starts_with(plain) => plain.len(),
+            _ => return None,
+        };
+    }
+    Some(i)
+}
+
+/// The most members whose names are searched one by one.
+const FEW: usize = 32;
 
 /// Why a document was refused, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +473,7 @@ impl Parser<'_> {
         self.i += 1;
         let mut members: Vec<Member> = Vec::new();
         self.skip_ws();
+        let mut names = HashSet::new();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
             return Ok(Value::Object(members));
@@ -433,7 +485,17 @@ impl Parser<'_> {
             }
             let key_start = self.i;
             let key = self.string()?;
-            if members.iter().any(|m| m.key == key) {
+            // A set only where an object is long: most have a few members,
+            // and a search of all of them for each grows with the square.
+            let twice = if members.len() < FEW {
+                members.iter().any(|m| m.key == key)
+            } else {
+                if names.is_empty() {
+                    names.extend(members.iter().map(|m: &Member| m.key.clone()));
+                }
+                !names.insert(key.clone())
+            };
+            if twice {
                 return Err(self.err_at(key_start, "a member name appears twice"));
             }
             self.skip_ws();
@@ -664,6 +726,58 @@ mod tests {
             String::from_utf8(out).unwrap(),
             r#"{"a":{"y":false,"z":null},"b":[1.0,"A"]}"#
         );
+    }
+
+    #[test]
+    fn a_text_is_found_however_it_is_escaped() {
+        let text = "p\u{e4}\"s\\w/\u{1f600}\n";
+        let mut json = Vec::new();
+        write_string(&mut json, text);
+        let all = [
+            text.as_bytes().to_vec(),
+            json[1..json.len() - 1].to_vec(),
+            text.escape_debug().to_string().into_bytes(),
+            text.escape_unicode().to_string().into_bytes(),
+            br#"\u0070\u00E4\"\u0073\\w\/\ud83d\uDE00\u000a"#.to_vec(),
+        ];
+        for mut one in all {
+            let shown = String::from_utf8_lossy(&one).into_owned();
+            let len = one.len();
+            assert_eq!(spelled(&one[..len - 1], text), None, "{shown}");
+            one.extend(b"and more");
+            assert_eq!(spelled(&one, text), Some(len), "{shown}");
+            one[0] ^= 1;
+            assert_eq!(spelled(&one, text), None, "{shown}");
+        }
+        assert_eq!(spelled(b"\\b\\f\\r\\t", "\u{8}\u{c}\r\t"), Some(8));
+        for not in [
+            &br"\ud83dxxde00"[..],
+            br"\ud83d\ude01",
+            br"\u{1f601}",
+            br"\",
+        ] {
+            assert_eq!(spelled(not, "\u{1f600}"), None);
+        }
+    }
+
+    /// A name that comes twice is refused at its second place in an object of
+    /// any length, and the time does not grow with the square of the length.
+    #[test]
+    fn a_long_object_is_read_in_time_and_a_name_twice_is_found() {
+        let members = |n: usize| (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>();
+        for n in [1, FEW - 1, FEW, FEW + 1, 200] {
+            let all = members(n).join(",");
+            assert!(parse(format!("{{{all}}}").as_bytes()).is_ok(), "{n}");
+            for again in [0, n - 1] {
+                let e = refused(format!("{{{all},\"{again}\":0}}").as_bytes());
+                assert_eq!((e.offset, e.what.contains("twice")), (all.len() + 2, true));
+            }
+        }
+        let long = format!("{{{}}}", members(200_000).join(","));
+        let started = std::time::Instant::now();
+        parse(long.as_bytes()).unwrap();
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

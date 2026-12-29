@@ -85,6 +85,7 @@ fn a_query_crosses_as_typed_hits_with_the_raw_reply_s_digest_and_only_reads() {
     let (first, second) = query_bodies(&[point_json(&a, &[]), point_json(&b, &[])]);
     let (port, got) = capture(vec![answer(200, &first), answer(200, &second)]);
     let mut lib = open(port, Some("OM_HOSTED_TEST_PORT_KEY_OK"));
+    assert_eq!(lib.asked(), 0);
     let identity = lib.identity();
     assert_eq!(identity, lib.library().identity());
     let got_answer = lib.query(b"finding", 4).unwrap();

@@ -1,0 +1,3 @@
+om-harness-mcp, independent review 1 (2026-12-28).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+One review looked at crates 14 to 16 together: evidence/crate-audit/om-hosted/review-1.txt.

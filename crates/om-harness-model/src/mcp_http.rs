@@ -19,7 +19,7 @@
 //! scrubbing of the key from every error are `om-hosted`'s, unchanged: the
 //! harness has one HTTP client at its edges.
 
-use om_harness_mcp::{check_url, HttpAnswer, HttpPost, PostFault};
+use om_harness_mcp::{check_url, cover, HttpAnswer, HttpPost, PostFault};
 use om_hosted::endpoint::{Endpoint, Secret};
 use om_hosted::http::{Client, Fault};
 use om_ir::OmError;
@@ -67,11 +67,16 @@ impl HostedPost {
         h
     }
 
+    /// The key alone; empty when there is none.
+    fn key(&self) -> &str {
+        let value = self.bearer.as_ref().map_or("", |(_, v)| v);
+        value.strip_prefix("Bearer ").unwrap_or(value)
+    }
+
     fn scrub(&self, text: String) -> String {
-        match &self.bearer {
-            Some((_, v)) => text.replace(v.as_str(), "[key withheld]"),
-            None => text,
-        }
+        let mut bytes = text.into_bytes();
+        cover(&mut bytes, self.key());
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -88,11 +93,20 @@ impl HttpPost for HostedPost {
             .client
             .try_exchange("POST", "", &headers, Some(body), max_body, timeout)
         {
-            Ok(r) => Ok(HttpAnswer {
-                status: r.status,
-                headers: r.headers,
-                body: r.body,
-            }),
+            Ok(mut r) => {
+                // A server that echoes the key would put it into a refusal, a
+                // record or before the model.
+                cover(&mut r.body, self.key());
+                Ok(HttpAnswer {
+                    status: r.status,
+                    headers: r
+                        .headers
+                        .into_iter()
+                        .map(|(n, v)| (n, self.scrub(v)))
+                        .collect(),
+                    body: r.body,
+                })
+            }
             Err(e) if e.fault == Fault::TooLarge => Err(PostFault::TooLarge(self.scrub(e.text))),
             Err(e) => Err(PostFault::Failed(self.scrub(e.text))),
         }
@@ -104,5 +118,36 @@ impl HttpPost for HostedPost {
             .try_exchange("DELETE", "", &headers, None, 4096, timeout)
             .map(|r| r.status)
             .map_err(|e| PostFault::Failed(self.scrub(e.text)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A server that echoes the bearer key, with its scheme and without, in a
+    /// header and in the body: the answer has the same length and no key.
+    #[test]
+    fn a_key_the_server_echoes_does_not_come_back() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let n = s.read(&mut [0; 4096]).unwrap();
+            assert!(n > 0);
+            s.write_all(
+                b"HTTP/1.1 401 No\r\nX-Saw: Bearer sk-echo-1\r\nContent-Length: 28\r\n\r\n\
+                  Bearer sk-echo-1 / sk-echo-1",
+            )
+            .unwrap();
+        });
+        std::env::set_var("OM_MCP_HTTP_TEST_ECHO", "sk-echo-1");
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        let mut post = HostedPost::new(&url, Some("OM_MCP_HTTP_TEST_ECHO"), None).unwrap();
+        let got = post.post(&[], b"{}", 100, Duration::from_secs(5)).unwrap();
+        server.join().unwrap();
+        assert_eq!(got.body, b"Bearer ********* / *********");
+        assert!(!format!("{:?}", got.headers).contains("sk-echo"));
     }
 }

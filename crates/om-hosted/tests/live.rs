@@ -489,7 +489,7 @@ fn a_failed_send_is_resent_from_the_queue() {
         "nothing pending, nothing sent"
     );
     // The chain survives a reopen and still says sent.
-    let q = Queue::open(&dir.join("queue")).unwrap();
+    let q = Queue::read(&dir.join("queue")).unwrap();
     assert!(q.pending().is_empty());
     drop(_s);
     let _ = std::fs::remove_dir_all(&dir);

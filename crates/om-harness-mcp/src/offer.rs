@@ -88,16 +88,17 @@
 //!   values.
 //! - a number is refused past 64 bytes or a six-digit exponent.
 
-use crate::json::{self, Node, Value};
 use crate::stdio::ListedTool;
 use om_harness::ir::harness_loop::{
     ArgValue, ParamDecl, ParamType, ToolOffer, MAX_ARRAY_ITEMS, MAX_ENUM_VALUES,
     MAX_ENUM_VALUE_BYTES, MAX_PARAM_NESTING,
 };
 use om_ir::OmError;
+use om_json::{self as json, Node, Value};
+use std::collections::BTreeSet;
 
 /// The largest `maxLength` read, the plan's bound on a string parameter.
-pub const MAX_STRING_BYTES: u32 = 1 << 20;
+const MAX_STRING_BYTES: u32 = 1 << 20;
 
 fn refuse(tool: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!(
@@ -291,18 +292,18 @@ impl Read<'_> {
             }
         }
         let declared = properties.and_then(Node::as_object).unwrap_or(&[]);
-        for wanted in &names {
-            if !declared.iter().any(|m| m.key == *wanted) {
-                return Err(self.refuse(
-                    "required names a property the schema does not declare",
-                    format!("property={:?}", joined(prefix, wanted)),
-                ));
-            }
+        let has: BTreeSet<&str> = declared.iter().map(|m| m.key.as_str()).collect();
+        if let Some(wanted) = names.iter().find(|name| !has.contains(*name)) {
+            return Err(self.refuse(
+                "required names a property the schema does not declare",
+                format!("property={:?}", joined(prefix, wanted)),
+            ));
         }
+        let names: BTreeSet<&str> = names.into_iter().collect();
         let mut params = Vec::with_capacity(declared.len());
         for member in declared {
             let path = joined(prefix, &member.key);
-            let is_required = names.contains(&member.key.as_str());
+            let is_required = names.contains(member.key.as_str());
             params.push(self.decl(&member.key, &path, &member.value, is_required, nesting)?);
         }
         params.sort_by(|a, b| a.name.cmp(&b.name));
@@ -746,6 +747,19 @@ mod tests {
     }
 
     #[test]
+    fn every_bound_holds_at_its_limit() {
+        let listed_x = listed("t", r#"{"type":"object"}"#);
+        assert!(tool_offer(&listed_x, MAX_STRING_BYTES, MAX_ARRAY_ITEMS).is_ok());
+        assert!(tool_offer(&listed_x, MAX_STRING_BYTES + 1, 1).is_err());
+        assert!(tool_offer(&listed_x, 1, MAX_ARRAY_ITEMS + 1).is_err());
+        // A minimum equal to its maximum.
+        one(r#"{"type":"integer","minimum":3,"maximum":3}"#);
+        one(r#"{"type":"array","items":{"type":"boolean"},"minItems":2,"maxItems":2}"#);
+        let longest = "e".repeat(MAX_ENUM_VALUE_BYTES);
+        one(&format!(r#"{{"type":"string","enum":["{longest}"]}}"#));
+    }
+
+    #[test]
     fn the_three_types_are_read_with_their_bounds_in_name_order() {
         let offer = offer(
             r#"{"type":"object","properties":{"z":{"type":"boolean"},"a":{"type":"string","maxLength":7,"description":"the a"},"m":{"type":"integer","minimum":-2,"maximum":9}},"required":["a","m"],"additionalProperties":false}"#,
@@ -1027,7 +1041,7 @@ mod tests {
             "required on an object with no properties",
         );
         refused_x(
-            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["b"]}"#,
+            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["b","a","0"]}"#,
             "property=\"x.b\"",
         );
         refused_x(
