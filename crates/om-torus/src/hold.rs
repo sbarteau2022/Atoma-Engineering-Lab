@@ -34,8 +34,8 @@ pub enum Refuse {
     Overflow,
     /// The step is earlier than the step the record was last touched.
     Step { now: u64, touched: u64 },
-    /// `ρ` is above zero and `1 − ρ` rounds to 1 in Q32.31: no leak would be
-    /// applied.
+    /// `ρ` is above zero and rounds to nothing in Q32.31 (it is under half a
+    /// unit, so `1 − ρ` is 1): no leak would be applied.
     LeakBelowUnit,
     /// Reading a record `steps` old would take more than [`MAX_READ_STEPS`]
     /// multiplications. What is held is left as it was.
@@ -63,7 +63,9 @@ impl fmt::Display for Refuse {
                 )
             }
             Refuse::Duplicate => f.write_str("fingerprint is already held"),
-            Refuse::LeakBelowUnit => f.write_str("leak is above zero and under one Q32.31 unit"),
+            Refuse::LeakBelowUnit => {
+                f.write_str("leak is above zero and rounds to nothing in Q32.31")
+            }
             Refuse::Gap { steps } => write!(
                 f,
                 "a read {steps} steps on takes more than {MAX_READ_STEPS} steps"
@@ -152,7 +154,9 @@ impl Hold {
         self.records.is_empty()
     }
 
-    /// Drop every record that is below `θ` at `now`. Returns how many.
+    /// Drop every record that is below `θ` at `now`, and every record whose
+    /// read at `now` is [`Refuse::Gap`]: no read at that step or later can
+    /// answer it. Returns how many.
     pub fn sweep(&mut self, now: u64) -> usize {
         let before = self.records.len();
         let kept: Vec<Record> = self
@@ -163,7 +167,7 @@ impl Hold {
                 now < r.touched()
                     || self
                         .leaked(r.amplitude(), now - r.touched())
-                        .map_or(true, |a| a >= self.theta)
+                        .is_ok_and(|a| a >= self.theta)
             })
             .collect();
         self.records = kept;
@@ -260,13 +264,19 @@ impl Hold {
 
     /// The leak a read uses: one [`om_fixed::cordic::mul`] per step.
     /// `ρ = 0` changes nothing. Below `θ` the loop stops. This is not the
-    /// big-integer oracle.
+    /// big-integer oracle. A read of more than [`MAX_READ_STEPS`] steps is
+    /// refused before the loop where [`lower_bound`] shows that it would still
+    /// be at the floor or above after that many. Where it is so and the bound
+    /// can not show it, the loop runs that long and then refuses.
     fn leaked(&self, amplitude: f64, dt: u64) -> Result<f64, Refuse> {
         if self.rho == 0.0 || dt == 0 {
             return Ok(amplitude);
         }
         let keep = from_f64(1.0 - self.rho);
         let mut q = from_f64(amplitude);
+        if dt > MAX_READ_STEPS && lower_bound(q, keep).to_f64() >= self.theta {
+            return Err(Refuse::Gap { steps: dt });
+        }
         for step in 0..dt {
             if q.to_f64() < self.theta {
                 break;
@@ -307,6 +317,23 @@ impl Hold {
         }
         Ok(Some(idx))
     }
+}
+
+/// A value that `q`, not negative, is at or above after [`MAX_READ_STEPS`]
+/// multiplications by `keep`, worked out in 1,024 parts. One multiplication
+/// takes off `q·(1 − keep)` rounded up, and no later one takes off more.
+fn lower_bound(q: Q32_31, keep: Q32_31) -> Q32_31 {
+    const PARTS: u64 = 1024;
+    let lost = i128::from(Q32_31::ONE.0 - keep.0);
+    let each = i128::from(MAX_READ_STEPS / PARTS);
+    let mut low = i128::from(q.0);
+    for _ in 0..PARTS {
+        low -= each * ((low * lost + ((1 << 31) - 1)) >> 31);
+        if low <= 0 {
+            return Q32_31::ZERO;
+        }
+    }
+    Q32_31(low as i64)
 }
 
 /// Largest surprise one recall takes, in nats. The fixed-point exponential
@@ -529,6 +556,21 @@ mod wide {
 mod tests {
     use super::*;
     use om_fixed::cordic::mul;
+
+    #[test]
+    fn the_bound_is_never_above_what_the_loop_reaches() {
+        for (amplitude, lost) in [(1.0, 1), (2.0, 2), (1000.0, 100), (3.0e-6, 5)] {
+            let q = from_f64(amplitude);
+            let keep = Q32_31(Q32_31::ONE.0 - lost);
+            let reached = (0..MAX_READ_STEPS).fold(q, |q, _| mul(q, keep));
+            let bound = lower_bound(q, keep);
+            assert!(bound <= reached, "{amplitude} {lost}");
+            // And it is close enough to be of use at the slowest leaks.
+            if lost <= 2 {
+                assert!(bound.0 > reached.0 / 100 * 99, "{amplitude} {lost}");
+            }
+        }
+    }
 
     fn fp(i: usize) -> Fingerprint {
         let mut bytes = [0u8; 32];

@@ -148,31 +148,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     s
 }
 
-/// Bytes read per token by a mind read over an atom store with no index.
-///
-/// This is the stage (a) reference count (PR-DECOUPLE-1): the executor must
-/// read every one of `atoms` keys to score them, then the `top_k` values.
-/// Scores and softmax weights are `top_k` scalars each. Keys and values are
-/// f64 in this reference; a real executor at bf16 or int8 reports its own
-/// bytes under its own precision.
-///
-/// ```text
-/// bytes = atoms · d · 8          // read every key (full search)
-///       + top_k · d · 8          // read the top-K values
-///       + top_k · 8              // scores
-///       + top_k · 8              // softmax weights
-/// ```
-pub fn bytes_read_per_token_full_search(d: usize, atoms: usize, top_k: usize) -> usize {
-    atoms * d * 8 + top_k * d * 8 + top_k * 8 * 2
-}
-
-/// Bytes read per token by a mind read with an index that returns the top-`K`
-/// directly (no full-A scan). This is the lower-bound count the §3.7.10 kill
-/// line is compared against when an index is wired in.
-pub fn bytes_read_per_token_indexed(d: usize, top_k: usize) -> usize {
-    top_k * d * 8 * 2 + top_k * 8 * 2
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,21 +289,5 @@ mod tests {
         let values = vec![vec![1.0, 0.0], vec![2.0, 0.0], vec![3.0, 0.0]];
         let y = read_f64(&h, &keys, &values, 1).unwrap();
         assert_eq!(y, values[0]);
-    }
-
-    #[test]
-    fn bytes_full_search_is_the_atom_count_times_d() {
-        assert_eq!(
-            bytes_read_per_token_full_search(4, 8, 2),
-            8 * 4 * 8 + 2 * 4 * 8 + 2 * 8 * 2
-        );
-    }
-
-    #[test]
-    fn bytes_indexed_is_two_k_d() {
-        assert_eq!(
-            bytes_read_per_token_indexed(4, 2),
-            2 * 4 * 8 * 2 + 2 * 8 * 2
-        );
     }
 }

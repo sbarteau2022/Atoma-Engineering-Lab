@@ -81,12 +81,12 @@ const REFERENCE: [(&str, &str, usize); 12] = [
     ("clock.rs", "two_oscillator_weight", 2),
     ("clock.rs", "State::advance", 1),
     ("ledger.rs", "Ledger::new", 1),
-    ("ledger.rs", "Ledger::step", 6),
+    ("ledger.rs", "Ledger::step", 5),
     ("ledger.rs", "Ledger::amplitude", 1),
 ];
 
 fn production(source: &str) -> &str {
-    match source.find("#[cfg(test)]") {
+    match source.find("#[cfg(test)]\nmod ") {
         Some(at) => &source[..at],
         None => source,
     }

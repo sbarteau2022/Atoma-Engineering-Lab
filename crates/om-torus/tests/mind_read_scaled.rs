@@ -11,10 +11,9 @@
 //! and hand-written cases; the one generated input is in the ignored timing
 //! test and is named there.
 
-use om_torus::mind_read::{self, read_f64};
+use om_torus::mind_read::read_f64;
 use om_torus::mind_read_scaled::{
-    bytes_read_per_token, bytes_read_per_token_indexed, Read, Refuse, Scaled, Table, MAX_BITS,
-    MAX_EXP, MAX_TOP_K, MIN_BITS,
+    Read, Refuse, Scaled, Table, MAX_BITS, MAX_EXP, MAX_TOP_K, MIN_BITS,
 };
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -348,11 +347,6 @@ fn keys_times_two_to_the_s_with_the_query_divided_by_it_is_the_same_read() {
         let h = Scaled::quantize(&c.h, MAX_BITS).unwrap();
         let want = table.read(&h, c.top_k).unwrap();
         for s in [-300, -7, 5, 250] {
-            // Through the exponent alone.
-            let moved = table.keys_scaled_by(s).unwrap();
-            let got = moved.read(&h.scaled_by(-s).unwrap(), c.top_k).unwrap();
-            assert_eq!(got, want, "{} s={s}", c.name);
-            // And through the f64 inputs.
             let minted = Table::mint(&rows_times(&c.keys, s), &c.values, MAX_BITS).unwrap();
             let q = Scaled::quantize(&times(&c.h, -s), MAX_BITS).unwrap();
             assert_eq!(minted.read(&q, c.top_k).unwrap(), want, "{} s={s}", c.name);
@@ -367,11 +361,8 @@ fn values_times_two_to_the_s_move_only_the_output_exponent() {
         let h = Scaled::quantize(&c.h, MAX_BITS).unwrap();
         let want = table.read(&h, c.top_k).unwrap();
         for s in [-300, -7, 5, 250] {
-            let got = table
-                .values_scaled_by(s)
-                .unwrap()
-                .read(&h, c.top_k)
-                .unwrap();
+            let moved = Table::mint(&c.keys, &rows_times(&c.values, s), MAX_BITS).unwrap();
+            let got = moved.read(&h, c.top_k).unwrap();
             assert_eq!(got.atoms, want.atoms);
             assert_eq!(got.weights, want.weights);
             assert_eq!(got.num, want.num);
@@ -671,46 +662,6 @@ fn a_gap_too_wide_for_the_softmax_has_weight_zero_and_the_best_atom_never_does()
     assert!(r.weights[0] > 0);
     assert_eq!(&r.weights[1..], &[0, 0]);
     assert_eq!(r.to_f64(), vec![3.0]);
-}
-
-// ---- bytes ------------------------------------------------------------------
-
-#[test]
-fn the_bytes_a_read_touches_at_each_width() {
-    // d and the atom count of this table are arguments; nothing here is a
-    // model's constant.
-    for (d, atoms, k) in [(1024usize, 4096usize, 32usize), (8, 8, 3)] {
-        let f64_scan = mind_read::bytes_read_per_token_full_search(d, atoms, k);
-        let wide = bytes_read_per_token(d, atoms, k, 16);
-        let narrow = bytes_read_per_token(d, atoms, k, 8);
-        assert_eq!(wide, (atoms + k) * (2 * d + 4) + 16 * k);
-        assert_eq!(narrow, (atoms + k) * (d + 4) + 16 * k);
-        assert_eq!(
-            bytes_read_per_token_indexed(d, k, 16),
-            2 * k * (2 * d + 4) + 16 * k
-        );
-        // A row carries a 4-byte exponent, so the ratio to f64 approaches
-        // 4 and 8 only as d grows; it is asserted at the wide shape.
-        if d >= 1024 {
-            assert!(wide * 399 < f64_scan * 100 && wide * 4 > f64_scan);
-            assert!(narrow * 796 < f64_scan * 100 && narrow * 8 > f64_scan);
-        }
-        // What `read_f64` moves is more than its own count says: it tests
-        // h, every key and every value for finiteness on every call, then
-        // reads h and every key again to score, then the top K values. So
-        // its traffic is about three times its count at the wide shape
-        // (R15 F5); the count itself is of distinct bytes.
-        let f64_validation = (2 * atoms + 1) * d * 8;
-        let f64_traffic = (3 * atoms + 2 + k) * d * 8 + 16 * k;
-        assert!(f64_validation > f64_scan);
-        assert_eq!(
-            f64_traffic,
-            f64_validation + (atoms + 1 + k) * d * 8 + 16 * k
-        );
-        if d >= 1024 {
-            assert!(f64_traffic * 100 > f64_scan * 298 && f64_traffic < f64_scan * 3);
-        }
-    }
 }
 
 // ---- time, on the machine that runs it ---------------------------------------

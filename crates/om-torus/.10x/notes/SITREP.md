@@ -17,7 +17,7 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | TOR-5 | owner | kernel::RunningQ loses the hull at high degree (59 of 200 reads empty at n=24). Already recorded in ONE_MIND with the question whether kernel.rs and its Metal twin are rebuilt. Not to be fixed here | fixed point sum of near cancelling terms | none |
 | TOR-6 | owner | recall_store::Chain and record have no shipped user since the lane R chain was removed; one test here and one line of om-server's atom_store test (result thrown away) use them | left after a removal | P2 |
 | TOR-7 | low | text that is false: the Cargo description says no caller in the server yet; the note on VERSION_NAMED still leans on Chain | not kept up | P1 |
-| TOR-8 | low | the checked Q32.31 helpers are written four times (kernel, ledger, clock, hold); consensus is public with no user outside the crate and panics on a position out of range; mind_read::bytes_read_per_token_ff is replaced by ff_read::block_bytes; feed works the gain out twice; a store builds its table of 65,536 entries at each decode (about 6 ms) | copies and left overs | P1 |
+| TOR-8 | low | the checked Q32.31 helpers are written four times (kernel, ledger, clock, hold); consensus is public with no user outside the crate and panics on a position out of range; mind_read::bytes_read_per_token_ff is replaced by ff_read::block_bytes; feed works the gain out twice; a store builds its table of 65,536 entries at each decode (21 ms at best on the audit machine, release build, under load) | copies and left overs | P1 |
 
 Suspected, not proved, not counted: the feed gain loses bits above 2^53 through to_f64; the step check of Flux::new is done in f64 close to pi.
 
@@ -36,3 +36,5 @@ Suspected, not proved, not counted: the feed gain loses bits above 2^53 through 
 **Recorded values were asked before refusing.** The pinned vectors scripts/verify/d2_vectors.txt were decoded: leak rates 0.05, 0.1 and 0.2, degrees 1 to 8, steps up to 40. ONE_MIND.md and evidence/ were searched for a leak written as e-9 or smaller and for a kernel degree above 32: none. The callers in other crates were listed with git grep.
 
 **Not read.** The inline test modules and tests/ line by line.
+
+**After the independent review.** Kept though no shipped source uses them: `ff_read`'s reads and costs (ONE_MIND names the module as waiting for TC-1), `LedgerQ::from_regulator` (named in L7b), `two_oscillator_weight` and `read_f64` (f64 references), `scores_in_order` (the full sort the selection is checked against), `to_scaled` (in the pinned read digest), `BlockState::floor_sums` (the block vector test compares those words). The other items on the review's list for this crate are removed.

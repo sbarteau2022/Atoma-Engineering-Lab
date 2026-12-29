@@ -76,9 +76,9 @@ fn a_read_that_would_take_too_many_steps_is_refused() {
     let (f, v) = (Fingerprint([1; 32]), PredictorVersion(1));
     assert_eq!(h.query(f, v, 100_000_000).unwrap_err(), too_long);
     assert_eq!(h.recall(f, v, 100_000_000, 0.0).unwrap_err(), too_long);
-    // What can not be read is not given up.
-    assert_eq!(h.sweep(100_000_000), 0);
-    assert_eq!(h.len(), 1);
+    // A sweep at that step drops what no later read can answer.
+    assert_eq!(h.sweep(100_000_000), 1);
+    assert!(h.is_empty());
     // A long gap that ends early below the floor is read as before.
     let mut fast = Hold::new(0.5, 1.0).unwrap();
     fast.insert(record(2.0)).unwrap();
@@ -123,4 +123,23 @@ fn a_store_of_the_greatest_degree_is_built_and_read() {
     };
     let s = Store::build(params, &[vec![1, 2, 3, 4]]).unwrap();
     assert_eq!(Store::decode(&s.encode()).unwrap().digest(), s.digest());
+}
+
+#[test]
+fn a_fingerprint_is_put_in_again_only_once_it_has_faded() {
+    let at = |step: u64| Record::new(Fingerprint([1; 32]), 2.0, PredictorVersion(1), step).unwrap();
+    let mut h = Hold::new(0.5, 1.0).unwrap();
+    h.insert(at(10)).unwrap();
+    assert_eq!(
+        h.insert(at(9)).unwrap_err(),
+        hold::Refuse::Step {
+            now: 9,
+            touched: 10
+        }
+    );
+    // At the step it was touched, and at the floor itself, it is still held.
+    assert_eq!(h.insert(at(10)).unwrap_err(), hold::Refuse::Duplicate);
+    assert_eq!(h.insert(at(11)).unwrap_err(), hold::Refuse::Duplicate);
+    h.insert(at(12)).unwrap();
+    assert_eq!(h.len(), 1);
 }

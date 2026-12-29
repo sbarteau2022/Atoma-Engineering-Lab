@@ -460,8 +460,7 @@ impl Store {
 
     /// [`Store::build_with_pieces`] with one 32-byte name per stream (packet
     /// CIRC-3): the digest of the atom each stream was read from. The names
-    /// are part of the store's bytes and so of its digest, and a read that
-    /// recalls from a stream binds that stream's name into its receipt.
+    /// are part of the store's bytes and so of its digest.
     pub fn build_named(
         params: Params,
         streams: &[Vec<u32>],
@@ -801,8 +800,7 @@ impl Store {
     /// Token by token, the next token with the most weight among the voters
     /// that agree so far, while it holds at least half of their weight.
     /// Voters are most recent first; a tie on weight goes to the token whose
-    /// most recent voter is the latest. Voters are store positions; public so a
-    /// caller that chose voters by another address votes the same way.
+    /// most recent voter is the latest. Voters are store positions.
     fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
         let mut out = Vec::new();
         let mut from = voters.first().map(|v| v.0).unwrap_or(0);
@@ -1001,5 +999,22 @@ impl<'a> Reader<'a> {
         let mut a = [0u8; 8];
         a.copy_from_slice(s);
         Ok(u64::from_le_bytes(a))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_degree_has_its_own_table() {
+        for degree in [2, 7] {
+            let params = Params {
+                degree,
+                ..CARD_PARAMS
+            };
+            let store = Store::build(params, &[vec![1, 2, 3, 4]]).unwrap();
+            assert!(store.table == kernel_table(degree), "degree {degree}");
+        }
     }
 }

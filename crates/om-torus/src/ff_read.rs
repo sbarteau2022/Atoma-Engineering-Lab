@@ -9,8 +9,8 @@
 //! §3.7.10 reads a feed-forward block as a memory of keys and values and asks
 //! whether a read of a few of them can stand in for the block at fewer bytes
 //! a token. That question has a kill line in bytes, and the counts it was
-//! compared with ([`crate::mind_read`]) are formulas for a two-matrix block
-//! that no read path feeds. The served block is gated: three matrices. This
+//! first compared with were formulas for a two-matrix block that no read path
+//! fed. The served block is gated: three matrices. This
 //! module states the block as it is, gives the reads that could replace it,
 //! and counts every row where the read uses it, so the kill line is read off
 //! the code path.

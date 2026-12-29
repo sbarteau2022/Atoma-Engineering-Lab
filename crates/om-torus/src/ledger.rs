@@ -67,8 +67,6 @@ pub struct Ledger {
     octave: f64,
     /// Balance log-amplitude. Not a turn index. Shifts land here too.
     u: f64,
-    /// `ln(a')` of the latest step, before the shifts.
-    unshifted: f64,
     /// Shifts applied on the latest step.
     last_shifts: u64,
     prev_lift: Option<f64>,
@@ -111,7 +109,6 @@ impl Ledger {
             threshold,
             octave,
             u,
-            unshifted: u,
             last_shifts: 0,
             prev_lift: None,
             lift_ratio: None,
@@ -172,31 +169,10 @@ impl Ledger {
             _ => None,
         };
         self.prev_lift = Some(d);
-        self.unshifted = next.ln();
         self.last_shifts = extra;
         self.u = u;
         self.crossings = self.crossings.checked_add(extra).ok_or(Refuse::Overflow)?;
         Ok(())
-    }
-
-    /// `u + shifts · U` of the latest step. This is `ln` of the balance
-    /// after the leak and before the shifts. There is no second account.
-    pub fn carried_log(&self) -> f64 {
-        self.u + (self.last_shifts as f64) * self.octave
-    }
-
-    /// `c / ρ`, the amplitude an unfed balance falls toward (F3).
-    /// Refuses at `ρ = 0` instead of dividing (P3).
-    pub fn decay_limit(&self) -> Result<f64, Refuse> {
-        if self.rho == 0.0 {
-            return Err(Refuse::Undefined);
-        }
-        Ok(self.c / self.rho)
-    }
-
-    /// Log-amplitude of the balance.
-    pub fn log_amplitude(&self) -> f64 {
-        self.u
     }
 
     /// Amplitude `e^u` of the balance.
@@ -220,11 +196,6 @@ impl Ledger {
     /// How many times the balance amplitude reached the threshold.
     pub fn crossings(&self) -> u64 {
         self.crossings
-    }
-
-    /// Log of the balance on the latest step, before shifts.
-    pub fn unshifted_log(&self) -> f64 {
-        self.unshifted
     }
 
     /// Shifts the latest step applied to this same account.
@@ -446,9 +417,6 @@ mod tests {
         assert_eq!(Ledger::new(0.0, 0.0, 0.0, 0.7, 1.0), Err(Refuse::Threshold));
         assert_eq!(Ledger::new(0.0, 0.0, 1.0, 0.0, 1.0), Err(Refuse::Octave));
         assert_eq!(Ledger::new(0.0, 0.0, 1.0, 0.7, 0.0), Err(Refuse::Amplitude));
-        // P3 passes ρ = 0. The constructor accepts it. c/ρ does not.
-        let stalled = open(0.0, 0.02, 1.0, 0.7, 1.0);
-        assert_eq!(stalled.decay_limit(), Err(Refuse::Undefined));
         let mut ledger = open(0.1, 0.02, 1.0, 0.7, 1.0);
         assert_eq!(ledger.step(0.0), Err(Refuse::Gain));
         assert_eq!(ledger.step(f64::NAN), Err(Refuse::Gain));
@@ -464,8 +432,7 @@ mod tests {
         let c = 0.02;
         let start = 5.0;
         let mut ledger = open(rho, c, start, 0.7, start);
-        let u0 = ledger.log_amplitude();
-        assert!((ledger.decay_limit().unwrap() - c / rho).abs() < 1e-15);
+        let u0 = ledger.u;
         for turn in 1..=400 {
             ledger.step(1.0).unwrap();
             // L6 reads the ratio from turns 3 to 5, while the lifts are still
@@ -483,7 +450,7 @@ mod tests {
         println!(
             "F3 after 400 turns a = {a:.6} (check c/rho = {:.6}); log {u0:.6} -> {:.6}",
             c / rho,
-            ledger.log_amplitude()
+            ledger.u
         );
         assert!((a - c / rho).abs() < 1e-9, "a = {a}");
         // On the plateau the lifts are rounding. No ratio is offered, so the
@@ -491,7 +458,7 @@ mod tests {
         assert!(ledger.flat());
         assert_eq!(ledger.lift_ratio(), None);
         assert!(a < start);
-        assert!(ledger.log_amplitude() < u0);
+        assert!(ledger.u < u0);
         assert_eq!(ledger.crossings(), 0);
 
         // F3 (i): the next value depends on the stored amplitude, not on a turn index.
@@ -546,8 +513,7 @@ mod tests {
             ledger.step(1.0).unwrap();
             assert_eq!(ledger.amplitude(), stall);
         }
-        assert!(ledger.log_amplitude() >= 1.0_f64.ln());
-        assert_eq!(ledger.decay_limit(), Err(Refuse::Undefined));
+        assert!(ledger.u >= 1.0_f64.ln());
 
         // The check's other half: ρ = 0.05, same gains, then 2000 unfed turns.
         let rho_decay = 0.05;
@@ -671,10 +637,13 @@ mod tests {
 
         let mut ledger = open(0.05, 0.02, 1.2, octave, 0.8);
         for _ in 0..40 {
+            let next = (1.0 - ledger.rho) * 1.4 * ledger.amplitude() + ledger.c;
             ledger.step(1.4).unwrap();
-            let gap = (ledger.carried_log() - ledger.unshifted_log()).abs();
+            // The shifts carry what they took off the log.
+            let carried = ledger.u + (ledger.last_shifts() as f64) * ledger.octave;
+            let gap = (carried - next.ln()).abs();
             assert!(gap < 1e-9, "carry gap {gap}");
-            let round = (ledger.log_amplitude() - ledger.amplitude().ln()).abs();
+            let round = (ledger.u - ledger.amplitude().ln()).abs();
             assert!(round < 1e-12, "log round trip {round}");
         }
         assert!(ledger.crossings() > 0, "the leaking balance did cross");

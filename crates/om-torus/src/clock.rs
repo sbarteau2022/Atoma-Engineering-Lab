@@ -326,10 +326,6 @@ impl Phase {
         }
         Ok(())
     }
-
-    fn unwrapped(self) -> f64 {
-        (self.wind as f64) * TAU + self.frac
-    }
 }
 
 /// f64 state. The position index and both winding counts are kept.
@@ -388,14 +384,6 @@ impl State {
 
     pub fn wind_slow(&self) -> i64 {
         self.slow.wind
-    }
-
-    pub fn fast_unwrapped(&self) -> f64 {
-        self.fast.unwrapped()
-    }
-
-    pub fn slow_unwrapped(&self) -> f64 {
-        self.slow.unwrapped()
     }
 
     /// Advance one position by the disturbance `ξ` in radians.
@@ -658,6 +646,10 @@ impl StateQ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unwrapped(phase: Phase) -> f64 {
+        (phase.wind as f64) * TAU + phase.frac
+    }
 
     /// `check_f` draws disturbances from `random.Random(seed).gauss(0, σ)`.
     /// This is that generator: MT19937 seeded by `init_by_array`, then the
@@ -926,12 +918,12 @@ mod tests {
         let mut state = clock.start();
         let mut largest = 0.0_f64;
         for i in 0..200 {
-            let before = state.fast_unwrapped();
+            let before = unwrapped(state.fast);
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped(), "position {i}");
             assert_eq!(ev.position(), i as u64);
             largest = largest.max(ev.fast_step().abs());
-            assert!((state.fast_unwrapped() - before - ev.fast_step()).abs() < 1e-9);
+            assert!((unwrapped(state.fast) - before - ev.fast_step()).abs() < 1e-9);
         }
         println!(
             "A2 largest fast step over 200 positions {largest:.3} < π; margin {:.3}",
@@ -940,8 +932,8 @@ mod tests {
         assert!(largest < pi);
         assert!((largest - step).abs() < 1e-12);
         assert_eq!(state.slips(), 0);
-        assert!((state.fast_unwrapped() - 200.0 * step).abs() < 1e-9);
-        assert!((state.slow_unwrapped() - 200.0 * step / 2.0).abs() < 1e-9);
+        assert!((unwrapped(state.fast) - 200.0 * step).abs() < 1e-9);
+        assert!((unwrapped(state.slow) - 200.0 * step / 2.0).abs() < 1e-9);
     }
 
     /// Every injected disturbance that pushes the fast step to magnitude at
@@ -956,9 +948,9 @@ mod tests {
         let mut seen = Vec::new();
         for i in 0..50 {
             let xi = if i % 7 == 0 { pi } else { 0.0 };
-            let before = state.fast_unwrapped();
+            let before = unwrapped(state.fast);
             let ev = state.advance(clock, xi).unwrap();
-            let moved = state.fast_unwrapped() - before;
+            let moved = unwrapped(state.fast) - before;
             assert!(
                 (moved - ev.fast_step()).abs() < 1e-9,
                 "step wrapped away at {i}: moved {moved}, reported {}",
@@ -988,7 +980,7 @@ mod tests {
         }
         assert_eq!(phase.slips(), 0);
         assert!(phase.wind_fast() >= 1);
-        assert!((phase.fast_unwrapped() - 12.0).abs() < 1e-9);
+        assert!((unwrapped(phase.fast) - 12.0).abs() < 1e-9);
     }
 
     /// Check H1. Weight `3/2 + 2 cos d_s + 1/2 cos d_f`. Unlocked minimum −1,
@@ -1095,7 +1087,7 @@ mod tests {
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped());
             points.push(state.fast() / TAU);
-            let unwrapped = state.fast_unwrapped();
+            let unwrapped = unwrapped(state.fast);
             assert!(
                 (unwrapped - (k as f64) * step).abs() < 1e-8,
                 "k={k} unwrapped {unwrapped}"
@@ -1154,8 +1146,8 @@ mod tests {
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped());
             assert!((ev.fast_step() - step).abs() < 1e-12);
-            assert!((state.fast_unwrapped() - prev - step).abs() < 1e-9);
-            prev = state.fast_unwrapped();
+            assert!((unwrapped(state.fast) - prev - step).abs() < 1e-9);
+            prev = unwrapped(state.fast);
             assert_eq!(state.position(), (i + 1) as u64);
             assert!(state.offset().abs() < 1e-9);
         }

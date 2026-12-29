@@ -18,3 +18,15 @@ time. The six were in Hold::insert, Hold::sweep and the size of the table list; 
 faults were not planted again after that.
 
 NOT RUN: the Metal twin of kernel.rs (no Mac).
+
+Independent review
+Found: no value computed differently and no new panic. To be put right: a refusal said "under one unit" for "rounds to nothing" (under half a
+unit); -2^32, which Q32.31 holds, was refused; a record too old to be read stayed for good, and each call paid 2^24 steps before saying so; a
+fault planted in the kernel table's cache was noticed by no test; false comments in recall_store.rs and feed.rs; three faults in Hold::insert
+passed; public items that no shipped source uses.
+Done: the message and the range, with a test. Where a lower bound shows that the read would still be at the floor after 2^24 steps, it is
+refused before the loop, and a sweep drops a record it can not read. Where the bound can not show it, the loop still runs first. No shipped
+code uses Hold. A test builds stores of two degrees; the planted table fault and the three in Hold::insert are now noticed. Removed: the ledger's
+carried_log, decay_limit, log_amplitude and unshifted_log, the clock's fast_unwrapped and slow_unwrapped, both mind reads' byte counters,
+keys_scaled_by and values_scaled_by. The guard against platform maths read a file only up to its first #[cfg(test)]; it now reads up to the
+test module. feed.rs is put right in om-regulator's commit, with the Absent variant.
