@@ -2,7 +2,7 @@
 //! REPORT; see the crate docs).
 //!
 //! ```text
-//! om-report compile RUN --out DIR [--record SERVER_DIR]...
+//! om-report compile RUN --out DIR [--record SERVER_DIR]... [--prices FILE]
 //! om-report check   RUN --out DIR [--record SERVER_DIR]...
 //! om-report index   ROOT
 //! om-report times   SERVER_DIR
@@ -20,20 +20,23 @@
 //! (the run must have been made with `--seal`); it adds each call's steps
 //! and the digest of the seal's body. `compile` and `check` exit 0 with one
 //! line on standard output, the digest of the report's SHA256SUMS; `index`
-//! prints its table. 1 on a refusal, named on standard error; 2 on usage.
+//! prints its table. `--prices` names a dated price list (`om-prices v1`,
+//! packet ENERGY-1): the cost of each agent's model calls is taken from it,
+//! and the report keeps it as `prices.txt`, which `check` and `index` use. 1 on a refusal, named on standard error; 2 on usage.
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT\n       om-report times   SERVER_DIR";
+const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]... [--prices FILE]\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT\n       om-report times   SERVER_DIR";
 
 struct Args {
     check: bool,
     run: PathBuf,
     out: PathBuf,
     records: Vec<PathBuf>,
+    prices: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -43,7 +46,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         "check" => true,
         other => return Err(format!("no command {other}")),
     };
-    let (mut run, mut out, mut records) = (None, None, Vec::new());
+    let (mut run, mut out, mut records, mut prices) = (None, None, Vec::new(), None);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || {
@@ -52,6 +55,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         };
         let twice = match a.as_str() {
             "--out" => out.replace(val()?).is_some(),
+            "--prices" if !check => prices.replace(val()?).is_some(),
             "--record" => {
                 records.push(val()?);
                 false
@@ -68,6 +72,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         run: run.ok_or("RUN is needed")?,
         out: out.ok_or("--out is needed")?,
         records,
+        prices,
     })
 }
 
@@ -105,7 +110,10 @@ fn main() -> ExitCode {
     let (did, done) = if a.check {
         ("holds", om_report::check(&a.run, &a.records, &a.out))
     } else {
-        ("compiled", om_report::compile(&a.run, &a.records, &a.out))
+        let prices = a.prices.as_deref().map(om_report::read_prices).transpose();
+        let done =
+            prices.and_then(|p| om_report::compile_priced(&a.run, &a.records, p.as_ref(), &a.out));
+        ("compiled", done)
     };
     match done {
         Ok(sums) => {

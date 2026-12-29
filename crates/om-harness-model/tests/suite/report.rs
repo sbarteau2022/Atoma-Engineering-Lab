@@ -418,3 +418,82 @@ fn an_unfinished_run_and_an_untimed_one_say_what_they_lack() {
     let err = compile(&plain, &[], &dir.path().join("none")).unwrap_err();
     assert!(err.contains("no head"), "{err}");
 }
+
+/// Packet ENERGY-1: a run keeps its model's name and the machine's energy
+/// counters beside its chain; its report prices the calls by a dated list it
+/// keeps, says what the machine used (or why it cannot), and sums the task.
+#[test]
+fn a_run_s_cost_energy_and_outcome_are_in_its_report() {
+    let dir = TempDir::new("report-cost");
+    let task = task_file(&dir);
+    let out = dir.path().join("priced");
+    let peer = Peer::start(&[&streamed(1, &shell("c1", "true"), 120), "finish-call"]);
+    ok(&om_loop(&peer, &out, &task, &["--tap"]));
+    let facts = text(&out.join("run.txt"));
+    assert!(facts.contains("energy_head: "), "{facts}");
+    let name = text(&out.join("model.name"));
+    assert!(name.ends_with("\nname peer-model\n"), "{name}");
+
+    // A list that prices the model: 3 and 5 pico-dollars a token.
+    let list = dir.path().join("prices.txt");
+    std::fs::write(
+        &list,
+        "om-prices v1\nmodel peer-model read 2026-12-28 source https://example.org/test input 3 output 5 thinking in_output\n",
+    )
+    .unwrap();
+    let prices = om_report::read_prices(&list).unwrap();
+    let report = dir.path().join("priced-report");
+    om_report::compile_priced(&out, &[], Some(&prices), &report).unwrap();
+    // The list is kept, so the report checks again with nothing else.
+    check(&out, &[], &report).unwrap();
+    assert_eq!(
+        std::fs::read(report.join("prices.txt")).unwrap(),
+        std::fs::read(&list).unwrap()
+    );
+
+    let log = read_json(&report.join("agents/loop.json"));
+    let (i, o) = (&log["tokens"]["input"], &log["tokens"]["output"]);
+    let want = i.as_u64().unwrap() * 3 + o.as_u64().unwrap() * 5;
+    assert_eq!(log["cost"]["pico_usd"], json!(want), "{log}");
+    assert_eq!(log["cost"]["model"], json!("peer-model"));
+    // This machine's counters, or why it has none: never a zero by default.
+    let energy = &log["energy"];
+    assert!(
+        energy["microjoules"].is_u64() || energy["microjoules"]["absent"].is_string(),
+        "{energy}"
+    );
+    assert!(energy["model_provider"]["absent"].is_string(), "{energy}");
+
+    let summary = &read_json(&report.join("task.json"))["summary"];
+    assert_eq!(summary["cost"]["pico_usd"], json!(want), "{summary}");
+    match energy["microjoules"].as_u64() {
+        Some(uj) => assert_eq!(summary["energy_microjoules"], json!(uj)),
+        None => {
+            let why = summary["energy_microjoules"]["absent"].as_str().unwrap();
+            assert!(
+                why.ends_with(energy["microjoules"]["absent"].as_str().unwrap()),
+                "{why}"
+            );
+        }
+    }
+    assert_eq!(summary["model_calls"], json!(2));
+    // The shell call and the finish call; each ended in one way.
+    assert_eq!(summary["tool_calls"], json!(2));
+    let ends = summary["tool_calls_by_ending"].as_object().unwrap();
+    assert_eq!(ends.values().map(|v| v.as_u64().unwrap()).sum::<u64>(), 2);
+    assert!(summary["time_in_task_ms"]["wall"].is_u64(), "{summary}");
+    assert!(summary["pass"]["verdict"].is_string(), "{summary}");
+
+    // Without a list the cost is absent and says how to give one.
+    let bare = dir.path().join("bare-report");
+    compile(&out, &[], &bare).unwrap();
+    let log = read_json(&bare.join("agents/loop.json"));
+    let why = log["cost"]["absent"].as_str().unwrap();
+    assert!(why.contains("--prices"), "{why}");
+
+    // A model name that is not the run's own is refused by name.
+    std::fs::remove_file(out.join("model.name")).unwrap();
+    om_harness_model::meter::write_model_name(&out, om_ir::digest::Digest32([1; 32]), "x").unwrap();
+    let err = compile(&out, &[], &dir.path().join("wrong")).unwrap_err();
+    assert!(err.contains("another model identity"), "{err}");
+}

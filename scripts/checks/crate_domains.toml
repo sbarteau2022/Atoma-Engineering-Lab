@@ -6,7 +6,7 @@
 [base]
 about = "What every part shares: errors, the digest, raw words, the rule that keeps a folder this account's own, the log of when things happened, the gate in front of a listener and what a listener does before it"
 may_use = []
-crates = ["om-edge", "om-gate", "om-ir", "om-private", "om-times"]
+crates = ["om-edge", "om-energy", "om-gate", "om-ir", "om-private", "om-times"]
 
 [engine]
 about = "Inference: from the model file and the machine to tokens on the wire"

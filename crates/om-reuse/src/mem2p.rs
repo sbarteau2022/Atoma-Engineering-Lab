@@ -1,7 +1,7 @@
 //! Packet PATH-1: lookup across sessions by path word.
 //!
 //! Provenance: written in this repository (packet PATH-1, ONE_MIND.md
-//! §8.4.83, after the owner's question of 2026-12-29: can an exact word that
+//! §8.4.84, after the owner's question of 2026-12-29: can an exact word that
 //! says where a thing is serve an agent's lookup on the code graph). The word
 //! of a file is its path cut at `/`; nearness is distance in the tree of
 //! paths. The idea of an exact discrete part beside a small local one is the
