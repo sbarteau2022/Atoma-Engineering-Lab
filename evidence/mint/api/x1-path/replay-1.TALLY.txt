@@ -1,0 +1,19 @@
+om-mint-x1-tally 1
+om-mint-x1 1 replay commit 3e10150b68abab37c5e1c5d70fd86c66014433254e953896a9385cee295b2801
+models peer-teacher 65536 peer-judge 65536 peer-reader 65536
+manifest 342c73db0e695c6ec16ba001e45a0be68361c750cfd7ece55750303845c2e906
+runs e3bba0e0cb099ad0d76309cf7f133a071f33b7b930dc64e36b9187e3360fc592
+run read R01 exit 0 outcome Finished turns 6 calls 5 untyped 0 tokens 163 exchanges 6 judge-tokens 76 cited 2 refused 1 repeated 0 supported 1 unsupported 1 unjudged 0 verified-result 0 invariant 0 failure-with-reason 0 sourced-statement 1 minted 1 receipt cee59db306168ece2d0733b40205b3faa65c00946845a7938292518a018d53fd
+run work W1 exit 0 outcome Finished turns 6 calls 5 untyped 0 tokens 163 exchanges 6 judge-tokens 0 cited 0 refused 0 repeated 0 supported 0 unsupported 0 unjudged 0 verified-result 1 invariant 1 failure-with-reason 1 sourced-statement 0 minted 3 receipt 37b5e456e7fa5c2077c2b5283aac2c3e2d348d640a0201a7584199cd67fb61f6 check PASS
+run chat C1.1 exit 0 outcome TurnsDone turns 4 calls 2 untyped 0 tokens 94 exchanges 4 judge-tokens 76 cited 2 refused 0 repeated 0 supported 2 unsupported 0 unjudged 0 verified-result 0 invariant 0 failure-with-reason 0 sourced-statement 2 minted 2 receipt 1794a48a543a479016578310a1fbe0ceb6cce6281e889342bceee2ee7310a744
+activity read runs 1 finished 1 enrolled 1 with-supported 1 turns 6 calls 5 untyped 0 tokens 163 exchanges 6 judge-tokens 76 cited 2 refused 1 repeated 0 supported 1 unsupported 1 unjudged 0 verified-result 0 invariant 0 failure-with-reason 0 sourced-statement 1 minted 1
+activity work runs 1 finished 1 enrolled 1 with-supported 0 turns 6 calls 5 untyped 0 tokens 163 exchanges 6 judge-tokens 0 cited 0 refused 0 repeated 0 supported 0 unsupported 0 unjudged 0 verified-result 1 invariant 1 failure-with-reason 1 sourced-statement 0 minted 3 checks-passed 1
+activity chat runs 1 finished 0 enrolled 1 with-supported 1 turns 4 calls 2 untyped 0 tokens 94 exchanges 4 judge-tokens 76 cited 2 refused 0 repeated 0 supported 2 unsupported 0 unjudged 0 verified-result 0 invariant 0 failure-with-reason 0 sourced-statement 2 minted 2
+atoms minted 6 distinct 5
+second runs 2 statements 4 both 2 judge-only 1 judge-yes-reader-silent 0 reader-only 1 neither 0 reader-tokens 152
+mind atoms 6 listing 0c04279716e5b47751cc04c52c7b7837402f343c8013aabde3a625a9535a8c64 cite-check atoms 6 sourced 3 stand 3 failed 0 statements-that-are-a-prompt 0
+mind2 atoms 3 listing a4b9d129c7086f1e3581e717ad1eba00b6844edc68182b040f1ebbfd438a77bf cite-check atoms 3 sourced 3 stand 3 failed 0 statements-that-are-a-prompt 0
+record teacher model peer-teacher requests 16 exchanges 16 answered 16 faults 0 head 794db696e387a1b474b0f1ffc219d801e8cbecfc3d3e019b2b6c18075c485794 verify PASS
+record judge model peer-judge requests 6 naming-the-first-model 0 naming-a-paper 0 exchanges 6 answered 6 faults 0 head cb98f5f2deb7f807ed637b0c788c9cfc04b9953985e3ddd40c086deb37585486 verify PASS
+record reader model peer-reader requests 6 naming-the-first-model 0 naming-a-paper 0 exchanges 6 answered 6 faults 0 head fdfd7a4df53855e4e6a400a0acf70f2a1f6ef23049a567dea78c602b63407579 verify PASS
+replay requests-missed 0 atoms-by-payload same counts same of be7e6658207dda5722776d568bb7fa2a752791075ed43b8ef36bca044327063f
