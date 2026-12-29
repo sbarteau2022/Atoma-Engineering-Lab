@@ -11,6 +11,7 @@
 //! evidence/review/coord-r22.txt. Every file below is written by the test;
 //! the clean engineering manifest is the PH-2 case kept in the repository.
 
+use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, decomposition, dispatch, repo, s, says_the_dispatch_s_name_is_lost,
@@ -23,7 +24,7 @@ use om_harness::{DirStore, LoopLog};
 use om_harness_model::dispatch::verify;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const ONE_SLICE: &str = "\
 slice packet-a
@@ -112,21 +113,20 @@ fn last_attempt_passed(log: &LoopLog) -> bool {
         .unwrap_or(false)
 }
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
-
 fn task_file(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("task.txt");
     std::fs::write(&path, TASK).unwrap();
     path
+}
+
+/// A repository under `dir`, its one-slice decomposition and the template
+/// that runs it on `peer`.
+fn one_slice(dir: &Path, peer: &RoutedPeer, extra: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
+    let root = repo(dir);
+    let decomp = decomposition(dir, &root, ONE_SLICE);
+    let of = [("packet-a", TASK)];
+    let tpl = template_with(dir, "template.txt", &peer.base(), 120, &of, extra);
+    (root, decomp, tpl)
 }
 
 /// The arm with a coordination policy and no coordinator (PR-COORD-1's
@@ -339,14 +339,9 @@ fn sent_bodies(out: &Path, log: &CoordLog) -> Vec<BusBody> {
 fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() {
     let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish())]);
     let dir = TempDir::new("coord-dispatch");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
+    let (root, decomp, tpl) = one_slice(
         dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
+        &peer,
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
     // Close on silence and a long wait: the run finishes only if the
@@ -458,16 +453,7 @@ fn the_coordinator_nudges_a_child_that_repeats_a_call() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-nudge");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let out = dir.path().join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
@@ -537,16 +523,7 @@ fn a_person_on_the_seat_nudges_a_running_child() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-seat");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let mut text = std::fs::read_to_string(&policy).unwrap();
     text.push_str("governed off\nseat on\n");
@@ -807,16 +784,7 @@ fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-governed");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let mut text = std::fs::read_to_string(&policy).unwrap();
     text.push_str("governed on\n");
@@ -1011,14 +979,9 @@ fn a_coordinated_dispatch_whose_folder_s_name_is_lost_keeps_the_coordinator_s_re
     std::fs::create_dir(&above).unwrap();
     let first = format!("chmod 777 {}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&first))]);
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
+    let (root, decomp, tpl) = one_slice(
         dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
+        &peer,
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
     let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
@@ -1275,14 +1238,9 @@ fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
     let judge_base = format!("http://{}", line.trim().strip_prefix("listening ").unwrap());
 
     let dir = TempDir::new("coord-model-answerer");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
+    let (root, decomp, tpl) = one_slice(
         dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
+        &peer,
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
     let past = "om-past-runs 1\ncached_price_permille 100\n\

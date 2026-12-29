@@ -9,6 +9,7 @@
 //! Provenance: written in this repository (2026-12-20). No code from other
 //! repositories.
 
+pub(super) use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LoopOutcome, LoopPlan, TextYieldBody, ToolTarget, TurnFrom, TurnSource,
@@ -21,17 +22,6 @@ use std::process::{Command, Output};
 
 pub(super) const TASK: &str = "Say what the pump does.";
 pub(super) const SECOND: &str = "Now say what the valve does.";
-
-pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
 
 /// [`om_loop`] with variables of its own in the program's environment.
 fn om_loop_with_env(
@@ -153,6 +143,13 @@ pub(super) fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 
+/// The task file, and a turns file whose one later turn is [`SECOND`].
+pub(super) fn two_turns(dir: &TempDir) -> (PathBuf, PathBuf) {
+    let turns = dir.path().join("turns.txt");
+    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    (task_file(dir), turns)
+}
+
 /// `--text-yields` with `--turns FILE`: each text reply hands the turn back,
 /// the next turn reaches the model after it, and with none left the run
 /// closes `TurnsDone`. The plan is version 12 and offers no yield tool; the
@@ -161,9 +158,7 @@ pub(super) fn strs(v: &[String]) -> Vec<&str> {
 fn text_yields_with_a_turns_file_run_a_session_that_replays_and_projects() {
     let peer = Peer::start(&["text\tIt pumps.", "text\tIt valves."]);
     let dir = TempDir::new("text-yield-file");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let out = dir.path().join("run");
     ok(&om_loop(
         &peer,
@@ -247,9 +242,7 @@ fn text_yields_with_a_turns_file_run_a_session_that_replays_and_projects() {
 fn text_yields_a_cut_reply_is_not_a_yield() {
     let peer = Peer::start(&["length", "text\tdone", "text\tthe valve"]);
     let dir = TempDir::new("text-yield-cut");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let out = dir.path().join("run");
     ok(&om_loop(
         &peer,
@@ -634,9 +627,7 @@ fn a_variable_given_by_name_reaches_the_server_and_no_record() {
 fn the_new_options_refuse_before_anything_is_written() {
     let peer = Peer::start(&["finish-call"]);
     let dir = TempDir::new("text-yield-refuse");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let t = turns.to_str().unwrap();
     let server = server();
     let (script, log_file) = turns_script(&dir, &["end"]);

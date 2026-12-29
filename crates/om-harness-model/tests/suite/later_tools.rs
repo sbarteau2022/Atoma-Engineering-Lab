@@ -13,7 +13,7 @@
 use super::common::*;
 use super::text_yield::{
     ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
-    turns_script, SECOND,
+    turns_script, two_turns,
 };
 use om_harness::ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 
@@ -32,9 +32,7 @@ fn a_server_tool_is_offered_from_a_later_user_turn() {
         "text\tsecond answer",
     ]);
     let dir = TempDir::new("later-tool");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let server = server();
     let out = dir.path().join("run");
     ok(&om_loop(
@@ -138,9 +136,7 @@ fn a_server_tool_is_offered_from_a_later_user_turn() {
 fn two_tools_offered_from_one_user_turn_are_indexed() {
     let peer = Peer::start(&["text\tfirst answer", "text\tsecond answer"]);
     let dir = TempDir::new("two-later-tools");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let server = server();
     let out = dir.path().join("run");
     ok(&om_loop(
@@ -216,9 +212,7 @@ fn a_later_tool_beside_a_turn_tool_and_a_run_that_ends_before_its_turn() {
 fn the_later_tool_option_refuses_before_anything_is_written() {
     let peer = Peer::start(&["finish-call"]);
     let dir = TempDir::new("later-tool-refuse");
-    let task = task_file(&dir);
-    let turns = dir.path().join("turns.txt");
-    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let (task, turns) = two_turns(&dir);
     let t = turns.to_str().unwrap().to_string();
     let server = server();
     let mcp = [

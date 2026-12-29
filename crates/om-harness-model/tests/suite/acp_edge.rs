@@ -180,6 +180,22 @@ fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
     );
 }
 
+/// What `om-loop acp` says as it refuses `extra`.
+fn acp_refuses(peer: &Peer, sessions: &std::path::Path, extra: &[&str]) -> String {
+    let out = names_no_proxy(&mut Command::new(recorder_path()))
+        .arg("acp")
+        .arg("--sessions")
+        .arg(sessions)
+        .args(["--endpoint", &peer.base(), "--model", "peer-model"])
+        .arg("--tokens-unlimited")
+        .args(extra)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{extra:?} was accepted");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
 /// The editor's MCP servers are not attached, and the note says why without
 /// offering a flag the edge refuses; the model is told it works in the
 /// person's project.
@@ -413,23 +429,7 @@ fn the_edges_own_options_are_refused() {
         vec!["--from-turn", "1"],
         vec!["--coord-shared", "x"],
     ] {
-        let out = names_no_proxy(&mut Command::new(recorder_path()))
-            .arg("acp")
-            .arg("--sessions")
-            .arg(&sessions)
-            .args([
-                "--endpoint",
-                &peer.base(),
-                "--model",
-                "peer-model",
-                "--tokens-unlimited",
-            ])
-            .args(&extra)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "{extra:?} was accepted");
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = acp_refuses(&peer, &sessions, &extra);
         assert!(err.contains("is not a session option"), "{extra:?}: {err}");
     }
 }
@@ -447,23 +447,7 @@ fn unjailed_runs_only_ask_and_unjailed_flags_are_refused() {
         vec!["--mcp-url", "https://example.invalid/mcp"],
         vec!["--unjailed-shell", "--mode", "auto"],
     ] {
-        let out = names_no_proxy(&mut Command::new(recorder_path()))
-            .arg("acp")
-            .arg("--sessions")
-            .arg(&sessions)
-            .args([
-                "--endpoint",
-                &peer.base(),
-                "--model",
-                "peer-model",
-                "--tokens-unlimited",
-            ])
-            .args(&extra)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "{extra:?} was accepted");
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = acp_refuses(&peer, &sessions, &extra);
         assert!(err.contains("refused"), "{extra:?}: {err}");
     }
     let project = dir.path().join("project");

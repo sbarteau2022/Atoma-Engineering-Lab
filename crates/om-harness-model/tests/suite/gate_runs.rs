@@ -8,6 +8,7 @@
 //! Provenance: written in this repository 2026-12-22, packet COORD-4. Every
 //! file below is written by the test.
 
+pub(super) use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, files_under, s, says_the_loss_once, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO,
@@ -63,17 +64,6 @@ fn attempts(log: &LoopLog) -> Vec<GateResult> {
             _ => None,
         })
         .collect()
-}
-
-pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
 }
 
 /// One run with the test command as its gate: the first attempt fails at
