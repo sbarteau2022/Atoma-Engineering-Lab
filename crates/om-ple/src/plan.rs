@@ -760,3 +760,56 @@ pub fn run_agent(
         summary: String::from_utf8_lossy(&summary).into_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stand;
+
+    #[test]
+    fn each_agent_is_told_who_it_is() {
+        let mut stand = stand::desk("x");
+        assert!(!system(&stand.desk, None).contains(LEAD));
+        stand.change().settings.subagents = 2;
+        assert!(system(&stand.desk, None).contains(LEAD));
+        stand.package("frame", &["/app/a"], &[], crate::board::State::Working);
+        let engineer = stand.packet("frame", Role::Engineer, &[], "true");
+        let said = system(&stand.desk, Some(&engineer));
+        for (role, text) in PROFILES {
+            assert_eq!(said.contains(text), role == "software_engineer", "{role}");
+        }
+    }
+
+    /// A wait before a retry stops where the work does, and after that takes a
+    /// tenth of what is left.
+    #[test]
+    fn a_pause_never_eats_the_time_kept_for_the_summary() {
+        let stand = stand::desk("x");
+        let after = |ms| Instant::now() + Duration::from_millis(ms);
+        let paused = |work_ends: Instant, cutoff: Instant| {
+            let mut clock = Clock {
+                session: stand.desk.session.clone(),
+                started: Instant::now(),
+                work_ends,
+                cutoff,
+            };
+            let started = Instant::now();
+            clock.pause(10_000);
+            started.elapsed().as_millis()
+        };
+        let before = paused(after(400), after(100_000));
+        assert!((300..2_000).contains(&before), "{before}");
+        let past = paused(Instant::now(), after(4_000));
+        assert!((300..2_000).contains(&past), "{past}");
+    }
+
+    #[test]
+    fn each_workspace_has_a_user_of_its_own_where_there_is_a_wall() {
+        let mut stand = stand::desk("x");
+        assert_eq!(stand.desk.uid(), None);
+        stand.change().walled = OnceLock::from(true);
+        let first = stand.desk.settings.first_user;
+        assert_eq!(stand.desk.uid(), Some(first + 1));
+        assert_eq!(stand.desk.uid(), Some(first + 2));
+    }
+}

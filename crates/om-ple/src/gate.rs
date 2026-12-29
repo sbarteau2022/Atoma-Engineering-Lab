@@ -178,6 +178,8 @@ pub struct FinishGate {
     ends: Instant,
     /// How often each reason has refused it.
     refused: BTreeMap<&'static str, u32>,
+    /// What [`FinishGate::waive`] has said.
+    waived: BTreeSet<String>,
     /// What the reader said of each version of a deliverable it was run on:
     /// path and SHA-256, and why it could not open it, if it could not.
     opened: BTreeMap<String, Option<String>>,
@@ -192,6 +194,7 @@ impl FinishGate {
             packet,
             ends,
             refused: BTreeMap::new(),
+            waived: BTreeSet::new(),
             opened: BTreeMap::new(),
             told: BTreeSet::new(),
         }
@@ -249,8 +252,12 @@ impl FinishGate {
         broken
     }
 
-    /// Says in the log and the record that a rule was let go.
-    fn waive(&self, why: &str) {
+    /// Says in the log and the record that a rule was let go, once for each
+    /// thing it was let go over, however often `finish` comes again.
+    fn waive(&mut self, why: &str) {
+        if !self.waived.insert(why.to_string()) {
+            return;
+        }
         self.desk
             .session
             .log(&format!("om-ple: finish is taken {why}"));
@@ -532,5 +539,242 @@ impl VerifierPort for FinishGate {
             None => VerifyAnswer::Pass(b"passed".to_vec()),
             Some(why) => VerifyAnswer::Fail(why.into_bytes()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::Seat;
+    use crate::givens::Standing;
+    use crate::stand::{self, Stand};
+
+    fn gate(stand: &Stand, ends: Instant) -> FinishGate {
+        FinishGate::new(stand.desk.clone(), None, ends)
+    }
+
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
+
+    const REPORT: &str = r#"{"objective": "o", "environment": "e",
+        "requirements": [{"id": "R1", "text": "a", "check": "c1"},
+            {"id": "R2", "text": "b", "check": "c2"}, {"id": "R3", "text": "c", "check": "c3"}],
+        "givens": [{"name": "q", "what": "w", "value": "5", "unit": "kPa", "document": "brief",
+            "place": "p", "quote": "5 kPa"},
+            {"name": "r", "what": "w", "value": "7", "unit": "m", "document": "brief",
+            "place": "p", "quote": "7 m"}]}"#;
+
+    /// A file whose bytes end early, or that no reader of its kind can take,
+    /// is named; a good one and one of a kind that is not looked at are not.
+    #[test]
+    fn a_file_that_is_not_of_its_kind_is_named() {
+        let stand = stand::desk("t");
+        let long = [b"%PDF-1.7\n%%EOF".as_slice(), &[b' '; 2000]].concat();
+        for (name, bytes, broken, unknown) in [
+            ("a.json", b"{\"a\":1}".as_slice(), false, false),
+            ("b.json", b"{", true, false),
+            ("c.jsonl", b"1\n\n  \n{\"a\":2}\n", false, false),
+            ("d.jsonl", b"1\n{\n", true, false),
+            ("e.pdf", b"%PDF-1.7\nx\n%%EOF\n", false, false),
+            ("f.pdf", b"%PDF-1.7\n", true, false),
+            ("g.pdf", b"x\n%%EOF\n", true, false),
+            ("h.pdf", &long, true, false),
+            ("i.docx", b"PK\x03\x04..PK\x05\x06rest", false, false),
+            ("j.zip", b"PK\x03\x04", true, false),
+            ("k.txt", b"{", false, false),
+            ("l.json", b"", true, false),
+            ("cut-m.json", b"{", false, true),
+        ] {
+            let path = stand.file(name, bytes);
+            let (b, u) = formats(&stand.desk.session, std::slice::from_ref(&path));
+            assert_eq!(!b.is_empty(), broken, "{name}: {b:?}");
+            assert_eq!(!u.is_empty(), unknown, "{name}: {u:?}");
+        }
+        let gone = format!("{}/gone.json", stand.app());
+        assert_eq!(formats(&stand.desk.session, &[gone]).1.len(), 1);
+    }
+
+    /// Each rule of the brigade speaks where it is not met, and only there.
+    #[test]
+    fn a_rule_of_the_brigade_speaks_only_where_it_is_not_met() {
+        let mut stand = stand::desk("t");
+        let desk = &stand.desk;
+        assert!(unreported(desk).unwrap().is_some());
+        assert!(unbuilt(desk).unwrap().is_none());
+        assert!(unintegrated(desk).unwrap().is_none());
+        // No file is asked for, so there is nothing to sign.
+        assert!(unsigned(desk).unwrap().is_none());
+
+        let out = stand.file("out.csv", b"1\n");
+        stand.change().deliverables = vec![out.clone()];
+        stand.report(REPORT);
+        assert!(unreported(&stand.desk).unwrap().is_none());
+        assert!(unbuilt(&stand.desk).unwrap().unwrap().contains(&out));
+        stand.package("p", &[&out], &["R1"], State::Certified("s".into()));
+        assert!(unintegrated(&stand.desk).unwrap().unwrap().contains("p"));
+        stand.package("p", &[&out], &["R1"], State::Integrated("s".into()));
+        assert!(unbuilt(&stand.desk).unwrap().is_none());
+        assert!(unintegrated(&stand.desk).unwrap().is_none());
+
+        assert!(unsigned(&stand.desk).unwrap().is_some());
+        let sums = workspace::sums(&stand.desk.session, "", &[out]).unwrap();
+        for seat in [Seat::Auditor, Seat::Qa] {
+            stand
+                .desk
+                .board
+                .sign(RESULT, seat, &sums, Vec::new())
+                .unwrap();
+        }
+        assert!(unsigned(&stand.desk).unwrap().is_none());
+    }
+
+    /// A rule that is not met refuses three times; with its time gone, a rule
+    /// that needs time is let go and one that needs none still holds.
+    #[test]
+    fn a_rule_holds_as_long_as_there_is_time_for_it() {
+        let mut stand = stand::desk("t");
+        stand.change().settings.subagents = 2;
+        stand.package("p", &[], &[], State::Certified("s".into()));
+        let mut late = gate(&stand, Instant::now());
+        for _ in 0..REFUSALS {
+            let why = late.lead().unwrap();
+            assert!(why.contains("not integrated"), "{why}");
+        }
+        let waived = stand.record("waived").join("\n");
+        assert!(waived.contains("want of time") && waived.contains("master report"));
+        // Spent: let go, and on to the calculator, which is asked for once.
+        assert!(late.lead().unwrap().contains("calc tool"));
+        assert_eq!(late.lead(), None);
+        let lines = stand.record("waived").len();
+        assert_eq!(late.lead(), None);
+        assert_eq!(stand.record("waived").len(), lines, "said once each");
+
+        let why = gate(&stand, later()).lead().unwrap();
+        assert!(why.contains("master report"), "{why}");
+    }
+
+    #[test]
+    fn a_missing_deliverable_refuses_three_times() {
+        let mut stand = stand::desk("t");
+        let out = format!("{}/out.csv", stand.app());
+        stand.change().deliverables = vec![out];
+        let mut gate = gate(&stand, later());
+        for _ in 0..REFUSALS {
+            assert!(gate.lead().unwrap().contains("missing or empty"));
+        }
+        assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
+    /// The second route is asked for while there is time for it, and what it
+    /// differs in is put to the lead once.
+    #[test]
+    fn the_second_route_is_asked_for_and_its_differences_shown_once() {
+        let mut stand = stand::desk("t");
+        let out = stand.file("out.json", b"{\"kN\": 10}");
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().settings.blind_check = true;
+        let mut asked = gate(&stand, later());
+        for _ in 0..REFUSALS {
+            assert!(asked.lead().unwrap().contains("second_route"));
+        }
+        assert!(asked.lead().unwrap().contains("calc tool"));
+        let mut late = gate(&stand, Instant::now() + Duration::from_secs(60));
+        assert!(late.lead().unwrap().contains("calc tool"));
+        assert!(stand.record("waived").join("").contains("second route"));
+
+        *stand.desk.second.lock().unwrap() = Some(second::Second::of(&out, "{\"kN\": 20}"));
+        let mut gate = gate(&stand, later());
+        assert!(gate
+            .lead()
+            .unwrap()
+            .contains("differ from the second route"));
+        assert!(gate.lead().unwrap().contains("calc tool"));
+        assert!(stand.record("waived").join("").contains("values differ"));
+    }
+
+    /// An agent's finish is taken when its own condition is met.
+    #[test]
+    fn each_role_finishes_on_its_own_condition() {
+        let stand = stand::desk("t");
+        let out = format!("{}/out.csv", stand.app());
+        let owns = std::slice::from_ref(&out);
+        // A command finds no link to follow where it was given no path.
+        std::os::unix::fs::symlink("nowhere", format!("{}/a-link", stand.app())).unwrap();
+        let mut gate = gate(&stand, later());
+
+        for role in [Role::Engineer, Role::Second] {
+            let none = stand.packet("none", role, &[], "false");
+            assert_eq!(gate.child(&none, b"done"), Ok(()), "{role:?}");
+        }
+        let fails = stand.packet("fails", Role::Engineer, owns, "false");
+        assert!(gate
+            .child(&fails, b"done")
+            .unwrap_err()
+            .contains("not handed in"));
+        assert_eq!(gate.child(&fails, b" BLOCKED: no file"), Ok(()));
+
+        let works = stand.packet("works", Role::Engineer, owns, "true");
+        let why = gate.child(&works, b"done").unwrap_err();
+        assert!(why.contains("missing or empty"), "{why}");
+        std::fs::write(works.place(&out), b"1").unwrap();
+        let why = gate.child(&works, b"done").unwrap_err();
+        assert!(why.contains("calculator"), "{why}");
+        assert_eq!(gate.child(&works, b"done"), Ok(()));
+
+        let second = stand.packet("second", Role::Second, owns, "");
+        assert!(gate.child(&second, b"done").is_err());
+        std::fs::write(second.place(&out), b"1").unwrap();
+        assert_eq!(gate.child(&second, b"done"), Ok(()));
+
+        let reader = stand.packet("reader", Role::Reader, &[], "");
+        assert_eq!(gate.child(&reader, b"done"), Ok(()));
+        stand.desk.board.ask(vec!["q".to_string()]);
+        assert!(gate.child(&reader, b"done").unwrap_err().contains("q"));
+
+        let signer = stand.packet("p", Role::Signer(Seat::Qa), &[], "");
+        assert!(gate.child(&signer, b"done").is_err());
+        stand
+            .desk
+            .board
+            .sign("p", Seat::Qa, "old", Vec::new())
+            .unwrap();
+        assert!(gate.child(&signer, b"done").is_err());
+        stand
+            .desk
+            .board
+            .sign("p", Seat::Qa, "s1", Vec::new())
+            .unwrap();
+        assert_eq!(gate.child(&signer, b"done"), Ok(()));
+    }
+
+    /// What the lead is shown before it finishes names each thing still open.
+    #[test]
+    fn the_preflight_names_what_is_open_and_nothing_else() {
+        let mut stand = stand::desk("t");
+        let out = stand.file("out.json", b"{");
+        let gone = format!("{}/gone.csv", stand.app());
+        stand.change().deliverables = vec![out.clone(), gone.clone()];
+        stand.report(REPORT);
+        stand.desk.board.stand("r", Standing::Confirmed).unwrap();
+        stand.package("a", &[], &["R1"], State::Integrated("s".into()));
+        stand.package("b", &[], &["R2"], State::Certified("s".into()));
+        let said = preflight(&stand.desk, &stand.desk.session);
+        for named in [
+            format!("Missing or empty: {gone}"),
+            format!("{out}: JSON decode failed"),
+            "Not certified: q".to_string(),
+            "R2 has no integrated".to_string(),
+            "R3 has no integrated".to_string(),
+        ] {
+            assert!(said.contains(&named), "{named}\n{said}");
+        }
+        for silent in [
+            "R1 has no",
+            "Not certified: r",
+            &format!("Missing or empty: {out}"),
+        ] {
+            assert!(!said.contains(silent), "{silent}\n{said}");
+        }
     }
 }

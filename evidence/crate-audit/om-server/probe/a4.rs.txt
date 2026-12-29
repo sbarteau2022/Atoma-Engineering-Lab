@@ -1,0 +1,157 @@
+//! Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+//! Probe for prediction A4 of om-server. Appended to `src/reply.rs` to run, with
+//! `mod test_vocab` of `src/http.rs` made `pub(crate)`.
+
+#[cfg(test)]
+mod a4_probe {
+    use super::*;
+
+    fn next(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    #[tokio::test]
+    async fn a4() {
+        let vocabulary = crate::http::test_vocab::vocabulary();
+        let edge = Arc::new(TextEdge::new(
+            om_transduce::compile(&vocabulary).unwrap(),
+            crate::http::test_vocab::template(),
+            vec![259],
+        ));
+        let tools: Vec<crate::tools::Json> = serde_json::from_str(
+            r#"[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"x":{"type":"string"},"n":{"type":"integer"}}}}},{"type":"function","function":{"name":"g"}}]"#,
+        )
+        .unwrap();
+        let call = [
+            "<tool_call>\n", "<function=f>\n", "<parameter=x>\n", "val é\nmore", "\n</parameter>\n",
+            "</function>\n", "</tool_call>",
+        ];
+        let loose = [
+            "a", " ", "\n", "\n\n", "é", "<", "<tool", "<tool_call>", "</tool_call>", "<function=g>\n",
+            "<parameter=n>\n", "7", "\n</parameter>\n", "</function>\n", "text <tool_call> in a line",
+        ];
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        let (mut with_calls, mut refused, mut wrong) = (0, 0, 0);
+        let n = 100_000;
+        for k in 0..n {
+            let mut text = String::new();
+            for _ in 0..next(&mut s) % 5 {
+                match next(&mut s) % 3 {
+                    0 => {
+                        for (i, p) in call.iter().enumerate() {
+                            // Now and then a part of a call is left out or doubled.
+                            match next(&mut s) % 40 {
+                                0 => {}
+                                1 => {
+                                    text.push_str(p);
+                                    text.push_str(p);
+                                }
+                                _ => text.push_str(p),
+                            }
+                            let _ = i;
+                        }
+                        if next(&mut s) % 2 == 0 {
+                            text.push('\n');
+                        }
+                    }
+                    _ => {
+                        for _ in 0..next(&mut s) % 6 {
+                            text.push_str(loose[(next(&mut s) as usize) % loose.len()]);
+                        }
+                    }
+                }
+            }
+            let shape = || Shape {
+                // Tools are a member of the chat route alone.
+                route: TextRoute::ChatCompletions,
+                id: 7,
+                created: 0,
+                model: "m".into(),
+                prompt_tokens: 3,
+                usage_chunk: false,
+            };
+            let offered = crate::tools::offered(&tools).unwrap().1;
+            let reason = if next(&mut s) % 4 == 0 {
+                FinishReason::Length
+            } else {
+                FinishReason::Stop
+            };
+            let end = End {
+                reason,
+                completion_tokens: 5,
+                egress: EgressReceipt::default(),
+                prefix_hit_tokens: 0,
+            };
+            let whole = shape().collected(&text, &end, &offered);
+            let (_tx, rx) = mpsc::channel(1);
+            let mut sse = TextSse::new(
+                shape(),
+                Writer::new(edge.clone(), vec![259], 10),
+                crate::tools::offered(&tools).unwrap().1,
+                Event::Admitted,
+                rx,
+                Duration::from_secs(60),
+            );
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let mut cut = (1 + next(&mut s) as usize % 12).min(rest.len());
+                while !rest.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                sse.say(&rest[..cut]);
+                rest = &rest[cut..];
+            }
+            sse.end(&end);
+            let (mut content, mut calls, mut finish, mut om) =
+                (String::new(), Vec::new(), Value::Null, Value::Null);
+            for frame in &sse.out {
+                let line = std::str::from_utf8(frame).unwrap();
+                let Some(j) = line.strip_prefix("data: ") else {
+                    continue;
+                };
+                let Ok(v) = serde_json::from_str::<Value>(j) else {
+                    continue;
+                };
+                let c = &v["choices"][0];
+                if let Some(t) = c["delta"]["content"].as_str().or(c["text"].as_str()) {
+                    content.push_str(t);
+                }
+                if let Some(a) = c["delta"]["tool_calls"].as_array() {
+                    calls.extend(a.iter().map(|x| (x["id"].clone(), x["function"].clone())));
+                }
+                if !c["finish_reason"].is_null() {
+                    finish = c["finish_reason"].clone();
+                }
+                if !v["om"]["tool_calls"].is_null() {
+                    om = v["om"]["tool_calls"].clone();
+                }
+            }
+            let w = &whole["choices"][0];
+            let whole_content = w["message"]["content"]
+                .as_str()
+                .or(w["text"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let whole_calls: Vec<(Value, Value)> = w["message"]["tool_calls"]
+                .as_array()
+                .map(|a| a.iter().map(|x| (x["id"].clone(), x["function"].clone())).collect())
+                .unwrap_or_default();
+            with_calls += usize::from(!whole_calls.is_empty());
+            refused += usize::from(!whole["om"]["tool_calls"]["refused"].is_null());
+            if content != whole_content
+                || calls != whole_calls
+                || finish != w["finish_reason"]
+                || om != whole["om"]["tool_calls"]
+            {
+                wrong += 1;
+                if wrong <= 3 {
+                    println!("A4 differs: {text:?}\n  streamed {content:?} {finish} {om}\n  whole {w} {}", whole["om"]["tool_calls"]);
+                }
+            }
+        }
+        println!("A4 {n} replies, {with_calls} with calls read, {refused} refused, {wrong} differ");
+    }
+}

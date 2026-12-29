@@ -1,0 +1,1354 @@
+Scoped call graph (typed IR DAG) for om-drive at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-drive::activation::ActivationEntry
+crates/om-drive/src/activation.rs from activation::<impl ActivationEntry>
+crates/om-drive/src/activation.rs from activation::<impl ActivationEntry>::new x2
+crates/om-drive/src/activation.rs from activation::Activation x2
+crates/om-drive/src/activation.rs from activation::sorted x2
+crates/om-drive/src/activation.rs from activation::<impl Activation>::new x2
+crates/om-drive/src/activation.rs from activation::<impl Activation>::with
+crates/om-drive/src/activation.rs from activation::<impl Activation>::get
+crates/om-drive/src/activation.rs from activation::<impl Activation>::decode
+crates/om-drive/src/activation.rs from activation::<impl Activation>::attached_difference x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::check_activation
+crates/om-drive/src/run.rs from run::verify_run
+crates/om-drive/src/run.rs from run::verify_unclosed
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::BackendConfig x2
+crates/om-server/src/backend.rs from backend::engine_entries
+crates/om-server/src/engine.rs from engine::EngineKind::Mlx
+crates/om-server/src/engine.rs from engine
+crates/om-server/src/engine.rs from engine::BackendInfo
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::<impl MlxFacts>::lines
+crates/om-server/src/mlx.rs from mlx::convention_lines
+crates/om-server/src/mlx.rs from mlx::<impl ServedKernels>::line
+crates/om-server/src/mlx.rs from mlx::<impl ServedKernels>::engine_line
+crates/om-server/src/mlx.rs from mlx::<impl Planned>::lines
+crates/om-server/src/mlx.rs from mlx::attach_lines
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::attached_entries
+## om-drive::activation::<impl ActivationEntry>::new
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-server/src/backend.rs from backend::engine_entries x3
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x4
+crates/om-server/src/mlx.rs from mlx::<impl MlxFacts>::lines
+crates/om-server/src/mlx.rs from mlx::convention_lines
+crates/om-server/src/mlx.rs from mlx::<impl ServedKernels>::line
+crates/om-server/src/mlx.rs from mlx::<impl ServedKernels>::engine_line
+crates/om-server/src/mlx.rs from mlx::<impl Planned>::lines
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/mlx.rs from mlx::start x2
+## om-drive::activation::Activation
+crates/om-drive/src/activation.rs from activation::<impl Activation>
+crates/om-drive/src/activation.rs from activation::<impl Activation>::new x2
+crates/om-drive/src/activation.rs from activation::<impl Activation>::with
+crates/om-drive/src/activation.rs from activation::<impl Activation>::decode x2
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/driver.rs from driver::<impl Driver>::activation
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::Opened
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::activation
+crates/om-drive/src/pipeline.rs from pipeline::Logs
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::recorded_activation
+crates/om-drive/src/run.rs from run::check_activation
+crates/om-server/src/backend.rs from backend
+## om-drive::activation::<impl Activation>::new
+crates/om-drive/src/activation.rs from activation::<impl Activation>::with
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::activation::<impl Activation>::get  (none)
+## om-drive::activation::<impl Activation>::encode  (none)
+## om-drive::activation::<impl Activation>::digest
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::checkpoint
+crates/om-drive/src/run.rs from run::manifest_of
+crates/om-drive/src/run.rs from run::check_activation
+## om-drive::activation::<impl Activation>::decode
+crates/om-drive/src/run.rs from run::recorded_activation
+## om-drive::activation::<impl Activation>::attached_difference  (none)
+## om-drive::activation::prefix_name
+crates/om-drive/src/activation.rs from activation::logged_entries
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::activation::logged_entries
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::EngineSpec
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::<impl Service>::spawn
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with_restore
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::build_engine
+crates/om-drive/src/pipeline.rs from pipeline::mlx_engine x2
+crates/om-drive/src/record.rs from record
+crates/om-drive/src/record.rs from record::<impl StepKernels>::of
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-drive/src/run.rs from run::verify_run
+crates/om-drive/src/run.rs from run::verify_run_with
+crates/om-drive/src/run.rs from run::verify_unclosed
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+crates/om-server/src/main.rs from AttachedEngine::Reference
+crates/om-server/src/main.rs from verify x2
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::Attached
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::attach_checkpoint
+crates/om-server/src/reference.rs from reference::attach x2
+crates/om-server/src/reference.rs from reference::engine_spec x2
+crates/om-server/src/reference.rs from reference::scheduler_config
+crates/om-server/src/reference.rs from reference::start x2
+## om-drive::config::Executor
+crates/om-drive/src/config.rs from config::EngineSpec
+crates/om-drive/src/config.rs from config::<impl Executor>
+crates/om-drive/src/config.rs from config::<impl Executor>::backend x3
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::build_engine x3
+crates/om-drive/src/record.rs from record
+crates/om-drive/src/record.rs from record::<impl StepKernels>::of x4
+crates/om-server/src/main.rs from verify
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/mlx.rs from mlx::start x2
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::attach
+crates/om-server/src/reference.rs from reference::engine_spec
+## om-drive::config::<impl Executor>::backend  (none)
+## om-drive::config::MlxSource
+crates/om-drive/src/config.rs from config::Executor::Mlx
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::mlx_engine x2
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+## om-drive::config::DriveConfig
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::Driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_with
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_on
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::<impl Service>::spawn
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with_restore
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name x2
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::build_engine
+crates/om-drive/src/pipeline.rs from pipeline::check_depth
+crates/om-drive/src/pipeline.rs from pipeline::served_depth
+crates/om-drive/src/pipeline.rs from pipeline::check_config
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_with
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::SchedPolicy
+crates/om-drive/src/activation.rs from activation
+crates/om-drive/src/activation.rs from activation::logged_entries
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>::ALL x5
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>::name x5
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>::from_name
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::check_depth
+crates/om-drive/src/pipeline.rs from pipeline::check_config
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x6
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner x4
+crates/om-server/src/backend.rs from backend::BackendConfig
+crates/om-server/src/main.rs from parse_args
+crates/om-server/src/main.rs from start_lines
+crates/om-server/src/mlx.rs from mlx::MlxConfig
+crates/om-server/src/mlx.rs from mlx::<impl Default for MlxConfig>::default
+crates/om-server/src/reference.rs from reference::ReferenceConfig
+crates/om-server/src/reference.rs from reference::<impl Default for ReferenceConfig>::default
+crates/om-server/src/width_store.rs from width_store
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::new x3
+## om-drive::config::<impl SchedPolicy>::ALL
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>::from_name
+## om-drive::config::<impl SchedPolicy>::name  (none)
+## om-drive::config::<impl SchedPolicy>::width_rule  (not in the graph)
+## om-drive::config::<impl SchedPolicy>::from_name
+crates/om-server/src/main.rs from parse_args
+## om-drive::config::StepCost
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::finish
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::LengthHistory
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::check_depth x2
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x3
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::regulator_policy
+crates/om-drive/src/lane.rs from lane::tests
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/policy.rs from policy::tests
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::lane_regulator_policy
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name x2
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::config::unit_weights
+crates/om-drive/src/lane.rs from lane::tests
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name x2
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/policy.rs from policy::tests
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x2
+## om-drive::driver::DriveError
+crates/om-drive/src/driver.rs from driver::<impl fmt::Display for DriveError>
+crates/om-drive/src/driver.rs from driver::<impl fmt::Display for DriveError>::fmt x5
+crates/om-drive/src/driver.rs from driver::<impl std::error::Error for DriveError>
+crates/om-drive/src/driver.rs from driver::<impl Driver>::alive x3
+crates/om-drive/src/driver.rs from driver::<impl Driver>::die x2
+crates/om-drive/src/driver.rs from driver::<impl Driver>::apply
+crates/om-drive/src/driver.rs from driver::<impl Driver>::submit
+crates/om-drive/src/driver.rs from driver::<impl Driver>::submit_typed
+crates/om-drive/src/driver.rs from driver::<impl Driver>::submit_event x3
+crates/om-drive/src/driver.rs from driver::<impl Driver>::cancel x2
+crates/om-drive/src/driver.rs from driver::<impl Driver>::tick x2
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step
+crates/om-drive/src/driver.rs from driver::<impl Driver>::took
+crates/om-drive/src/driver.rs from driver::<impl Driver>::checkpoint
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step_once
+crates/om-drive/src/driver.rs from driver::<impl Driver>::run_until_idle
+crates/om-drive/src/driver.rs from driver::<impl Driver>::shutdown
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::SubmitError::Rejected
+crates/om-drive/src/front.rs from front::ReplyState
+crates/om-drive/src/front.rs from front::<impl ReplySlot>::settle
+crates/om-drive/src/front.rs from front::<impl Ack>::send
+crates/om-drive/src/front.rs from front::reply_result
+crates/om-drive/src/front.rs from front::answer
+crates/om-drive/src/front.rs from front::run x8
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::classify_cancel x2
+crates/om-server/src/backend.rs from backend::event_of_submit_error x5
+## om-drive::driver::Outcome
+crates/om-drive/src/driver.rs from driver::Ended
+crates/om-drive/src/driver.rs from driver::<impl Driver>::drain_stopped
+crates/om-drive/src/driver.rs from driver::<impl Driver>::flush
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::Inner
+crates/om-drive/src/front.rs from front::<impl Sink>::end
+crates/om-drive/src/front.rs from front::<impl Drop for Sink>::drop
+crates/om-drive/src/front.rs from front::<impl TokenStream>::outcome
+crates/om-drive/src/front.rs from front::<impl TokenStream>::poll_outcome
+crates/om-drive/src/front.rs from front::<impl TokenStream>::ended
+crates/om-drive/src/front.rs from front::<impl TokenStream>::collect
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::departed x3
+crates/om-server/src/backend.rs from backend::event_of_outcome x4
+## om-drive::driver::Ended
+crates/om-drive/src/driver.rs from driver::Driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::drain_stopped
+crates/om-drive/src/driver.rs from driver::<impl Driver>::flush
+crates/om-drive/src/driver.rs from driver::<impl Driver>::take_ended
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::driver::StepKind
+crates/om-drive/src/driver.rs from driver::StepReport
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step_once x3
+crates/om-drive/src/driver.rs from driver::<impl Driver>::run_until_idle
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::driver::StepReport
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step_once x4
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::driver::DriveStats
+crates/om-drive/src/driver.rs from driver::Driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::run_until_idle
+crates/om-drive/src/driver.rs from driver::<impl Driver>::stats
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::ShutdownEnd
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::driver::ShutdownMode
+crates/om-drive/src/driver.rs from driver::<impl Driver>::shutdown x2
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::Msg::Shutdown
+crates/om-drive/src/front.rs from front::run x4
+crates/om-drive/src/front.rs from front::<impl Service>::shutdown
+crates/om-drive/src/front.rs from front::<impl Drop for Service>::drop
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::shutdown
+## om-drive::driver::Driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_with
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_on x2
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::deliver
+crates/om-drive/src/front.rs from front::read_memory
+crates/om-drive/src/front.rs from front::run
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::driver::<impl Driver>::open
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with
+## om-drive::driver::<impl Driver>::open_with  (none)
+## om-drive::driver::<impl Driver>::attach_journal  (none)
+## om-drive::driver::<impl Driver>::break_times  (none)
+## om-drive::driver::<impl Driver>::journal_dir  (none)
+## om-drive::driver::<impl Driver>::submit  (none)
+## om-drive::driver::<impl Driver>::submit_typed  (none)
+## om-drive::driver::<impl Driver>::cancel  (none)
+## om-drive::driver::<impl Driver>::tick  (none)
+## om-drive::driver::<impl Driver>::step  (none)
+## om-drive::driver::<impl Driver>::run_until_idle  (none)
+## om-drive::driver::<impl Driver>::take_ended  (none)
+## om-drive::driver::<impl Driver>::take_produced  (none)
+## om-drive::driver::<impl Driver>::live  (none)
+## om-drive::driver::<impl Driver>::stats  (none)
+## om-drive::driver::<impl Driver>::core  (none)
+## om-drive::driver::<impl Driver>::check_conservation  (none)
+## om-drive::driver::<impl Driver>::engine_mut  (none)
+## om-drive::driver::<impl Driver>::attach_restore_points  (none)
+## om-drive::driver::<impl Driver>::restore_stats  (none)
+## om-drive::driver::<impl Driver>::restore_times  (none)
+## om-drive::driver::<impl Driver>::set_disk_room  (none)
+## om-drive::driver::<impl Driver>::page_digest_counts  (none)
+## om-drive::driver::<impl Driver>::set_page_digest_check  (none)
+## om-drive::driver::<impl Driver>::served_depth  (none)
+## om-drive::driver::<impl Driver>::activation  (none)
+## om-drive::driver::<impl Driver>::step_capture  (none)
+## om-drive::driver::<impl Driver>::lane_tables  (none)
+## om-drive::driver::<impl Driver>::overlap  (none)
+## om-drive::driver::<impl Driver>::step_program  (none)
+## om-drive::driver::<impl Driver>::input_log  (none)
+## om-drive::driver::<impl Driver>::decision_log  (none)
+## om-drive::driver::<impl Driver>::core_log  (none)
+## om-drive::driver::<impl Driver>::last_failure  (none)
+## om-drive::driver::<impl Driver>::failures  (none)
+## om-drive::driver::<impl Driver>::failures_lost  (none)
+## om-drive::driver::<impl Driver>::regulator_live  (none)
+## om-drive::driver::<impl Driver>::shutdown  (none)
+## om-drive::driver::<impl Driver>::finish  (none)
+## om-drive::driver::<impl Driver>::regulator_log  (none)
+## om-drive::front::SubmitSpec
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::request
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::send_submit
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::parts
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit_async
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::submit_one
+## om-drive::front::SubmitError
+crates/om-drive/src/front.rs from front::<impl fmt::Display for SubmitError>
+crates/om-drive/src/front.rs from front::<impl fmt::Display for SubmitError>::fmt x4
+crates/om-drive/src/front.rs from front::<impl std::error::Error for SubmitError>
+crates/om-drive/src/front.rs from front::reply_result x3
+crates/om-drive/src/front.rs from front::<impl AckWait>::wait
+crates/om-drive/src/front.rs from front::<impl AckWait>::poll
+crates/om-drive/src/front.rs from front::<impl AckWait>::answered
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::send_submit x3
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit_async
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::cancel x2
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::cancel_async x3
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::tick x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::classify_cancel x4
+crates/om-server/src/backend.rs from backend::settle_cancel
+crates/om-server/src/backend.rs from backend::cancel_departed x2
+crates/om-server/src/backend.rs from backend::event_of_submit_error x7
+## om-drive::front::TokenStream
+crates/om-drive/src/front.rs from front::<impl TokenStream>
+crates/om-drive/src/front.rs from front::<impl Iterator for TokenStream>
+crates/om-drive/src/front.rs from front::<impl Drop for TokenStream>
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::stream x2
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::submit_async
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::follow
+crates/om-server/src/backend.rs from backend::carry
+## om-drive::front::<impl TokenStream>::ticket  (none)
+## om-drive::front::<impl TokenStream>::next_token  (none)
+## om-drive::front::<impl TokenStream>::outcome  (none)
+## om-drive::front::<impl TokenStream>::has_ended  (none)
+## om-drive::front::<impl TokenStream>::poll_token  (none)
+## om-drive::front::<impl TokenStream>::poll_outcome  (none)
+## om-drive::front::<impl TokenStream>::collect  (none)
+## om-drive::front::ServiceHandle
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>
+crates/om-drive/src/front.rs from front::Service
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with
+crates/om-drive/src/front.rs from front::<impl Service>::handle
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::Bridge
+crates/om-server/src/backend.rs from backend::follow
+crates/om-server/src/backend.rs from backend::carry
+crates/om-server/src/backend.rs from backend::cancel_departed
+crates/om-server/src/engine.rs from engine::<impl Liveness>::watching
+## om-drive::front::<impl ServiceHandle>::stopped_why  (none)
+## om-drive::front::<impl ServiceHandle>::memory  (none)
+## om-drive::front::<impl ServiceHandle>::submit  (none)
+## om-drive::front::<impl ServiceHandle>::cancel  (none)
+## om-drive::front::<impl ServiceHandle>::tick  (none)
+## om-drive::front::ShutdownEnd
+crates/om-drive/src/front.rs from front::Service
+crates/om-drive/src/front.rs from front::run x2
+crates/om-drive/src/front.rs from front::<impl Service>::shutdown
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::shutdown
+## om-drive::front::SpawnOptions
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with_restore
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::front::Opened
+crates/om-drive/src/front.rs from front::Service
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with x2
+crates/om-drive/src/front.rs from front::<impl Service>::opened
+crates/om-drive/src/lib.rs from om-drive (crate root)
+## om-drive::front::Service
+crates/om-drive/src/front.rs from front::<impl Service>
+crates/om-drive/src/front.rs from front::<impl Service>::spawn
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with_restore
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with x2
+crates/om-drive/src/front.rs from front::<impl Drop for Service>
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::Backend
+## om-drive::front::<impl Service>::spawn  (none)
+## om-drive::front::<impl Service>::spawn_with_restore
+crates/om-drive/src/front.rs from front::<impl Service>::spawn
+## om-drive::front::<impl Service>::spawn_with
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with_restore
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::front::<impl Service>::opened  (none)
+## om-drive::front::<impl Service>::handle  (none)
+## om-drive::front::<impl Service>::shutdown  (none)
+## om-drive::journal::FILE_CHECKPOINTS
+crates/om-drive/src/journal.rs from journal::read_journal
+crates/om-drive/src/journal.rs from journal::<impl Journal>::create
+crates/om-drive/src/journal.rs from journal::<impl Journal>::checkpoint
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs
+crates/om-drive/src/journal.rs from journal::<impl Journal>::retire
+crates/om-drive/src/run.rs from run
+## om-drive::journal::JOURNAL_MAGIC
+crates/om-drive/src/journal.rs from journal::read_journal
+crates/om-drive/src/journal.rs from journal::<impl Journal>::create
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs
+## om-drive::journal::JOURNAL_VERSION
+crates/om-drive/src/journal.rs from journal::read_journal
+crates/om-drive/src/journal.rs from journal::<impl Journal>::create
+## om-drive::journal::RECORD_PREFIX_LEN
+crates/om-drive/src/journal.rs from journal::read_journal x4
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs
+## om-drive::journal::FILE_FAULT
+crates/om-drive/src/journal.rs from journal::<impl Journal>::fault
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_unclosed
+## om-drive::journal::CHECKPOINT_MAGIC
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::encode
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode
+crates/om-drive/src/journal.rs from journal::read_journal
+## om-drive::journal::CHECKPOINT_VERSION
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::encode
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode
+## om-drive::journal::CHECKPOINT_LEN
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::encode
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode
+crates/om-drive/src/journal.rs from journal::read_journal x3
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs
+## om-drive::journal::LOG_FILES
+crates/om-drive/src/journal.rs from journal::read_journal x2
+crates/om-drive/src/journal.rs from journal::<impl Journal>::create
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs x2
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::journal::Checkpoint
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode x2
+crates/om-drive/src/journal.rs from journal::Checkpoints
+crates/om-drive/src/journal.rs from journal::read_journal
+crates/om-drive/src/journal.rs from journal::Journal
+crates/om-drive/src/journal.rs from journal::<impl Journal>::checkpoint x2
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::VerifiedUnclosed
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-seal/src/runs.rs from runs::ServerRun
+## om-drive::journal::<impl Checkpoint>::encode  (none)
+## om-drive::journal::<impl Checkpoint>::digest  (none)
+## om-drive::journal::<impl Checkpoint>::decode
+crates/om-drive/src/journal.rs from journal::read_journal
+## om-drive::journal::Checkpoints
+crates/om-drive/src/journal.rs from journal::JournalRead
+crates/om-drive/src/journal.rs from journal::read_checkpoints
+crates/om-drive/src/journal.rs from journal::read_journal
+## om-drive::journal::JournalRead
+crates/om-drive/src/journal.rs from journal::read_journal x2
+## om-drive::journal::read_checkpoints  (none)
+## om-drive::journal::read_journal
+crates/om-drive/src/journal.rs from journal::read_checkpoints
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_unclosed
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open_unclosed
+## om-drive::journal::<impl Journal>::create
+crates/om-drive/src/journal.rs from journal::time_checkpoints
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::attach_journal
+## om-drive::journal::<impl Journal>::dir  (none)
+## om-drive::journal::<impl Journal>::checkpoint  (none)
+## om-drive::journal::<impl Journal>::check_close  (none)
+## om-drive::journal::<impl Journal>::write_logs  (none)
+## om-drive::journal::<impl Journal>::retire  (none)
+## om-drive::journal::<impl Journal>::fault  (none)
+## om-drive::journal::time_checkpoints  (none)
+## om-drive::lane::MIN_MATCH
+crates/om-drive/src/lane.rs from lane::<impl Automaton>::push
+## om-drive::lane::LOOKUP_LANE
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::stated
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new
+## om-drive::lane::RECALL_LANE
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::stated
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+## om-drive::lane::COUNTED_LANE
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::from_stated
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new
+## om-drive::lane::STATED
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x2
+## om-drive::lane::NO_LANE
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::from_stated
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::backend_json
+## om-drive::lane::CountedLane
+crates/om-drive/src/lane.rs from lane::<impl std::fmt::Display for CountedLane>
+crates/om-drive/src/lane.rs from lane::<impl std::str::FromStr for CountedLane>
+crates/om-drive/src/lane.rs from lane::<impl std::str::FromStr for CountedLane>::from_str x2
+crates/om-drive/src/lane.rs from lane::<impl CountedLane>
+crates/om-drive/src/lane.rs from lane::DraftSource::Counted
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/price.rs from price
+crates/om-drive/src/price.rs from price::<impl Least>::lane x2
+crates/om-drive/src/price.rs from price::measure
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from DraftFlags
+## om-drive::lane::parse_prices
+crates/om-drive/src/lane.rs from lane::<impl std::str::FromStr for CountedLane>::from_str
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/main.rs from <impl DraftFlags>::pools
+## om-drive::lane::RecallLane
+crates/om-drive/src/lane.rs from lane::<impl PartialEq for RecallLane>
+crates/om-drive/src/lane.rs from lane::<impl PartialEq for RecallLane>::eq
+crates/om-drive/src/lane.rs from lane::<impl Eq for RecallLane>
+crates/om-drive/src/lane.rs from lane::<impl std::fmt::Debug for RecallLane>
+crates/om-drive/src/lane.rs from lane::DraftSource::Recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/main.rs from <impl DraftFlags>::lane
+## om-drive::lane::DraftSource
+crates/om-drive/src/lane.rs from lane::DraftLane
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::check x3
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_at_open
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_where_cheap
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::is_measured_at_open x2
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::is_counted x2
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::stated x5
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::from_stated
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::pools x5
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::base_rules x2
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new x5
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name x2
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x4
+crates/om-server/src/main.rs from <impl DraftFlags>::lane x4
+crates/om-server/src/main.rs from parse_args
+crates/om-server/src/main.rs from lane_words x5
+## om-drive::lane::DEAR
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_where_cheap
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/price.rs from price::tests
+## om-drive::lane::DraftLength
+crates/om-drive/src/lane.rs from lane::DraftLane
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::check x5
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_at_open
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::base_rules x6
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall x3
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose x3
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from <impl DraftFlags>::lane x2
+## om-drive::lane::DraftLane
+crates/om-drive/src/config.rs from config::EngineSpec
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_on
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_at_open x2
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_where_cheap x2
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::from_stated x2
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::new
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_with
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x2
+crates/om-drive/src/run.rs from run
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from Command::VerifyRun
+crates/om-server/src/main.rs from <impl DraftFlags>::lane x4
+crates/om-server/src/main.rs from parse_args
+crates/om-server/src/main.rs from verify
+crates/om-server/src/main.rs from lane_words
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::MlxConfig
+crates/om-server/src/mlx.rs from mlx::default_draft
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::ReferenceConfig
+## om-drive::lane::<impl DraftLane>::check  (none)
+## om-drive::lane::<impl DraftLane>::counted_at_open
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::counted_where_cheap
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::from_stated
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-server/src/main.rs from parse_verify_run
+## om-drive::lane::<impl DraftLane>::counted_where_cheap
+crates/om-server/src/mlx.rs from mlx::default_draft
+## om-drive::lane::<impl DraftLane>::is_measured_at_open  (none)
+## om-drive::lane::<impl DraftLane>::stated
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+## om-drive::lane::<impl DraftLane>::rules  (none)
+## om-drive::lane::SessionRead
+crates/om-drive/src/lane.rs from lane::<impl SessionRead>
+crates/om-drive/src/lane.rs from lane::<impl SessionRead>::new x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/draft_walk.rs from draft_walk
+## om-drive::lane::<impl SessionRead>::new
+crates/om-server/src/draft_walk.rs from draft_walk::self_offers
+## om-drive::lane::<impl SessionRead>::push  (none)
+## om-drive::lane::<impl SessionRead>::draft  (none)
+## om-drive::lane::prefix_digest
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+## om-drive::lane::prefix_digest_after  (none)
+## om-drive::lane::Cell
+crates/om-drive/src/lane.rs from lane::<impl Cell>
+crates/om-drive/src/lane.rs from lane::<impl Cell>::of x2
+crates/om-drive/src/lane.rs from lane::LaneTables x2
+## om-drive::lane::<impl Cell>::of
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::record
+## om-drive::lane::CostRow
+crates/om-drive/src/lane.rs from lane::LaneTables
+## om-drive::lane::SurvivalRow
+crates/om-drive/src/lane.rs from lane::LaneTables
+## om-drive::lane::LaneTables
+crates/om-drive/src/driver.rs from driver::<impl Driver>::lane_tables
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::rebuild
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::lane_tables
+## om-drive::lane::<impl LaneTables>::record  (none)
+## om-drive::lane::<impl LaneTables>::rebuild  (none)
+## om-drive::lane::<impl LaneState>::new
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+## om-drive::lane::<impl LaneState>::is_counted  (none)
+## om-drive::lane::<impl LaneState>::forget  (none)
+## om-drive::lane::<impl LaneState>::learn  (none)
+## om-drive::lane::<impl LaneState>::follow  (none)
+## om-drive::lane::<impl LaneState>::over  (none)
+## om-drive::lane::<impl LaneState>::recall_chain  (none)
+## om-drive::lane::<impl DraftingPolicy>::new
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+## om-drive::ledger::LedgerParams
+crates/om-drive/src/ledger.rs from ledger::<impl PartialEq for LedgerParams>
+crates/om-drive/src/ledger.rs from ledger::<impl PartialEq for LedgerParams>::eq
+crates/om-drive/src/ledger.rs from ledger::<impl Eq for LedgerParams>
+crates/om-drive/src/ledger.rs from ledger::<impl LedgerParams>
+crates/om-drive/src/ledger.rs from ledger::feed_log
+crates/om-server/src/main.rs from Command::Readout
+crates/om-server/src/main.rs from parse_readout
+crates/om-server/src/main.rs from readout
+## om-drive::ledger::StreamLedger
+crates/om-drive/src/ledger.rs from ledger::<impl StreamLedger>
+crates/om-drive/src/ledger.rs from ledger::feed_log x3
+crates/om-drive/src/ledger.rs from ledger::feed_digest
+## om-drive::ledger::<impl StreamLedger>::ratio_steps  (none)
+## om-drive::ledger::feed_log
+crates/om-server/src/main.rs from readout x2
+## om-drive::ledger::feed_digest
+crates/om-server/src/main.rs from readout x2
+## om-drive::ledger::read_regulator_log
+crates/om-server/src/main.rs from readout x2
+## om-drive::ledger::read_decision_log
+crates/om-server/src/main.rs from decisions_text
+## om-drive::ledger::HoldingRow
+crates/om-drive/src/ledger.rs from ledger::holding_series x2
+## om-drive::ledger::holding_series
+crates/om-server/src/main.rs from readout x2
+## om-drive::map::relay_ids
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::submit
+## om-drive::map::engine_plan
+crates/om-drive/src/lane.rs from lane::record_faults
+crates/om-drive/src/lane.rs from lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts x2
+## om-drive::map::AdmittedDrafts
+crates/om-drive/src/lane.rs from lane::record_faults
+crates/om-drive/src/lane.rs from lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts
+crates/om-drive/src/map.rs from map::engine_plan_with_drafts
+crates/om-drive/src/map.rs from map::plan_of
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::submit
+## om-drive::map::engine_plan_with_drafts
+crates/om-drive/src/lane.rs from lane::record_faults
+crates/om-drive/src/lane.rs from lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::submit
+## om-drive::map::step_result
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::finish
+## om-drive::map::Failed
+crates/om-drive/src/map.rs from map::classify x4
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::submit x3
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::finish x3
+## om-drive::map::classify
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::submit
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::finish
+## om-drive::memory::PlannedMemory
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::SpawnOptions
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/memory.rs from memory::<impl PlannedMemory>
+crates/om-drive/src/memory.rs from memory::MemoryReport
+crates/om-drive/src/memory.rs from memory::MemoryWatch
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::new
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::saying
+crates/om-server/src/backend.rs from backend::BackendConfig
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::Planned
+crates/om-server/src/mlx.rs from mlx::plan_sourced
+## om-drive::memory::<impl PlannedMemory>::need  (none)
+## om-drive::memory::<impl PlannedMemory>::check_pools  (none)
+## om-drive::memory::<impl PlannedMemory>::passes_reserve  (none)
+## om-drive::memory::MemorySeen
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/memory.rs from memory::MemoryReport
+crates/om-drive/src/memory.rs from memory::State
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::note
+## om-drive::memory::MemoryReport
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::report x2
+## om-drive::memory::MemoryWatch
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::ServiceHandle
+crates/om-drive/src/front.rs from front::<impl ServiceHandle>::memory
+crates/om-drive/src/front.rs from front::read_memory
+crates/om-drive/src/front.rs from front::run
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::new
+crates/om-drive/src/memory.rs from memory::<impl MemoryWatch>::saying x2
+crates/om-server/src/engine.rs from engine::EngineHandle
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::with_memory
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::memory
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::memory_json
+## om-drive::memory::<impl MemoryWatch>::new
+crates/om-drive/src/front.rs from front::<impl Service>::spawn_with
+## om-drive::memory::<impl MemoryWatch>::read  (none)
+## om-drive::memory::<impl MemoryWatch>::readings  (none)
+## om-drive::memory::<impl MemoryWatch>::note  (none)
+## om-drive::memory::<impl MemoryWatch>::report  (none)
+## om-drive::pipeline::MAX_FAILURES_KEPT
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::keep_failure
+## om-drive::pipeline::StepFailure
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::failures
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::keep_failure
+## om-drive::pipeline::ServedDepth
+crates/om-drive/src/driver.rs from driver::<impl Driver>::served_depth
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::Opened
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::served_depth x2
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::served
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::Verified
+## om-drive::pipeline::served_depth
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name x2
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/pipeline.rs from pipeline::build_engine
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_with
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x2
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-drive::pipeline::<impl Pipeline>::open
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_on
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+## om-drive::pipeline::<impl Pipeline>::open_with
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::pipeline::<impl Pipeline>::is_dead  (none)
+## om-drive::pipeline::<impl Pipeline>::kill  (none)
+## om-drive::pipeline::<impl Pipeline>::apply  (none)
+## om-drive::pipeline::<impl Pipeline>::attach_restore_points  (none)
+## om-drive::pipeline::<impl Pipeline>::attach_journal  (none)
+## om-drive::pipeline::<impl Pipeline>::checkpoint  (none)
+## om-drive::pipeline::<impl Pipeline>::sync_journal  (none)
+## om-drive::pipeline::<impl Pipeline>::restore_points  (none)
+## om-drive::pipeline::<impl Pipeline>::execute  (none)
+## om-drive::pipeline::<impl Pipeline>::served  (none)
+## om-drive::pipeline::<impl Pipeline>::activation  (none)
+## om-drive::pipeline::<impl Pipeline>::in_flight  (none)
+## om-drive::pipeline::<impl Pipeline>::submit  (none)
+## om-drive::pipeline::<impl Pipeline>::submit_as_failed  (none)
+## om-drive::pipeline::<impl Pipeline>::finish  (none)
+## om-drive::pipeline::<impl Pipeline>::conclude  (none)
+## om-drive::pipeline::<impl Pipeline>::lane_tables  (none)
+## om-drive::pipeline::<impl Pipeline>::conserved  (none)
+## om-drive::pipeline::<impl Pipeline>::regulator_position  (none)
+## om-drive::pipeline::<impl Pipeline>::regulator_live  (none)
+## om-drive::pipeline::<impl Pipeline>::regulator_log  (none)
+## om-drive::pipeline::<impl Pipeline>::core_log  (none)
+## om-drive::pipeline::<impl Pipeline>::page_digest_counts  (none)
+## om-drive::pipeline::<impl Pipeline>::set_page_digest_check  (none)
+## om-drive::pipeline::<impl Pipeline>::into_logs  (none)
+## om-drive::pipeline::ForwardNeeds
+crates/om-drive/src/pipeline.rs from pipeline::ForwardEnv
+crates/om-drive/src/pipeline.rs from pipeline::ForwardPrep
+## om-drive::pipeline::ForwardEnv
+crates/om-drive/src/lane.rs from lane::open_faults
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_with
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/pipeline.rs from pipeline::<impl ForwardEnv>
+crates/om-drive/src/pipeline.rs from pipeline::<impl ForwardEnv>::shipped x2
+crates/om-drive/src/pipeline.rs from pipeline::forward_prep
+crates/om-drive/src/run.rs from run x2
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-drive/src/run.rs from run::verify_run_with
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::pipeline::<impl ForwardEnv>::shipped
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::ACTING_POLICY_NAME
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+## om-drive::policy::ACTING_POLICY_VERSION
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+## om-drive::policy::HISTORY_POLICY_NAME
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::HISTORY_POLICY_VERSION
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::HISTORY_WINDOW
+crates/om-drive/src/policy.rs from policy::<impl Knowledge>::finished
+## om-drive::policy::HISTORY_MIN
+crates/om-drive/src/policy.rs from policy::<impl Knowledge>::counted_len
+## om-drive::policy::REUSE_ACTING_POLICY_NAME
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::REUSE_ACTING_POLICY_VERSION
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::LANE_ACTING_POLICY_NAME
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::LANE_ACTING_POLICY_VERSION
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::LANE_ACTING_OWN_RULES  (none)
+## om-drive::policy::lane_acting_rules
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::rules
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+## om-drive::policy::Inner
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x3
+crates/om-drive/src/policy.rs from policy::<impl Inner>
+crates/om-drive/src/policy.rs from policy::<impl Inner>::policy x4
+crates/om-drive/src/policy.rs from policy::<impl Inner>::reuse_family x3
+crates/om-drive/src/policy.rs from policy::RegulatedPolicy
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::over
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::id x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::rules x2
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::preempt_reuse
+## om-drive::policy::<impl Knowledge>::new
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served x2
+## om-drive::policy::<impl Knowledge>::with_history  (none)
+## om-drive::policy::<impl Knowledge>::reads_history  (none)
+## om-drive::policy::<impl Knowledge>::finished  (none)
+## om-drive::policy::<impl Knowledge>::with_pool  (none)
+## om-drive::policy::<impl Knowledge>::queued  (none)
+## om-drive::policy::<impl Knowledge>::ended  (none)
+## om-drive::policy::<impl Knowledge>::admission_pressure  (none)
+## om-drive::policy::<impl Knowledge>::measure  (none)
+## om-drive::policy::<impl Knowledge>::measured  (none)
+## om-drive::policy::<impl Knowledge>::micros  (none)
+## om-drive::policy::<impl RegSide>::live
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open_on
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/lane.rs from lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name
+crates/om-drive/src/run.rs from run::run_with_env
+## om-drive::policy::<impl RegSide>::replaying
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::policy::<impl RegSide>::mode  (none)
+## om-drive::policy::<impl RegSide>::live_entries  (none)
+## om-drive::policy::<impl RegSide>::event  (none)
+## om-drive::policy::<impl RegSide>::decide  (none)
+## om-drive::policy::<impl RegSide>::decide_objective  (none)
+## om-drive::policy::<impl RegSide>::selected_predictor  (none)
+## om-drive::policy::<impl RegSide>::belief  (none)
+## om-drive::policy::<impl RegSide>::throttle  (none)
+## om-drive::policy::<impl RegSide>::is_live  (none)
+## om-drive::policy::<impl RegSide>::policy_digest  (none)
+## om-drive::policy::<impl RegSide>::replay_position  (none)
+## om-drive::policy::acting_gate
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask x2
+crates/om-drive/src/policy.rs from policy::<impl Shared>::ask
+## om-drive::policy::<impl Shared>::settle_chances  (none)
+## om-drive::policy::<impl RegulatedPolicy>::over
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+## om-drive::policy::option_set_digest
+crates/om-drive/src/policy.rs from policy::classify_forward
+## om-drive::policy::ForwardClass
+crates/om-drive/src/policy.rs from policy::classify_forward x5
+crates/om-drive/src/policy.rs from policy::speculation_choice x5
+## om-drive::policy::classify_forward
+crates/om-drive/src/policy.rs from policy::speculation_choice
+## om-drive::recall_source::RecallSource
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources x2
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/atom_store.rs from atom_store::sources
+## om-drive::recall_source::recall_sources
+crates/om-server/src/atom_store.rs from atom_store::sources
+## om-drive::record::core_request_id
+crates/om-drive/src/record.rs from record::<impl Recorder>::admitted
+## om-drive::record::MAX_REQUEST_ID
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::submit_event
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-seal/src/runs.rs from runs::receipts
+## om-drive::record::<impl StepKernels>::of
+crates/om-drive/src/driver.rs from driver::<impl Driver>::open
+crates/om-drive/src/run.rs from run::run_with_env
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::record::<impl Recorder>::new
+crates/om-drive/src/lane.rs from lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+## om-drive::record::<impl Recorder>::record_states_as  (none)
+## om-drive::record::<impl Recorder>::log  (none)
+## om-drive::record::<impl Recorder>::sync  (none)
+## om-drive::record::<impl Recorder>::into_log  (none)
+## om-drive::record::<impl Recorder>::submitted  (none)
+## om-drive::record::<impl Recorder>::admitted  (none)
+## om-drive::record::<impl Recorder>::page_digest_counts  (none)
+## om-drive::record::<impl Recorder>::set_verify_reuse  (none)
+## om-drive::record::<impl Recorder>::before  (none)
+## om-drive::record::<impl Recorder>::before_captured  (none)
+## om-drive::record::<impl Recorder>::record  (none)
+## om-drive::record::<impl Recorder>::preempted  (none)
+## om-drive::record::<impl Recorder>::finished  (none)
+## om-drive::record::FORWARD_MAGIC
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::encode_header
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::decode_verified
+## om-drive::record::FORWARD_VERSION
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::encode_header
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::decode_verified
+## om-drive::record::MAX_CAUSE_BYTES
+crates/om-drive/src/record.rs from record::check_record
+crates/om-drive/src/record.rs from record::decode_body
+## om-drive::record::CAUSE_TOO_LONG
+crates/om-drive/src/record.rs from record::check_record
+crates/om-drive/src/record.rs from record::decode_body
+## om-drive::record::ForwardRecordClass
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::SpeculationChoice
+crates/om-drive/src/policy.rs from policy::prefill_choice
+crates/om-drive/src/policy.rs from policy::refused_enumeration
+crates/om-drive/src/policy.rs from policy::speculation_choice x4
+crates/om-drive/src/record.rs from record::ForwardRecord
+crates/om-drive/src/record.rs from record::class_tag x7
+crates/om-drive/src/record.rs from record::class_of x6
+## om-drive::record::ForwardRecord
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::build_forward x2
+crates/om-drive/src/record.rs from record::Link
+crates/om-drive/src/record.rs from record::check_record
+crates/om-drive/src/record.rs from record::encode_body
+crates/om-drive/src/record.rs from record::decode_body x2
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::records
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::push
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::from_records
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::seal
+## om-drive::record::ForwardLog
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::forward_log
+crates/om-drive/src/pipeline.rs from pipeline::Logs
+crates/om-drive/src/record.rs from record::<impl ForwardLog>
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::new x2
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::from_records
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::decode_verified
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::check_forward x2
+## om-drive::record::<impl ForwardLog>::new
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::from_records
+crates/om-drive/src/record.rs from record::<impl ForwardLog>::decode_verified
+## om-drive::record::<impl ForwardLog>::mode  (none)
+## om-drive::record::<impl ForwardLog>::len  (none)
+## om-drive::record::<impl ForwardLog>::is_empty  (none)
+## om-drive::record::<impl ForwardLog>::records  (none)
+## om-drive::record::<impl ForwardLog>::head  (none)
+## om-drive::record::<impl ForwardLog>::from_records  (none)
+## om-drive::record::<impl ForwardLog>::encode  (none)
+## om-drive::record::<impl ForwardLog>::encode_header  (none)
+## om-drive::record::<impl ForwardLog>::decode_verified
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::restore::Kind
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::do_io x14
+crates/om-drive/src/restore.rs from restore::<impl Kind>
+crates/om-drive/src/restore.rs from restore::<impl Kind>::ALL x3
+crates/om-drive/src/restore.rs from restore::<impl Kind>::ext x3
+crates/om-drive/src/restore.rs from restore::<impl Kind>::table x3
+crates/om-drive/src/restore.rs from restore::<impl Kind>::noun x3
+crates/om-drive/src/restore.rs from restore::<impl From<DiskFile> for Kind>
+crates/om-drive/src/restore.rs from restore::<impl From<DiskFile> for Kind>::from x3
+crates/om-drive/src/restore.rs from restore::RestoreStore
+crates/om-drive/src/restore.rs from restore::IoTime
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::path_of
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::spill
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::spill_page
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::spill_kind x4
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::restore
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::restore_page
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::restore_kind x4
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::remove
+crates/om-server/src/main.rs from run x5
+## om-drive::restore::Room
+crates/om-drive/src/driver.rs from driver::<impl Driver>::set_disk_room
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::set_room
+## om-drive::restore::free_bytes
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::attach_restore_points
+## om-drive::restore::half_of_the_room
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::measure_disk
+## om-drive::restore::RestoreStore
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::restore_points
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::open x2
+## om-drive::restore::TIMES_KEPT
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::note_time
+## om-drive::restore::IoTime
+crates/om-drive/src/driver.rs from driver::<impl Driver>::restore_times
+crates/om-drive/src/front.rs from front::ShutdownEnd
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::do_io
+crates/om-drive/src/restore.rs from restore::RestoreStore
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::note_time
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::times
+## om-drive::restore::RestoreStats
+crates/om-drive/src/driver.rs from driver::<impl Driver>::restore_stats
+crates/om-drive/src/front.rs from front::ShutdownEnd
+crates/om-drive/src/restore.rs from restore::RestoreStore
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::open
+## om-drive::restore::<impl RestoreStore>::open
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::attach_restore_points
+## om-drive::restore::<impl RestoreStore>::dir  (none)
+## om-drive::restore::<impl RestoreStore>::spill  (none)
+## om-drive::restore::<impl RestoreStore>::spill_page  (none)
+## om-drive::restore::<impl RestoreStore>::restore  (none)
+## om-drive::restore::<impl RestoreStore>::restore_page  (none)
+## om-drive::restore::<impl RestoreStore>::remove  (none)
+## om-drive::restore::<impl RestoreStore>::held_bytes  (none)
+## om-drive::restore::<impl RestoreStore>::index_bytes  (none)
+## om-drive::restore::<impl RestoreStore>::note_time  (none)
+## om-drive::restore::<impl RestoreStore>::times  (none)
+## om-drive::restore::<impl RestoreStore>::rows  (none)
+## om-drive::run::MANIFEST_MAGIC
+crates/om-drive/src/run.rs from run::<impl RunManifest>::encode
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode
+## om-drive::run::MANIFEST_VERSION
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode
+crates/om-drive/src/run.rs from run::manifest_of
+crates/om-drive/src/writer.rs from writer::checkpoint
+## om-drive::run::MANIFEST_VERSION_2
+crates/om-drive/src/run.rs from run::body_len
+crates/om-drive/src/run.rs from run::<impl RunManifest>::encode
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode x2
+crates/om-drive/src/run.rs from run::check_activation
+## om-drive::run::FILE_INPUTS
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::LOG_FILES
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::row_costs x3
+crates/om-drive/src/run.rs from run::verify_run_inner x7
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open x2
+crates/om-server/src/atom_store.rs from atom_store::sources x2
+## om-drive::run::FILE_DECISIONS
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::LOG_FILES
+crates/om-drive/src/ledger.rs from ledger::read_decision_log
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::row_costs x2
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open x2
+## om-drive::run::FILE_CORE
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::LOG_FILES
+crates/om-drive/src/run.rs from run::write_run x2
+crates/om-drive/src/run.rs from run::verify_run_inner x9
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open x2
+## om-drive::run::FILE_REGULATOR
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::LOG_FILES
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::read_regulator_log
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::verify_run_inner x4
+crates/om-server/src/atom_store.rs from atom_store::sources x2
+## om-drive::run::FILE_FORWARD
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::LOG_FILES
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+## om-drive::run::FILE_MANIFEST
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::read_regulator_log
+crates/om-drive/src/ledger.rs from ledger::read_decision_log
+crates/om-drive/src/run.rs from run::write_manifest
+crates/om-drive/src/run.rs from run::verify_unclosed
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open x3
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open_unclosed x2
+crates/om-server/src/atom_store.rs from atom_store::sources x2
+## om-drive::run::FILE_ACTIVATION
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::attach_journal
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::recorded_activation x2
+crates/om-drive/src/run.rs from run::verify_run_inner
+## om-drive::run::FILE_WIDTH_SEEDS
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::attach_journal
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::recorded_seeds x2
+## om-drive::run::RunHeads
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/run.rs from run::RunManifest
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode
+crates/om-drive/src/run.rs from run::manifest_of
+crates/om-drive/src/writer.rs from writer
+crates/om-drive/src/writer.rs from writer::checkpoint
+## om-drive::run::RunCounts
+crates/om-drive/src/run.rs from run::RunManifest
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode
+crates/om-drive/src/run.rs from run::manifest_of
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-drive/src/writer.rs from writer
+crates/om-drive/src/writer.rs from writer::checkpoint
+## om-drive::run::RunManifest
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::Checkpoint
+crates/om-drive/src/journal.rs from journal::<impl Journal>::checkpoint
+crates/om-drive/src/journal.rs from journal::<impl Journal>::check_close
+crates/om-drive/src/journal.rs from journal::time_checkpoints
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/run.rs from run::<impl RunManifest>
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode x2
+crates/om-drive/src/run.rs from run::RunRecord
+crates/om-drive/src/run.rs from run::manifest_of x2
+crates/om-drive/src/run.rs from run::write_manifest
+crates/om-drive/src/run.rs from run::check_activation
+crates/om-drive/src/run.rs from run::row_costs
+crates/om-drive/src/run.rs from run::width_costs
+crates/om-drive/src/run.rs from run::Verified
+crates/om-drive/src/writer.rs from writer
+crates/om-drive/src/writer.rs from writer::checkpoint
+crates/om-seal/src/runs.rs from runs::ServerRun
+crates/om-seal/src/runs.rs from runs::same_identity
+## om-drive::run::MANIFEST_LEN
+crates/om-drive/src/journal.rs from journal
+crates/om-drive/src/journal.rs from journal::CHECKPOINT_BODY
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode x2
+crates/om-drive/src/run.rs from run::<impl RunManifest>::encode
+crates/om-drive/src/run.rs from run::<impl RunManifest>::decode
+## om-drive::run::<impl RunManifest>::encode  (none)
+## om-drive::run::<impl RunManifest>::digest  (none)
+## om-drive::run::<impl RunManifest>::decode
+crates/om-drive/src/journal.rs from journal::<impl Checkpoint>::decode
+crates/om-drive/src/ledger.rs from ledger::read_regulator_log
+crates/om-drive/src/ledger.rs from ledger::read_decision_log
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open
+crates/om-server/src/atom_store.rs from atom_store::sources
+## om-drive::run::RunRecord
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::finish
+crates/om-drive/src/front.rs from front
+crates/om-drive/src/front.rs from front::ShutdownEnd
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/run.rs from run::write_run
+crates/om-drive/src/run.rs from run::write_manifest x2
+crates/om-drive/src/run.rs from run::EnvRun
+crates/om-server/src/width_store.rs from width_store
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::merge_run
+## om-drive::run::row_costs
+crates/om-drive/src/run.rs from run::width_costs
+## om-drive::run::row_cost  (none)
+## om-drive::run::width_costs
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::merge_run
+## om-drive::run::Verified
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/run.rs from run::verify_run
+crates/om-drive/src/run.rs from run::verify_run_with
+crates/om-drive/src/run.rs from run::VerifiedUnclosed
+crates/om-drive/src/run.rs from run::verify_run_inner x2
+## om-drive::run::EnvRun
+crates/om-drive/src/run.rs from run::run_with_env x2
+## om-drive::run::run_with_env  (none)
+## om-drive::run::verify_run
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/main.rs from verify
+## om-drive::run::verify_run_with  (none)
+## om-drive::run::VerifiedUnclosed
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-drive/src/run.rs from run::verify_unclosed x2
+## om-drive::run::verify_unclosed
+crates/om-drive/src/lib.rs from om-drive (crate root)
+crates/om-server/src/main.rs from verify
+## om-drive::width::WIDTH_POLICY_NAME
+crates/om-drive/src/config.rs from config::<impl SchedPolicy>::name
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-drive/src/width.rs from width::<impl Policy for WidthPolicy>::id
+## om-drive::width::WIDTH_POLICY_VERSION
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-drive/src/width.rs from width::<impl Policy for WidthPolicy>::id
+## om-drive::width::WidthRule  (not in the graph)
+## om-drive::width::<impl WidthRule>::version  (not in the graph)
+## om-drive::width::WIDTH_HYSTERESIS
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::WIDTH_COOLDOWN
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::WIDTH_STALE_AFTER
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::WIDTH_WINDOW
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::WIDTH_RNG_SEED
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::WIDTH_OWN_RULES
+crates/om-drive/src/width.rs from width::width_rules
+## om-drive::width::WidthSeeds
+crates/om-drive/src/activation.rs from activation
+crates/om-drive/src/activation.rs from activation::seeds_digest
+crates/om-drive/src/activation.rs from activation::logged_entries
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline
+crates/om-drive/src/pipeline.rs from pipeline::Logs
+crates/om-drive/src/run.rs from run
+crates/om-drive/src/run.rs from run::recorded_seeds
+crates/om-drive/src/width.rs from width::<impl WidthSeeds>
+crates/om-drive/src/width.rs from width::<impl WidthSeeds>::decode x2
+crates/om-drive/src/width.rs from width::width_rules
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+crates/om-server/src/width_store.rs from width_store
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::seeds x2
+## om-drive::width::<impl WidthSeeds>::encode  (none)
+## om-drive::width::<impl WidthSeeds>::decode
+crates/om-drive/src/run.rs from run::recorded_seeds
+## om-drive::width::width_rules
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-drive::width::width_rules_of  (not in the graph)
+## om-drive::width::width_candidates
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+crates/om-server/src/width_store.rs from width_store
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::seeds
+## om-drive::width::WidthPolicy
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over x2
+crates/om-drive/src/width.rs from width::<impl Policy for WidthPolicy>
+## om-drive::writer::<impl LogWriter>::open
+crates/om-drive/src/record.rs from record::<impl Recorder>::new
+crates/om-drive/src/record.rs from record::<impl Recorder>::record_states_as
+## om-drive::writer::<impl LogWriter>::buffer  (none)
+## om-drive::writer::<impl LogWriter>::begin  (none)
+## om-drive::writer::<impl LogWriter>::step  (none)
+## om-drive::writer::<impl LogWriter>::finish  (none)
+## om-drive::writer::<impl LogWriter>::copy  (none)
+## om-drive::writer::<impl LogWriter>::sync  (none)
+## om-drive::writer::<impl LogWriter>::into_log  (none)

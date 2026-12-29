@@ -16,6 +16,7 @@
 //! is undetermined.
 
 use crate::controls::{self, ControlFail};
+use crate::graph::{largest_component_size, parse_edge_file};
 use crate::run_mem3_measure;
 use crate::sha256_hex;
 use std::fs;
@@ -320,8 +321,6 @@ struct GraphRead {
 }
 
 enum Class {
-    /// Not a K-CODE or K-MIND input to the gate (semantic, other).
-    Reported,
     Refused,
     Excluded,
     /// Admitted: has a reading. `tree_like` / `flatter` are the gate's inputs.
@@ -464,10 +463,6 @@ fn determine_reading(
     }
 }
 
-fn is_semantic_graph(stem: &str) -> bool {
-    stem == "mind-semantic" || kind_of(stem) == "OTHER"
-}
-
 fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
     let (stem, parsed) = parse_raw_file(raw_path)?;
     if let Corpus::Refused(reason) = &parsed.corpus {
@@ -505,15 +500,12 @@ fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
         });
     }
     let (reading, tree_like, flatter) = determine_reading(undetermined, &hs, corpus);
-    let semantic = is_semantic_graph(&stem);
     Ok(GraphRead {
         name: stem.clone(),
         line: format!("graph {stem} component_nodes {n} reading {reading}"),
-        class: if semantic {
-            Class::Reported
-        } else {
-            Class::Admitted { tree_like, flatter }
-        },
+        // The decisions look graphs up by name, so a graph of another kind
+        // is printed and decides nothing.
+        class: Class::Admitted { tree_like, flatter },
     })
 }
 
@@ -534,6 +526,33 @@ fn check_measure(
             graph: graph.to_string(),
             which: which.to_string(),
         });
+    }
+    // The count is what the edge file holds, not what the raw lines say.
+    let refuse = |why: String| ReadFail::Malformed {
+        graph: graph.to_string(),
+        detail: format!("{which}: {why}"),
+    };
+    let n = measured.component_nodes;
+    let held = parse_edge_file(&bytes).map(|g| largest_component_size(&g));
+    if held != Ok(n) {
+        return Err(refuse(format!(
+            "component_nodes {n} is not the largest component of {file_name}"
+        )));
+    }
+    // Distances are under the node count, and so is the largest four-point
+    // value. `h` is a mean of such values over a mean distance of 1 or more.
+    let largest = measured
+        .largest_four_point
+        .filter(|l| (0.0..=n as f64).contains(l))
+        .ok_or_else(|| refuse("no largest_four_point it could have".to_string()))?;
+    if let Some(h) = measured
+        .batches
+        .iter()
+        .find(|h| !(0.0..=largest).contains(*h))
+    {
+        return Err(refuse(format!(
+            "h {h} is not between 0 and largest_four_point {largest}"
+        )));
     }
     Ok(())
 }
@@ -561,6 +580,7 @@ enum SectionBody {
 struct Measure {
     sha: String,
     component_nodes: usize,
+    largest_four_point: Option<f64>,
     batches: Vec<f64>,
 }
 
@@ -594,6 +614,9 @@ fn parse_raw(stem: &str, text: &str) -> Result<Parsed, ReadFail> {
         i += 1;
         let (body, next) = take_body(&lines, i).map_err(malformed)?;
         i = next;
+        if (header == "corpus" && corpus.is_some()) || (header == "tree" && tree.is_some()) {
+            return Err(malformed(format!("section `{header}` appears twice")));
+        }
         if header == "corpus" {
             corpus = Some(match body {
                 SectionBody::Refused(s) => Corpus::Refused(s),
@@ -667,15 +690,30 @@ fn is_header(line: &str) -> bool {
 fn parse_measure(block: &str) -> Result<Measure, String> {
     let mut sha = None;
     let mut nodes = None;
+    let mut largest = None;
     let mut batches = vec![None; 20];
-    let mut found = 0usize;
     for line in block.lines() {
+        let key = line.split(' ').next().unwrap_or_default();
+        let repeated = match key {
+            "edge_file_sha256" => sha.is_some(),
+            "component_nodes" => nodes.is_some(),
+            "largest_four_point" => largest.is_some(),
+            _ => false,
+        };
+        if repeated {
+            return Err(format!("{key} repeated"));
+        }
         if let Some(rest) = line.strip_prefix("edge_file_sha256 ") {
             sha = Some(rest.to_string());
         } else if let Some(rest) = line.strip_prefix("component_nodes ") {
             nodes = Some(
                 rest.parse::<usize>()
                     .map_err(|_| format!("bad component_nodes `{rest}`"))?,
+            );
+        } else if let Some(rest) = line.strip_prefix("largest_four_point ") {
+            largest = Some(
+                rest.parse::<f64>()
+                    .map_err(|_| format!("bad largest_four_point `{rest}`"))?,
             );
         } else if let Some(rest) = line.strip_prefix("batch ") {
             let mut parts = rest.split_whitespace();
@@ -695,37 +733,29 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
             let h: f64 = h_txt
                 .parse()
                 .map_err(|_| format!("bad batch line `{line}`"))?;
+            // `min` and `max` skip a NaN, which would empty the random band.
+            if !h.is_finite() {
+                return Err(format!("batch line `{line}` has an h that is not finite"));
+            }
             if !(1..=20).contains(&n) {
-                found += 1;
-                continue;
+                return Err(format!("batch {n} is not one of the twenty"));
             }
             if batches[n - 1].is_some() {
                 return Err(format!("batch {n} repeated"));
             }
             batches[n - 1] = Some(h);
-            found += 1;
         }
     }
     let sha = sha.ok_or_else(|| "measure block has no edge_file_sha256".to_string())?;
     let component_nodes =
         nodes.ok_or_else(|| "measure block has no component_nodes".to_string())?;
-    if found != 20 || batches.iter().any(|b| b.is_none()) {
-        // Keep the found count so the caller can name "other than twenty batches".
-        // A short block still parses; the check lives with the caller, which
-        // needs the count. Stash a short vector when the twenty are not all there.
-        let present: Vec<f64> = batches.iter().filter_map(|b| *b).collect();
-        if present.len() != 20 || found != 20 {
-            return Ok(Measure {
-                sha,
-                component_nodes,
-                batches: present,
-            });
-        }
-    }
+    // A short block still parses: the caller refuses other than twenty and
+    // names the count.
     Ok(Measure {
         sha,
         component_nodes,
-        batches: batches.into_iter().map(|b| b.unwrap_or(0.0)).collect(),
+        largest_four_point: largest,
+        batches: batches.into_iter().flatten().collect(),
     })
 }
 
@@ -799,11 +829,6 @@ fn k_mind_line(graphs: &[GraphRead]) -> String {
                 "K-MIND closed\n".to_string()
             }
         }
-        Class::Refused | Class::Excluded | Class::Reported => "K-MIND undetermined\n".to_string(),
+        Class::Refused | Class::Excluded => "K-MIND undetermined\n".to_string(),
     }
-}
-
-/// The lines the reader prints after the decisions. Not a reading and not a decision.
-pub fn prediction_block() -> &'static str {
-    PREDICTION
 }

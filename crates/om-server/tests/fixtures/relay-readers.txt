@@ -1,0 +1,83 @@
+
+record
+  exchanges: 6
+  by status: 200 5, 429 1
+  faults: none
+  status 200 replies not in the chat-completion shape: 1
+  finish reasons: stop 3, tool_calls 1
+  tool calls by name: f 1
+  upstream's stated usage (4 replies state one): prompt_tokens 35, completion_tokens 8, cached prompt tokens 8
+  request bytes: min 95 / median 96 / p90 150 / max 164 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 8 18 8 9 8 62
+  prompt tokens: min 8 / median 8 / p90 18 / max 62 (n=6)
+  requests after the first that hold an earlier request's whole context as their prefix: 1 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 3: 3 of 15, 4: 4 of 5, 5: 3 of 6, 6: 1 of 5 (tool list changed)
+  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt): none
+  prefix an earlier request already held: 19 of 105 prompt tokens after the first request (0.1810)
+
+recall counterfactual (lane R, rule freq, store ff293e0a80948b1c89fb673e92e1f43ecccbb05f9bac7bd60c52d5d75c57e2b4; the reply as its own model, not a served run)
+  replies walked: 4; replies whose text the tokenizer refused: 0
+  reply tokens 52, steps 8, tokens per step 6.5000; drafted 48, accepted 46 (precision 0.9583)
+
+  requests in the harness transcript: 2; found in this record by digest: 1
+  not in this record: 2-request.json
+  run.txt:
+    one
+    two
+----
+
+record
+  exchanges: 6
+  by status: 200 5, 429 1
+  faults: none
+  status 200 replies not in the chat-completion shape: 1
+  finish reasons: stop 3, tool_calls 1
+  tool calls by name: f 1
+  upstream's stated usage (4 replies state one): prompt_tokens 35, completion_tokens 8, cached prompt tokens 8
+  request bytes: min 95 / median 96 / p90 150 / max 164 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 8 18 8 9 8 62
+  prompt tokens: min 8 / median 8 / p90 18 / max 62 (n=6)
+  requests after the first that hold an earlier request's whole context as their prefix: 1 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 3: 3 of 15, 4: 4 of 5, 5: 3 of 6, 6: 1 of 5 (tool list changed)
+  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt): none
+  prefix an earlier request already held: 19 of 105 prompt tokens after the first request (0.1810)
+
+recall counterfactual (lane R, rule scope, store ff293e0a80948b1c89fb673e92e1f43ecccbb05f9bac7bd60c52d5d75c57e2b4; the reply as its own model, not a served run)
+  replies walked: 4; replies whose text the tokenizer refused: 0
+  reply tokens 52, steps 6, tokens per step 8.6667; drafted 80, accepted 47 (precision 0.5875)
+----
+with store=a sha256=ff293e0a80948b1c89fb673e92e1f43ecccbb05f9bac7bd60c52d5d75c57e2b4 atoms=1 tokens=36
+exchange seq=1 prompt=8 reply=36
+self seq=1 steps=15 drafts=7 drafted=21 accepted=21
+store seq=1 store=a steps=7 drafts=3 drafted=30 accepted=29
+both seq=1 store=a steps=7 drafts=3 drafted=30 accepted=29
+source seq=1 store=a atom=0505050505050505050505050505050505050505050505050505050505050505 accepted=29
+exchange seq=2 prompt=18 reply=17
+self seq=2 steps=10 drafts=4 drafted=11 accepted=7
+store seq=2 store=a steps=5 drafts=1 drafted=16 accepted=12
+both seq=2 store=a steps=5 drafts=2 drafted=18 accepted=12
+source seq=2 store=a atom=0505050505050505050505050505050505050505050505050505050505050505 accepted=12
+exchange seq=3 prompt=8 reply=2
+self seq=3 steps=2 drafts=0 drafted=0 accepted=0
+store seq=3 store=a steps=2 drafts=0 drafted=0 accepted=0
+both seq=3 store=a steps=2 drafts=0 drafted=0 accepted=0
+skip seq=4 why=no_message
+skip seq=5 why=status:429
+exchange seq=6 prompt=62 reply=3
+self seq=6 steps=3 drafts=0 drafted=0 accepted=0
+store seq=6 store=a steps=3 drafts=0 drafted=0 accepted=0
+both seq=6 store=a steps=3 drafts=0 drafted=0 accepted=0
+----
+  served seq=1 ticket=1 prompt_tokens=8 prefix_hit_tokens=1 forced_reply_tokens=36 body_sha256=3ea462e79ed6e6e2ac525dc1be76db916e19f806c194276e536103c23bdfbedd
+  served seq=2 ticket=2 prompt_tokens=18 prefix_hit_tokens=2 forced_reply_tokens=17 body_sha256=66e057b59efea3e5215d6ec753f728bc77d588a590747a91e18367a00fe208ff
+  served seq=3 ticket=3 prompt_tokens=8 prefix_hit_tokens=3 forced_reply_tokens=9 body_sha256=86f8fe24b2c392668dd51299c53a290456d4f2781e793cf1de9e99657a92ecaf
+  served seq=6 ticket=4 prompt_tokens=62 prefix_hit_tokens=4 forced_reply_tokens=3 body_sha256=451346245b5b6c6102c9b0dfaf16a8e082481fd5fc3d57896200cf42f0db7ff4
+  skipped seq=4 why=no_message
+  skipped seq=5 why=status:429
+  total served=4 skipped=2 prompt_tokens=96 prefix_hit_tokens=10 forced_reply_tokens=65

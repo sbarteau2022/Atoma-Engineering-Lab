@@ -27,6 +27,7 @@
 //! (the feed is a pure function of the surprises in order) without adding
 //! state to the step.
 
+use crate::journal::read_regular;
 use crate::policy::refuse;
 use crate::run::{RunManifest, FILE_MANIFEST, FILE_REGULATOR};
 use om_ir::digest::Digest32;
@@ -210,7 +211,7 @@ pub fn feed_digest(streams: &[StreamLedger]) -> Digest32 {
 /// manifest holds, and the manifest's digest.
 pub fn read_regulator_log(dir: &Path) -> Result<(RegulatorLog, Digest32), OmError> {
     let read = |name: &str| {
-        std::fs::read(dir.join(name)).map_err(|e| {
+        read_regular(&dir.join(name)).map_err(|e| {
             refuse(
                 "drive.ledger",
                 "a run file cannot be read",
@@ -228,7 +229,7 @@ pub fn read_regulator_log(dir: &Path) -> Result<(RegulatorLog, Digest32), OmErro
 /// from it: `om-server decisions`).
 pub fn read_decision_log(dir: &Path) -> Result<(om_sched::DecisionLog, Digest32), OmError> {
     let read = |name: &str| {
-        std::fs::read(dir.join(name)).map_err(|e| {
+        read_regular(&dir.join(name)).map_err(|e| {
             refuse(
                 "drive.ledger",
                 "a run file cannot be read",

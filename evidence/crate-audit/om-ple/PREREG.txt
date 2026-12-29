@@ -1,0 +1,32 @@
+om-ple: predictions, written before they were measured.
+Written 2026-12-29 on 10cad24f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (OPL-1 to OPL-10, so not predictions): crates/om-ple/.10x/notes/SITREP.md.
+If this layer fails, a wrong or unchecked answer is handed in with a receipt, or a task ends with none; the replay of the record still
+shows what was done, and the calculator's own refusals (om-calc) still stand against a wrong line.
+
+LIST A. Checked before the fixes are merged.
+
+A1  100,000 generated reply bodies (streamed and whole) through the reply assembler, and 100,000 generated argument objects through the
+    readers of reports, packages and givens: 0 panics. Wrong with one.
+A2  In those, 0 accepted packages own a path under the workspaces' or the scratch folder after the path is made plain. Wrong with one.
+A3  50,000 generated pairs of numbers in the forms the givens accept (thousands, powers of ten, units): 0 pairs more than 1 % apart are
+    called one value. Wrong with one.
+A4  Every file in readers/tests/data gives a reader output under 8 MiB, a quarter of the bound proposed for OPL-1. Wrong with one over.
+A5  With tests, under 25 % of the planted faults in the finish gate and the second route pass unnoticed. Wrong at 25 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  An agent harness for engineering work keeps what a document says apart from what it may order, by construction: the plan comes
+    from the task, and text read from project files cannot add a step or a tool call.                                (30 %, end of 2028)
+    Pattern: CaMeL does this for tool-using assistants and reports provable security on a part of its benchmark
+    (Debenedetti and others, arXiv 2503.18813).
+    Taken here: tools per role and paths per package; what a file says still reaches the model that chooses the next call.
+    The step not taken: every value carries where it came from into the call that uses it, and a policy refuses by that.
+    Wrong if no published engineering-agent harness separates control from document data by 31 Dec 2028.
+B2  A widely used agent benchmark scores the status the agent reports as well as its answer: "solved" on work that rests on a false
+    premise counts against it.                                                                                       (50 %, end of 2028)
+    Pattern: Yang and Wang (arXiv 2610.06668) find models that name an engineering problem's flaw and still report it solved.
+    Taken here: the answer says which givens were disputed and what the second route did not confirm.
+    Wrong if no benchmark with more than one outside user scores the reported status by 31 Dec 2028.

@@ -92,7 +92,10 @@ pub fn check_claims_from_doc(doc: &str) -> Result<Vec<Finding>, String> {
             findings.push(Finding::RowMissing { claim });
             continue;
         };
-        if !row.label.starts_with("MEASURED") {
+        // `MEASURED`, alone or with a note in brackets.
+        let measured = row.label == "MEASURED"
+            || row.label.starts_with("MEASURED (") && row.label.ends_with(')');
+        if !measured {
             findings.push(Finding::RowNotMeasured {
                 claim,
                 label: row.label.clone(),
@@ -110,40 +113,27 @@ pub fn check_claims_from_doc(doc: &str) -> Result<Vec<Finding>, String> {
     Ok(findings)
 }
 
-/// Parse §9's ledger table.
-///
-/// The ledger is the first contiguous table after the `## 9.` header, before
-/// the next `## ` header, so the claims table of §9.1 is not read as ledger.
-/// Every row is a markdown table line whose first `|`-cell
-/// (trimmed) is `R-###`. The columns of the ledger are, in order:
+/// Parse §9's ledger table, as [`crate::doc::parse_ledger_table`] reads it.
+/// The columns of the ledger are, in order:
 /// `Row | Date | Claim | Label | Tier | Commit | Evidence | Reproduce`.
+/// Every row has an id `R-###` and the header's cells, or the ledger is
+/// refused.
 pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
-    let (section, start_line) = extract_section_body(doc, "## 9. ", 9)?;
+    let (header, table) = crate::doc::parse_ledger_table(doc)?;
     let mut rows: Vec<LedgerRow> = Vec::new();
-    // Only the first contiguous table of §9 is the ledger (same bound as
-    // G-DOC-3 in doc.rs); §9.1's claims table must never be read as ledger.
-    let ledger_lines = section
-        .lines()
-        .enumerate()
-        .skip_while(|(_, l)| !l.starts_with('|'))
-        .take_while(|(_, l)| l.starts_with('|'));
-    for (idx, raw) in ledger_lines {
-        let line_no = start_line + idx;
-        let cells = parse_table_row(raw);
-        if cells.len() < 5 {
-            continue;
+    for (line, cells) in table {
+        let id = cells[0].trim_matches('`');
+        if cells.len() != header.len() || cells.len() < 5 || !is_row_id(id) {
+            return Err(format!(
+                "ONE_MIND.md:{line}: §9 ledger row cannot be read (an id `R-###` and {} cells)",
+                header.len()
+            ));
         }
-        let id = cells[0].trim();
-        if !is_row_id(id) {
-            continue;
-        }
-        let label = cells[3].trim().to_string();
-        let tier = tier_prefix(cells[4].trim());
         rows.push(LedgerRow {
             id: id.to_string(),
-            label,
-            tier,
-            line: line_no,
+            label: cells[3].clone(),
+            tier: tier_prefix(&cells[4]),
+            line,
         });
     }
     if rows.is_empty() {
@@ -152,148 +142,33 @@ pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
     Ok(rows)
 }
 
-/// Parse §9.1's claims table.
-///
-/// The table lives between the `### 9.1` header and the first `###`/`##`
-/// that follows. The three columns are `Claim | Row | Tier`. Every table line
-/// with three cells or more, but the header and the separator, is a claim,
-/// whether or not its second cell is a `R-###` id; one that is not is later
-/// reported as [`Finding::RowMissing`]. A document with no §9.1 has no claims.
+/// Parse §9.1's claims table, `Claim | Row | Tier`. Every row but the header
+/// is a claim, whether or not its second cell is a `R-###` id; one that is not
+/// is later reported as [`Finding::RowMissing`]. A row without three cells is
+/// refused, and so is a document with no §9.1.
 pub fn extract_claims(doc: &str) -> Result<Vec<Claim>, String> {
-    let (section, start_line) = match extract_subsection_body(doc, "### 9.1 ") {
-        Ok(v) => v,
-        // No §9.1 means no claims yet: not a scan failure.
-        Err(_) => return Ok(Vec::new()),
-    };
+    let section = crate::files::section(doc, "### 9.1")?
+        .ok_or("§9.1 (`### 9.1 `) not found, so no claim can be checked")?;
     let mut claims: Vec<Claim> = Vec::new();
-    for (idx, raw) in section.lines().enumerate() {
-        let line_no = start_line + idx;
-        let cells = parse_table_row(raw);
-        if cells.len() < 3 {
+    for (line, cells) in crate::files::table(&section, "§9.1 claims")? {
+        let [text, row_id, tier] = cells[..] else {
+            return Err(format!(
+                "ONE_MIND.md:{line}: §9.1 claim row cannot be read (3 cells, got {})",
+                cells.len()
+            ));
+        };
+        // The header row is the only row allowed to name no ledger row.
+        if text == "Claim" && row_id == "Row" {
             continue;
         }
-        let row_id = cells[1].trim();
-        // The header row is the only row allowed to name no ledger row. Any
-        // other row whose Row cell is not `R-###` is a claim that cites
-        // nothing: it is kept, and the ledger lookup reports it as
-        // RowMissing, so it fails loud instead of being skipped.
-        if cells[0].trim() == "Claim" && row_id == "Row" {
-            continue;
-        }
-        let text = cells[0].trim().to_string();
-        let tier = tier_prefix(cells[2].trim());
         claims.push(Claim {
-            text,
+            text: text.to_string(),
             row_id: row_id.to_string(),
-            tier,
-            line: line_no,
+            tier: tier_prefix(tier),
+            line,
         });
     }
     Ok(claims)
-}
-
-/// Return the body of a top-level section `## N. …` by matching its header
-/// prefix. `number` is only used for error text.
-fn extract_section_body<'a>(
-    doc: &'a str,
-    header_prefix: &str,
-    number: u32,
-) -> Result<(&'a str, usize), String> {
-    let start = doc
-        .find(header_prefix)
-        .ok_or_else(|| format!("§{number} header not found"))?;
-    let tail = &doc[start..];
-    let after_hdr_rel = tail.find('\n').unwrap_or(tail.len());
-    let after_hdr = &tail[after_hdr_rel..];
-    // End at the next top-level `## ` header (not `### `).
-    let end_rel =
-        find_next_toplevel_header(after_hdr).ok_or_else(|| format!("§{number} end not found"))?;
-    let body = &after_hdr[..end_rel];
-    // `body` starts at the header line's newline, so its first line (index
-    // 0) is the header's own line, empty.
-    let start_line = line_of_offset(doc, start);
-    Ok((body, start_line))
-}
-
-fn extract_subsection_body<'a>(
-    doc: &'a str,
-    header_prefix: &str,
-) -> Result<(&'a str, usize), String> {
-    let start = doc
-        .find(header_prefix)
-        .ok_or_else(|| format!("subsection `{header_prefix}` not found"))?;
-    let tail = &doc[start..];
-    let after_hdr_rel = tail.find('\n').unwrap_or(tail.len());
-    let after_hdr = &tail[after_hdr_rel..];
-    // End at the next `##` or `###` header.
-    let end_rel = find_next_subsection_header(after_hdr).unwrap_or(after_hdr.len());
-    let body = &after_hdr[..end_rel];
-    // As above: line 0 of `body` is the header's own line.
-    let start_line = line_of_offset(doc, start);
-    Ok((body, start_line))
-}
-
-/// Find the next `## ` (exactly two hashes + space) at the start of a line.
-fn find_next_toplevel_header(text: &str) -> Option<usize> {
-    let mut idx = 0;
-    while idx < text.len() {
-        let rel = text[idx..].find("\n## ")?;
-        let candidate = idx + rel + 1;
-        // Reject `### ` and lower.
-        let bytes = text.as_bytes();
-        if candidate + 3 <= bytes.len() && bytes[candidate + 3] != b'#' {
-            return Some(candidate);
-        }
-        idx = candidate + 1;
-    }
-    None
-}
-
-/// Find the next `##` or `###` header at the start of a line (either ends a
-/// subsection).
-fn find_next_subsection_header(text: &str) -> Option<usize> {
-    // The nearer of the two; `or_else` would skip a `###` that comes before
-    // a later `##`.
-    match (text.find("\n## "), text.find("\n### ")) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
-}
-
-fn line_of_offset(doc: &str, offset: usize) -> usize {
-    let mut line = 1;
-    for &b in &doc.as_bytes()[..offset.min(doc.len())] {
-        if b == b'\n' {
-            line += 1;
-        }
-    }
-    line
-}
-
-/// Split a markdown table row on `|`, returning the inner cells. Returns an
-/// empty vec for non-table lines.
-fn parse_table_row(raw: &str) -> Vec<String> {
-    let trimmed = raw.trim_start();
-    if !trimmed.starts_with('|') {
-        return Vec::new();
-    }
-    // A header separator row (`| --- | --- |`) is not a data row.
-    let body = &trimmed[1..];
-    if body.split('|').all(|c| {
-        c.chars()
-            .all(|ch| ch == '-' || ch.is_whitespace() || ch == ':')
-    }) {
-        return Vec::new();
-    }
-    let mut cells: Vec<String> = Vec::new();
-    for cell in body.split('|') {
-        cells.push(cell.to_string());
-    }
-    // Drop a trailing empty cell when the line ends with `|`.
-    if cells.last().is_some_and(|c| c.trim().is_empty()) {
-        cells.pop();
-    }
-    cells
 }
 
 fn is_row_id(s: &str) -> bool {
@@ -381,15 +256,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_table_row_splits_cells() {
-        let cells = parse_table_row("| a | b | c |");
-        assert_eq!(cells, vec![" a ", " b ", " c "]);
+    fn a_row_id_a_tier_and_a_label_are_read_exactly() {
+        for id in ["R-01", "R-001", "R-1234"] {
+            assert!(is_row_id(id), "{id}");
+        }
+        for id in ["R-1", "R-", "X-001", "R-00a"] {
+            assert!(!is_row_id(id), "{id}");
+        }
+        for cell in ["T-M1", "T-M1 (M1)", "T-M1(M1)", "T-M1, two"] {
+            assert_eq!(tier_prefix(cell), "T-M1", "{cell}");
+        }
+        let found = |label: &str, claim: &str| {
+            let doc = format!(
+                "## 9. L\n| Row | Date | Claim | Label | Tier |\n|---|---|---|---|---|\n\
+                 | R-001 | d | c | {label} | T |\n### 9.1 C\n| Claim | Row | Tier |\n|---|---|---|\n{claim}\n"
+            );
+            check_claims_from_doc(&doc).unwrap().len()
+        };
+        assert_eq!(found("MEASURED", "| x | R-001 | T |"), 0);
+        assert_eq!(found("MEASURED (a)", "| x | R-001 | T |"), 0);
+        assert_eq!(found("MEASURED (a", "| x | R-001 | T |"), 1);
+        assert_eq!(found("MEASURED a)", "| x | R-001 | T |"), 1);
+        assert_eq!(found("MEASURED", "| Claim | R-002 | T |"), 1);
+        assert_eq!(found("MEASURED", "| x | Row | T |"), 1);
     }
 
     #[test]
-    fn parse_table_row_skips_separator_lines() {
-        assert!(parse_table_row("| --- | --- | --- |").is_empty());
-        assert!(parse_table_row("plain text").is_empty());
+    fn a_ledger_row_needs_an_id_and_the_headers_cells() {
+        let ledger = |header: &str, row: &str| {
+            let rule = "|---".repeat(header.matches('|').count() - 1);
+            extract_ledger(&format!("## 9. L\n{header}\n{rule}|\n{row}\n"))
+        };
+        let five = "| Row | Date | Claim | Label | Tier |";
+        let six = "| Row | Date | Claim | Label | Tier | Commit |";
+        assert_eq!(ledger(five, "| R-001 | d | c | l | t |").unwrap().len(), 1);
+        assert!(ledger(six, "| R-001 | d | c | l | t |").is_err());
+        assert!(ledger(five, "| R-001 | d | c | l | t | x |").is_err());
+        assert!(ledger(five, "| x | d | c | l | t |").is_err());
     }
 
     #[test]

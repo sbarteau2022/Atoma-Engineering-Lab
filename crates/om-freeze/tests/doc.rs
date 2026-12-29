@@ -185,6 +185,7 @@ fn a_crate_audit_note_is_allowed_only_in_its_notes_folder() {
 fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
     let scratch = Scratch::new("skip-target");
     populate_clean(scratch.root());
+    common::ignore_target(scratch.root());
     let hidden_md = scratch.root().join("crates/om-other/target/release/x.md");
     fs::create_dir_all(hidden_md.parent().unwrap()).unwrap();
     fs::write(&hidden_md, b"build output\n").unwrap();
@@ -817,5 +818,36 @@ fn k5_the_live_ledger_check_runs_and_every_finding_names_its_gate() {
     let findings = check_doc(&root).unwrap();
     for f in &findings {
         assert!(f.to_string().contains("(G-DOC-"), "{f}");
+    }
+}
+
+#[test]
+fn an_unknown_commit_says_whether_the_clone_is_shallow() {
+    let scratch = Scratch::new("shallow");
+    let root = scratch.root();
+    for args in [
+        &["init", "--quiet"][..],
+        &["commit", "--quiet", "--allow-empty", "-m", "c"],
+    ] {
+        let made = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .status();
+        assert!(made.unwrap().success(), "{args:?}");
+    }
+    let cell = format!("`{}`", "0".repeat(40));
+    for shallow in [false, true] {
+        let found = om_freeze::doc::check_ledger_commit(root, "R-1", &cell, shallow).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].to_string().contains("shallow"),
+            shallow,
+            "{}",
+            found[0]
+        );
     }
 }

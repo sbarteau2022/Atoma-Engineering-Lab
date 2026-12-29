@@ -151,14 +151,16 @@ fn join_blocks(mut blocks: Vec<Held>, new: Vec<Held>) -> Vec<Held> {
         });
         match blocks.last_mut() {
             Some(Held::Map(last)) if open => {
-                let mut thinking = match find(last, "thinking") {
-                    Some(Held::Text(s)) => s.clone(),
-                    _ => String::new(),
+                let more = match find(fields, "thinking") {
+                    Some(Held::Text(more)) => more.as_str(),
+                    _ => "",
                 };
-                if let Some(Held::Text(more)) = find(fields, "thinking") {
-                    thinking.push_str(more);
+                // Added where it stands: a copy at every piece would take
+                // time by the square of their number.
+                match last.iter_mut().find(|(k, _)| k == "thinking") {
+                    Some((_, Held::Text(thinking))) => thinking.push_str(more),
+                    _ => put(last, "thinking", Held::Text(more.to_string())),
                 }
-                put(last, "thinking", Held::Text(thinking));
                 if let Some(signature) = block.text("signature") {
                     put(last, "signature", Held::Text(signature.to_string()));
                 }
@@ -659,5 +661,148 @@ mod tests {
         let body = br#"{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#;
         let got = assemble(body, false, String::new).unwrap();
         assert_eq!(got.text, "hi");
+    }
+
+    /// Each delta is the members of one `delta` object.
+    fn deltas(parts: &[&str], finish: &str) -> Result<Assembled, ModelError> {
+        let mut chunks: Vec<String> = parts
+            .iter()
+            .map(|p| format!(r#"{{"choices":[{{"delta":{{{p}}}}}]}}"#))
+            .collect();
+        chunks.push(format!(
+            r#"{{"choices":[{{"delta":{{}},"finish_reason":"{finish}"}}]}}"#
+        ));
+        chunks.push(USAGE.to_string());
+        run(&chunks.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn what_is_kept_of_a_reply_by_the_name_it_came_by() {
+        for (parts, kept) in [
+            // Pieces of one chunk are joined; other lists only grow.
+            (
+                vec![
+                    r#""thinking_blocks":[{"type":"thinking","thinking":"a"},{"type":"thinking","thinking":"b","signature":"S"}],"notes":["x"]"#,
+                    r#""notes":["y"]"#,
+                ],
+                r#"{"thinking_blocks":[{"type":"thinking","thinking":"ab","signature":"S"}],"notes":["x","y"]}"#,
+            ),
+            // Any other text is the newest one.
+            (vec![r#""tier":"a""#, r#""tier":"b""#], r#"{"tier":"b"}"#),
+            // An empty signature signs nothing; a redacted block stays.
+            (
+                vec![r#""thinking_blocks":[{"type":"thinking","thinking":"a","signature":""}]"#],
+                "{}",
+            ),
+            (
+                vec![r#""thinking_blocks":[{"type":"redacted","data":"D"}]"#],
+                r#"{"thinking_blocks":[{"type":"redacted","data":"D"}]}"#,
+            ),
+            // Unsigned thinking goes also from the provider's own members.
+            (
+                vec![
+                    r#""provider_specific_fields":{"thinking_blocks":[{"type":"thinking","thinking":"a"}],"k":"v"},"other":{"thinking_blocks":[{"type":"t"}]}"#,
+                ],
+                r#"{"provider_specific_fields":{"k":"v"},"other":{"thinking_blocks":[{"type":"t"}]}}"#,
+            ),
+        ] {
+            let got = deltas(&parts, "stop").unwrap();
+            assert_eq!(written(&Held::Map(got.kept.extra)), kept);
+        }
+    }
+
+    #[test]
+    fn which_call_a_delta_continues() {
+        let part = |index: &str, id: &str, name: &str, args: &str| {
+            let mut quoted = Vec::new();
+            om_json::write_string(&mut quoted, args);
+            let quoted = String::from_utf8(quoted).unwrap();
+            format!(
+                r#""tool_calls":[{{{index}"id":"{id}","function":{{"name":"{name}","arguments":{quoted}}}}}]"#
+            )
+        };
+        const I: &str = r#""index":0,"#;
+        type Calls<'a> = &'a [(&'a str, &'a str)];
+        let cases: [(Vec<String>, Calls); 5] = [
+            // The id comes after the call began.
+            (
+                vec![part(I, "", "f", "{"), part(I, "a", "", "}")],
+                &[("f", "{}")],
+            ),
+            // A new id is a new call, also when the last one had none.
+            (
+                vec![part("", "", "f", "{}"), part("", "b", "f", "{}")],
+                &[("f", "{}"), ("f", "{}")],
+            ),
+            // An id seen before goes on where it was.
+            (
+                vec![
+                    part("", "a", "f", "{"),
+                    part("", "b", "g", "{}"),
+                    part("", "a", "", "}"),
+                ],
+                &[("f", "{}"), ("g", "{}")],
+            ),
+            // A name said again goes on while the arguments are not whole.
+            (
+                vec![
+                    part("", "", "f", "{"),
+                    part("", "", "f", "}"),
+                    part("", "", "f", "{}"),
+                ],
+                &[("f", "{}"), ("f", "{}")],
+            ),
+            (
+                vec![part("", "", "f", "{"), part("", "", "g", "{}")],
+                &[("f", "{"), ("g", "{}")],
+            ),
+        ];
+        for (parts, calls) in cases {
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            let got = deltas(&parts, "tool_calls").unwrap();
+            let reply = om_json::parse(&got.body).unwrap();
+            let said = String::from_utf8(got.body.clone()).unwrap();
+            assert_eq!(got.kept.calls.len(), calls.len(), "{said}");
+            let message = reply.get("choices").unwrap().value.as_array().unwrap()[0]
+                .get("message")
+                .unwrap();
+            let made = message.value.get("tool_calls").unwrap();
+            let seen: Vec<(&str, &str)> = made
+                .value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    let f = &c.get("function").unwrap().value;
+                    (str_of(f, "name"), str_of(f, "arguments"))
+                })
+                .collect();
+            assert_eq!(seen, calls, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_reply_cut_by_the_limit_keeps_its_word_and_needs_no_name() {
+        let named =
+            r#""tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":"{}"}}]"#;
+        let nameless = r#""tool_calls":[{"index":0,"id":"a","function":{"arguments":"{"}}]"#;
+        for (part, finish, said) in [
+            (named, "length", "length"),
+            (named, "stop", "tool_calls"),
+            (nameless, "length", "length"),
+        ] {
+            let got = deltas(&[part], finish).unwrap();
+            let body = String::from_utf8(got.body).unwrap();
+            let want = format!(r#""finish_reason":"{said}""#);
+            assert!(body.contains(&want), "{finish}: {body}");
+        }
+        assert!(deltas(&[nameless], "stop").is_err());
+        for (over, taken) in [(0, true), (1, false)] {
+            let long = "x".repeat(MAX_CALL_ARGUMENT_BYTES + over);
+            let part = format!(
+                r#""tool_calls":[{{"index":0,"id":"a","function":{{"name":"f","arguments":"{long}"}}}}]"#
+            );
+            assert_eq!(deltas(&[&part], "stop").is_ok(), taken, "{over}");
+        }
     }
 }

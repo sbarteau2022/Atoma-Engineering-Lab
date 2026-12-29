@@ -141,31 +141,14 @@ impl Layout {
     }
 }
 
-/// The lines of the `### <number> ` section of `doc`, up to the next `##` or
-/// `###` heading.
+/// The lines of subsection `number`, which the document must have.
 fn section<'a>(doc: &'a str, number: &str) -> Result<Vec<&'a str>, String> {
-    let head = format!("### {number} ");
-    let mut lines = doc.lines();
-    let mut found = false;
-    for line in lines.by_ref() {
-        if line.starts_with(&head) {
-            found = true;
-            break;
-        }
-    }
-    if !found {
-        return Err(format!(
-            "§{number} heading (`{head}`) not found in ONE_MIND.md"
-        ));
-    }
-    let mut body = Vec::new();
-    for line in lines {
-        if line.starts_with("## ") || line.starts_with("### ") {
-            break;
-        }
-        body.push(line);
-    }
-    Ok(body)
+    let head = format!("### {number}");
+    let lines = crate::files::section(doc, &head)?;
+    let lines = lines.ok_or(format!(
+        "§{number} heading (`{head}`) not found in ONE_MIND.md"
+    ))?;
+    Ok(lines.into_iter().map(|(_, l)| l).collect())
 }
 
 /// Read the boundary from `ONE_MIND.md`: §3.3 for the crates, §3.2 for the
@@ -288,10 +271,9 @@ pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, S
             let ft = entry
                 .file_type()
                 .map_err(|e| format!("{}: {e}", entry.path().display()))?;
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            if !ft.is_dir() || name == "target" || name.starts_with('.') {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let skip = name == ".git" || crate::files::ignored(&entry.path());
+            if !(ft.is_dir() || ft.is_symlink()) || skip {
                 continue;
             }
             let path = format!("crates/{name}");
@@ -353,14 +335,14 @@ fn key(f: &Finding) -> (u8, PathBuf, usize, String) {
 /// One logical statement of a manifest: a table header or `key = value`,
 /// with a value that runs over several lines kept whole. `line` is the first
 /// physical line (1-based).
-struct Statement {
-    line: usize,
-    text: String,
+pub(crate) struct Statement {
+    pub(crate) line: usize,
+    pub(crate) text: String,
 }
 
 /// Split a manifest into statements, removing comments and honouring strings
 /// (basic, literal, and the multi-line forms) and bracket depth.
-fn statements(src: &str) -> Vec<Statement> {
+pub(crate) fn statements(src: &str) -> Vec<Statement> {
     let mut out: Vec<Statement> = Vec::new();
     let mut cur = String::new();
     let mut start = 0usize;
@@ -456,7 +438,7 @@ fn statements(src: &str) -> Vec<Statement> {
 }
 
 /// Split `a.b."c.d".'e'` into `["a", "b", "c.d", "e"]`.
-fn split_dotted(s: &str) -> Vec<String> {
+pub(crate) fn split_dotted(s: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
@@ -484,7 +466,7 @@ fn split_dotted(s: &str) -> Vec<String> {
 }
 
 /// Split `key = value` at the first `=` that is outside a quoted key.
-fn split_assignment(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_assignment(text: &str) -> Option<(&str, &str)> {
     let mut quote: Option<char> = None;
     for (i, c) in text.char_indices() {
         match quote {
@@ -569,7 +551,24 @@ struct Dep {
     workspace: bool,
 }
 
-const DEP_KINDS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+const DEP_KINDS: &[&str] = &[
+    "dependencies",
+    "dev-dependencies",
+    "build-dependencies",
+    "dev_dependencies",
+    "build_dependencies",
+];
+
+/// Where a path names a dependency table: first, or after `target.<cfg>` or
+/// `workspace`.
+fn dep_at(path: &[String]) -> Option<usize> {
+    let at = match path.first()?.as_str() {
+        "target" => 2,
+        "workspace" => 1,
+        _ => 0,
+    };
+    DEP_KINDS.contains(&path.get(at)?.as_str()).then_some(at)
+}
 
 /// Where the statements after a header belong.
 enum Ctx {
@@ -582,7 +581,7 @@ enum Ctx {
 }
 
 fn context_of(header: &[String]) -> Ctx {
-    let Some(i) = header.iter().position(|s| DEP_KINDS.contains(&s.as_str())) else {
+    let Some(i) = dep_at(header) else {
         return Ctx::Other;
     };
     match header.len() - i {
@@ -664,14 +663,62 @@ fn entry<'a>(deps: &'a mut Vec<(String, Dep)>, name: &str, line: usize) -> &'a m
     &mut deps[last].1
 }
 
+/// Whether `s` writes a character by its number, which could spell any name.
+fn escapes(s: &str) -> bool {
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.next(), Some('u' | 'U')) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The line of the first dependency declaration [`declared_deps`] would not
+/// see as cargo does: one written with an escape, or a table of dependencies
+/// given as a value or a dotted key instead of under its header.
+fn unreadable(src: &str) -> Option<usize> {
+    let mut header: Vec<String> = Vec::new();
+    for st in statements(src) {
+        let bad = if st.text.starts_with('[') {
+            header = split_dotted(st.text.trim_matches(['[', ']']));
+            escapes(&st.text)
+        } else if let Some((key, value)) = split_assignment(&st.text) {
+            let full = [header.clone(), split_dotted(key)].concat();
+            let table = dep_at(&header).is_some();
+            let holds_tables = matches!(full[0].as_str(), "target" | "workspace");
+            escapes(key)
+                || table && escapes(value)
+                || !table
+                    && (dep_at(&full).is_some() || holds_tables && value.contains("dependencies"))
+        } else {
+            false
+        };
+        if bad {
+            return Some(st.line);
+        }
+    }
+    None
+}
+
+fn readable(path: &Path, src: &str) -> Result<(), String> {
+    match unreadable(src) {
+        Some(line) => Err(format!(
+            "{}:{line}: a dependency declaration this gate cannot read; write each under its own table, without escapes (G-BND-1)",
+            path.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Renames declared in the root `[workspace.dependencies]`: key to package.
 fn workspace_renames(root_manifest: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     if !root_manifest.is_file() {
         return Ok(map);
     }
-    let src = fs::read_to_string(root_manifest)
-        .map_err(|e| format!("{}: {e}", root_manifest.display()))?;
+    let src = crate::files::read_text(root_manifest)?;
+    readable(root_manifest, &src)?;
     for (name, dep) in declared_deps(&src) {
         if let Some(pkg) = dep.package {
             map.insert(name, pkg);
@@ -696,6 +743,7 @@ fn scan_cargo_toml(
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
     let src = crate::files::read_text(path)?;
+    readable(&relative(root, path), &src)?;
     for (name, dep) in declared_deps(&src) {
         let package = match (&dep.package, dep.workspace) {
             (Some(p), _) => p.clone(),
@@ -722,8 +770,10 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 /// Walk `dir` and every subdirectory for files with a forbidden extension.
 fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
     crate::files::walk_files(dir, |path| {
-        if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-            if FORBIDDEN_EXTS.contains(&ext) {
+        // By the end of the name: a file called `.json` has no extension.
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if let Some((_, ext)) = name.rsplit_once('.') {
+            if FORBIDDEN_EXTS.contains(&ext.to_ascii_lowercase().as_str()) {
                 out.push(Finding::ForbiddenFile {
                     file: relative(root, path),
                     ext: ext.to_string(),
@@ -737,6 +787,183 @@ fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manifest_splits_into_its_statements() {
+        let split = |src: &str| {
+            statements(src)
+                .iter()
+                .map(|s| (s.line, s.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        for value in [
+            "a = \"#[{\"",
+            "a = '#[{'",
+            "a = \"\\\"#[\"",
+            "a = 'x\\'",
+            "a = \"\"\"#[\"\"\"",
+            "a = '''#{'''",
+            "a = \"\"\"\n#[ \" \"\"\n\"\"\"",
+            "a = '''\n' ''\n{'''",
+            "a = [\n\"]\",\n]",
+            "a = {\nb = [1]\n}",
+            "a = \"\"",
+            "a = ]",
+        ] {
+            let got = split(&format!("{value}\nk = 1"));
+            let last = 2 + value.matches('\n').count();
+            assert_eq!(
+                got,
+                [(1, value.to_string()), (last, "k = 1".into())],
+                "{value:?}"
+            );
+        }
+        assert_eq!(split("a = 1 # \"[\nk = 1")[0].1, "a = 1");
+        assert_eq!(split("\n\nk = [\n1"), [(3, "k = [\n1".to_string())]);
+        assert_eq!(
+            split("a=]\nb=[\n]"),
+            [(1, "a=]".into()), (2, "b=[\n]".into())]
+        );
+    }
+
+    #[test]
+    fn keys_and_values_are_told_apart_outside_quotes() {
+        assert_eq!(split_assignment("\"a=b\" = c"), Some(("\"a=b\"", "c")));
+        assert_eq!(split_assignment("'a=b'=c=d"), Some(("'a=b'", "c=d")));
+        assert_eq!(split_assignment("\"a=b\""), None);
+        assert_eq!(unquote(" 'x' "), Some("x".into()));
+        assert_eq!(unquote("\"x\""), Some("x".into()));
+        for bad in ["\"x", "x\"", "'x\"", "\"", "x"] {
+            assert_eq!(unquote(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_package_of_an_inline_table_is_read_at_its_top() {
+        for v in [
+            "{ package = 'p' }",
+            "{ a = 1, package = \"p\" }",
+            "{ a = \"},{\", package = 'p' }",
+            "{ a = [1, 2], package = 'p' }",
+            "{ a = { b = 1, c = 2 }, package = 'p' }",
+        ] {
+            assert_eq!(inline_package(v), Some("p".into()), "{v}");
+        }
+        for v in [
+            "{ a = { b = 1, package = 'p' } }",
+            "{ a = [ 1, package = 'p' ] }",
+            "{ a = \", package = 'p'\" }",
+            "'p'",
+        ] {
+            assert_eq!(inline_package(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_dependency_is_found_however_its_package_is_written() {
+        for (src, line) in [
+            ("[dependencies]\njs.package = 'pyo3'", 2),
+            ("[target.x.dependencies.js]\npackage = 'pyo3'", 1),
+            ("[workspace.dependencies]\njs = { package = 'pyo3' }", 2),
+            ("[dependencies]\njs = { path = \"{\", package = 'pyo3' }", 2),
+        ] {
+            let want = [("pyo3".to_string(), Some("js".to_string()), line)];
+            assert_eq!(found(src), want, "{src}");
+        }
+        for src in [
+            "[[bin]]\njson = 1",
+            "[[dependencies]]\njson = 1",
+            "[dependencies.a.b]\njson = 1",
+            "[dependencies]\na.version = 'pyo3'",
+            "[dependencies.a]\nversion = 'pyo3'",
+            "[dependencies]\na = { m = { x = 1, package = 'pyo3', y = 2 } }",
+        ] {
+            assert!(found(src).is_empty(), "{src}");
+        }
+        let workspace = |src: &str| declared_deps(src)[0].1.workspace;
+        for src in [
+            "[dependencies]\na.workspace = true",
+            "[dependencies]\na = { workspace = true }",
+            "[dependencies.a]\nworkspace = true",
+        ] {
+            assert!(workspace(src), "{src}");
+        }
+        for src in [
+            "[dependencies]\na.workspace = false",
+            "[dependencies]\na = { workspace = false }",
+            "[dependencies]\na = '1'",
+            "[dependencies.a]\nworkspace = false",
+            "[dependencies]\na.optional = true",
+            "[dependencies.a]\noptional = true",
+            "[dependencies]\na.version = 'workspace=true'",
+        ] {
+            assert!(!workspace(src), "{src}");
+        }
+    }
+
+    #[test]
+    fn what_the_reader_would_miss_is_refused() {
+        for src in [
+            "[\"a\\u0062\"]",
+            "[dependencies]\n\"a\\u0062\" = 1",
+            "[dependencies]\na = \"\\U0062\"",
+            "[x]\n\"a\\u0062\" = 1",
+            "[target]\nx = { dependencies = {} }",
+            "[workspace]\ndependencies.a = '1'",
+            "x = 1\ndependencies = {}",
+            "[target.x]\ndependencies = {}",
+        ] {
+            assert!(unreadable(src).is_some(), "{src}");
+        }
+        for src in [
+            "[x]\na = \"\\u0062\"",
+            "[x]\na = 'dependencies'",
+            "[dependencies]\na = '1'",
+            "[dependencies]\na = \"\\\\\"",
+            "[workspace]\nmembers = []",
+        ] {
+            assert_eq!(unreadable(src), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn findings_come_in_one_order() {
+        let dep = |file: &str, line| Finding::ForbiddenDep {
+            file: file.into(),
+            line,
+            dep: "d".into(),
+            alias: None,
+        };
+        let file = |f: &str| Finding::ForbiddenFile {
+            file: f.into(),
+            ext: "py".into(),
+        };
+        let want = [
+            Finding::MissingCrate { path: "a".into() },
+            Finding::MissingCrate { path: "b".into() },
+            Finding::UnlistedCrate { path: "a".into() },
+            Finding::PlannedButPresent { path: "a".into() },
+            Finding::UnlistedCrate { path: "b".into() },
+            dep("a", 1),
+            dep("a", 2),
+            dep("b", 1),
+            file("a"),
+            file("b"),
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn only_the_block_under_crates_names_crates() {
+        let doc = "### 3.2 x\nAllowed at the edge:\n`om-e`, `om-e`, `om-x y`, `x`.\n\
+                   ### 3.3 y\n    om-prose\n```\n  crates/\n    om-a  d\n\n  native/\n    om-no\n```\n\
+                   ```\n  crates/\n    om-later\n```\n";
+        let layout = read_layout(doc).unwrap();
+        assert_eq!(layout.listed, ["crates/om-a"]);
+        assert_eq!(layout.edge, ["crates/om-e"]);
+    }
 
     fn found(src: &str) -> Vec<(String, Option<String>, usize)> {
         let mut v = Vec::new();

@@ -12,7 +12,8 @@
 mod common;
 use common::*;
 use om_drive::journal::{
-    read_checkpoints, read_journal, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT, RECORD_PREFIX_LEN,
+    read_checkpoints, read_journal, Checkpoint, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT,
+    RECORD_PREFIX_LEN,
 };
 use om_drive::run::{verify_unclosed, FILE_INPUTS, FILE_MANIFEST};
 use om_drive::{verify_run, DriveError, Driver, ShutdownMode};
@@ -371,6 +372,10 @@ fn an_edit_before_the_last_checkpoint_is_refused_by_name() {
     fs::write(h.join(FILE_CHECKPOINTS), [0u8; 10]).unwrap();
     let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
     assert!(e.contains("not a journal"), "{e}");
+    // Its magic and version alone are a journal, with its headers cut.
+    fs::write(h.join(FILE_CHECKPOINTS), &journal[..18]).unwrap();
+    let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
+    assert!(e.contains("log headers are cut short"), "{e}");
     fs::write(
         h.join(FILE_CHECKPOINTS),
         &journal[cps.ends[0] as usize - CHECKPOINT_LEN..cps.ends[0] as usize],
@@ -914,4 +919,340 @@ fn a_long_decode_leaves_a_ledger_of_every_step() {
             copy_dir(&run, &to);
         }
     }
+}
+
+/// Writes a new file at `path`. Rewriting one in place makes some file
+/// systems flush it each time.
+fn replace(path: &Path, bytes: &[u8]) {
+    fs::remove_file(path).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+/// A journal of a few checkpoints, killed, and small enough to damage at
+/// every byte.
+fn small_journal(f: &Fixture, dir: &Dir) -> std::path::PathBuf {
+    let run = dir.file("run");
+    let mut d = journaled(f, 1, &run, 0);
+    d.submit(request(1, prompt(1, 5), 3)).unwrap();
+    d.run_until_idle().unwrap();
+    drop(d);
+    run
+}
+
+/// Packet WAL-1. A file can grow before its bytes reach the disk, so what a
+/// lost write leaves may be zeros of any length, after a whole record or
+/// after any part of one.
+#[test]
+fn zeros_to_the_end_of_the_journal_are_a_write_that_did_not_finish() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-zeros");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    assert!(cps.all.len() > 3, "checkpoints={}", cps.all.len());
+    let first = cps.ends[0] as usize;
+    for cut in first..=whole.len() {
+        let kept = cps.ends.iter().filter(|e| **e as usize <= cut).count();
+        for zeros in [1, CHECKPOINT_LEN, 2 * CHECKPOINT_LEN, 4096, 8192] {
+            let mut bytes = whole[..cut].to_vec();
+            bytes.resize(cut + zeros, 0);
+            replace(&path, &bytes);
+            let got =
+                read_checkpoints(&run).unwrap_or_else(|e| panic!("cut={cut}, zeros={zeros}: {e}"));
+            // The zeros can stand in for the bytes cut off a last digest
+            // that ends in zeros.
+            assert!(got.all.len() >= kept, "cut={cut}, zeros={zeros}");
+            assert_eq!(got.all[..kept], cps.all[..kept]);
+            let end = got.ends[got.all.len() - 1] as usize;
+            assert_eq!(
+                got.torn_bytes,
+                bytes.len() - end,
+                "cut={cut}, zeros={zeros}"
+            );
+        }
+    }
+    fs::write(&path, [&whole[..], &[0; 4096]].concat()).unwrap();
+    let u = verify_unclosed(&run, &f.spec, None).unwrap();
+    assert_eq!(u.checkpoints, cps.all.len());
+    assert_eq!(u.torn_checkpoint_bytes, 4096);
+}
+
+/// A torn write can only be the last record. A journal cut anywhere reads as
+/// the records before the cut; one with a byte changed before the last
+/// record is never read as a shorter run.
+#[test]
+fn every_cut_and_flipped_byte_of_a_journal_is_never_read_as_a_shorter_run() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-damage");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    for cut in cps.ends[0] as usize..=whole.len() {
+        replace(&path, &whole[..cut]);
+        let got = read_checkpoints(&run).unwrap_or_else(|e| panic!("cut={cut}: {e}"));
+        let kept = cps.ends.iter().filter(|e| **e as usize <= cut).count();
+        assert_eq!(got.all, cps.all[..kept], "cut={cut}");
+        assert_eq!(got.torn_bytes, cut - cps.ends[kept - 1] as usize);
+    }
+    let last = cps.starts[count - 1] as usize;
+    let mut wrong = Vec::new();
+    for at in 0..whole.len() {
+        for x in [0x01, 0x80, 0xff] {
+            let mut bytes = whole.clone();
+            bytes[at] ^= x;
+            replace(&path, &bytes);
+            let got = read_checkpoints(&run).map(|c| c.all.len());
+            if at < last {
+                // Refused, or nothing lost and then the run is refused.
+                if got.is_ok_and(|n| {
+                    n < count || (x == 0xff && verify_unclosed(&run, &f.spec, None).is_ok())
+                }) {
+                    wrong.push((at, x));
+                }
+            } else {
+                // The last record, however damaged, is dropped and counted.
+                // One mask is replayed: the replays are what take the time.
+                let dropped = x != 0xff
+                    || verify_unclosed(&run, &f.spec, None).is_ok_and(|u| {
+                        u.checkpoints == count - 1 && u.torn_checkpoint_bytes == bytes.len() - last
+                    });
+                if got.ok() != Some(count - 1) || !dropped {
+                    wrong.push((at, x));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} damaged journals read as a torn write, the first (byte, mask, checkpoints of {count}): {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(5)]
+    );
+}
+
+/// A manifest a kill left in part (by the writer before it wrote under
+/// another name) does not make the run a closed one.
+#[test]
+fn a_part_manifest_beside_the_journal_leaves_the_run_unclosed() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-part-manifest");
+    let run = small_journal(&f, &dir);
+    let want = verify_unclosed(&run, &f.spec, None).unwrap();
+    for name in [FILE_MANIFEST, "manifest.bin.part"] {
+        for bytes in [&b""[..], &b"om-drive-run-manifest"[..], &[0; 389][..]] {
+            let _ = fs::remove_file(run.join(FILE_MANIFEST));
+            fs::write(run.join(name), bytes).unwrap();
+            let got = verify_unclosed(&run, &f.spec, None)
+                .unwrap_or_else(|e| panic!("{name}, {} bytes: {e}", bytes.len()));
+            assert_eq!(got, want);
+        }
+    }
+}
+
+/// The manifest takes its name only once it is whole: the directory sees it
+/// renamed in, never created and then filled.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_manifest_is_renamed_to_its_name_and_never_written_under_it() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-rename");
+    for journal in [true, false] {
+        let run = dir.file(if journal { "journaled" } else { "plain" });
+        fs::create_dir_all(&run).unwrap();
+        let watch = inotify::init(CreateFlags::NONBLOCK).unwrap();
+        inotify::add_watch(&watch, &run, WatchFlags::CREATE | WatchFlags::MOVED_TO).unwrap();
+        let mut d = open(&f, Shape::small(), Mode::Shadow);
+        if journal {
+            d.attach_journal(&run, 1).unwrap();
+        }
+        d.submit(request(1, prompt(1, 5), 3)).unwrap();
+        d.run_until_idle().unwrap();
+        d.finish(&run).unwrap();
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = inotify::Reader::new(&watch, &mut buf);
+        let mut seen = Vec::new();
+        while let Ok(e) = events.next() {
+            if e.file_name()
+                .is_some_and(|n| n.to_bytes() == FILE_MANIFEST.as_bytes())
+            {
+                seen.push(e.events());
+            }
+        }
+        assert_eq!(seen, [ReadFlags::MOVED_TO], "journal={journal}");
+        assert!(!run.join("manifest.bin.part").exists());
+    }
+}
+
+/// A record whose checkpoint is whole but whose frames did not all reach the
+/// disk is a write that did not finish.
+#[test]
+fn a_last_record_with_a_lost_block_of_frames_is_dropped() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-lost-block");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let mut bytes = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    let start = cps.starts[count - 1] as usize + RECORD_PREFIX_LEN;
+    let end = cps.ends[count - 1] as usize - CHECKPOINT_LEN;
+    assert!(end > start, "the last record holds frames");
+    bytes[start..end].fill(0);
+    replace(&path, &bytes);
+    let got = verify_unclosed(&run, &f.spec, None).unwrap();
+    assert_eq!(got.checkpoints, count - 1);
+    assert_eq!(
+        got.torn_checkpoint_bytes,
+        bytes.len() - cps.starts[count - 1] as usize
+    );
+}
+
+/// A record that was begun after a damaged one shows the damaged one was not
+/// the last, though the later one was cut.
+#[test]
+fn a_damaged_record_with_a_cut_one_after_it_is_refused() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-damaged-then-cut");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    // The checkpoint of the last record but one, and its first tail length.
+    let cp = cps.ends[count - 2] as usize - 1;
+    let tail = cps.starts[count - 2] as usize + 1;
+    for at in [cp, tail] {
+        for keep in [1, 45, CHECKPOINT_LEN] {
+            let mut bytes = whole[..cps.starts[count - 1] as usize + keep].to_vec();
+            bytes[at] ^= 0xff;
+            replace(&path, &bytes);
+            read_checkpoints(&run)
+                .map(|c| c.all.len())
+                .expect_err(&format!("at={at}, keep={keep}"));
+        }
+    }
+}
+
+/// A request's salt is any bytes its sender likes, a checkpoint of their own
+/// making among them.
+#[test]
+fn a_checkpoint_inside_a_request_s_salt_does_not_make_a_cut_run_unreadable() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-salt");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 0);
+    d.submit(request(1, prompt(1, 5), 3)).unwrap();
+    d.run_until_idle().unwrap();
+    written(&d);
+    let before = read_checkpoints(&run).unwrap();
+    let mut made = before.all[0];
+    made.seq = 1000;
+    let salt = made.encode();
+    let mut r = request(2, prompt(2, 5), 3);
+    r.cache_salt = salt.clone();
+    d.submit(r).unwrap();
+    d.run_until_idle().unwrap();
+    drop(d);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let at = whole.windows(salt.len()).position(|w| w == salt).unwrap();
+    for zeros in [0, 4096] {
+        let mut bytes = whole[..at + salt.len()].to_vec();
+        bytes.resize(bytes.len() + zeros, 0);
+        replace(&path, &bytes);
+        let got =
+            verify_unclosed(&run, &f.spec, None).unwrap_or_else(|e| panic!("zeros={zeros}: {e}"));
+        assert_eq!(got.checkpoints, before.all.len(), "zeros={zeros}");
+    }
+}
+
+/// A pipe where a file of the run should be is refused, not waited on.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_a_run_directory_is_refused_and_not_waited_on() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-pipe");
+    for name in [FILE_CHECKPOINTS, FILE_FAULT] {
+        let run = dir.file(name);
+        let mut d = journaled(&f, 1, &run, 0);
+        d.submit(request(1, prompt(1, 5), 3)).unwrap();
+        d.run_until_idle().unwrap();
+        drop(d);
+        let _ = fs::remove_file(run.join(name));
+        let made = std::process::Command::new("mkfifo")
+            .arg(run.join(name))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spec = f.spec.clone();
+        let at = run.clone();
+        std::thread::spawn(move || tx.send(verify_unclosed(&at, &spec, None).map(|_| ())));
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|e| panic!("{name}: the read waits ({e})"));
+        let e = got.unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{name}: {e}");
+    }
+}
+
+/// A whole checkpoint that does not chain from the one before it, or that
+/// counts less, is refused by name, each field on its own.
+#[test]
+fn a_whole_checkpoint_that_does_not_follow_the_one_before_is_refused() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-follows");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let (last, before) = (cps.all[cps.all.len() - 1], cps.all[cps.all.len() - 2]);
+    type Edit = fn(&mut Checkpoint, &Checkpoint);
+    let table: [(&str, Edit); 7] = [
+        ("does not follow", |c, _| c.seq += 1),
+        ("does not follow", |c, _| c.prev.0[0] ^= 1),
+        ("counts less", |c, p| {
+            c.manifest.counts.inputs = p.manifest.counts.inputs - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.decisions = p.manifest.counts.decisions - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.core_entries = p.manifest.counts.core_entries - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.regulator_receipts = p.manifest.counts.regulator_receipts - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.forward_records = p.manifest.counts.forward_records - 1
+        }),
+    ];
+    let mut tried = 0;
+    for (n, (want, edit)) in table.iter().enumerate() {
+        // A count the record before has none of cannot be less.
+        let c = before.manifest.counts;
+        let held = [
+            c.inputs,
+            c.decisions,
+            c.core_entries,
+            c.regulator_receipts,
+            c.forward_records,
+        ];
+        if n >= 2 && held[n - 2] == 0 {
+            continue;
+        }
+        let mut cp = last;
+        edit(&mut cp, &before);
+        let mut bytes = whole[..whole.len() - CHECKPOINT_LEN].to_vec();
+        bytes.extend_from_slice(&cp.encode());
+        replace(&path, &bytes);
+        let e = read_checkpoints(&run).unwrap_err().to_string();
+        assert!(e.contains(want), "row {n}: {e}");
+        tried += 1;
+    }
+    assert_eq!(tried, table.len(), "every count has something to lose");
 }

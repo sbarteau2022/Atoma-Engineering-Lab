@@ -10,6 +10,17 @@
 //! in (plan, log and store of every run, which hold the task's text);
 //! without it a record is removed when its task ends. `om-ple replay RECORD`
 //! replays one that was kept.
+//!
+//! The server listens on every interface, as the kit's container is reached,
+//! and asks no password. On a developer's machine everyone who can reach the
+//! port can give it a task, and the task spends the developer's key: keep the
+//! port from the network there. A web page cannot connect (its handshake
+//! names an `Origin`, [`om_ple::session::Session::serve`]), and at most
+//! [`om_ple::MOST_OPEN`] connections are open at once.
+//!
+//! On Linux the server first makes itself one whose memory and environment,
+//! where the key is, no other program of its account can read (root still
+//! can).
 
 use om_ple::egress::Proxies;
 use om_ple::model::Settings;
@@ -19,6 +30,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn start() -> Result<(Server, TcpListener), String> {
+    // Before the key is used: the document readers run as this account, and
+    // a file may take one over.
+    om_private::hide_from_other_processes()?;
     let env = |key: &str| std::env::var(key).ok();
     let port: u16 = env("PORT")
         .and_then(|p| p.trim().parse().ok())

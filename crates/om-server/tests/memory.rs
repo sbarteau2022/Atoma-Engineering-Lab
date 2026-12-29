@@ -27,6 +27,9 @@ use std::sync::Mutex;
 /// Prompt lengths, none a multiple of another's pages: every piece a sequence
 /// is fed in then meets a context length, and so buffer sizes, of its own.
 const PROMPTS: [usize; 4] = [257, 1030, 2049, 3001];
+/// Those and four more: as many sequences as the server runs by default. The
+/// steps here hold one sequence each, so no pass is 8 wide.
+const PROMPTS_AT_8: [usize; 8] = [257, 1030, 2049, 3001, 513, 1537, 2561, 769];
 const DECODE: usize = 48;
 const CONTEXT: u32 = 3072;
 
@@ -59,7 +62,7 @@ struct Ran {
     step_ns: Vec<u128>,
 }
 
-fn run(dir: &Path, limit: Option<u64>) -> Ran {
+fn run(dir: &Path, limit: Option<u64>, prompts: &[usize]) -> Ran {
     let mut attached = attach_checkpoint(dir).unwrap();
     let Executor::Mlx(source) = &mut attached.spec.executor else {
         panic!("not the MLX executor")
@@ -67,7 +70,7 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
     source.cache_limit_bytes = limit;
     let cfg = MlxConfig {
         context_tokens: CONTEXT,
-        max_running: Some(PROMPTS.len() as u32),
+        max_running: Some(prompts.len() as u32),
         ..MlxConfig::default()
     };
     let facts = attached.spec.model.facts();
@@ -96,7 +99,7 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
     let per = CONTEXT.div_ceil(page);
     let (mut tokens, mut logits, mut memory, mut step_ns) = (vec![], vec![], vec![], vec![]);
     let mut plans = 0;
-    for (i, &n) in PROMPTS.iter().enumerate() {
+    for (i, &n) in prompts.iter().enumerate() {
         let (mut next, mut context, mut step, mut replied) = (passage(20 * i, n), 0u32, 0u32, 0);
         while replied < DECODE {
             let take = next.len().min(page as usize);
@@ -177,16 +180,16 @@ fn report(what: &str, ran: &Ran) -> u64 {
     most(|m| m.cache_bytes)
 }
 
-fn the_cache_stays_inside_the_reserve(variable: &str) {
+fn the_cache_stays_inside_the_reserve(variable: &str, prompts: &[usize]) {
     let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
         println!("not run ({variable} unset)");
         return;
     };
     let _one = ONE_ALLOCATOR.lock().unwrap_or_else(|e| e.into_inner());
-    let open = run(&dir, None);
+    let open = run(&dir, None, prompts);
     report(&format!("{variable} default"), &open);
     for limit in [1u64 << 30, 256 << 20, 64 << 20] {
-        let bounded = run(&dir, Some(limit));
+        let bounded = run(&dir, Some(limit), prompts);
         let most = report(&format!("{variable} limit {} MiB", limit >> 20), &bounded);
         assert!(bounded
             .memory
@@ -207,10 +210,20 @@ fn the_cache_stays_inside_the_reserve(variable: &str) {
 
 #[test]
 fn the_8bit_checkpoint_keeps_its_cache_inside_the_reserve() {
-    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_8BIT");
+    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_8BIT", &PROMPTS);
 }
 
 #[test]
 fn the_4bit_checkpoint_keeps_its_cache_inside_the_reserve() {
-    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_4BIT");
+    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_4BIT", &PROMPTS);
+}
+
+#[test]
+fn at_8_sequences_the_8bit_checkpoint_keeps_its_cache_inside_the_reserve() {
+    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_8BIT", &PROMPTS_AT_8);
+}
+
+#[test]
+fn at_8_sequences_the_4bit_checkpoint_keeps_its_cache_inside_the_reserve() {
+    the_cache_stays_inside_the_reserve("OM_MLX_MODEL_4BIT", &PROMPTS_AT_8);
 }

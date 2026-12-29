@@ -82,7 +82,8 @@
 
 use crate::edge_log::{EdgeWriter, RecordId};
 use crate::engine::{
-    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, Submission,
+    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, RecordClosed,
+    Submission,
 };
 use crate::width_store::WidthFile;
 use om_core::Identity;
@@ -94,11 +95,13 @@ use om_drive::{
     SubmitError, SubmitSpec, TokenStream,
 };
 use om_engine_ir::substrate::Substrate;
+use om_gate::CredentialDigest;
 use om_intel::EngineDigest;
 use om_ir::OmError;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -404,6 +407,7 @@ impl Backend {
         record.write(run_dir)?;
         let edge = EdgeWriter::create(run_dir, record.record)?;
         info.record = Some(record.record);
+        let closed = info.liveness.record();
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let engine = engine.with_memory(service.handle().memory());
         let (stop, stopped) = oneshot::channel();
@@ -417,6 +421,7 @@ impl Backend {
                 max_positions,
                 faults,
                 edge: std::sync::Mutex::new(edge),
+                closed,
             },
             stopped,
         ));
@@ -611,6 +616,28 @@ struct Bridge {
     faults: Arc<Faults>,
     /// The edge's admission log (packet SEAL). Only the bridge task appends.
     edge: std::sync::Mutex<EdgeWriter>,
+    /// Set when `edge` can take no more.
+    closed: RecordClosed,
+}
+
+impl Bridge {
+    /// [`EdgeWriter::takes`], noting the first time it does not. What a client
+    /// is told names no path; the server's error output does.
+    fn record_takes(&self) -> bool {
+        let takes = match self.edge.lock() {
+            Ok(w) => w.takes().map_err(|e| e.to_string()),
+            Err(_) => Err("server.edge_log: the edge log's lock was poisoned by a panic".into()),
+        };
+        match takes {
+            Ok(()) => true,
+            Err(e) => {
+                if self.closed.set("the edge log takes no more").is_ok() {
+                    eprintln!("om-server: {e}; no further request is taken");
+                }
+                false
+            }
+        }
+    }
 }
 
 /// Prefix reuse a backend is started with (`--prefix`, packet DAG-2b).
@@ -618,8 +645,8 @@ struct Bridge {
 pub enum PrefixChoice {
     /// No reuse.
     Off,
-    /// The page index: blocks found by their token-chain hash, whoever wrote
-    /// them.
+    /// The page index: blocks found by their token-chain hash, whoever of
+    /// one principal wrote them (the salt, [`cache_salt`]).
     Pages,
     /// The typed DAG (ONE_MIND.md §3.5.2): blocks found by span path, only
     /// those a request's planned prefill wrote (never a decode step's); text
@@ -645,6 +672,20 @@ impl PrefixChoice {
             PrefixChoice::Dag => (true, PrefixIndex::Dag),
         }
     }
+}
+
+/// The salt a request's cached prefix is filed under: the run's own, or one
+/// made of it and the principal's credential digest, which the log then holds
+/// in neither form. The submit records it, so a replay needs nothing more.
+fn cache_salt(run: &[u8], owner: Option<CredentialDigest>) -> Vec<u8> {
+    let Some(owner) = owner else {
+        return run.to_vec();
+    };
+    let mut h = Sha256::new();
+    h.update(b"om-server-prefix-owner-v1");
+    h.update(run);
+    h.update(owner.digest().0);
+    h.finalize().to_vec()
 }
 
 /// The engine side of the seam: takes the edge's submissions in order and
@@ -685,6 +726,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         request,
         events,
         asked,
+        owner,
         ticket,
         id,
     } = sub;
@@ -708,6 +750,12 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     }
+    // Nothing is run that the record could not place.
+    if !b.record_takes() {
+        let words = "server.edge_log: the run record takes no more requests; the server's error output says why";
+        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
+        return;
+    }
     let prompt = request.prompt_tokens.clone();
     let spec = SubmitSpec {
         prompt: request.prompt_tokens,
@@ -717,7 +765,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             Some(tokens) => RequestSampling::Forced(tokens),
         },
         stop_tokens: request.stop_tokens,
-        cache_salt: b.salt.clone(),
+        cache_salt: cache_salt(&b.salt, owner),
         deadline: None,
         spans: if b.typed { request.spans } else { None },
         lane: request.lane,
@@ -741,9 +789,13 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
         )),
     };
+    // Noted here too, so that `/healthz` says it before the next request.
+    b.record_takes();
     if let Err(e) = appended {
         drop(stream);
-        tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
+        eprintln!("om-server: {e}");
+        let words = "server.edge_log: the request could not be written to the run record and is not served; the server's error output says why";
+        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
         return;
     }
     // Set once, here; the edge reads it only after the first event, which is
@@ -1071,6 +1123,14 @@ mod tests {
             let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
             assert_eq!(mode, 0o700, "{}", dir.display());
         }
+        // Any other failure to read it is said, not passed over.
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        let refused = prepare_run_dir(&file).unwrap_err().to_string();
+        assert!(
+            refused.contains("cannot read the run directory"),
+            "{refused}"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 

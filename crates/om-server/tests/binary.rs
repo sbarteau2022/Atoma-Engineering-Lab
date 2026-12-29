@@ -828,3 +828,51 @@ fn the_flag_without_the_width_policy_is_refused_by_name() {
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--width-costs belongs to --engine"), "{err}");
 }
+
+/// `verify-run --draft` checks a drafted run under that lane, and without it
+/// under the counted lane, which this run was not served with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn verify_run_takes_the_draft_lane_the_run_was_served_with() {
+    let lane = om_drive::DraftLane {
+        length: om_drive::DraftLength::MatchLength,
+        source: om_drive::DraftSource::Session,
+        efe_beta: None,
+    };
+    let reference = om_server::reference::ReferenceConfig {
+        draft: Some(lane),
+        ..Default::default()
+    };
+    let srv = start(
+        "verifycli-draft",
+        Options {
+            reference,
+            ..Options::default()
+        },
+    )
+    .await;
+    let body = generate_body(&prompt(4, 30), 24, false);
+    let a = post_json(hyper::Version::HTTP_11, srv.addr, "/v1/generate", &body).await;
+    assert_eq!(a.status, hyper::StatusCode::OK);
+    let (end, run_dir, _spec, checkpoint) = srv.shutdown_keeping_the_checkpoint().await;
+    let digest = end.record.unwrap().digest.to_string();
+    let dir = run_dir.0.to_str().unwrap().to_string();
+    let model = checkpoint.0.to_str().unwrap().to_string();
+    let verify = move |lane: &[&str]| {
+        let base = [
+            "verify-run",
+            "--run-dir",
+            &dir,
+            "--manifest-digest",
+            &digest,
+            "--model",
+            &model,
+        ];
+        run(&[&base[..], lane].concat())
+    };
+    let (with, without) =
+        tokio::task::spawn_blocking(move || (verify(&["--draft", "lookup"]), verify(&[])))
+            .await
+            .unwrap();
+    assert_eq!(with.0, 0, "{}", with.2);
+    assert_eq!(without.0, 1, "{}", without.2);
+}

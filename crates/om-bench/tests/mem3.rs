@@ -5,7 +5,7 @@
 //! Readings are constructed raw lines, not the corpus. One test runs the
 //! command on a 6-cycle, which the 64-node rule excludes.
 
-use om_bench::mem3::{prediction_block, read_dir, run_dir, K_CODE_REPOS};
+use om_bench::mem3::{read_dir, run_dir, K_CODE_REPOS};
 use om_bench::sha256_hex;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +24,18 @@ fn batches(h: &str, n: usize) -> String {
     s
 }
 
+/// An edge file of one path through `nodes` nodes, its own for each `of`.
+fn edges(nodes: usize, of: &str) -> Vec<u8> {
+    let tag = of
+        .bytes()
+        .fold(0usize, |t, b| (t * 31 + b as usize) % 100_000);
+    let mut s = format!("om-edges 1\nnodes {}\n", nodes + tag);
+    for u in 1..nodes {
+        s.push_str(&format!("{} {u}\n", u - 1));
+    }
+    s.into_bytes()
+}
+
 fn measure_block(bytes: &[u8], nodes: usize, batch_text: &str) -> String {
     format!(
         "\
@@ -35,10 +47,11 @@ component_nodes {nodes}
 component_edges 1
 diameter 1
 mean_distance 1
-largest_four_point 0
+largest_four_point {}
 batches 20 per_batch 1 mode enumeration
 {batch_text}",
-        sha256_hex(bytes)
+        sha256_hex(bytes),
+        nodes / 2
     )
 }
 
@@ -59,9 +72,9 @@ fn write_graph_batches(
     tree_h: &str,
     randoms: &[RandomSpec],
 ) {
-    let corpus = format!("corpus-{name}").into_bytes();
+    let corpus = edges(nodes, &format!("corpus-{name}"));
     std::fs::write(dir.join(format!("{name}.edges")), &corpus).unwrap();
-    let tree = format!("tree-{name}").into_bytes();
+    let tree = edges(nodes, &format!("tree-{name}"));
     std::fs::write(dir.join(format!("{name}.tree.edges")), &tree).unwrap();
     let mut raw = format!("om-bench mem3 raw 1\ngraph {name}\nkind K-CODE\ncorpus\n");
     raw.push_str(&measure_block(&corpus, nodes, corpus_batches));
@@ -73,7 +86,7 @@ fn write_graph_batches(
         match spec {
             RandomSpec::NoMatch => raw.push_str("no-matched-control attempts 10\n"),
             RandomSpec::H(h) => {
-                let bytes = format!("random-{name}-{r}").into_bytes();
+                let bytes = edges(nodes, &format!("random-{name}-{r}"));
                 std::fs::write(dir.join(format!("{name}.random-{r:02}.edges")), &bytes).unwrap();
                 raw.push_str(&measure_block(&bytes, nodes, &batches(h, 20)));
             }
@@ -90,9 +103,20 @@ fn read(dir: &Path) -> String {
     read_dir(dir).unwrap_or_else(|e| panic!("reader refused: {e}"))
 }
 
+/// The lines the reader prints after the decisions. Not a reading and not a
+/// decision.
+const PREDICTION: &str = "\
+prediction mixed_curvature
+statement hyperbolic-with-euclidean-inner beats hyperbolic-alone
+owner 2026-12-15
+status NOT-MEASURED
+reason this run measures graph hyperbolicity; it trains nothing and measures no quality
+pr-mem-3s NOT-RUN k-mind export is packet P8-04
+";
+
 fn ends_with_prediction(text: &str) {
     assert!(
-        text.ends_with(prediction_block()),
+        text.ends_with(PREDICTION),
         "prediction block missing or altered:\n{text}"
     );
     assert_eq!(text.matches("prediction mixed_curvature").count(), 1);
@@ -278,19 +302,17 @@ fn a_tree_control_that_is_not_exactly_zero_is_refused_by_name() {
 
 #[test]
 fn other_than_twenty_batches_is_refused_by_name() {
-    let dir = scratch("batches");
-    write_graph_batches(
-        &dir,
-        "code-elle",
-        80,
-        &batches("0.1", 19),
-        "0",
-        &twenty("0.5"),
-    );
-    let err = read_dir(&dir).expect_err("batches");
-    let text = err.to_string();
-    assert!(text.contains("other than twenty batches"), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
+    for (n, says) in [
+        (19, "other than twenty batches"),
+        (21, "batch 21 is not one of the twenty"),
+    ] {
+        let dir = scratch("batches");
+        let batches = batches("0.1", n);
+        write_graph_batches(&dir, "code-elle", 80, &batches, "0", &twenty("0.5"));
+        let text = read_dir(&dir).expect_err("batches").to_string();
+        assert!(text.contains(says), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]
@@ -371,5 +393,161 @@ fn run_replaces_the_output_whole_and_leaves_no_staging() {
     );
     assert!(!dir.join(".raw-staging").exists());
     assert!(!dir.join(".raw-previous").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_value_that_is_not_finite_is_refused() {
+    for h in ["NaN", "inf", "-inf"] {
+        let dir = scratch(&format!("not-finite-{h}"));
+        write_graph(&dir, "code-atoma-engineering-lab", 80, "999", &twenty(h));
+        let e = read_dir(&dir).expect_err("read a value that is not finite");
+        assert!(e.to_string().contains("finite"), "{e}");
+    }
+}
+
+#[test]
+fn a_second_corpus_or_tree_section_is_refused() {
+    for name in ["corpus", "tree"] {
+        let dir = scratch(&format!("twice-{name}"));
+        write_graph(
+            &dir,
+            "code-atoma-engineering-lab",
+            80,
+            "0.1",
+            &twenty("0.5"),
+        );
+        let raw = dir.join("code-atoma-engineering-lab.raw");
+        let mut text = std::fs::read_to_string(&raw).unwrap();
+        let bytes = std::fs::read(dir.join("code-atoma-engineering-lab.edges")).unwrap();
+        text.push_str(&format!("{name}\n"));
+        text.push_str(&measure_block(&bytes, 80, &batches("999", 20)));
+        std::fs::write(&raw, text).unwrap();
+        let e = read_dir(&dir).expect_err("read the second section");
+        assert!(e.to_string().contains("twice"), "{e}");
+    }
+}
+
+/// One graph of 80 nodes, read after `edit` changed its raw text.
+fn read_edited(name: &str, edit: impl Fn(String) -> String) -> Result<String, String> {
+    let dir = scratch(name);
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    let raw = dir.join("code-elle.raw");
+    let text = std::fs::read_to_string(&raw).unwrap();
+    std::fs::write(&raw, edit(text)).unwrap();
+    let read = read_dir(&dir).map_err(|e| e.to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+    read
+}
+
+#[test]
+fn a_number_no_graph_can_give_is_refused() {
+    read_edited("possible", |t| t).unwrap();
+    for (name, from, to) in [
+        ("negative", "h 0.1\n", "h -5\n"),
+        ("above", "h 0.5\n", "h 1e308\n"),
+        (
+            "largest",
+            "largest_four_point 40",
+            "largest_four_point 1e308",
+        ),
+        ("no-largest", "largest_four_point 40\n", ""),
+    ] {
+        let read = read_edited(name, |t| t.replace(from, to));
+        assert!(read.is_err(), "{name}: {read:?}");
+    }
+}
+
+#[test]
+fn a_component_count_is_stated_once_and_is_the_edge_files() {
+    for (name, to) in [
+        ("twice", "component_nodes 5\ncomponent_nodes 80\n"),
+        ("other", "component_nodes 5\n"),
+    ] {
+        let read = read_edited(name, |t| t.replace("component_nodes 80\n", to));
+        assert!(read.is_err(), "{name}: {read:?}");
+    }
+}
+
+#[test]
+fn a_graph_of_each_kind_is_marked_with_it() {
+    let dir = scratch("kinds");
+    let graphs = dir.join("graphs");
+    std::fs::create_dir_all(&graphs).unwrap();
+    let of = [
+        ("code-elle", "K-CODE"),
+        ("mind-content", "K-MIND"),
+        ("mind-semantic", "K-MIND-SEMANTIC"),
+        ("something", "OTHER"),
+    ];
+    for (name, _) in of {
+        std::fs::write(
+            graphs.join(format!("{name}.edges")),
+            b"om-edges 1\nnodes 4\n0 1\n1 2\n2 3\n",
+        )
+        .unwrap();
+    }
+    let raw = dir.join("raw");
+    run_dir(&graphs, &raw).expect("run");
+    for (name, kind) in of {
+        let text = std::fs::read_to_string(raw.join(format!("{name}.raw"))).unwrap();
+        assert!(text.contains(&format!("kind {kind}\n")), "{name}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_component_of_64_is_admitted() {
+    let dir = scratch("sixty-four");
+    write_graph(&dir, "mind-content", 64, "0.1", &twenty("0.5"));
+    let out = read(&dir);
+    assert!(
+        out.contains("component_nodes 64 reading TREE-LIKE"),
+        "{out}"
+    );
+    assert!(out.contains("K-MIND open"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ten_graphs_with_none_admitted_leave_k_code_closed() {
+    let dir = ten("none-admitted", &[]);
+    let out = read(&dir);
+    assert!(out.contains("K-CODE closed"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_flat_control_is_checked_like_the_others_and_a_digest_is_stated_once() {
+    let dir = scratch("flat-section");
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    let flat = edges(80, "flat-code-elle");
+    std::fs::write(dir.join("code-elle.flat-01.edges"), &flat).unwrap();
+    let raw = dir.join("code-elle.raw");
+    let without = std::fs::read_to_string(&raw).unwrap();
+    let with = |n: usize| {
+        format!(
+            "{without}flat 1\n{}",
+            measure_block(&flat, 80, &batches("0.5", n))
+        )
+    };
+    std::fs::write(&raw, with(20)).unwrap();
+    read(&dir);
+    std::fs::write(&raw, with(19)).unwrap();
+    let said = read_dir(&dir).expect_err("19 batches").to_string();
+    assert!(said.contains("other than twenty batches"), "{said}");
+    let sha = format!("edge_file_sha256 {}\n", sha256_hex(&flat));
+    std::fs::write(&raw, with(20).replace(&sha, &format!("{sha}{sha}"))).unwrap();
+    let said = read_dir(&dir).expect_err("digest twice").to_string();
+    assert!(said.contains("edge_file_sha256 repeated"), "{said}");
+    let once = with(20);
+    let line = once
+        .lines()
+        .rfind(|l| l.starts_with("largest_four_point "))
+        .expect("a largest value");
+    let twice = once.replace(&format!("{line}\n"), &format!("{line}\n{line}\n"));
+    std::fs::write(&raw, twice).unwrap();
+    let said = read_dir(&dir).expect_err("largest twice").to_string();
+    assert!(said.contains("largest_four_point repeated"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }

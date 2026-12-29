@@ -19,6 +19,7 @@ use crate::signature::{
     STOP_CEILING,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -64,6 +65,8 @@ pub const ARMS: [Arm; 5] = [
 pub const LEAST_GAIN: f64 = 0.05;
 /// Seeds of five on which the gain must be positive, on every graph.
 pub const LEAST_SEEDS: usize = 4;
+/// The block decides on the graphs of three corpora.
+pub const LEAST_GRAPHS: usize = 3;
 /// The fractional grid of Q32.31.
 const GRID: f64 = (1u64 << 31) as f64;
 
@@ -188,6 +191,8 @@ fn one(pairs: &Pairs, n: usize, digest: &[u8; 32], arm: Arm, r: u64) -> String {
 
 /// One graph's table: `ap[arm][seed]` and whether each arm's fits all settled.
 struct Table {
+    /// The digest of the edge file the fits were made on.
+    edges: String,
     ap: [[f64; SEEDS as usize]; ARMS.len()],
     d: [[f64; SEEDS as usize]; ARMS.len()],
     unsettled: [usize; ARMS.len()],
@@ -198,7 +203,22 @@ fn parse(text: &str) -> Result<Table, SigFail> {
     if text.lines().next() != Some("om-bench dim raw 1") {
         return Err(bad("first line is not `om-bench dim raw 1`"));
     }
+    for key in ["edge_file_sha256 ", "component_nodes "] {
+        if let Some(twice) = text.lines().filter(|l| l.starts_with(key)).nth(1) {
+            return Err(bad(twice));
+        }
+    }
+    let edges = text
+        .lines()
+        .find_map(|l| l.strip_prefix("edge_file_sha256 "))
+        .unwrap_or("");
+    // A digest spelled another way would pass for another graph.
+    let hex = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    if !edges.is_empty() && !(edges.len() == 64 && edges.bytes().all(hex)) {
+        return Err(bad(edges));
+    }
     let mut t = Table {
+        edges: edges.to_string(),
         ap: [[f64::NAN; SEEDS as usize]; ARMS.len()],
         d: [[f64::NAN; SEEDS as usize]; ARMS.len()],
         unsettled: [0; ARMS.len()],
@@ -219,7 +239,8 @@ fn parse(text: &str) -> Result<Table, SigFail> {
         }
         t.ap[arm][r - 1] = f[17].parse().map_err(|_| bad(line))?;
         t.d[arm][r - 1] = f[13].parse().map_err(|_| bad(line))?;
-        if !t.ap[arm][r - 1].is_finite() {
+        let d = t.d[arm][r - 1];
+        if !(0.0..=1.0).contains(&t.ap[arm][r - 1]) || !(d.is_finite() && d >= 0.0) {
             return Err(bad(line));
         }
         t.unsettled[arm] += usize::from(f[7] != "1");
@@ -252,8 +273,14 @@ pub fn read(graphs: &[(String, String)]) -> Result<String, SigFail> {
         }
         tables.push(t);
     }
-    if tables.is_empty() {
-        return Err(SigFail::Malformed("no graph to read".into()));
+    // The block decides on three graphs, so one graph given again is not two.
+    let digests: BTreeSet<&str> = tables.iter().map(|t| t.edges.as_str()).collect();
+    if tables.len() < LEAST_GRAPHS || digests.len() != tables.len() || digests.contains("") {
+        return Err(SigFail::Malformed(format!(
+            "a reading needs at least {LEAST_GRAPHS} graphs with different edge_file_sha256 lines, not {} graphs of which {} differ",
+            tables.len(),
+            digests.len()
+        )));
     }
     let over = |k: usize| mean(&tables.iter().map(|t| mean(&t.ap[k])).collect::<Vec<_>>());
     let mut wide = 2;

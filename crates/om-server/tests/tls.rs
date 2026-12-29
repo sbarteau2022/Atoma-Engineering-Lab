@@ -683,6 +683,13 @@ fn tls_files_that_are_not_taken_are_named_and_not_repeated() {
     let both = [fixture("one.pem"), fixture("root.pem")].map(|f| std::fs::read(f).unwrap());
     std::fs::write(&chain, both.concat()).unwrap();
     assert_eq!(TlsEdge::load(&chain, &key).unwrap().certificate(), own);
+    // Text around a block counts to the file's size; some kilobytes of it are
+    // taken. What is printed of the edge names the certificate.
+    let noted = dir.file("noted.pem");
+    let note = "a note\n".repeat(600);
+    std::fs::write(&noted, [note.into_bytes(), both[0].clone()].concat()).unwrap();
+    let edge = TlsEdge::load(&noted, &key).unwrap();
+    assert!(format!("{edge:?}").contains(&format!("certificate: {:?}", edge.certificate())));
     // A link is followed, and the file behind it is what is judged.
     let link = dir.file("link.pem");
     std::os::unix::fs::symlink(&key, &link).unwrap();

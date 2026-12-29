@@ -67,9 +67,19 @@ pub struct Second {
     broke: Option<String>,
 }
 
-/// The results of a JSON file by their place in it: numbers as written, and
-/// texts of one word.
-type Leaves = BTreeMap<String, String>;
+#[cfg(test)]
+impl Second {
+    /// A second route that gave `json` for the file `path`.
+    pub(crate) fn of(path: &str, json: &str) -> Second {
+        let files = BTreeMap::from([(path.to_string(), leaves(json.as_bytes()).unwrap())]);
+        Second { files, broke: None }
+    }
+}
+
+/// The results of a JSON file by their place in it: numbers as written, texts
+/// of one word, a number with its unit; `None` for a text of another kind,
+/// which is not compared.
+type Leaves = BTreeMap<String, Option<String>>;
 
 /// Two answers side by side.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,6 +89,10 @@ pub struct Compared {
     pub differ: Vec<(String, String, String)>,
     /// What the second did not give.
     pub alone: Vec<String>,
+    /// What both gave, and no script can set side by side.
+    pub unread: Vec<String>,
+    /// What only the second gave.
+    pub only_second: Vec<String>,
 }
 
 impl Compared {
@@ -126,15 +140,24 @@ fn gather(node: &Node, bytes: &[u8], at: &str, out: &mut Leaves) {
             }
         }
         Value::Str(text) => {
-            let text = text.trim();
-            if text.len() <= WORD_BYTES && !text.contains(char::is_whitespace) {
-                out.insert(at.to_string(), text.to_string());
-            }
+            out.insert(at.to_string(), word(text.trim()));
         }
         Value::Null | Value::Bool(_) | Value::Number { .. } => {
             let raw = String::from_utf8_lossy(node.bytes(bytes)).into_owned();
-            out.insert(at.to_string(), raw);
+            out.insert(at.to_string(), Some(raw));
         }
+    }
+}
+
+/// A text as it is compared: one word, or a number and its unit.
+fn word(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match words[..] {
+        _ if text.len() > WORD_BYTES => None,
+        [] => Some(String::new()),
+        [one] => Some(one.to_string()),
+        [number, unit] if Rat::parse(number).is_ok() => Some(format!("{number} {unit}")),
+        _ => None,
     }
 }
 
@@ -146,9 +169,11 @@ fn leaves(bytes: &[u8]) -> Result<Leaves, String> {
 }
 
 /// Whether two values say the same: numbers within one part in [`ONE_IN`],
-/// anything else word for word but for its capitals.
+/// anything else word for word but for its capitals. Of two values with a
+/// unit, which [`compare`] has found to be the same, the numbers are taken.
 fn same(a: &str, b: &str) -> bool {
-    let (Ok(x), Ok(y)) = (Rat::parse(a), Rat::parse(b)) else {
+    let number = |v| str::split(v, ' ').next().unwrap_or(v);
+    let (Ok(x), Ok(y)) = (Rat::parse(number(a)), Rat::parse(number(b))) else {
         return a.eq_ignore_ascii_case(b);
     };
     let near = || {
@@ -159,16 +184,36 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 fn compare(first: &Leaves, second: &Leaves) -> Compared {
+    // Whether `name` holds further values in `file`.
+    let group = |file: &Leaves, name: &str| {
+        [".", "["].iter().any(|mark| {
+            let under = format!("{name}{mark}");
+            file.range(under.clone()..)
+                .next()
+                .is_some_and(|(k, _)| k.starts_with(&under))
+        })
+    };
+    let unit = |v: &str| v.split_once(' ').map(|(_, unit)| unit.to_string());
     let mut out = Compared::default();
     for (name, value) in first {
-        match second.get(name) {
-            None => out.alone.push(name.clone()),
-            Some(other) if same(value, other) => out.agree += 1,
-            Some(other) => out
-                .differ
-                .push((name.clone(), value.clone(), other.clone())),
+        match (value, second.get(name)) {
+            (_, None) if group(second, name) => out.unread.push(name.clone()),
+            (_, None) => out.alone.push(name.clone()),
+            (Some(value), Some(Some(other))) if unit(value) == unit(other) => {
+                if same(value, other) {
+                    out.agree += 1;
+                } else {
+                    out.differ
+                        .push((name.clone(), value.clone(), other.clone()));
+                }
+            }
+            _ => out.unread.push(name.clone()),
         }
     }
+    let only = second
+        .keys()
+        .filter(|name| !first.contains_key(*name) && !group(first, name));
+    out.only_second = only.cloned().collect();
     out
 }
 
@@ -214,6 +259,9 @@ fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, 
         let differ = one.differ.into_iter();
         out.differ.extend(differ.map(|(n, a, b)| (named(n), a, b)));
         out.alone.extend(one.alone.into_iter().map(named));
+        out.unread.extend(one.unread.into_iter().map(named));
+        out.only_second
+            .extend(one.only_second.into_iter().map(named));
     }
     desk.board.note(
         "compared",
@@ -221,6 +269,7 @@ fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, 
             ("agree", &out.agree.to_string()),
             ("differ", &out.differ.len().to_string()),
             ("alone", &out.alone.len().to_string()),
+            ("only_second", &out.only_second.len().to_string()),
         ],
     )?;
     Ok(out)
@@ -403,6 +452,14 @@ fn told(
             if !c.alone.is_empty() {
                 out.push_str(&list("It did not give", &c.alone.iter().take(LISTED).cloned().collect::<Vec<_>>()));
             }
+            if !c.unread.is_empty() {
+                out.push_str("\nNot compared by the script, being texts it cannot read or in other units; look at these yourself:\n");
+                out.push_str(&few(c.unread.iter().cloned()));
+            }
+            if !c.only_second.is_empty() {
+                out.push_str("\nThe second gave these, and your files do not have them by these names. See whether the task asks for them:\n");
+                out.push_str(&few(c.only_second.iter().cloned()));
+            }
         }
     }
     let _ = write!(out, "\nIts report:\n{}", clip(report, REPORT_BYTES));
@@ -458,6 +515,14 @@ pub fn closing(desk: &Desk, session: &Session) -> String {
     if !c.alone.is_empty() {
         let _ = writeln!(out, "It gave no value for {} of them.", c.alone.len());
     }
+    if !c.unread.is_empty() {
+        out.push_str("Not compared, being texts a script cannot read or in other units:\n");
+        out.push_str(&few(c.unread.iter().cloned()));
+    }
+    if !c.only_second.is_empty() {
+        out.push_str("It also gave these, which the files handed in do not hold:\n");
+        out.push_str(&few(c.only_second.iter().cloned()));
+    }
     if let Some(e) = &second.broke {
         let _ = writeln!(out, "It broke off before it was finished: {e}");
     }
@@ -467,6 +532,8 @@ pub fn closing(desk: &Desk, session: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::McpServer;
+    use crate::stand;
 
     fn compared(a: &str, b: &str) -> Compared {
         compare(
@@ -545,5 +612,166 @@ mod tests {
             paths_in("Read `/data/site/a.csv` and /data/loads. Use /tmp for notes, and/or /usr."),
             ["/data/loads", "/data/site/a.csv"]
         );
+    }
+
+    #[test]
+    fn a_value_only_the_second_gave_is_named_to_the_lead() {
+        let c = compared(r#"{"a": 1}"#, r#"{"a": 1, "second_only": 3}"#);
+        let packet = Packet {
+            scope: SECOND.to_string(),
+            role: Role::Second,
+            round: 1,
+            brief: String::new(),
+            owns: vec!["/app/r.json".to_string()],
+            check: String::new(),
+            root: Packet::root_of(SECOND),
+            apps: false,
+            uid: None,
+            sums: String::new(),
+            allocation: ALLOCATION,
+        };
+        let said = told(&packet, Ok(c), "", &[]);
+        assert!(said.contains("second_only"), "{said}");
+    }
+
+    #[test]
+    fn a_text_is_compared_only_where_it_is_one_word_or_a_number_and_its_unit() {
+        let longest = "x".repeat(WORD_BYTES);
+        let longer = "x".repeat(WORD_BYTES + 1);
+        for (text, word_) in [
+            ("", Some("")),
+            ("S355", Some("S355")),
+            ("12.5 kN", Some("12.5 kN")),
+            ("twelve kN", None),
+            ("1 2 3", None),
+            (longest.as_str(), Some(longest.as_str())),
+            (longer.as_str(), None),
+        ] {
+            assert_eq!(word(text).as_deref(), word_, "{text:?}");
+        }
+        assert!(json("/app/a.JSON") && !json("/app/a.csv"));
+        // Where one gives a value and the other parts of it, nothing is lost
+        // and nothing is only the second's.
+        let c = compared(r#"{"a": 1}"#, r#"{"a": {"b": 1}}"#);
+        assert_eq!(
+            (c.unread.len(), c.alone.len(), c.only_second.len()),
+            (1, 0, 1)
+        );
+    }
+
+    #[test]
+    fn a_long_list_says_how_much_of_it_is_left_out() {
+        for (lines, more) in [(0, None), (LISTED, None), (LISTED + 1, Some(1))] {
+            let said = few((0..lines).map(|n| n.to_string()));
+            assert_eq!(
+                said.lines().count(),
+                lines.min(LISTED) + usize::from(more.is_some())
+            );
+            assert_eq!(said.contains("more"), more.is_some(), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_could_not_be_compared_is_said_only_where_there_is_some() {
+        let mut stand = stand::desk("t");
+        let mut packet = stand.packet(SECOND, Role::Second, &[], "");
+        let said = told(&packet, Ok(Compared::default()), "r", &[]);
+        assert!(said.contains("is JSON, so nothing was compared"), "{said}");
+        packet.owns = vec!["/app/a.json".to_string()];
+        let said = told(&packet, Ok(Compared::default()), "r", &[]);
+        assert!(!said.contains("It did not give"), "{said}");
+        let alone = Compared {
+            alone: vec!["kN".to_string()],
+            ..Compared::default()
+        };
+        assert!(told(&packet, Ok(alone), "r", &[]).contains("It did not give"));
+
+        let out = stand.file("out.json", br#"{"a": 1, "b": 2}"#);
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().settings.blind_check = true;
+        for (theirs, missing) in [(r#"{"a": 1, "b": 2}"#, false), (r#"{"a": 1}"#, true)] {
+            *stand.desk.second.lock().unwrap() = Some(Second::of(&out, theirs));
+            let said = closing(&stand.desk, &stand.desk.session);
+            assert_eq!(said.contains("no value for 1"), missing, "{said}");
+        }
+    }
+
+    /// The second is shown the project's files as they were and nothing that
+    /// this run wrote, and is told what it cannot see.
+    #[test]
+    fn the_second_sees_the_projects_files_and_none_of_the_firsts() {
+        let _one = stand::alone(SECOND);
+        let mut stand = stand::desk("t");
+        let basis = stand.file("basis.md", b"2 m\n");
+        let outside = stand.folder.join("norm.txt").display().to_string();
+        std::fs::write(&outside, "3 m\n").unwrap();
+        let notes = format!("{}/lead-notes.md", stand.app());
+        let out = format!("{}/out.json", stand.app());
+        let other = format!("{}/drawing.dxf", stand.app());
+        // Named by the task, and written by this run outside its folder.
+        let late = stand.folder.join("late.txt").display().to_string();
+        let opening = workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        let desk = stand.change();
+        desk.opening = opening;
+        desk.deliverables = vec![out.clone(), other.clone()];
+        desk.settings.blind_check = true;
+        desk.task.instruction =
+            format!("Use {outside}, {late} and {notes}. Write {out} and {other}.");
+        desk.task.mcp_servers = vec![McpServer {
+            name: "plant".to_string(),
+            url: "http://plant".to_string(),
+        }];
+        std::thread::sleep(Duration::from_millis(20));
+        stand.file("lead-notes.md", b"the first answer\n");
+        stand.file("out.json", br#"{"kN": 11}"#);
+        std::fs::write(&basis, "changed\n").unwrap();
+        std::fs::write(&late, "4 m\n").unwrap();
+
+        let path = out.clone();
+        let asked = stand::model(&mut stand, move |n, _| match n {
+            0 => (
+                "write_file",
+                format!(r#"{{"path": "{path}", "content": "{{\"kN\": 10}}"}}"#),
+            ),
+            _ => ("finish", stand::FINISH.to_string()),
+        });
+        let soon = Instant::now() + LEAST - Duration::from_secs(1);
+        assert!(work(&stand.desk, 5, soon).is_err());
+        assert!(asked.lock().unwrap().is_empty());
+
+        let said = work(&stand.desk, 5, Instant::now() + LEAST * 4);
+        let said = said.unwrap();
+        assert!(said.contains("yours 11, the second 10"), "{said}");
+        let brief = asked.lock().unwrap()[0].clone();
+        assert!(brief.contains(&format!("write only: {out}.")), "{brief}");
+        assert!(brief.contains("applications cannot be reached"), "{brief}");
+        assert!(brief.contains(&format!("{basis} was changed")), "{brief}");
+        assert!(!brief.contains(&format!("{notes} was changed")), "{brief}");
+        assert!(brief.contains(&format!("{late} was changed")), "{brief}");
+        let root = Packet::root_of(SECOND);
+        let there = |path: &str| std::path::Path::new(&format!("{root}{path}")).exists();
+        assert!(there(&outside));
+        assert!(!there(&notes) && !there(&basis));
+        assert!(work(&stand.desk, 5, Instant::now() + LEAST * 4).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An agent that could not answer leaves nothing to compare with.
+    #[test]
+    fn a_second_that_broke_off_with_nothing_is_no_second() {
+        let _one = stand::alone(SECOND);
+        let mut stand = stand::desk("Write the file.");
+        stand.change().opening =
+            workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let out = stand.file("out.json", br#"{"kN": 11}"#);
+        stand.change().deliverables = vec![out];
+        stand.change().settings.blind_check = true;
+        // It says done and writes nothing, until its replies are spent.
+        stand::model(&mut stand, |_, _| ("finish", stand::FINISH.to_string()));
+        let why = work(&stand.desk, 1, Instant::now() + LEAST * 2).unwrap_err();
+        assert!(why.contains("nothing to compare"), "{why}");
+        assert!(stand.desk.second.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(Packet::root_of(SECOND));
     }
 }
