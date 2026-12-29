@@ -1,0 +1,36 @@
+Night review 2026-12-29, PR 326 (claude/project-thread-0oow7h, packet ROWS-FEW: rt_qmv_rows_few for passes of few rows).
+Provenance: written in this repository by the nightly review run. Cloud container, Linux x86-64, 4 cores, cargo +1.100.1.
+
+Main merged up to: 63cf4f1705c90228f81d961614a49210c85b9b75d89a5e828a2ae6fddcbc45ce (merge commit 5a3a0f16fc53f77a0eb008634210c1b185df530164a43c946df7ff28074f8ad8, no conflicts).
+
+Scoped checks at 5a3a0f16fc53f77a0eb008634210c1b185df530164a43c946df7ff28074f8ad8
+  cargo fmt --check, clippy --all-targets -D warnings: om-intel, om-engine-ir, om-engine-sys: ok
+  cargo test -p om-intel -p om-engine-ir: 185 passed, 0 failed; cargo test -p om-engine-sys --test metal_names: 4 passed
+  native/rt/tests/run_tests.sh test_qmv_rows_check test_qmv_rows_emulated (plain, ASan+UBSan): 2 suites passed, 0 failed
+  native/rt/tests/run_tests.sh test_mlx_model_executor with OM_MLX_ROOT = pip mlx-cpu 0.32.5 (scripts/verify/mlx_cpu_root.sh),
+    OM_MLX_DEVICE=cpu: 10 tests, 0 failures (the executor file changed; the new branch is behind rt::kMlxMetal, so it is not
+    reached on the CPU)
+  test_qmv_rows (the kernel itself against MLX's one-row product) needs Metal: not run here.
+  fold_log --check-pr origin/main, om-freeze verify (26 entries) and check holes, boundary, doc, claims, wiring, prov syn,
+    intake parity: ok; check_readme.py: README OK; check_crate_limits.py: OK
+Scoped CI: the GitHub gate run on the pushed head (see the PR's checks). The PR's previous head 49851391 was green on all 12
+  jobs, the Metal compile and captured-text jobs included.
+
+Reproduction: scripts/bench/rows_few_read.py on run2-runs.tar.gz (4bit/said.jsonl, 8bit/said.jsonl) prints 48 lines; all 48
+  are in run2.txt word for word. The rule of PREREG-2.txt applied to them by hand: 4 bit 2, 3, 4 streams 0.933, 0.903, 0.873
+  (each below 1 and below again 0.996, 1.008, 1.002; mean 0.903 <= 0.99), 8 streams 0.891 (again 1.008): taken. 8 bit 2 streams
+  1.015 > 1: 2 to 4 not taken; 8 streams 0.957 (again 0.996): taken. qmv_rows_few_held says exactly this. The probe switch
+  OM_ROWS_ARM and the test rows_turns are not in the source, as PREREG-2 says.
+
+Mutants, one at a time:
+  K1  rt_qmv_rows_few.h: x / 256 -> x / 255 (4-bit code place)     CAUGHT (test_qmv_rows_emulated, 4 bit)
+  K2  rt_qmv_rows_few.h: output row index ignores m                  CAUGHT (test_qmv_rows_emulated, 4 and 8 bit)
+  K3  rt_qmv_rows_check.h: 3 rows at 4 bits not taken                CAUGHT (test_qmv_rows_check)
+  K4  rt_qmv_rows_few.h: scale group advances by block/32            CAUGHT (test_qmv_rows_emulated, 4 and 8 bit)
+  The executor's choice (linear_rows: few where qmv_rows_few_held != 0) runs only on Metal: no mutant can be caught off it.
+
+Findings: none that needed a change. Noted for the owner, not a hold: the main-branch om-ple timing race the author
+  diagnosed in the PR's comment (crates/om-ple/tests/serve.rs, a_cancel_ends_the_task_with_what_the_model_last_said) is
+  taken up by tonight's night-fixes branch, not here.
+
+CERTIFIED: PR 326 at 5a3a0f16fc53f77a0eb008634210c1b185df530164a43c946df7ff28074f8ad8 MLX-unverified (not measured on Metal)
