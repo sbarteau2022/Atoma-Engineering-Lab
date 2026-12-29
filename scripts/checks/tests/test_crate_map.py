@@ -230,7 +230,7 @@ class Tree(unittest.TestCase):
 
     def test_a_dependency_is_weighed_by_items_not_by_paths(self):
         # `Entry`, `Entry::new` and `open` are two items; two constants of one nested module are two as well.
-        self.assertEqual(self.map["om-hosted"]["imports"]["om-memory"], ["entry::Entry", "store::open"])
+        self.assertEqual(self.map["om-hosted"]["imports"]["om-memory"], ["entry::Entry", "store::Memory", "store::open"])
         self.assertIn("ir::regulator::Mode", self.map["om-server"]["imports"]["om-regulator"])
 
     def test_a_module_the_crate_root_calls_says_so(self):
