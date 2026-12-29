@@ -29,7 +29,7 @@
 
 use crate::digest::{
     geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
-    state_digest, StateScheme,
+    state_digest, state_update_digest, StateScheme,
 };
 use crate::ir::{
     AdapterDigest, Component, ElementTypes, Geometry, GeometryField, IdentityParts, IdentityRecord,
@@ -404,5 +404,11 @@ impl Identity {
     /// bytes digested by `scheme` (`om-core-state-v1` over the identity and that digest).
     pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
         state_digest(self.digest, state_content_digest(scheme, parts))
+    }
+
+    /// The same for what one step added to a recurrent state, given as
+    /// consecutive pieces.
+    pub fn tag_state_update(&self, parts: &[&[u8]]) -> Digest32 {
+        state_digest(self.digest, state_update_digest(parts))
     }
 }

@@ -12,7 +12,8 @@ use super::shared::{
     reported_u64,
 };
 use super::{
-    PageRef, Reported, SamplingRule, StepRefusal, CORE_VERSION, REQUEST_MAGIC, REQUEST_TIME_MAGIC,
+    PageRef, Reported, SamplingRule, StepRefusal, CORE_VERSION, REQUEST_MAGIC,
+    REQUEST_STATE_VERSION, REQUEST_TIME_MAGIC,
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -94,6 +95,7 @@ named_fields! {
         Compiles => "compiles",
         GraphBuilds => "graph_builds",
         Refusals => "refusals",
+        StateAtEnd => "state_at_end",
         PreviousRequest => "previous_request",
     }
 }
@@ -134,6 +136,10 @@ pub struct RequestDeterministic {
     pub compiles: Reported<u32>,
     pub graph_builds: Reported<u32>,
     pub refusals: Vec<StepRefusal>,
+    /// The digest of the whole recurrent state after the last step, in a log
+    /// whose steps prove what they added to it; `None` in an older log and
+    /// where the last step left no state.
+    pub state_at_end: Option<Digest32>,
     /// The digest of the request receipt before this one in the session, zero
     /// for the first.
     pub previous_request: Digest32,
@@ -167,6 +173,7 @@ impl RequestDeterministic {
             compiles,
             graph_builds,
             refusals,
+            state_at_end,
             previous_request,
         } = self;
         let mut refusal_bytes = Vec::new();
@@ -216,6 +223,11 @@ impl RequestDeterministic {
             (RequestField::Compiles, reported_u32(compiles)),
             (RequestField::GraphBuilds, reported_u32(graph_builds)),
             (RequestField::Refusals, refusal_bytes),
+            (
+                // Nothing in version 1, whose field list ends without it.
+                RequestField::StateAtEnd,
+                state_at_end.map_or(Vec::new(), |d| d.0.to_vec()),
+            ),
             (RequestField::PreviousRequest, previous_request.0.to_vec()),
         ]
     }
@@ -233,7 +245,11 @@ impl RequestDeterministic {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(REQUEST_MAGIC);
-        out.extend_from_slice(&CORE_VERSION.to_le_bytes());
+        let version = match self.state_at_end {
+            Some(_) => REQUEST_STATE_VERSION,
+            None => CORE_VERSION,
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         for (_, bytes) in self.fields() {
             out.extend_from_slice(&bytes);
         }
@@ -242,7 +258,11 @@ impl RequestDeterministic {
 
     pub fn decode(bytes: &[u8], base: usize) -> Result<RequestDeterministic, OmError> {
         let mut r = Reader::new(bytes, base);
-        r.header(REQUEST_MAGIC, "request")?;
+        let version = r.header_of(
+            REQUEST_MAGIC,
+            "request",
+            &[CORE_VERSION, REQUEST_STATE_VERSION],
+        )?;
         let identity = r.digest("identity digest")?;
         let request_id = r.u64("request id")?;
         let request_digest = r.digest("request digest")?;
@@ -282,6 +302,10 @@ impl RequestDeterministic {
                 tag => Err(r.unknown_tag("refusal", at, tag)),
             }
         })?;
+        let state_at_end = match version {
+            REQUEST_STATE_VERSION => Some(r.digest("state at the end")?),
+            _ => None,
+        };
         let previous_request = r.digest("previous request digest")?;
         r.finish("request")?;
         Ok(RequestDeterministic {
@@ -308,6 +332,7 @@ impl RequestDeterministic {
             compiles,
             graph_builds,
             refusals,
+            state_at_end,
             previous_request,
         })
     }
@@ -381,15 +406,24 @@ pub(super) mod tests {
                 hole: HoleId::Kernel01,
                 operation: None,
             }],
+            state_at_end: None,
             previous_request: Digest32([11; 32]),
         }
     }
 
     #[test]
     fn a_request_body_round_trips_and_is_refused_cut_anywhere() {
-        let r = request();
+        round_trips(request(), 1);
+        let mut with_state = request();
+        with_state.state_at_end = Some(Digest32([12; 32]));
+        assert_eq!(with_state.encode().len(), request().encode().len() + 32);
+        round_trips(with_state, 2);
+    }
+
+    fn round_trips(r: RequestDeterministic, version: u8) {
         let bytes = r.encode();
         assert_eq!(&bytes[..15], REQUEST_MAGIC);
+        assert_eq!(bytes[15..17], [version, 0]);
         assert_eq!(RequestDeterministic::decode(&bytes, 0).unwrap(), r);
         assert_eq!(
             RequestDeterministic::decode(&bytes, 0).unwrap().encode(),

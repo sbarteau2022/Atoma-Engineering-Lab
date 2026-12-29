@@ -10,7 +10,9 @@
 #![allow(dead_code)]
 
 use om_core::digest::tagged;
-use om_core::ir::{Launch, NotReportedReason, PageRef, Reported, RowOutput, StepMeasured};
+use om_core::ir::{
+    Launch, NotReportedReason, PageRef, Reported, RowOutput, StateProof, StepMeasured,
+};
 use om_core::{CoreLog, Entry, RequestClose, RequestReceipt, StepDraft, StepReceipt};
 use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
 use om_ir::digest::Digest32;
@@ -54,7 +56,7 @@ pub fn draft(position_start: u32, token: u32, out: u32) -> StepDraft {
             id: 2,
             digest: Digest32([8; 32]),
         }],
-        state_after: Reported::Value(Some(Digest32([9; 32]))),
+        state_after: Reported::Value(Some(StateProof::Whole(Digest32([9; 32])))),
         logits: Reported::Value(Digest32([10; 32])),
         store_calls: Reported::Value(0),
         compiles: Reported::Value(0),
@@ -90,6 +92,7 @@ pub fn close(stop: om_core::ir::StopReason) -> RequestClose {
         }],
         snapshots_published: vec![Digest32([9; 32])],
         kv_bytes_read: Reported::NotReported(NotReportedReason::NoKvByteCounter),
+        state_at_end: None,
     }
 }
 
@@ -157,7 +160,12 @@ pub fn split(bytes: &[u8]) -> (Vec<u8>, Vec<Frame>) {
 /// independent statement of the documented scheme: what a forger who knows the
 /// scheme can do.
 pub fn reassemble(header: &[u8], identity: Digest32, frames: &[Frame]) -> (Vec<u8>, Digest32) {
-    let mut h = tagged("om-core-log-start-v2");
+    // The start scheme is the version's: the header holds the version after the magic.
+    let mut h = tagged(match header[11] {
+        1 => "om-core-log-start-v1",
+        2 => "om-core-log-start-v2",
+        _ => "om-core-log-start-v3",
+    });
     h.update(identity.0);
     let mut link: [u8; 32] = h.finalize().into();
     let mut out = header.to_vec();

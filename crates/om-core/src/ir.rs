@@ -114,7 +114,8 @@
 //!                launches:reported<count:u32 (<= 65536) launch*>
 //!                weight_bytes_read:reported<u64>
 //!                pages_read:page_refs  pages_appended:page_refs
-//!                state_after:reported<(0x01 | 0x02 digest)>
+//!                state_after:reported<(0x01 | 0x02 digest | 0x03 digest)>
+//!                              (no state | the whole state | what the step added)
 //!                logits:reported<digest>  store_calls compiles graph_builds:reported<u32>
 //!                refusal:(0x01 | refusal)  prev:digest
 //! refusal      = 0x02 hole_len:u8 hole_code operation:(0x01 | 0x02 u16)
@@ -134,7 +135,7 @@
 //!                wall_ns:u64 encode_ns:u64 gpu_ns:reported<u64>
 //!                launch_times:reported<count:u32 (gpu_ns:u64 encode_ns:u64)*>
 //!
-//! request      = "om-core-request" (15)  version:u16 (=1)
+//! request      = "om-core-request" (15)  version:u16 (=1 | =2)
 //!                identity:digest request_id:u64 request_digest:digest prompt_tokens:u32
 //!                sampling token_budget:u32 time_budget_ms:u32
 //!                pages_restored:page_refs pages_published:page_refs
@@ -142,10 +143,15 @@
 //!                step_count:u32 first_step:digest last_step:digest
 //!                output_digest:digest output_tokens:u32 stop:u8
 //!                weight_bytes kv_bytes:reported<u64>  store_calls compiles graph_builds:reported<u32>
-//!                refusals:count:u32 (<= 65536) refusal*  previous_request:digest
+//!                refusals:count:u32 (<= 65536) refusal*
+//!                [version 2 only: state_at_end:digest]  previous_request:digest
 //! digests      = count:u32 (<= 65536) digest*
 //! request_time = "om-core-request-time" (20)  version:u16 (=1)  total_wall_ns:u64
 //! ```
+//!
+//! A request is written as version 2 exactly when it states the state at its
+//! end, which only a log of version 3 does, and otherwise as version 1 with
+//! the bytes it had before the field existed.
 //!
 //! Every float of a record is the bit pattern of an `f32` made by rule F32-1
 //! (`om_engine_ir::model::F32Bits`): the nearest `f64` to the text, then the nearest
@@ -198,8 +204,8 @@ pub use om_engine_ir::model::{ExpertGeometry, RopeScaling, WeightFormat};
 pub use request::{RequestDeterministic, RequestField, RequestMeasured, StopReason};
 pub use shared::{NotReportedReason, PageRef, Reported, SamplingRule, StepRefusal, TieRule};
 pub use step::{
-    KernelChoice, Launch, LaunchTime, RowOutput, StepDeterministic, StepFault, StepField,
-    StepMeasured,
+    KernelChoice, Launch, LaunchTime, RowOutput, StateProof, StepDeterministic, StepFault,
+    StepField, StepMeasured,
 };
 
 /// First bytes of a geometry encoding.
@@ -215,12 +221,16 @@ pub const REQUEST_MAGIC: &[u8; 15] = b"om-core-request";
 /// First bytes of a request's measured part.
 pub const REQUEST_TIME_MAGIC: &[u8; 20] = b"om-core-request-time";
 /// The encoding version of every record in this module, except a step that
-/// carries its kernels ([`STEP_KERNELS_VERSION`]).
+/// carries its kernels ([`STEP_KERNELS_VERSION`]) and a request that states
+/// the state at its end ([`REQUEST_STATE_VERSION`]).
 pub const CORE_VERSION: u16 = 1;
 /// The step encoding version that carries the kernels chosen for the step
 /// (K-R3). Written only for a step whose kernels are anything but "no
 /// kernel registry"; see the grammar above.
 pub const STEP_KERNELS_VERSION: u16 = 2;
+/// The request encoding version that carries the digest of the whole recurrent
+/// state at the request's end.
+pub const REQUEST_STATE_VERSION: u16 = 2;
 
 /// Most layers a geometry may hold.
 pub const MAX_LAYERS: usize = 4096;

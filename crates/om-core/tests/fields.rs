@@ -17,8 +17,8 @@ use common::*;
 use om_core::digest::{request_receipt_digest, step_digest};
 use om_core::ir::{
     KernelChoice, Launch, LaunchTime, NotReportedReason, PageRef, Reported, RequestDeterministic,
-    RequestField, RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepField,
-    StepMeasured, StepRefusal, StopReason,
+    RequestField, RequestMeasured, RowOutput, SamplingRule, StateProof, StepDeterministic,
+    StepField, StepMeasured, StepRefusal, StopReason,
 };
 use om_core::{CoreLog, Entry, RequestOpen};
 use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
@@ -49,7 +49,7 @@ fn step() -> StepDeterministic {
             id: 12,
             digest: Digest32([4; 32]),
         }],
-        state_after: Reported::Value(Some(Digest32([5; 32]))),
+        state_after: Reported::Value(Some(StateProof::Whole(Digest32([5; 32])))),
         logits: Reported::Value(Digest32([6; 32])),
         store_calls: Reported::Value(0),
         compiles: Reported::Value(0),
@@ -185,6 +185,7 @@ fn request() -> RequestDeterministic {
         compiles: Reported::Value(0),
         graph_builds: Reported::Value(1),
         refusals: vec![],
+        state_at_end: None,
         previous_request: Digest32([11; 32]),
     }
 }
@@ -219,6 +220,7 @@ fn mutate_request(field: RequestField, r: &mut RequestDeterministic) {
             hole: HoleId::Kernel01,
             operation: Some(OperationId(1)),
         }),
+        RequestField::StateAtEnd => r.state_at_end = Some(Digest32([9; 32])),
         RequestField::PreviousRequest => r.previous_request = Digest32([9; 32]),
     }
 }
@@ -238,7 +240,7 @@ fn every_deterministic_request_field_changes_the_digest_alone() {
             "{field}"
         );
     }
-    assert_eq!(RequestField::ALL.len(), 24);
+    assert_eq!(RequestField::ALL.len(), 25);
 }
 
 /// Every measured field of a step, changed alone.

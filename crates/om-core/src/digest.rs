@@ -17,13 +17,14 @@
 //! | page | `om-core-page-v1` | identity digest, page content digest |
 //! | state content, version 1 | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
 //! | state content, version 2 | `om-core-state-content-v2` | `u64 length`, then the SHA-256 of every 4096 bytes of the snapshot in order, the last of what is left |
-//! | state | `om-core-state-v1` | identity digest, state content digest |
+//! | state update | `om-core-state-update-v1` | `u64 length`, then the bytes the step added to the state |
+//! | state | `om-core-state-v1` | identity digest, state content digest or state update digest |
 //! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, `u32` count of restored pages and each id and digest, `u32` count of restored snapshots and each digest |
 //! | outputs | `om-core-outputs-v1` | `u32 count` and the output token ids |
 //! | step | none | the step's canonical encoding, which starts `om-core-step` |
 //! | request receipt | none | the request's canonical encoding, which starts `om-core-request` |
 //! | log link | `om-core-log-link-v1` | previous link, frame kind, digest, `u32` length and bytes of the measured part |
-//! | log start | `om-core-log-start-v1`, `-v2` for a log of version 2 | identity digest |
+//! | log start | `om-core-log-start-v1`, `-v2` and `-v3` for logs of versions 2 and 3 | identity digest |
 //!
 //! The page digest is what the receipts carry. Its preimage contains the
 //! identity digest, so the same bytes under another identity are a different
@@ -41,6 +42,17 @@
 //! starts with its tag and the length, which fixes the number of leaves. A log
 //! says which version its states were digested with ([`StateScheme`]), and a
 //! replay digests with the version of the log it is compared to.
+//!
+//! # What a step added, and the whole state at the end
+//!
+//! A log of version 3 digests a whole state as version 2 does, but a step
+//! whose engine says what it added to the state is proven by that alone
+//! ([`crate::ir::StateProof::Added`]): on a hybrid model some hundreds of
+//! kilobytes against tens of megabytes. The state itself is then digested once,
+//! at the end of its request, into the request receipt. A replay that differs
+//! in an added part is found at its step; a state that went wrong in any other
+//! way is found at the end of its request and not at the step where it did
+//! (Stewart's decision, 2026-12-29).
 
 use crate::ir::Geometry;
 use crate::ir::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
@@ -58,12 +70,15 @@ pub const STATE_CONTENT_SCHEME: &str = "om-core-state-content-v1";
 pub const STATE_CONTENT_SCHEME_V2: &str = "om-core-state-content-v2";
 /// Bytes of a snapshot under one leaf digest of version 2.
 pub const STATE_LEAF_BYTES: usize = 4096;
+/// What one step added to a recurrent state.
+pub const STATE_UPDATE_SCHEME: &str = "om-core-state-update-v1";
 pub const STATE_SCHEME: &str = "om-core-state-v1";
 pub const REQUEST_OPEN_SCHEME: &str = "om-core-request-open-v1";
 pub const OUTPUTS_SCHEME: &str = "om-core-outputs-v1";
 pub const LOG_LINK_SCHEME: &str = "om-core-log-link-v1";
 pub const LOG_START_SCHEME: &str = "om-core-log-start-v1";
 pub const LOG_START_SCHEME_V2: &str = "om-core-log-start-v2";
+pub const LOG_START_SCHEME_V3: &str = "om-core-log-start-v3";
 
 /// How a snapshot's bytes are digested. The log's version names it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,8 +86,11 @@ pub enum StateScheme {
     /// One SHA-256 over the whole snapshot: logs of version 1.
     Whole,
     /// SHA-256 over the digests of 4096-byte leaves: logs of version 2.
-    #[default]
     Leaves,
+    /// What a step added where the engine says so, the whole state by leaves
+    /// where it does not and at the end of the request: logs of version 3.
+    #[default]
+    Added,
 }
 
 /// SHA-256 of `bytes`, nothing added.
@@ -170,7 +188,7 @@ pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
 pub fn state_content_digest(scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
     match scheme {
         StateScheme::Whole => content_digest(STATE_CONTENT_SCHEME, parts),
-        StateScheme::Leaves => {
+        StateScheme::Leaves | StateScheme::Added => {
             let mut h = tagged(STATE_CONTENT_SCHEME_V2);
             h.update(length_of(parts));
             for leaf in leaf_digests(&leaves(parts), sha256_lanes::lanes()) {
@@ -179,6 +197,12 @@ pub fn state_content_digest(scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
             finish(h)
         }
     }
+}
+
+/// The digest of what one step added to a recurrent state. `parts` end to end
+/// are the bytes, in the one order the model's geometry fixes.
+pub fn state_update_digest(parts: &[&[u8]]) -> Digest32 {
+    content_digest(STATE_UPDATE_SCHEME, parts)
 }
 
 /// The snapshot cut every [`STATE_LEAF_BYTES`]. A leaf is copied only where it
@@ -300,6 +324,7 @@ pub(crate) fn log_start(states: StateScheme, identity: Digest32) -> Digest32 {
     let mut h = tagged(match states {
         StateScheme::Whole => LOG_START_SCHEME,
         StateScheme::Leaves => LOG_START_SCHEME_V2,
+        StateScheme::Added => LOG_START_SCHEME_V3,
     });
     h.update(identity.0);
     finish(h)
@@ -338,7 +363,11 @@ mod tests {
     fn the_system_hash_and_the_portable_one_agree() {
         let bytes: Vec<u8> = (0..3_000_001u32).map(|i| ((i * 31) >> 3) as u8).collect();
         for n in (0..=130).chain([bytes.len()]) {
-            for scheme in [PAGE_CONTENT_SCHEME, STATE_CONTENT_SCHEME] {
+            for scheme in [
+                PAGE_CONTENT_SCHEME,
+                STATE_CONTENT_SCHEME,
+                STATE_UPDATE_SCHEME,
+            ] {
                 assert_eq!(
                     content_digest(scheme, &[&bytes[..n]]),
                     content_digest_portable(scheme, &[&bytes[..n]]),
@@ -401,11 +430,13 @@ mod tests {
     #[test]
     fn log_start_depends_on_every_bit_of_the_identity_and_on_the_version() {
         let id = ascending(0);
-        let (v1, v2) = (StateScheme::Whole, StateScheme::Leaves);
-        let mut variants: Vec<Digest32> = (0..256).map(|b| log_start(v2, flipped(id, b))).collect();
-        variants.extend((0..256).map(|b| log_start(v1, flipped(id, b))));
-        variants.push(log_start(v1, id));
-        distinct("log start", log_start(v2, id), &variants);
+        let others = [StateScheme::Whole, StateScheme::Leaves];
+        let now = StateScheme::Added;
+        let mut variants: Vec<Digest32> = others.map(|v| log_start(v, id)).to_vec();
+        for v in others.into_iter().chain([now]) {
+            variants.extend((0..256).map(|b| log_start(v, flipped(id, b))));
+        }
+        distinct("log start", log_start(now, id), &variants);
     }
 
     /// Whatever the processor hashes side by side, the digests are the same:
@@ -524,6 +555,10 @@ mod tests {
         assert_eq!(
             hex(log_start(StateScheme::Leaves, ascending(0))),
             "e494f1a82026054d8a62ed0c829535adbf36704d7e49e7e7f457aed25d157433"
+        );
+        assert_eq!(
+            hex(log_start(StateScheme::Added, ascending(0))),
+            "508205ac57fefdc33d815fe8756cee4f936a037fa7138f1c2e1f895eebec60fe"
         );
         assert_eq!(
             hex(log_link(
