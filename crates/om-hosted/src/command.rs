@@ -213,17 +213,9 @@ fn query(f: &BTreeMap<String, String>) -> Result<(), Bad> {
         );
     }
     if let Some(m) = memory.as_mut() {
-        let entries = crate::pull::memory_entries(&answer, pull)?;
-        let mut new = 0usize;
-        for e in &entries {
-            if !m.commit(e)?.already_present {
-                new += 1;
-            }
-        }
-        m.flush()?;
+        let (entries, new) = crate::pull::remember(m, &answer, pull)?;
         println!(
-            "committed: entries={} new={new} receipt={}",
-            entries.len(),
+            "committed: entries={entries} new={new} receipt={}",
             hex(&pull)
         );
     }

@@ -289,8 +289,9 @@ dependents = ["om-drive", "om-harness-model", "om-ple", "om-report", "om-seal", 
 
 # Packet MCP-HTTP, 2026-12-24: first entry at 3 dependents. om-harness-mcp only as a dev-dependency: its Streamable HTTP
 # tests post through om-hosted's client (try_exchange), the transport om-loop --mcp-url uses.
+# + 50, 2026-12-29: the count of what a pull adds to the memory is a function of its own, with a test.
 [om-hosted]
-src_lines = 5800
+src_lines = 5850
 dependents = ["om-harness-mcp", "om-harness-model", "om-ple"]
 
 # §8.4.78, 2026-12-28: first entry at 3 dependents: the pages, the seal that reads the same requests and times, and the

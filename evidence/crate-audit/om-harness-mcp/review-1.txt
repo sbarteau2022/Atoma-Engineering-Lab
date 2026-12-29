@@ -1,3 +1,6 @@
 om-harness-mcp, independent review 1 (2026-12-28).
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
 One review looked at crates 14 to 16 together: evidence/crate-audit/om-hosted/review-1.txt.
+
+CERTIFIED: PR 327 at ab8a1b6208944a05c3dc6371ff89cecc109c5c01345636b17d594a42c83509bc
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").
