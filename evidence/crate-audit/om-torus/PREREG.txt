@@ -1,0 +1,27 @@
+om-torus: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (TOR-1 to TOR-8, so not predictions): crates/om-torus/.10x/notes/SITREP.md.
+If this layer fails, a memory read returns another token than the stored counts say, or two machines read the same store differently.
+
+LIST A. Checked before the fixes are merged.
+
+A1  10,000 random stores, read under each of the five rules on x86_64 and on aarch64 (or s390x): 0 reads differ between the targets.
+    Wrong with one.
+A2  200,000 changed store files given to Store::decode, each accepted one then read: 0 panics, 0 accepted files that are written back
+    otherwise. Wrong with one.
+A3  With tests, under 10 % of the faults planted in recall_store.rs and scope.rs pass unnoticed. Wrong at 10 % or over.
+A4  With the kernel table built once in a process and not once for each store, Store::decode of the same small stores takes under a
+    tenth of its time before, with the same bytes and reads. Wrong at a tenth or more, or with one differing byte.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A memory of a model is stated as integer arithmetic with a name of its content, and a second machine of another kind checks a read
+    by doing it again.                                                                                    (55 %, end of 2028)
+    Pattern: exact integer paths for inference (arXiv 2611.13730) and fixed point memory replayed across x86 and ARM (arXiv
+    2512.22280) exist as papers of one system each.
+    Taken here: the served read is integers only and a store has a name.
+    The step not taken: a receipt of one read that a machine without the store's writer can check.
+    Wrong if no widely used agent framework or serving stack offers reads that another kind of machine reproduces bit for bit by
+    31 Dec 2028.
