@@ -98,8 +98,9 @@
 
 use crate::dispatch::{digest_from_hex, parse_record_in, record_text_in};
 use crate::govern::{
-    check_name, evidence_paths, head_file, lines, parse_governed_block, parse_review, read_bounded,
-    write_durable, Governed, HeadFile, Outcome, Review, HEAD_BEHIND,
+    accept_needs, all_decided, check_name, evidence_paths, head_file, lines, parse_governed_block,
+    parse_review, read_bounded, review_lines, write_durable, Governed, HeadFile, Review,
+    HEAD_BEHIND,
 };
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
@@ -1078,40 +1079,9 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
             "the review rules on the point {id}, and a kit proposal leaves none (they come from a governed dispatch's handbacks)"
         ));
     }
-    for q in &governed.predictions {
-        if !review.predictions.iter().any(|(id, _, _)| id == &q.id) {
-            return Err(format!(
-                "the review does not decide the prediction {}",
-                q.id
-            ));
-        }
-    }
-    for (id, _, _) in &review.predictions {
-        if !governed.predictions.iter().any(|q| &q.id == id) {
-            return Err(format!(
-                "the review decides {id}, which the proposal does not predict"
-            ));
-        }
-    }
+    all_decided(review, governed, "the proposal")?;
     if review.accept {
-        if let Some((id, _, _)) = review
-            .predictions
-            .iter()
-            .find(|(_, o, _)| *o == Outcome::Untested)
-        {
-            return Err(format!(
-                "an accept needs every prediction decided; {id} is untested"
-            ));
-        }
-        if review.attempts.is_empty() {
-            return Err("an accept needs at least one attempt to break the change".to_string());
-        }
-        if let Some(f) = review.findings.iter().find(|f| f.1 && f.2 == "open") {
-            return Err(format!(
-                "an accept with the blocking finding {} still open",
-                f.0
-            ));
-        }
+        accept_needs(review, "change")?;
     }
     Ok(())
 }
@@ -1187,26 +1157,13 @@ fn review_body(r: &Review, p: Digest32, file: Digest32, ev: &[(String, Digest32)
             .map(|(_, d)| *d)
             .expect("every evidence path was stored")
     };
-    let mut b = format!(
-        "kind review\nproposal {p}\nreviewer {}\nreviewer-model {}\nverdict {}\nreview-file {file}",
+    format!(
+        "kind review\nproposal {p}\nreviewer {}\nreviewer-model {}\nverdict {}\nreview-file {file}{}",
         r.reviewer,
         r.reviewer_model.as_deref().unwrap_or("none"),
-        if r.accept { "accept" } else { "reject" }
-    );
-    for (id, o, path) in &r.predictions {
-        b.push_str(&format!("\nprediction {id} {} {}", o.word(), d(path)));
-    }
-    for (path, _) in &r.attempts {
-        b.push_str(&format!("\nattempt {}", d(path)));
-    }
-    for (id, blocking, disp, path, _) in &r.findings {
-        b.push_str(&format!(
-            "\nfinding {id} {} {disp} {}",
-            if *blocking { "blocking" } else { "minor" },
-            d(path)
-        ));
-    }
-    b
+        if r.accept { "accept" } else { "reject" },
+        review_lines(r, d)
+    )
 }
 
 /// The checks before an apply; returns the proposal's kit tree.

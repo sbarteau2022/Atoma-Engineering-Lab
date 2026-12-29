@@ -1033,6 +1033,71 @@ pub fn parse_review(text: &str) -> Result<Review, String> {
     })
 }
 
+/// Every prediction of `governed` decided by the review, and no other. `of`
+/// names what predicts.
+pub(crate) fn all_decided(review: &Review, governed: &Governed, of: &str) -> Result<(), String> {
+    let predicted = &governed.predictions;
+    if let Some(p) = predicted
+        .iter()
+        .find(|p| !review.predictions.iter().any(|(id, _, _)| id == &p.id))
+    {
+        return Err(format!(
+            "the review does not decide the prediction {}",
+            p.id
+        ));
+    }
+    let mut decided = review.predictions.iter().map(|(id, _, _)| id);
+    match decided.find(|id| !predicted.iter().any(|p| &&p.id == id)) {
+        Some(id) => Err(format!(
+            "the review decides {id}, which {of} does not predict"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// What an accept needs of its review, whatever it accepts (`what`).
+pub(crate) fn accept_needs(review: &Review, what: &str) -> Result<(), String> {
+    let mut decided = review.predictions.iter();
+    if let Some((id, _, _)) = decided.find(|(_, o, _)| *o == Outcome::Untested) {
+        return Err(format!(
+            "an accept needs every prediction decided; {id} is untested"
+        ));
+    }
+    if review.attempts.is_empty() {
+        return Err(format!(
+            "an accept needs at least one attempt to break the {what}"
+        ));
+    }
+    match review.findings.iter().find(|f| f.1 && f.2 == "open") {
+        Some(f) => Err(format!(
+            "an accept with the blocking finding {} still open",
+            f.0
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The lines a review's entry holds for its evidence: each path as the digest
+/// `of` gives it.
+pub(crate) fn review_lines(r: &Review, of: impl Fn(&str) -> Digest32) -> String {
+    let mut b = String::new();
+    for (id, o, p) in &r.predictions {
+        b.push_str(&format!("\nprediction {id} {} {}", o.word(), of(p)));
+    }
+    for (p, _) in &r.attempts {
+        b.push_str(&format!("\nattempt {}", of(p)));
+    }
+    for (id, blocking, d, p, _) in &r.findings {
+        let weight = if *blocking { "blocking" } else { "minor" };
+        b.push_str(&format!("\nfinding {id} {weight} {d} {}", of(p)));
+    }
+    for (id, settled, p, _) in &r.points {
+        let state = if *settled { "settled" } else { "open" };
+        b.push_str(&format!("\npoint {id} {state} {}", of(p)));
+    }
+    b
+}
+
 /// The rules a review is held to against its claim and the dispatch:
 /// independence, coverage of the predictions, and what an accept needs, a
 /// ruling on every point the handbacks leave among it.
@@ -1063,21 +1128,7 @@ fn judge(
             ));
         }
     }
-    for p in &claim.governed.predictions {
-        if !review.predictions.iter().any(|(id, _, _)| id == &p.id) {
-            return Err(format!(
-                "the review does not decide the prediction {}",
-                p.id
-            ));
-        }
-    }
-    for (id, _, _) in &review.predictions {
-        if !claim.governed.predictions.iter().any(|p| &p.id == id) {
-            return Err(format!(
-                "the review decides {id}, which the preregistration does not predict"
-            ));
-        }
-    }
+    all_decided(review, &claim.governed, "the preregistration")?;
     for (id, _, _, _) in &review.points {
         if !points.iter().any(|p| &p.id == id) {
             return Err(format!(
@@ -1091,24 +1142,7 @@ fn judge(
                 "an accept needs a dispatch that merged; this one's merge is {merge}"
             ));
         }
-        if let Some((id, _, _)) = review
-            .predictions
-            .iter()
-            .find(|(_, o, _)| *o == Outcome::Untested)
-        {
-            return Err(format!(
-                "an accept needs every prediction decided; {id} is untested"
-            ));
-        }
-        if review.attempts.is_empty() {
-            return Err("an accept needs at least one attempt to break the work".to_string());
-        }
-        if let Some(f) = review.findings.iter().find(|f| f.1 && f.2 == "open") {
-            return Err(format!(
-                "an accept with the blocking finding {} still open",
-                f.0
-            ));
-        }
+        accept_needs(review, "work")?;
         for p in points {
             match review.points.iter().find(|r| r.0 == p.id) {
                 Some((_, true, _, _)) => {}
@@ -1149,35 +1183,14 @@ fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)])
             .map(|(_, d)| *d)
             .unwrap_or(Digest32([0; 32]))
     };
-    let mut b = format!(
-        "kind review\nreviewer {}\nreviewer-model {}\ndispatch-head {}\nverdict {}\nreview-file {file}\n",
+    format!(
+        "kind review\nreviewer {}\nreviewer-model {}\ndispatch-head {}\nverdict {}\nreview-file {file}{}",
         review.reviewer,
         review.reviewer_model.as_deref().unwrap_or("none"),
         review.dispatch_head,
-        if review.accept { "accept" } else { "reject" }
-    );
-    for (id, o, p) in &review.predictions {
-        b.push_str(&format!("prediction {id} {} {}\n", o.word(), ev(p)));
-    }
-    for (p, _) in &review.attempts {
-        b.push_str(&format!("attempt {}\n", ev(p)));
-    }
-    for (id, blocking, d, p, _) in &review.findings {
-        b.push_str(&format!(
-            "finding {id} {} {d} {}\n",
-            if *blocking { "blocking" } else { "minor" },
-            ev(p)
-        ));
-    }
-    for (id, settled, p, _) in &review.points {
-        b.push_str(&format!(
-            "point {id} {} {}\n",
-            if *settled { "settled" } else { "open" },
-            ev(p)
-        ));
-    }
-    b.pop();
-    b
+        if review.accept { "accept" } else { "reject" },
+        review_lines(review, ev)
+    )
 }
 
 pub(crate) fn evidence_paths(r: &Review) -> Vec<&str> {
