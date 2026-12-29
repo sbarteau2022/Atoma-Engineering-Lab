@@ -10458,6 +10458,22 @@ It found a fault in `baseline.py` too. This grader leaves its score in `reward.j
 
 **Limits, known before the run.** Files only: the corpora record no lookup of a symbol or of a DAG node, so the word below the file (module, item) and the word of a context node (session, turn, node) are not tested. One repository. The positives of c3 lean on a few test files read by many sessions. A path word says where a file is, not what calls it: links between branches are the walk's, and no arm here joins the two.
 
+**Result (2026-12-29, cloud, Linux x86_64; a labelled reading, no ledger row).** Tool at this packet's commit; both runs passed the `--recorded` proof (every session's `W`, `MRU`, `BM25`, `POP` counts equal the recorded ones).
+
+| corpus | budget | held sessions, lookups, positives | `PW` | `PWS` | `W` | `MRU` | `BM25` | `POP` | `TH` (recorded) | `SP` (recorded) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c2 (question sessions) | 8,192 | 69, 576, 955 | 3,076 | 561 | 4,093 | 948 | 1,592 | 1,578 | 3,631 | 3,799 |
+| c3 (refactoring sessions) | 32,768 | 73, 958, 2,588 | 2,194 | 802 | 2,591 | 662 | 2,592 | 1,619 | 1,965 | 2,234 |
+
+Mean recall over held sessions in basis points. Gaps (mean, 95% interval):
+
+- c2: `PW-MRU` 2,128 [1,205, 3,070], `PW-POP` 1,498 [384, 2,584], `PW-BM25` 1,484 [483, 2,455], `PW-PWS` 2,514 [1,630, 3,419], all above 0: **`path_word_lookup HELPS`**. `PW-W` −1,017 [−1,850, −189]: **`path_word_against_walk BEHIND`**. Printed only: `PW-TH` −556 [−1,526, 430], `PW-SP` −723 [−1,613, 148]; 142.0 word pairs per lookup.
+- c3: `PW-MRU` 1,533 [992, 2,103] and `PW-PWS` 1,392 [928, 1,917] above 0; `PW-POP` 576 [−123, 1,287] and `PW-BM25` −398 [−1,203, 383] contain 0: **`path_word_lookup UNDETERMINED`**. `PW-W` −397 [−915, 97]: **`path_word_against_walk LEVEL`**. Printed only: `PW-TH` 229 [−420, 886], `PW-SP` −39 [−517, 410]; 519.7 word pairs per lookup beside the walk's recorded 126.3 nodes and 25,024 edge ends per lookup (mean of 73 session means).
+
+**Reading.** Neither ending rule fired: the walk is ahead on one corpus, not both, and the dealt-out control falls to 561 and 802 bp on the two corpora, so the word carries what the tie order does not. The path word, which needs no fit, no graph and no stored position, is not separated from the fitted hyperbolic address `TH` or from exact graph distance `SP` on either corpus, and on the work corpus it is not separated from the walk while reading no edge. It has the same weakness on real work that R-051 recorded for every arm of this family: it does not beat text (`BM25`) or popularity there. On the question corpus the walk is clearly better, which is the stated limit showing: questions follow links between branches, and a path says nothing of them. What this licenses: a frozen block on a new corpus for a lookup that takes the word first and the walk second (the word to pick the neighbourhood, the links to leave it), with symbol-level words and context-DAG node words in it, since neither was tested here. It does not license building an agent tool on the word alone.
+
+**Raw files and rerun.** `evidence/mem/mem2p/lookup-c2.txt`, `evidence/mem/mem2p/lookup-c3.txt`. `om-reuse mem2p --sessions DIR --tokenizer TOK --code-repo . --split evidence/mem/corpus-c2/split.txt --excluded evidence/mem/corpus-c2/excluded.txt --recorded evidence/mem/mem2c/lookup.txt` (about 1 minute); `om-reuse mem2p --sessions DIR --tokenizer TOK --code-repo . --code-commit 9d176893 --split evidence/mem/corpus-c3/split.txt --excluded evidence/mem/corpus-c3/excluded.txt --shell-root /c3/repo --pin-tree WORKSPACE --recorded evidence/mem/mem2d/lookup.txt` (about 4 minutes), each on the extracted archive of its corpus.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
