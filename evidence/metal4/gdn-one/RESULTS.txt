@@ -1,5 +1,4 @@
-PACKET GDN-ONE, results, 2026-12-29: Parts A and B (G1 to G5). Part C is not in
-here yet. Provenance: written in this repository.
+PACKET GDN-ONE, results, 2026-12-29: Parts A, B and C (G1 to G6). Provenance: written in this repository.
 Run: GitHub Actions 52438289264 at commit 2e13dbae (.github/workflows/gdn-one.yml), hosted M1, both checkpoints. The files
 beside this one are the jobs' text output; the logits are not kept, their hashes are.
 
@@ -23,6 +22,10 @@ No position fails a gate in any of the four judgements. Two sequences in one pla
 Beside MLX's kernel (../piece-256/RESULTS.txt) the mean offsets are 0.0127 to 0.0131 there and 0.0128 to 0.0132 here on the
 old cases, and 0.0102 to 0.0108 there and 0.0111 to 0.0118 here on the held-out prompts: a little larger, both under half
 of the bound.
+
+Part C (part-c.txt; run 52439607736 at 0c66e2f4, hosted M1; native/ is the same at the commit that makes it the default).
+  G6 holds. Rows 2 to 16: 0 values differ from the sequence alone. Against MLX's kernel the output is off by 0 of 1.30 and
+  the state by 1.19e-07 of 3.02, the lines being 1 % and 1e-5. Calls it is not cut for are refused. The paged suite passes.
 
 What it settles. The kernel is correct by this repository's own standard, on this hosted machine (row R-057).
 
