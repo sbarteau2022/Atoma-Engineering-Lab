@@ -88,6 +88,7 @@ use crate::arms::{
     check_set, gives_verifier, lay_out_set, measure, read_run, reply_of, run_cell, run_folder_of,
     set_dir_of, Exit,
 };
+use crate::dispatch::template_value;
 use crate::dispatch::{digest_from_hex, parse_template_settings};
 use crate::gate::TEST_COMMAND;
 use crate::govern::{check_name, write_durable};
@@ -537,9 +538,9 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
 }
 
 fn template_model(args: &[String]) -> String {
-    args.windows(2)
-        .find(|w| w[0] == "--model")
-        .map_or("none".to_string(), |w| w[1].clone())
+    template_value(args, "--model")
+        .unwrap_or("none")
+        .to_string()
 }
 
 /// `kit trial`: runs both arms in OUT, writes OUT/trial.txt, keeps it in
@@ -857,6 +858,12 @@ pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::
 mod tests {
     use super::*;
     use om_harness::ir::harness_loop::CallRef;
+
+    #[test]
+    fn the_receipt_names_the_model_the_runs_use() {
+        let args = ["--model", "first", "--model", "second"].map(str::to_string);
+        assert_eq!(template_model(&args), "second");
+    }
 
     fn t(passed: u32, tokens: u64, changed_calls: u32, no_record: u32) -> Totals {
         Totals {

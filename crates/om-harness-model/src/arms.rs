@@ -112,6 +112,7 @@
 //! other accounts under a name safe to use; 2 on a usage error.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
+use crate::dispatch::template_value;
 use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
 use crate::record_lines::CommandFolder;
@@ -581,8 +582,7 @@ pub struct ArmsRequest {
 
 /// Whether `args` give `--verifier NAME`.
 pub(crate) fn gives_verifier(args: &[String], name: &str) -> bool {
-    args.windows(2)
-        .any(|w| w[0] == "--verifier" && w[1] == name)
+    template_value(args, "--verifier") == Some(name)
 }
 
 /// One task of a set, made ready: its start state's tree digest.
@@ -1108,6 +1108,19 @@ pub fn arms_command(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_option_given_twice_is_read_as_a_run_takes_it() {
+        let args = [
+            "--verifier",
+            "test_command",
+            "--verifier",
+            "engineering_verify",
+        ];
+        let args = args.map(str::to_string);
+        assert!(!gives_verifier(&args, "test_command"));
+        assert!(gives_verifier(&args, "engineering_verify"));
+    }
 
     const FILE: &str = "om-loop dispatch coord v1\nrepeat-window 8\nrepeat-count 3\nfailing-streak 4\ngrace-turns 3\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence close\nmax-redesigns 2\nsame-approach 2\nnudges off\n";
 

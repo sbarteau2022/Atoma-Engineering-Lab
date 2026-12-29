@@ -559,6 +559,22 @@ pub fn check_template_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The value a run of these template arguments takes for `option`: the last
+/// one given, as the command line reads it.
+pub(crate) fn template_value<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
+    let mut rest = args.iter();
+    let mut value = None;
+    while let Some(a) = rest.next() {
+        if VALUE_OPTIONS.contains(&a.as_str()) {
+            let given = rest.next();
+            if a == option {
+                value = given.map(String::as_str);
+            }
+        }
+    }
+    value
+}
+
 /// Reads a run template (the module docs).
 pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
     parse_template_of(bytes, true)
