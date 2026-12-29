@@ -256,6 +256,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_row_id_a_tier_and_a_label_are_read_exactly() {
+        for id in ["R-01", "R-001", "R-1234"] {
+            assert!(is_row_id(id), "{id}");
+        }
+        for id in ["R-1", "R-", "X-001", "R-00a"] {
+            assert!(!is_row_id(id), "{id}");
+        }
+        for cell in ["T-M1", "T-M1 (M1)", "T-M1(M1)", "T-M1, two"] {
+            assert_eq!(tier_prefix(cell), "T-M1", "{cell}");
+        }
+        let found = |label: &str, claim: &str| {
+            let doc = format!(
+                "## 9. L\n| Row | Date | Claim | Label | Tier |\n|---|---|---|---|---|\n\
+                 | R-001 | d | c | {label} | T |\n### 9.1 C\n| Claim | Row | Tier |\n|---|---|---|\n{claim}\n"
+            );
+            check_claims_from_doc(&doc).unwrap().len()
+        };
+        assert_eq!(found("MEASURED", "| x | R-001 | T |"), 0);
+        assert_eq!(found("MEASURED (a)", "| x | R-001 | T |"), 0);
+        assert_eq!(found("MEASURED (a", "| x | R-001 | T |"), 1);
+        assert_eq!(found("MEASURED a)", "| x | R-001 | T |"), 1);
+        assert_eq!(found("MEASURED", "| Claim | R-002 | T |"), 1);
+        assert_eq!(found("MEASURED", "| x | Row | T |"), 1);
+    }
+
+    #[test]
+    fn a_ledger_row_needs_an_id_and_the_headers_cells() {
+        let ledger = |header: &str, row: &str| {
+            let rule = "|---".repeat(header.matches('|').count() - 1);
+            extract_ledger(&format!("## 9. L\n{header}\n{rule}|\n{row}\n"))
+        };
+        let five = "| Row | Date | Claim | Label | Tier |";
+        let six = "| Row | Date | Claim | Label | Tier | Commit |";
+        assert_eq!(ledger(five, "| R-001 | d | c | l | t |").unwrap().len(), 1);
+        assert!(ledger(six, "| R-001 | d | c | l | t |").is_err());
+        assert!(ledger(five, "| R-001 | d | c | l | t | x |").is_err());
+        assert!(ledger(five, "| x | d | c | l | t |").is_err());
+    }
+
+    #[test]
     fn is_row_id_matches_the_r_prefix() {
         assert!(is_row_id("R-001"));
         assert!(is_row_id("R-021"));

@@ -610,6 +610,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_commit_id_and_a_path_are_told_from_prose() {
+        for id in ["abcdef0", &"A1".repeat(32)] {
+            assert!(is_commit_id(id), "{id}");
+        }
+        for id in ["abcdef", "abcdefg", &"a".repeat(65)] {
+            assert!(!is_commit_id(id), "{id}");
+        }
+        assert!(is_path_span("a/b"));
+        for span in [
+            "ab", "a /b", "/a", "-a/b", "~/a", "<a>/b", "a/*", "a/>", "a/…", "<a/b",
+        ] {
+            assert!(!is_path_span(span), "{span}");
+        }
+    }
+
+    #[test]
+    fn findings_come_by_the_path_or_row_they_name() {
+        let want = [
+            Finding::LooseRootFile { file: "a".into() },
+            Finding::LooseRootDir { dir: "b".into() },
+            Finding::StrayMarkdown { file: "c".into() },
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
+
+    #[test]
     fn allowed_lists_are_sorted_ascii() {
         // The lists are shown to the owner in refusal messages; stable order
         // makes diffs readable.

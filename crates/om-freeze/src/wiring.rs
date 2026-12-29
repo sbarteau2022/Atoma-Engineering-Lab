@@ -307,8 +307,8 @@ fn module_called(
 ) -> bool {
     let me = ident(&c.name);
     let names = reexported_names(c, m);
-    let own = |p: &Path| p == Path::new(&format!("{m}.rs")) || p.starts_with(m);
     let methods = extension_methods(c, m);
+    // `m` is not live while it is asked about, so its own files are not read.
     for other in scope {
         let Some(oc) = by_name.get(other.as_str()) else {
             continue;
@@ -318,7 +318,7 @@ fn module_called(
             owner(oc, p).is_some_and(|o| !live.contains(&(oc.name.clone(), o.to_string())))
         };
         for (path, text) in &oc.files {
-            if (inside && own(path)) || dead(path) {
+            if dead(path) {
                 continue;
             }
             if methods.iter().any(|n| method_call(text, n)) {
@@ -326,7 +326,7 @@ fn module_called(
             }
         }
         for (path, text) in &oc.files {
-            if (inside && own(path)) || dead(path) {
+            if dead(path) {
                 continue;
             }
             if inside {
@@ -514,9 +514,6 @@ fn leaf_names(tree: &str) -> Vec<String> {
         .collect();
     for part in flat.split(',') {
         let part = part.trim();
-        if part.is_empty() || part.ends_with("::") {
-            continue;
-        }
         let name = match part.split_once(" as ") {
             Some((_, alias)) => alias.trim(),
             None => part.rsplit("::").next().unwrap_or(part).trim(),
@@ -1239,4 +1236,502 @@ fn item_end(text: &str, from: usize) -> usize {
         }
     }
     b.len()
+}
+
+#[cfg(test)]
+mod tables {
+    use super::*;
+
+    /// What `clean` keeps: `gone` names are blanked, `kept` names stay.
+    #[test]
+    fn what_no_build_compiles_is_blanked_and_no_more() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("#[cfg(test)]\nfn a() { b(); }\nfn keep() {}", "a b", "keep"),
+            ("#[cfg(false)] use a; use keep;", "a", "keep"),
+            ("#[cfg(not(test))] fn keep() {}", "", "keep"),
+            ("#[cfg(test)]", "test", ""),
+            (
+                "#[cfg(test)]\n#[derive(X)]\nstruct A; struct Keep;",
+                "A X",
+                "Keep",
+            ),
+            ("#[derive(Debug)] struct Keep;", "", "Keep Debug"),
+            // A field or a variant ends at its comma, or at its holder.
+            ("struct S { #[cfg(test)] a: T, keep: U }", "a T", "keep U"),
+            (
+                "struct S { #[cfg(test)] a: T }\nfn keep() {}",
+                "a T",
+                "keep",
+            ),
+            ("struct S(#[cfg(test)] A, Keep);", "A", "Keep"),
+            (
+                "struct S { #[cfg(test)] a: M<K, V>, keep: u8 }",
+                "a M K V",
+                "keep",
+            ),
+            (
+                "struct S { #[cfg(test)] a: fn(X) -> Y, keep: u8 }",
+                "a X Y",
+                "keep",
+            ),
+            (
+                "struct S { #[cfg(test)] a: Box<dyn F() -> (A, B)>, keep: u8 }",
+                "a A B",
+                "keep",
+            ),
+            (
+                "match x { #[cfg(test)] A => b, K => keep, }",
+                "A b",
+                "K keep",
+            ),
+            (
+                "struct S { #[cfg(test)] pub a: T, keep: U }",
+                "a T",
+                "keep U",
+            ),
+            (
+                "struct S { #[cfg(test)] pub(crate) a: T, keep: U }",
+                "a T",
+                "keep U",
+            ),
+            // An item does not end at a comma of its `where` clause.
+            (
+                "#[cfg(test)] fn f<A>() where A: B, A: C { z(); }\nfn keep() {}",
+                "B C z",
+                "keep",
+            ),
+            (
+                "#[cfg(test)] pub fn f<A>() where A: B, A: C { z(); }\nfn keep() {}",
+                "B C z",
+                "keep",
+            ),
+            (
+                "#[cfg(test)] pub(in a::b) fn f<A>() where A: B, A: C { z(); }\nfn keep() {}",
+                "B C z",
+                "keep",
+            ),
+            (
+                "#[cfg(test)] impl<A> S<A> where A: B, A: C { fn z() {} }\nfn keep() {}",
+                "B C z",
+                "keep",
+            ),
+            // `;`, `,` and `{` inside brackets end nothing.
+            ("#[cfg(test)] const A: [u8; N] = M; keep", "A N M", "keep"),
+            ("#[cfg(test)] static A: (B, C) = M; keep", "A B C M", "keep"),
+            (
+                "#[cfg(test)] fn a(x: [u8; { N }]) { z(); } keep",
+                "a N z",
+                "keep",
+            ),
+            // The whole block or file of an inner attribute.
+            (
+                "mod m { fn h() { i(); } #![cfg(test)] fn t() { u(); } } fn keep() {}",
+                "h i t u",
+                "keep",
+            ),
+            (
+                "fn keep() {} mod m { mod n {} #![cfg(test)] mod o {} } mod keep2 {}",
+                "n o",
+                "keep keep2",
+            ),
+            ("fn a() {}\n#![cfg(test)]\nfn b() {}", "a b", ""),
+            ("#![allow(x)]\nfn keep() {}", "", "allow keep"),
+            (
+                "#[test] fn t() {} #[bench] fn b() {} fn keep() {}",
+                "t b",
+                "keep",
+            ),
+        ];
+        for (src, gone, kept) in cases {
+            let out = clean(src);
+            assert_eq!(out.len(), src.len(), "{src}");
+            let has = |w: &str| out.split(|c: char| !is_word(c as u8)).any(|x| x == w);
+            for w in gone.split_whitespace() {
+                assert!(!has(w), "{w} is left in {out:?} from {src:?}");
+            }
+            for w in kept.split_whitespace() {
+                assert!(has(w), "{w} is gone from {out:?} from {src:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cfg_is_decided_only_when_its_words_decide_it() {
+        let cases = [
+            ("test", Some(false)),
+            ("false", Some(false)),
+            ("true", Some(true)),
+            ("unix", None),
+            ("feature = \"x\"", None),
+            ("not(test)", Some(true)),
+            ("not(true)", Some(false)),
+            ("not(unix)", None),
+            ("not()", None),
+            ("all(unix, test)", Some(false)),
+            ("all(unix, true)", None),
+            ("all(true, not(test))", Some(true)),
+            ("any(test, false)", Some(false)),
+            ("any(test,)", Some(false)),
+            ("any(test, unix)", None),
+            ("any(unix, true)", Some(true)),
+            ("any(all(a, test), true)", Some(true)),
+            ("all(any(a, b), test)", Some(false)),
+            ("any(all(test, a), b)", None),
+            ("any(x(a, true), test)", None),
+            ("xor(test)", None),
+            ("all(test", None),
+            ("all(x(a, test, b), unix)", None),
+        ];
+        for (predicate, value) in cases {
+            assert_eq!(cfg_value(predicate), value, "{predicate}");
+        }
+    }
+
+    #[test]
+    fn a_path_head_names_a_module_only_where_it_is_one() {
+        let used = [
+            "crate::m",
+            "x; crate::m::f()",
+            "<crate::m::T>",
+            "crate::{m}",
+            "crate::{a, m::B}",
+            "crate::{a::{b}, m}",
+            "crate::{ m }",
+        ];
+        let unused = [
+            "crate::mm",
+            "crate::m_",
+            "xcrate::m",
+            "x::crate::m",
+            "crate::{am}",
+            "crate::{a::m}",
+            "crate::{mm}",
+            "crate::{a} m",
+            "crate::{",
+        ];
+        for t in used {
+            assert!(path_use(t, "crate", "m"), "{t}");
+        }
+        for t in unused {
+            assert!(!path_use(t, "crate", "m"), "{t}");
+        }
+        // One colon before the head is no path.
+        assert!(path_use(" :crate::m", "crate", "m"));
+        assert!(path_use(":crate::m", "crate", "m"));
+        assert!(path_use(":: crate::m", "crate", "m"));
+        for t in ["m::f()", " m::f", "(m::A)"] {
+            assert!(bare_use(t, "m"), "{t}");
+        }
+        for t in ["am::f", "a::m::f", "_m::f", "m.f"] {
+            assert!(!bare_use(t, "m"), "{t}");
+        }
+        for t in ["x.f()", "x.f ()", "T::f::<u8>()", "x.f\n(1)"] {
+            assert!(method_call(t, "f"), "{t}");
+        }
+        for t in ["x.ff()", "x.f", "f()", "x.f + 1", "T::f::B"] {
+            assert!(!method_call(t, "f"), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_use_tree_binds_its_leaves() {
+        assert_eq!(
+            leaf_names("{a, b as c, d::e, f::{self, g}, *, h::*}"),
+            ["a", "c", "e", "g"]
+        );
+        assert_eq!(leaf_names("x as _"), ["_"]);
+        assert_eq!(leaf_names("a b"), Vec::<String>::new());
+        assert_eq!(
+            drop_reexports("a; pub use m::b; c; pub(crate) use m::d; e; pub(super) use m::f; g"),
+            "a;  c;  e;  g"
+        );
+        assert_eq!(drop_reexports("a; pub use m::b"), "a; ");
+    }
+
+    fn library(name: &str, deps: &[&str], files: &[(&str, &str)]) -> CrateSrc {
+        let files: BTreeMap<PathBuf, String> = files
+            .iter()
+            .map(|(p, t)| (PathBuf::from(p), clean(t)))
+            .collect();
+        let lib = files.get(Path::new("lib.rs")).cloned().unwrap_or_default();
+        CrateSrc {
+            name: name.into(),
+            deps: deps.iter().map(|d| d.to_string()).collect(),
+            modules: mod_decls(&lib),
+            lib,
+            files,
+        }
+    }
+
+    fn uncalled(files: &[(&str, &str)], app: &str) -> Vec<String> {
+        let doc = "### 8.7 w\n\n| Item | Kind | State | Owed |\n|---|---|---|---|\n\
+                   | `app` | entry | s | |\n";
+        let crates = [
+            library("app", &["a-b"], &[("main.rs", app)]),
+            library("a-b", &[], files),
+        ];
+        let found = check_wiring_with(doc, &crates).unwrap();
+        found
+            .into_iter()
+            .map(|f| match f {
+                Finding::UncalledModule { module, .. } => module,
+                other => panic!("{other}"),
+            })
+            .collect()
+    }
+
+    /// Module `m` of crate `a-b`: what calls it, and what only looks like it.
+    #[test]
+    fn a_module_is_called_only_by_running_code_outside_it() {
+        const M: (&str, &str) = ("m.rs", "pub fn go() { crate::m::go() }\n");
+        // (lib.rs, main of the entry crate, whether `m` is called)
+        let cases = [
+            ("mod m;", "", false),
+            ("mod m;\nfn f() { crate::m::go() }", "", true),
+            ("mod m;\nfn f() { super::m::go() }", "", true),
+            ("mod m;\nfn f() { self::m::go() }", "", true),
+            ("mod m;\nfn f() { m::go() }", "", true),
+            ("mod m;\npub use m::go;", "", false),
+            ("mod m;\npub use m::go;", "fn f() { a_b::go() }", true),
+            ("mod m;\npub use self::m::go;", "fn f() { a_b::go() }", true),
+            (
+                "mod m;\npub use crate::m::go as run;",
+                "fn f() { a_b::run() }",
+                true,
+            ),
+            ("mod m;\npub use m::*;", "fn f() { a_b::go() }", true),
+            ("mod m;\npub use m::{go};", "fn f() { a_b::go() }", true),
+            ("mod m;", "fn f() { a_b::m::go() }", true),
+            ("mod m;", "fn f() { other::m::go() }", false),
+            ("mod m;\npub use m::go;\nfn f() { crate::go() }", "", true),
+            // `super` from the library root names nothing of this crate.
+            ("mod m;\npub use m::go;\nfn f() { super::go() }", "", false),
+        ];
+        for (lib, app, called) in cases {
+            let got = uncalled(&[("lib.rs", lib), M], app);
+            assert_eq!(got.is_empty(), called, "{lib} | {app}");
+        }
+        // A sibling that is called reaches a name `m` shows through `super`.
+        let near = ("n.rs", "pub fn f() { super::go() }");
+        let lib = (
+            "lib.rs",
+            "mod m;\nmod n;\npub use m::go;\nfn x() { n::f() }",
+        );
+        assert!(uncalled(&[lib, M, near], "").is_empty());
+        // A sibling counts once it is itself called, and a method that `m`
+        // adds to another's type counts by its name.
+        let other = ("n.rs", "pub fn f() { super::m::go() }");
+        let lib = ("lib.rs", "mod m;\nmod n;");
+        assert_eq!(uncalled(&[lib, M, other], ""), ["m", "n"]);
+        assert!(uncalled(&[lib, M, other], "fn f() { a_b::n::f() }").is_empty());
+        let adds = (
+            "m.rs",
+            "pub struct Own; impl Own { pub fn own(&self) {} }\n\
+             impl<T> Trait for x::Their<T> { pub fn added(&self) {} pub fn more() {} }",
+        );
+        let lib = ("lib.rs", "mod m;");
+        // Words that only hold `impl` open no block.
+        let words = (
+            "m.rs",
+            "simpl T { pub fn bad(&self) {} }\nimpls U { pub fn worse() {} }",
+        );
+        for app in ["fn f(t: T) { t.bad() }", "fn f() { U::worse() }"] {
+            assert_eq!(
+                uncalled(&[("lib.rs", "mod m;"), words], app),
+                ["m"],
+                "{app}"
+            );
+        }
+        for (app, called) in [
+            ("fn f(t: T) { t.added() }", true),
+            ("fn f() { T::more() }", true),
+            ("fn f(t: T) { t.own() }", false),
+        ] {
+            let got = uncalled(&[lib, adds], app);
+            assert_eq!(got.is_empty(), called, "{app}");
+        }
+    }
+
+    #[test]
+    fn the_names_a_module_shows() {
+        let text = "pub fn a() {} pub struct B; pub enum C {} pub trait D {} pub const E: u8 = 0;\
+                    pub static F: u8 = 0; pub type G = u8; pub mod h {} pub union I {} fn j() {}";
+        let c = library("x", &[], &[("lib.rs", "mod m;"), ("m.rs", text)]);
+        let mut got = public_items(&c, "m");
+        got.sort();
+        assert_eq!(got, ["B", "C", "D", "E", "F", "G", "I", "a", "h"]);
+        let nested = library(
+            "x",
+            &[],
+            &[("m/mod.rs", "pub fn a() {}"), ("m/k.rs", "pub fn k() {}")],
+        );
+        assert_eq!(public_items(&nested, "m"), ["a"]);
+    }
+
+    #[test]
+    fn a_wiring_table_is_read_whole_or_refused() {
+        let table =
+            |rows: &str| format!("| Item | Kind | State | Owed |\n|---|---|---|---|\n{rows}");
+        let ok = table("| `a` | entry | s | |\n| b | tool | s | |\n\ntext\n");
+        assert_eq!(read_rows(&ok).unwrap().len(), 2);
+        for (rows, says) in [
+            ("| a | entry | s |\n", "4 columns"),
+            ("| a | nothing | s | o |\n", "kind"),
+            ("| a | entry | s | o\n", "closing"),
+            ("| | entry | s | o |\n", "empty"),
+            ("| a | entry | | o |\n", "empty"),
+            ("| a | crate | s | |\n", "a crate row must say"),
+            ("| a | module | s | |\n", "a module row must say"),
+            ("| a | flag | s | |\n", "a flag row must say"),
+            ("| a | tool | s | |\n| a | tool | s | |\n", "a (tool) twice"),
+            (
+                "| a | entry | s | |\n\n| b | tool | s | |\n",
+                "after the table",
+            ),
+        ] {
+            let Err(e) = read_rows(&table(rows)) else {
+                panic!("{rows}")
+            };
+            assert!(e.contains(says), "{rows}: {e}");
+        }
+        // Lines are counted from 1 in the section.
+        let e = read_rows(&table("| a |\n")).err().unwrap();
+        assert!(e.contains("row 3 "), "{e}");
+        assert!(read_rows("| Item | Kind |\n")
+            .err()
+            .unwrap()
+            .contains("header"));
+        assert!(read_rows("none").err().unwrap().contains("no wiring table"));
+        let bare = "| Item | Kind | State | Owed |\n| a | entry | s | |\n";
+        assert!(read_rows(bare).err().unwrap().contains("separator"));
+    }
+
+    #[test]
+    fn a_crate_links_what_its_tables_and_features_turn_on() {
+        let names: BTreeSet<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
+        let links = |root: &str| {
+            let dep = |t: &str| read_manifest(t, &names);
+            let manifests: BTreeMap<String, Manifest> = [
+                ("a", dep(root)),
+                ("b", dep("[features]\nf = [\"dep:c\"]\n[dependencies]\nc = { path = \"c\", optional = true }\n")),
+                ("c", Manifest::default()),
+                ("d", Manifest::default()),
+                ("e", Manifest::default()),
+            ]
+            .map(|(n, m)| (n.to_string(), m))
+            .into();
+            let links = runtime_deps(&manifests);
+            let of = |n: &str| links[n].iter().cloned().collect::<Vec<_>>().join(" ");
+            format!("{}|{}", of("a"), of("b"))
+        };
+        let cases = [
+            ("[dependencies]\nb.path = \"b\"\n", "b|"),
+            ("[dev-dependencies]\nb.path = \"b\"\n", "|"),
+            ("[dependencies]\nzz = \"1\"\n", "|"),
+            ("[target.'cfg(unix)'.dependencies]\nb = \"1\"\n", "b|"),
+            ("[target.'cfg(unix)'.dev-dependencies]\nb = \"1\"\n", "|"),
+            ("[dependencies]\nd = { optional = true }\n", "|"),
+            ("[dependencies]\nd.optional = true\n", "|"),
+            ("[dependencies.d]\noptional = true\n", "|"),
+            ("[dependencies.d]\noptional = false\n", "d|"),
+            ("[dependencies]\nd = { optional = true }\n[features]\ndefault = [\"d\"]\n", "d|"),
+            ("[dependencies]\nd = { optional = true }\n[features]\ndefault = [\"x\"]\nx = [\"dep:d\"]\n", "d|"),
+            ("[dependencies]\nd = { optional = true }\n[features]\ndefault = [\"d/f\"]\n", "d|"),
+            ("[dependencies]\nd = { optional = true }\n[features]\ndefault = [\"d?/f\"]\n", "|"),
+            ("[dependencies]\nd = { optional = true }\n[features]\nother = [\"d\"]\n", "|"),
+            ("[dependencies]\nb = { features = [\"f\"] }\n", "b|c"),
+            ("[dependencies]\nb = { path = \"b\", features = [\"f\"] }\n", "b|c"),
+            ("[dependencies.b]\nfeatures = [\"f\"]\n", "b|c"),
+            ("[dependencies]\nb.features = [\"f\"]\n", "b|c"),
+            ("[dependencies]\nb = \"1\"\n[features]\ndefault = [\"b/f\"]\n", "b|c"),
+        ];
+        for (root, want) in cases {
+            assert_eq!(links(root), want, "{root}");
+        }
+    }
+
+    #[test]
+    fn a_macro_nobody_calls_names_nothing() {
+        let run = |text: &str| {
+            let mut crates = [library("x", &[], &[("lib.rs", text)])];
+            strip_unused_macros(&mut crates);
+            crates[0].files[Path::new("lib.rs")].clone()
+        };
+        for (open, close) in [("{", "}"), ("(", ")"), ("[", "]")] {
+            let def = format!("macro_rules! u {open} () => {{ gone() }} {close}");
+            assert!(!run(&def).contains("gone"), "{def}");
+            assert!(
+                !run(&format!("{def} fn f() {{ xu!() }}")).contains("gone"),
+                "{def}"
+            );
+            let called = format!("{def} fn f() {{ u!() }}");
+            assert!(run(&called).contains("gone"), "{called}");
+            assert!(run(&format!("u!();\n{def}")).contains("gone"), "{def}");
+        }
+        // A call from a macro that is itself called counts; one from itself
+        // or from a macro nobody calls does not.
+        let chain = "macro_rules! a { () => { b!() } }\nmacro_rules! b { () => { kept() } }\n";
+        assert!(run(&format!("{chain}a!();")).contains("kept"));
+        assert!(!run(chain).contains("kept"));
+        assert!(!run("macro_rules! s { () => { s!(); gone() } }").contains("gone"));
+        assert_eq!(run("macro_rules! x"), "macro_rules! x");
+        // The body goes and its brackets stay.
+        assert_eq!(run("macro_rules! u {ab}"), "macro_rules! u {  }");
+        assert!(run("macro_rules! a {\n gone\n}").lines().count() == 3);
+    }
+
+    /// What is left after the item, to the byte.
+    #[test]
+    fn an_item_ends_exactly_where_it_does() {
+        for (text, rest) in [
+            ("fn a() { b(); c } x", " x"),
+            ("use a; x", " x"),
+            (" #[a] #[b(c)] x: T, y", " y"),
+            // The item starts on the byte after the attribute.
+            ("#[a]{ b; c } x", " x"),
+            ("#[doc(a, b)] f: T, y", " y"),
+            ("pub(crate) fn f<A>() where A: B, A: C {} x", " x"),
+            ("x: T }", "}"),
+            ("x: M<K, V>, y", " y"),
+            ("x: M<fn() -> A, B>, y", " y"),
+            ("x: fn() -> A, y", " y"),
+            ("> a, y", " y"),
+            ("-> a, y", " y"),
+        ] {
+            assert_eq!(&text[item_end(text, 0)..], rest, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_inner_cfg_blanks_the_inside_of_its_braces_alone() {
+        let text = "mod a { #![cfg(test)] fn f() { x() } y } keep {}";
+        let inside = " ".repeat(" #![cfg(test)] fn f() { x() } y ".len());
+        assert_eq!(clean(text), format!("mod a {{{inside}}} keep {{}}"));
+        let after = "{ fn f() {} mod a { #![cfg(test)] } k }";
+        let inside = " ".repeat(" #![cfg(test)] ".len());
+        assert_eq!(
+            clean(after),
+            format!("{{ fn f() {{}} mod a {{{inside}}} k }}")
+        );
+    }
+
+    #[test]
+    fn only_outer_mod_lines_declare_files() {
+        let text =
+            "mod a; pub mod b ; mod c {} mod d { mod e; } xmod f; mod ; mod g;\nfn h() {} mod i;";
+        assert_eq!(mod_decls(text), ["a", "b", "g", "i"]);
+    }
+
+    #[test]
+    fn a_finding_names_what_to_do() {
+        let stale = Finding::StaleRow {
+            item: "x".into(),
+            kind: Kind::Flag.word().into(),
+        };
+        assert!(stale.to_string().contains("x (flag) is stale"));
+        let words = ["entry", "tool", "crate", "module", "flag"];
+        for w in words {
+            assert_eq!(Kind::parse(w).map(Kind::word), Some(w));
+        }
+    }
 }

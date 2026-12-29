@@ -788,6 +788,183 @@ fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(),
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_manifest_splits_into_its_statements() {
+        let split = |src: &str| {
+            statements(src)
+                .iter()
+                .map(|s| (s.line, s.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        for value in [
+            "a = \"#[{\"",
+            "a = '#[{'",
+            "a = \"\\\"#[\"",
+            "a = 'x\\'",
+            "a = \"\"\"#[\"\"\"",
+            "a = '''#{'''",
+            "a = \"\"\"\n#[ \" \"\"\n\"\"\"",
+            "a = '''\n' ''\n{'''",
+            "a = [\n\"]\",\n]",
+            "a = {\nb = [1]\n}",
+            "a = \"\"",
+            "a = ]",
+        ] {
+            let got = split(&format!("{value}\nk = 1"));
+            let last = 2 + value.matches('\n').count();
+            assert_eq!(
+                got,
+                [(1, value.to_string()), (last, "k = 1".into())],
+                "{value:?}"
+            );
+        }
+        assert_eq!(split("a = 1 # \"[\nk = 1")[0].1, "a = 1");
+        assert_eq!(split("\n\nk = [\n1"), [(3, "k = [\n1".to_string())]);
+        assert_eq!(
+            split("a=]\nb=[\n]"),
+            [(1, "a=]".into()), (2, "b=[\n]".into())]
+        );
+    }
+
+    #[test]
+    fn keys_and_values_are_told_apart_outside_quotes() {
+        assert_eq!(split_assignment("\"a=b\" = c"), Some(("\"a=b\"", "c")));
+        assert_eq!(split_assignment("'a=b'=c=d"), Some(("'a=b'", "c=d")));
+        assert_eq!(split_assignment("\"a=b\""), None);
+        assert_eq!(unquote(" 'x' "), Some("x".into()));
+        assert_eq!(unquote("\"x\""), Some("x".into()));
+        for bad in ["\"x", "x\"", "'x\"", "\"", "x"] {
+            assert_eq!(unquote(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_package_of_an_inline_table_is_read_at_its_top() {
+        for v in [
+            "{ package = 'p' }",
+            "{ a = 1, package = \"p\" }",
+            "{ a = \"},{\", package = 'p' }",
+            "{ a = [1, 2], package = 'p' }",
+            "{ a = { b = 1, c = 2 }, package = 'p' }",
+        ] {
+            assert_eq!(inline_package(v), Some("p".into()), "{v}");
+        }
+        for v in [
+            "{ a = { b = 1, package = 'p' } }",
+            "{ a = [ 1, package = 'p' ] }",
+            "{ a = \", package = 'p'\" }",
+            "'p'",
+        ] {
+            assert_eq!(inline_package(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_dependency_is_found_however_its_package_is_written() {
+        for (src, line) in [
+            ("[dependencies]\njs.package = 'pyo3'", 2),
+            ("[target.x.dependencies.js]\npackage = 'pyo3'", 1),
+            ("[workspace.dependencies]\njs = { package = 'pyo3' }", 2),
+            ("[dependencies]\njs = { path = \"{\", package = 'pyo3' }", 2),
+        ] {
+            let want = [("pyo3".to_string(), Some("js".to_string()), line)];
+            assert_eq!(found(src), want, "{src}");
+        }
+        for src in [
+            "[[bin]]\njson = 1",
+            "[[dependencies]]\njson = 1",
+            "[dependencies.a.b]\njson = 1",
+            "[dependencies]\na.version = 'pyo3'",
+            "[dependencies.a]\nversion = 'pyo3'",
+            "[dependencies]\na = { m = { x = 1, package = 'pyo3', y = 2 } }",
+        ] {
+            assert!(found(src).is_empty(), "{src}");
+        }
+        let workspace = |src: &str| declared_deps(src)[0].1.workspace;
+        for src in [
+            "[dependencies]\na.workspace = true",
+            "[dependencies]\na = { workspace = true }",
+            "[dependencies.a]\nworkspace = true",
+        ] {
+            assert!(workspace(src), "{src}");
+        }
+        for src in [
+            "[dependencies]\na.workspace = false",
+            "[dependencies]\na = { workspace = false }",
+            "[dependencies]\na = '1'",
+            "[dependencies.a]\nworkspace = false",
+            "[dependencies]\na.optional = true",
+            "[dependencies.a]\noptional = true",
+            "[dependencies]\na.version = 'workspace=true'",
+        ] {
+            assert!(!workspace(src), "{src}");
+        }
+    }
+
+    #[test]
+    fn what_the_reader_would_miss_is_refused() {
+        for src in [
+            "[\"a\\u0062\"]",
+            "[dependencies]\n\"a\\u0062\" = 1",
+            "[dependencies]\na = \"\\U0062\"",
+            "[x]\n\"a\\u0062\" = 1",
+            "[target]\nx = { dependencies = {} }",
+            "[workspace]\ndependencies.a = '1'",
+            "x = 1\ndependencies = {}",
+            "[target.x]\ndependencies = {}",
+        ] {
+            assert!(unreadable(src).is_some(), "{src}");
+        }
+        for src in [
+            "[x]\na = \"\\u0062\"",
+            "[x]\na = 'dependencies'",
+            "[dependencies]\na = '1'",
+            "[dependencies]\na = \"\\\\\"",
+            "[workspace]\nmembers = []",
+        ] {
+            assert_eq!(unreadable(src), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn findings_come_in_one_order() {
+        let dep = |file: &str, line| Finding::ForbiddenDep {
+            file: file.into(),
+            line,
+            dep: "d".into(),
+            alias: None,
+        };
+        let file = |f: &str| Finding::ForbiddenFile {
+            file: f.into(),
+            ext: "py".into(),
+        };
+        let want = [
+            Finding::MissingCrate { path: "a".into() },
+            Finding::MissingCrate { path: "b".into() },
+            Finding::UnlistedCrate { path: "a".into() },
+            Finding::PlannedButPresent { path: "a".into() },
+            Finding::UnlistedCrate { path: "b".into() },
+            dep("a", 1),
+            dep("a", 2),
+            dep("b", 1),
+            file("a"),
+            file("b"),
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn only_the_block_under_crates_names_crates() {
+        let doc = "### 3.2 x\nAllowed at the edge:\n`om-e`, `om-e`, `om-x y`, `x`.\n\
+                   ### 3.3 y\n    om-prose\n```\n  crates/\n    om-a  d\n\n  native/\n    om-no\n```\n\
+                   ```\n  crates/\n    om-later\n```\n";
+        let layout = read_layout(doc).unwrap();
+        assert_eq!(layout.listed, ["crates/om-a"]);
+        assert_eq!(layout.edge, ["crates/om-e"]);
+    }
+
     fn found(src: &str) -> Vec<(String, Option<String>, usize)> {
         let mut v = Vec::new();
         for (name, dep) in declared_deps(src) {

@@ -158,3 +158,24 @@ fn is_hole_id(cell: &str) -> bool {
         && !num.is_empty()
         && num.bytes().all(|b| b.is_ascii_digit())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hole_id_is_h_words_and_a_number() {
+        for id in ["H-A-1", "H-KERNEL-PIN-01"] {
+            assert!(is_hole_id(id), "{id}");
+        }
+        for id in ["H-1", "X-A-1", "H--1", "H-a-1", "H-A-", "H-A-1a", "H-A"] {
+            assert!(!is_hole_id(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_bad_row_is_named_by_its_line() {
+        let e = table_rows("| Hole | In |\n|---|---|\n| x | y |\n").unwrap_err();
+        assert!(e.contains("row 3 "), "{e}");
+    }
+}
