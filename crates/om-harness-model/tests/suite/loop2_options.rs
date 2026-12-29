@@ -408,7 +408,10 @@ fn the_usage_text_names_each_option_the_parser_takes() {
     let words: Vec<&str> = usage
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .collect();
+    let tables = om_harness_model::coord_run::VALUE_OPTIONS.iter();
+    let tables = tables.chain(om_harness_model::coord_run::FLAG_OPTIONS);
     let options = parser.split('"').filter(|s| s.starts_with("--"));
+    let options = options.chain(tables.copied());
     let missing: Vec<&str> = options
         .filter(|o| o.len() > 2 && !o.contains(' ') && !words.contains(o))
         .collect();
