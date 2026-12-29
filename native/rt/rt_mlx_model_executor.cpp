@@ -1966,6 +1966,15 @@ private:
             return {held->at(state_off_[li]), held->at(state_off_[li] + uint64_t(Hv) * Dv * Dk)};
         const int row = int(snap_in->index);
         const uint64_t st_at = state_off_[li], cv_at = st_at + uint64_t(Hv) * Dv * Dk, end = cv_at + uint64_t(K - 1) * cd;
+        // Packet OWN-STATE. The store is one buffer for every slot, and Metal brings back a whole buffer when a pass
+        // names it after a rest: 0.5 to 0.7 s for the one state of 20 MB wanted here (PR-RESTORE-WAIT). So the pass
+        // gets this state's bytes as arrays of its own. The row is the host's to read: only the host writes it. With
+        // residency off, or content checking on, every step reads the store, which then stays where it is.
+        if (snapshots.residency() && !snapshots.content_check()) {
+            const float* own = snapshots.data(*snap_in);
+            return {mx::array(own + st_at, {1, Hv, Dv, Dk}, mx::float32),
+                    mx::astype(mx::array(own + cv_at, {1, K - 1, cd}, mx::float32), mx::bfloat16, *s_)};
+        }
         const mx::array& pool = snapshots.device_array();
         return {mx::reshape(mx::slice(pool, {row, int(st_at)}, {row + 1, int(cv_at)}, *s_), {1, Hv, Dv, Dk}, *s_),
                 mx::astype(mx::reshape(mx::slice(pool, {row, int(cv_at)}, {row + 1, int(end)}, *s_), {1, K - 1, cd}, *s_),
