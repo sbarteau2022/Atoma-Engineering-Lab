@@ -3651,6 +3651,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-energy"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "om-ir",
+ "om-private",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-engine-ir"
 version = "0.1.0"
 dependencies = [
@@ -3734,6 +3744,7 @@ dependencies = [
  "om-coord",
  "om-discover",
  "om-drive",
+ "om-energy",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3969,6 +3980,7 @@ name = "om-task"
 version = "0.1.0"
 dependencies = [
  "om-coord",
+ "om-energy",
  "om-harness",
  "om-harness-model",
  "om-ir",

@@ -3,6 +3,7 @@
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
 use crate::json::{Had, Json};
+use crate::prices::{cost_json, Counts, Prices};
 use crate::served::Served;
 use om_harness::{LoopLog, LoopReceipt, Origin};
 use om_ir::digest::Digest32;
@@ -30,6 +31,13 @@ const NOT_KEPT: &str =
     "the run says it keeps no transcript; each request's digest is in times.log only";
 const NOT_ASKED: &str = "the loop could not ask the model, so nothing was sent";
 const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
+const NO_ENERGY: &str =
+    "the run kept no energy log (om-loop writes energy.log since packet ENERGY-1)";
+const NO_NAME: &str =
+    "the run did not record its model's name (om-loop writes model.name since packet ENERGY-1)";
+/// What the energy numbers do not hold.
+pub const ENERGY_COVERS: &str = "this machine's own counters over the run's window: the whole CPU package or GPU, everything else the machine did included, no idle window taken away";
+const PROVIDER_ENERGY: &str = "a model served over the network uses energy on the provider's machines, and no provider reports it";
 
 /// The line of `run.txt` by which a run says it writes no transcript: a missing
 /// one is then no sign of a folder that was changed.
@@ -202,6 +210,12 @@ pub struct Recorded {
     /// Whether the times log's requests were held to the transcript's, or
     /// why they were not.
     pub requests_checked: Had<bool>,
+    /// Packet ENERGY-1: the machine's energy counters over the run, held to
+    /// the run's plan, or why there are none.
+    pub energy: Had<om_energy::Energy>,
+    /// The name the model was asked under (`model.name`, held to the run's
+    /// model identity), or why it is not known.
+    pub model_name: Had<String>,
 }
 
 pub struct Agent {
@@ -225,6 +239,27 @@ impl Recorded {
         let file = if file[0].exists() { &file[0] } else { &file[1] };
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
+        let run = &rows.runs[0];
+        let energy = match om_energy::read(dir).map_err(|e| e.to_string())? {
+            None => Err(NO_ENERGY.to_string()),
+            Some(e) if e.beside != run.plan => {
+                return Err(fault(
+                    "the energy log stands beside another run's plan",
+                    format!("log={}, run={}", e.beside, run.plan),
+                ))
+            }
+            Some(e) => Ok(e),
+        };
+        let model_name = match om_harness_model::meter::read_model_name(dir)? {
+            None => Err(NO_NAME.to_string()),
+            Some((id, _)) if id != run.model => {
+                return Err(fault(
+                    "model.name names another model identity than the run's",
+                    format!("file={id}, run={}", run.model),
+                ))
+            }
+            Some((_, name)) => Ok(name),
+        };
         let word = |e: &LoopReceipt| (om_coord::loop_word(&e.body().kind), e.digest());
         let mut r = Recorded {
             chain: log.entries().iter().map(word).collect(),
@@ -236,6 +271,8 @@ impl Recorded {
             served: BTreeMap::new(),
             seal: Err("no server record was given".into()),
             requests_checked: Err(NO_TAP.into()),
+            energy,
+            model_name,
         };
         r.requests_checked = r.hold_times(dir)?;
         r.tools().iter().try_for_each(|t| ending(t).map(drop))?;
@@ -556,7 +593,7 @@ pub fn gaps(call: &Call) -> Vec<u64> {
 impl Agent {
     /// The agent's log: the fields of packet TEL-1's table, each measured or
     /// absent with its reason.
-    pub fn log(&self) -> Result<Json, String> {
+    pub fn log(&self, prices: Option<&Prices>) -> Result<Json, String> {
         let r = match &self.record {
             Ok(r) => r,
             Err(why) => {
@@ -690,10 +727,8 @@ impl Agent {
             ),
             ("engineering_decisions", Json::Absent(TASK_LEVEL.into())),
             ("packages", not_built("work packages with versions are")),
-            (
-                "cost",
-                Json::Absent("no dated price list is kept yet".into()),
-            ),
+            ("cost", r.cost(prices).1),
+            ("energy", r.energy_json()),
             ("model_calls", Json::List(r.call_rows())),
             ("tool_call_rows", Json::List(r.tool_rows()?)),
             ("decisions", Json::List(r.decision_rows())),
@@ -704,6 +739,64 @@ impl Agent {
 const FORMAT: &str = "om-report agent v1";
 
 impl Recorded {
+    /// What the run's model calls cost by the list, in pico-dollars, and the
+    /// log's `cost` member.
+    pub fn cost(&self, prices: Option<&Prices>) -> (Had<u64>, Json) {
+        let [i, o, t, c] = self.tokens().map(|(_, v)| v);
+        cost_json(
+            &self.model_name,
+            prices,
+            &Counts {
+                input: i,
+                output: o,
+                thinking: t,
+                cached: c,
+            },
+        )
+    }
+
+    /// The µJ every counter of the machine read over the run.
+    pub fn energy_uj(&self) -> Had<u64> {
+        self.energy.as_ref().map_err(Clone::clone)?.total()
+    }
+
+    fn energy_json(&self) -> Json {
+        let e = match &self.energy {
+            Err(why) => return Json::Absent(why.clone()),
+            Ok(e) => e,
+        };
+        let sources = e
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                Json::Obj(vec![
+                    ("source", s.kind.word().into()),
+                    ("name", s.name.as_str().into()),
+                    ("microjoules", e.used(i).into()),
+                ])
+            })
+            .collect();
+        Json::Obj(vec![
+            ("log", e.head.into()),
+            ("covers", ENERGY_COVERS.into()),
+            (
+                "window_ns",
+                e.window()
+                    .ok_or_else(|| "no reading was taken".to_string())
+                    .into(),
+            ),
+            ("readings", e.readings.len().into()),
+            ("microjoules", self.energy_uj().into()),
+            ("sources", Json::List(sources)),
+            (
+                "not_read",
+                Json::List(e.missing.iter().map(|m| m.as_str().into()).collect()),
+            ),
+            ("model_provider", Json::Absent(PROVIDER_ENERGY.into())),
+        ])
+    }
+
     fn call_rows(&self) -> Vec<Json> {
         let no_usage = || "the call was not answered".to_string();
         let said = |n: Option<u64>| n.ok_or_else(|| "the endpoint did not report it".to_string());

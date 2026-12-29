@@ -13,6 +13,8 @@ workspace = true
 om-ir = { path = "../om-ir" }
 om-json = { path = "../om-json" }
 om-times = { path = "../om-times" }
+# The machine's energy over a run (packet ENERGY-1).
+om-energy = { path = "../om-energy" }
 # A run's verified chain as rows: calls, tools, decisions, readings.
 om-telemetry = { path = "../om-telemetry" }
 # The words of a chain's entries.
