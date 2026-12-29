@@ -3592,6 +3592,7 @@ dependencies = [
  "om-engine-sys",
  "om-ir",
  "om-private",
+ "om-torus",
  "sha2 0.10.9",
 ]
 

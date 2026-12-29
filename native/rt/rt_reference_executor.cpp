@@ -171,9 +171,10 @@ public:
                 continue;
             }
             const rt_seq_plan& ps = plan.seqs[i];
-            if (ps.emit_logits == 2) {
+            if (ps.emit_logits >= 2) {
                 out.seqs[i].status = RT_UNSUPPORTED;
-                out.seqs[i].error = Diag("reference executor: it has no hidden state to return (emit_logits 2)")
+                out.seqs[i].error = Diag("reference executor: it has no hidden state to return (emit_logits " +
+                                         std::to_string(ps.emit_logits) + ")")
                                         .kv("seq_id", ps.seq_id);
                 continue;
             }
