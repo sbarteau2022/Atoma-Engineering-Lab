@@ -1,0 +1,37 @@
+PR-RESTORE-PARTS: where does the time go when a prompt comes back from the SSD? 2026-12-29, before any run.
+Provenance: written in this repository. Test reuse_and_restore of crates/om-drive/tests/mlx_residency.rs (PR-REUSE-M1's, with other arms), workflow
+metal-restore-parts.yml, probe branch claude/restore-latency-m1, never merged. Its code is main 63cf4f17 with packet MEM-9 (pull request 324 at
+55fdc78d) and clocks around named parts (crates/om-drive/src/parts.rs). The owner asked for scheduling, memory transfers, checkpoint
+reconstruction and the remaining computation apart, before anything more is made faster.
+
+Why. PR-SPILL-STEP: at 2,048 ids the first token of a prompt taken back came after 2.0 s, and the restore was 0.05 to 0.17 s of it.
+What its log already says. The prompt was hit whole (2,048 of 2,064 ids), so 16 ids were left to compute. The folder held 2,539,536,384 bytes at
+its end, which is 120 pages and states of 21.2 MB; 88 were there when the prompt came back. So 32 more were written while it was taken back:
+its 32 pages need room, and making room saves 32 pages and states of the other prompts, 0.68 GB.
+
+What is run. GitHub's hosted M1, both checkpoints, a runner each. Arms, a fresh driver each: read256 (no reuse, main's default pieces), kept (all in
+memory), ssd (as before: the writer may still have a backlog from the load), ssd-idle (the backlog is written before the prompt comes).
+Lengths 512, 1,024, 2,048 ids; 8 rounds and one that is not read, the arms turned round by round; medians. A pilot of round 0 at 1,024 shows that every
+part is printed; its times are not read.
+The first token's time, from the submit, is split on the driver's thread into parts that do not overlap:
+  scheduling      the scheduler's inputs (sched), its confirmations (confirm), the disk's budget and the files dropped for it (room)
+  saving others   reading what is given up out of the engine (out-read-state, out-read-page) and handing it to the store (out-store, in it out-wait,
+                  the wait for the writer)
+  taking back     reading and checking the files (back-store) and writing them into the engine (back-write)
+  computing       submit and wait
+  recording       record: the step's record and digests
+  not named       the rest
+
+Predictions, each on both checkpoints at 2,048 ids, arm ssd
+  L1  saving others is the largest part and at least half of the first token's time. 70 %.
+  L2  at least half of saving others is the wait for the writer. 50 %.
+  L3  ssd-idle over ssd is at most 0.85. 45 %.
+  L4  scheduling is at most 5 %, taking back at most 15 %, computing at most 20 %. 60 %.
+  L5  what is not named is at most 5 %. 75 %.
+What follows
+  L1 holds: the next proposal is about what is saved and when: fewer states, chosen by what they are expected to give back, and room made before it
+  is needed. "First token less saving others" is printed beside read256 as the most such a change could give; it is an estimate, not a run.
+  L1 fails: the largest part is the next question, whatever it is, and no change to what is saved is proposed from this run.
+  L5 fails: the split is not used until the rest has a name.
+Limits. A virtual GPU with 3 cores and a cloud disk. One stream asks at a time. The pool holds two contexts, so taking a long prompt back always gives
+  up others; a server with room to spare would not pay that.

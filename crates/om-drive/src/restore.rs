@@ -48,6 +48,7 @@
 //! SQLite crate is the one `om-telemetry` pins (`rusqlite` =0.44.0,
 //! bundled, packet OBS-1).
 
+use crate::parts::part;
 use crate::policy::refuse;
 use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
@@ -160,8 +161,8 @@ impl Writer {
             .name("om-restore-write".into())
             .spawn(move || {
                 for job in todo {
-                    let out = write_file(&job.path, &job.bytes)
-                        .map(|()| digest_of(&job.bytes))
+                    let out = part("w-write", || write_file(&job.path, &job.bytes))
+                        .map(|()| part("w-digest", || digest_of(&job.bytes)))
                         .map_err(|e| format!("{}: {e}", job.path.display()));
                     // The store may take the memory for its own again.
                     drop(job.bytes);
@@ -560,9 +561,11 @@ impl RestoreStore {
     fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: Vec<u8>) -> Result<(), OmError> {
         let key = (kind, *hash);
         let len = bytes.len() as u64;
-        self.settle(|s| {
-            s.waiting.contains_key(&key)
-                || (s.unwritten > 0 && s.unwritten.saturating_add(len) > UNWRITTEN_MOST)
+        part("out-wait", || {
+            self.settle(|s| {
+                s.waiting.contains_key(&key)
+                    || (s.unwritten > 0 && s.unwritten.saturating_add(len) > UNWRITTEN_MOST)
+            })
         })?;
         let path = self.path_of(kind, hash);
         self.db
@@ -652,7 +655,7 @@ impl RestoreStore {
         };
         let bytes = match &waiting {
             Some(b) => b.as_ref().clone(),
-            None => read().map_err(|e| {
+            None => part("back-file", read).map_err(|e| {
                 refuse(
                     SITE,
                     "cannot read a restore point",
@@ -673,7 +676,7 @@ impl RestoreStore {
         }
         // Bytes that never left this process are the ones spilled.
         if waiting.is_none() {
-            let got = digest_of(&bytes);
+            let got = part("back-digest", || digest_of(&bytes));
             if want != Some(got) {
                 return Err(refuse(
                     SITE,

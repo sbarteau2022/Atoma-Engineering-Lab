@@ -21,6 +21,7 @@ use crate::lane::{
     DraftLane, DraftSource, DraftingPolicy, LaneState, LaneTables, MLX_DRAFTS, NO_LANE, STATED,
 };
 use crate::map;
+use crate::parts::part;
 use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Inner, Knowledge, RegSide,
     RegulatedPolicy, Shared,
@@ -764,7 +765,7 @@ impl Pipeline {
                 return Err(e);
             }
         }
-        let applied = self.core.apply(event);
+        let applied = part("sched", || self.core.apply(event));
         let out = self.after(applied, submitted);
         if let Err(e) = &out {
             self.kill(&e.to_string());
@@ -782,7 +783,7 @@ impl Pipeline {
             return Err(fault);
         }
         if !applied.io.is_empty() {
-            self.do_io(&applied.io)?;
+            part("io", || self.do_io(&applied.io))?;
         }
         if let Some(f) = self.core.fault() {
             // The index's own text, when it gave one (review B1-DAG F4).
@@ -1095,29 +1096,35 @@ impl Pipeline {
             let started = std::time::Instant::now();
             let (spill, kind) = match a {
                 IoAction::SpillSnapshot { hash, snap } => {
-                    let bytes = self.engine.read_snapshot(snap_id(snap))?;
-                    store.spill(hash, bytes)?;
+                    let bytes = part("out-read-state", || {
+                        self.engine.read_snapshot(snap_id(snap))
+                    })?;
+                    part("out-store", || store.spill(hash, bytes))?;
                     confirmed.push((Kind::Snapshot, *hash));
                     (true, Kind::Snapshot)
                 }
                 IoAction::RestoreSnapshot { hash, snap } => {
                     let len = self.engine.caps().snapshot_bytes as usize;
-                    let bytes = store.restore(hash, len)?;
-                    self.engine.write_snapshot(snap_id(snap), &bytes)?;
+                    let bytes = part("back-store", || store.restore(hash, len))?;
+                    part("back-write", || {
+                        self.engine.write_snapshot(snap_id(snap), &bytes)
+                    })?;
                     (false, Kind::Snapshot)
                 }
                 // Revision 3 (page runs): an evicted page goes out as the
                 // pool's own bytes, and comes back into a fresh page.
                 IoAction::SpillPage { hash, page } => {
-                    let bytes = self.engine.read_page(page_id(page))?;
-                    store.spill_page(hash, bytes)?;
+                    let bytes = part("out-read-page", || self.engine.read_page(page_id(page)))?;
+                    part("out-store", || store.spill_page(hash, bytes))?;
                     confirmed.push((Kind::Page, *hash));
                     (true, Kind::Page)
                 }
                 IoAction::RestorePage { hash, page } => {
                     let len = self.engine.caps().page_bytes as usize;
-                    let bytes = store.restore_page(hash, len)?;
-                    self.engine.write_page(page_id(page), &bytes)?;
+                    let bytes = part("back-store", || store.restore_page(hash, len))?;
+                    part("back-write", || {
+                        self.engine.write_page(page_id(page), &bytes)
+                    })?;
                     (false, Kind::Page)
                 }
                 IoAction::DropSpilled { hash, file } => {
@@ -1132,8 +1139,10 @@ impl Pipeline {
         let spilled = !confirmed.is_empty();
         for (kind, hash) in confirmed {
             let applied = match kind {
-                Kind::Snapshot => self.core.apply(InputEvent::Spilled { hash }),
-                Kind::Page => self.core.apply(InputEvent::PageSpilled { hash }),
+                Kind::Snapshot => part("confirm", || self.core.apply(InputEvent::Spilled { hash })),
+                Kind::Page => part("confirm", || {
+                    self.core.apply(InputEvent::PageSpilled { hash })
+                }),
             };
             self.keep(&applied)?;
             let ok = match kind {
@@ -1150,7 +1159,7 @@ impl Pipeline {
             self.drop_files(&applied.io)?;
         }
         if spilled {
-            self.measure_disk()?;
+            part("room", || self.measure_disk())?;
         }
         if let Some(store) = self.restore.as_mut() {
             store.settled();

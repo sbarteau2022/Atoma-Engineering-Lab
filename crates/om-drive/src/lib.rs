@@ -93,6 +93,7 @@ pub mod lane;
 pub mod ledger;
 pub mod map;
 pub mod memory;
+pub mod parts;
 mod pipeline;
 pub mod policy;
 pub(crate) mod price;

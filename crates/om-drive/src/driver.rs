@@ -33,6 +33,7 @@
 //! later call returns [`DriveError::Stopped`].
 
 use crate::config::{DriveConfig, EngineSpec};
+use crate::parts::part;
 use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
 use crate::record::StepKernels;
@@ -610,7 +611,7 @@ impl Driver {
             match out {
                 Output::Plan { plan, .. } => {
                     let t1 = clock.then(Instant::now);
-                    if let Err(e) = self.pipe.submit(&plan) {
+                    if let Err(e) = part("submit", || self.pipe.submit(&plan)) {
                         return Err(self.die(&e));
                     }
                     self.staged.push_back((between(t0, t1), since(t1)));
@@ -647,7 +648,7 @@ impl Driver {
             match self.apply(InputEvent::RequestStepAhead)? {
                 Output::Plan { plan, .. } => {
                     let t1 = clock.then(Instant::now);
-                    if let Err(e) = self.pipe.submit(&plan) {
+                    if let Err(e) = part("submit", || self.pipe.submit(&plan)) {
                         return Err(self.die(&e));
                     }
                     self.stats.ahead_planned += 1;
@@ -680,13 +681,13 @@ impl Driver {
         let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
         let (planned, submit) = self.staged.pop_front().unwrap_or_default();
         let t_wait = clock.then(Instant::now);
-        let (ran_plan, executed) = match self.pipe.finish(plan_id) {
+        let (ran_plan, executed) = match part("wait", || self.pipe.finish(plan_id)) {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
         let t_record = clock.then(Instant::now);
         let stamps = self.times.is_some().then(|| executed.stamps());
-        let ran = match self.pipe.conclude(&ran_plan, executed) {
+        let ran = match part("record", || self.pipe.conclude(&ran_plan, executed)) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
         };
@@ -865,6 +866,12 @@ impl Driver {
     #[cfg(any(test, feature = "test-seam"))]
     pub fn set_disk_room(&mut self, room: crate::restore::Room) {
         self.pipe.set_room(Some(room));
+    }
+
+    pub fn restore_unwritten(&self) -> u64 {
+        self.pipe
+            .restore_points()
+            .map_or(0, |s| s.unwritten_bytes())
     }
 
     /// For tests: waits until every restore point is a file.
