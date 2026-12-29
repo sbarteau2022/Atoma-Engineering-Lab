@@ -21,7 +21,18 @@ tasks graded by code ("grading: checks") can be run: no judge is called.
 
 `--in-turn` runs one harness at a time, for a model or a machine that several
 would have to share, and `--repeats` runs each more than once; the order
-turns by one each time. scripts/ple/kaggle_run.py uses both.
+turns by one each time. `--together` runs every repeat at once instead, for a
+machine paid by the hour. scripts/ple/kaggle_run.py uses all three.
+
+A task folder without `tests/` is run but not scored: the file each harness
+hands in is kept as `submission/file` and its SHA-256 is printed. Its score
+comes later, from a folder that has them, with no model:
+
+    python3 scripts/ple/baseline.py --task ... --cache ... --out runs/score \\
+        --plain-image --score runs/baseline/rust-solo.1/submission/file
+
+So a machine can be given the brief and its inputs alone, and nobody need open
+a grader before the file it judges is fixed.
 
 What it is not: a leaderboard number. Google's runs give a task 6 hours and go
 through Harbor and an egress proxy; this gives --minutes, and calls the model
@@ -36,6 +47,7 @@ Provenance: written in this repository (packet PLE-2, 2026-12-22).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -51,7 +63,7 @@ import urllib.request
 
 LAB = pathlib.Path(__file__).resolve().parents[2]
 DATASET = "google/physical-engineerings-last-exam"
-COLUMNS = ("score", "delivered", "seconds", "model_calls", "requests", "input_tokens",
+COLUMNS = ("score", "delivered", "sha256", "seconds", "model_calls", "requests", "input_tokens",
            "cache_read_tokens", "output_tokens", "ended")
 READERS = LAB / "crates" / "om-ple" / "readers"
 CA = os.environ.get("SSL_CERT_FILE", "")
@@ -68,7 +80,12 @@ def brigade():
     return n
 
 
-def fetch(task, cache):
+def wanted(task, grader):
+    """Which of the dataset's files a run of `task` is given."""
+    return ["--include", f"tasks/{task}/*", *([] if grader else ["--exclude", f"tasks/{task}/tests/*"])]
+
+
+def fetch(task, cache, grader=True):
     """The task's folder: one made up here, or one of the gated dataset."""
     own = LAB / "scripts" / "ple" / "tasks" / task
     if (own / "task.toml").is_file():
@@ -77,34 +94,54 @@ def fetch(task, cache):
     if not (folder / "task.toml").is_file():
         env = {**os.environ, "HF_HUB_DISABLE_XET": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
         sh("uvx", "--from", "huggingface_hub", "hf", "download", DATASET, "--repo-type",
-           "dataset", "--include", f"tasks/{task}/*", "--local-dir", cache, env=env)
+           "dataset", *wanted(task, grader), "--local-dir", cache, env=env)
     return folder
+
+
+def workdir_of(toml, folder):
+    """Where the commands start: as the task says, else as its image does."""
+    if "workdir" in toml["environment"]:
+        return toml["environment"]["workdir"]
+    text = (folder / "environment" / "Dockerfile").read_text()
+    found = re.findall(r"(?m)^WORKDIR\s+(\S+)\s*$", text)
+    if not found:
+        sys.exit(f"{folder.name}: neither task.toml nor the Dockerfile names a working directory")
+    return found[-1]
+
+
+def groups(arms, repeats, in_turn, together):
+    """The runs that share the machine, one list after the other."""
+    turns = []
+    for turn in range(repeats):
+        at = turn % len(arms)
+        turns.append([arm if repeats == 1 else f"{arm}.{turn + 1}" for arm in arms[at:] + arms[:at]])
+    if together:
+        return [[name for names in turns for name in names]]
+    return [[name] for names in turns for name in names] if in_turn else turns
+
+
+def recipe(text, ca):
+    """The task's Dockerfile for this machine. Behind a proxy that reads TLS
+    every stage is given the proxy's certificate, as build arguments that end
+    with the build: the image is the task's own, with one file more in /tmp."""
+    if not ca:
+        return text
+    trust = "COPY ca.pem /tmp/ca.pem\n" + "".join(
+        f"ARG {name}=/tmp/ca.pem\n" for name in ("PIP_CERT", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"))
+    return re.sub(r"(?im)^(FROM\s.*\n)", lambda m: m.group(1) + trust, text)
 
 
 def image(task, folder, scratch, plain):
     """The task's image. Its grader's image has the same packages, so one does
-    for both. Where the Debian mirror is out of reach the four small programs
-    it would add are left out, for every harness alike, and that is said."""
+    for both."""
     ctx, tag = scratch / "image", f"ple-{task}"
     shutil.copytree(folder / "environment", ctx, dirs_exist_ok=True)
-    if plain:
+    if plain or not CA:
         sh("docker", "build", "-t", tag, ctx)
         return tag
-    text = (ctx / "Dockerfile").read_text()
-    text, bases = re.subn(r"FROM python:3\.12-slim\b", "FROM python:3.12", text)
-    text, apts = re.subn(
-        r"RUN apt-get update.*?(?<!\\)\n",
-        "RUN (apt-get update && apt-get install -y --no-install-recommends jq poppler-utils zip)"
-        " || echo WITHOUT jq, pdftotext and zip\n",
-        text, count=1, flags=re.S)
-    if bases != 1 or apts != 1:
-        sys.exit(f"{task}: its Dockerfile is not one this script knows how to build")
+    shutil.copy(CA, ctx / "ca.pem")
+    (ctx / "Dockerfile").write_text(recipe((ctx / "Dockerfile").read_text(), ca=True))
     proxy = os.environ.get("HTTPS_PROXY", "")
-    if CA:
-        shutil.copy(CA, ctx / "ca.pem")
-        text = text.replace("FROM python:3.12\n", "FROM python:3.12\nCOPY ca.pem /tmp/ca.pem\n", 1)
-        text = text.replace("RUN python -m pip install", "RUN python -m pip install --cert /tmp/ca.pem", 1)
-    (ctx / "Dockerfile").write_text(text)
     args = [x for k in ("HTTPS_PROXY", "https_proxy") if proxy for x in ("--build-arg", f"{k}={proxy}")]
     sh("docker", "build", "--network", "host", *args, "-t", tag, ctx)
     return tag
@@ -143,12 +180,21 @@ def ask_model(base, model):
         sys.exit(f"the model endpoint refused a small call: {e.code} {e.read()[:500]!r}")
 
 
-def grade(tag, folder, container, artifact, out):
-    """Runs the task's grader on what the container holds at `artifact`."""
+def take(container, artifacts, out):
+    """What the container holds at the first of `artifacts` that is there, its
+    SHA-256 and which one it was."""
     held = out / "submission"
     held.mkdir()
-    got = subprocess.run(["docker", "cp", f"{container}:{artifact}", held / "file"],
-                         capture_output=True, check=False).returncode == 0
+    file = held / "file"
+    for artifact in artifacts:
+        got = subprocess.run(["docker", "cp", f"{container}:{artifact}", file], capture_output=True, check=False)
+        if got.returncode == 0:
+            return file, hashlib.sha256(file.read_bytes()).hexdigest(), artifact
+    return None, None, None
+
+
+def grade(tag, folder, container, artifact, file, out):
+    """Runs the task's grader on `file`, or on nothing if there is none."""
     judge = f"{container}-grade"
     sh("docker", "create", "--name", judge, "--network", "none", "--cpus", "4", "--memory", "8g",
        tag, "bash", "/tests/test.sh", stdout=subprocess.DEVNULL)
@@ -160,25 +206,66 @@ def grade(tag, folder, container, artifact, out):
         empty = out / "logs" / "verifier"
         empty.mkdir(parents=True)
         sh("docker", "cp", out / "logs", f"{judge}:/logs")
-        if got:
-            sh("docker", "cp", held / "file", f"{judge}:{artifact}")
+        if file:
+            sh("docker", "cp", file, f"{judge}:{artifact}")
         with open(out / "grader.log", "wb") as f:
             subprocess.run(["docker", "start", "-a", judge], stdout=f, stderr=f, check=False, timeout=4800)
         sh("docker", "cp", f"{judge}:/logs/verifier/.", logs)
     finally:
         subprocess.run(["docker", "rm", "-f", judge], stdout=subprocess.DEVNULL, check=False)
+    return reward_of(logs)
+
+
+def reward_of(logs):
+    """The score a grader left: a number in reward.txt, or `reward` in
+    reward.json, as the competition's runner takes either. None if the grader
+    says it failed or left neither."""
     if (logs / "GRADER_FAILED.txt").exists():
-        return got, None
-    reward = logs / "reward.txt"
-    return got, float(reward.read_text()) if reward.exists() else None
+        return None
+    if (logs / "reward.txt").exists():
+        return float((logs / "reward.txt").read_text())
+    if (logs / "reward.json").exists():
+        return float(json.loads((logs / "reward.json").read_text())["reward"])
+    return None
+
+
+def task_of(task, cache, grader=True):
+    """The task's folder, the places it may leave its file (some name two) and
+    where its commands start."""
+    folder = fetch(task, cache, grader)
+    toml = tomllib.loads((folder / "task.toml").read_text())
+    if toml["metadata"]["grading"] != "checks":
+        sys.exit(f"{task} needs an LLM judge, which this script does not call")
+    if not toml["artifacts"]:
+        sys.exit(f"{task} names no file to hand in")
+    return folder, toml["artifacts"], workdir_of(toml, folder)
+
+
+def graded(folder, no_grader):
+    """Whether a run scores its files itself: the grader is there, and the run
+    was not told to leave it for later."""
+    return (folder / "tests").is_dir() and not no_grader
+
+
+def score(task, cache, file, out, plain, at=None):
+    """Scores one file that a run without a grader left behind, put where the
+    run left it (`at`) or else at the first place the task names."""
+    folder, artifacts, _ = task_of(task, cache)
+    if not (folder / "tests").is_dir():
+        sys.exit(f"{folder} has no tests/: score from a folder that holds the task's grader")
+    print("sha256", hashlib.sha256(file.read_bytes()).hexdigest(), flush=True)
+    value = grade(image(task, folder, out, plain), folder, f"ple-{out.name}", at or artifacts[0], file, out)
+    if value is None:
+        sys.exit(f"the grader gave no score; see {out / 'grader.log'}")
+    print("score", value)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--kit", type=pathlib.Path, required=True, help="a clone of google-research/ple")
+    ap.add_argument("--kit", type=pathlib.Path, help="a clone of google-research/ple")
     ap.add_argument("--out", type=pathlib.Path, required=True, help="a new folder, outside git")
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--model")
+    ap.add_argument("--base-url")
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--minutes", type=int, default=45)
     ap.add_argument("--effort", default="high")
@@ -186,16 +273,28 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, help="where the dataset's tasks are kept, outside git")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
+    ap.add_argument("--together", action="store_true", help="every repeat at once")
+    ap.add_argument("--score", type=pathlib.Path, help="score this file and run nothing else")
+    ap.add_argument("--at", help="with --score: where in the container the run left the file")
+    ap.add_argument("--no-grader", action="store_true",
+                    help="fetch the task without its tests/ and score nothing: its file is hashed here and scored later")
     ap.add_argument("--hours", type=float, default=1000, help="start no run that could end later than this")
     ap.add_argument("--stop-if-empty", action="store_true",
                     help="no further repeat after one in which no harness delivered a file")
     ap.add_argument("--window", type=int, default=262144, help="the context every harness is told it has")
     ap.add_argument("--plain-image", action="store_true",
-                    help="build the task's Dockerfile as it is: the Debian mirror is within reach")
+                    help="build the task's Dockerfile as it is, where no proxy stands before the package indexes")
     a = ap.parse_args()
+    out = a.out.resolve()
+    if a.score:
+        out.mkdir(parents=True)
+        return score(a.task, a.cache or out.parent / "dataset", a.score.resolve(), out, a.plain_image, a.at)
+    if not (a.kit and a.model and a.base_url):
+        ap.error("a run needs --kit, --model and --base-url")
+    if a.in_turn and a.together:
+        ap.error("--in-turn and --together exclude each other")
     if not os.environ.get("MODEL_API_KEY"):
         sys.exit("MODEL_API_KEY is not set (behind a proxy that puts the key in, any placeholder)")
-    out = a.out.resolve()
     out.mkdir(parents=True)
     arms = a.arms.split(",")
 
@@ -213,12 +312,7 @@ def main():
            "--require-hashes", "--no-deps", "-r", READERS / "requirements.txt")
     ask_model(a.base_url, a.model)
 
-    folder = fetch(a.task, a.cache or out.parent / "dataset")
-    toml = tomllib.loads((folder / "task.toml").read_text())
-    if toml["metadata"]["grading"] != "checks":
-        sys.exit(f"{a.task} needs an LLM judge, which this script does not call")
-    [artifact] = toml["artifacts"]
-    workdir = toml["environment"]["workdir"]
+    folder, artifacts, workdir = task_of(a.task, a.cache or out.parent / "dataset", not a.no_grader)
     tag = image(a.task, folder, out, a.plain_image)
 
     ours = [target / "om-ple"]
@@ -261,7 +355,10 @@ def main():
             for name, (box, d, _) in running.items():
                 sh("docker", "stop", "-t", "1", box, stdout=subprocess.DEVNULL)
                 r = json.loads((d / "result.json").read_text())
-                r["delivered"], r["score"] = grade(tag, folder, box, artifact, d)
+                file, r["sha256"], r["artifact"] = take(box, artifacts, d)
+                r["delivered"] = file is not None
+                here = graded(folder, a.no_grader)
+                r["score"] = grade(tag, folder, box, r["artifact"] or artifacts[0], file, d) if here else None
                 table[name] = r
                 print(name, *(r.get(c) for c in COLUMNS), sep=" | ", flush=True)
         finally:
@@ -273,18 +370,21 @@ def main():
             {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes, "arms": table}, indent=1))
 
     print("harness", *COLUMNS, sep=" | ", flush=True)
-    for turn in range(a.repeats):
-        at = turn % len(arms)
-        names = [arm if a.repeats == 1 else f"{arm}.{turn + 1}" for arm in arms[at:] + arms[:at]]
-        for group in [[n] for n in names] if a.in_turn else [names]:
-            # A run is followed by its grading, a few minutes at most.
-            if time.time() - began + a.minutes * 60 + 300 > a.hours * 3600:
-                print(f"{', '.join(group)}: not started, the hours are used up", flush=True)
-                continue
-            play(group)
-        if a.stop_if_empty and not any(table[n]["delivered"] for n in names if n in table):
-            print(f"round {turn + 1}: no harness delivered a file, so no further round is run", flush=True)
-            break
+    if not graded(folder, a.no_grader):
+        print("no grader for this run: nothing is scored here", flush=True)
+    todo, per_turn = groups(arms, a.repeats, a.in_turn, a.together), len(arms) if a.in_turn else 1
+    for i, group in enumerate(todo):
+        # A run is followed by its grading, a few minutes at most.
+        if time.time() - began + a.minutes * 60 + 300 > a.hours * 3600:
+            print(f"{', '.join(group)}: not started, the hours are used up", flush=True)
+            continue
+        play(group)
+        if a.stop_if_empty and (i + 1) % per_turn == 0:
+            names = [n for g in todo[i + 1 - per_turn:i + 1] for n in g]
+            if not any(table[n]["delivered"] for n in names if n in table):
+                print(f"{', '.join(names)}: no file delivered, so no further round is run", flush=True)
+                break
+
     def rounds(arm):
         return [table.get(arm if a.repeats == 1 else f"{arm}.{i + 1}") for i in range(a.repeats)]
 

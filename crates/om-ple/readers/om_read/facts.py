@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .units import SPELLINGS
 
-READER_VERSION = "om_read/0.2"
+READER_VERSION = "om_read/0.3"
 
 # Units the dev briefs and their documents use. Longest first, so "kVA" wins
 # over "V" and "ft/s" over "ft". Matched case-sensitively, because "mA" and
@@ -162,6 +162,11 @@ class Unread:
     rendered: str | None = None
 
 
+class Malformed(ValueError):
+    """The file breaks the shape its format gives it, where a reader stands on
+    that shape. The words say where, so that whoever wrote the file can mend it."""
+
+
 @dataclass
 class Reading:
     document: str
@@ -170,6 +175,9 @@ class Reading:
     revision_hints: list[dict] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
     unread: list[Unread] = field(default_factory=list)
+    # Why the reader could not open the document at all. What `unread` lists
+    # beside it is missing from a reading that still stands.
+    broken: str | None = None
     # Every line of prose with its place, so a requirement with no number in
     # it ("conductors shall be copper") can still be cited word for word.
     lines: list[dict] = field(default_factory=list)
@@ -177,6 +185,11 @@ class Reading:
     def add(self, fact: Fact) -> None:
         fact.document = self.document
         self.facts.append(fact)
+
+    def fail(self, reason: str) -> None:
+        """The document could not be opened, and why."""
+        self.unread.append(Unread({"document": True}, reason))
+        self.broken = reason
 
     def line(self, text: str, place: dict) -> None:
         """Records one line of text and the quantities in it. A line that itself
