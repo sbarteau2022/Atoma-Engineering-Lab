@@ -1209,3 +1209,37 @@ fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
     );
     assert!(!out.join("enrol").exists());
 }
+
+/// The command the model edited can leave a pipe where a protected file was.
+/// The gate reads that file without the jail, so it must not wait there.
+#[test]
+fn a_pipe_in_a_protected_files_place_does_not_hold_the_gate() {
+    let dir = TempDir::new("gate-pipe");
+    let work = dir.path().join("ws");
+    std::fs::create_dir_all(&work).unwrap();
+    mkfifo(&work.join("test.txt"));
+    let gate = dir.path().join("gate.txt");
+    let text = format!(
+        "om-loop gate v1\nprogram true\nwall-seconds 30\nprotect test.txt {}\n",
+        sha(b"x")
+    );
+    std::fs::write(&gate, text).unwrap();
+    let mut args = Command::new(recorder_path());
+    args.args(["gate", "--gate"])
+        .arg(&gate)
+        .arg("--dir")
+        .arg(&work);
+    let mut child = args.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let began = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if began.elapsed().as_secs() >= 20 {
+            child.kill().unwrap();
+            panic!("the gate still waits at the pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("test.txt"), "{said}");
+}

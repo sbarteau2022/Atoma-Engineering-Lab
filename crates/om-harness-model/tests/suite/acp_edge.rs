@@ -1354,3 +1354,14 @@ fn a_commit_in_a_submodule_is_not_a_control_change() {
         );
     }
 }
+
+/// The git configuration is in the tree the model's commands write. A pipe in
+/// its place must not hold the reading of the control files.
+#[test]
+fn a_pipe_in_the_git_configs_place_does_not_hold_the_reading() {
+    let dir = TempDir::new("control-pipe");
+    std::fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
+    mkfifo(&dir.path().join(".git/config"));
+    let root = dir.path().to_path_buf();
+    comes_back(move || om_harness_model::acp::control_files(&root));
+}

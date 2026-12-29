@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -525,4 +526,18 @@ pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
     let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head, "replay gave another chain");
     (plan, log)
+}
+
+/// What `run` gives, or a failure when it has not come back after 20 s: a
+/// read that waits for a pipe's other end never does.
+pub fn comes_back<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(run()));
+    told.recv_timeout(Duration::from_secs(20))
+        .expect("it did not come back")
+}
+
+pub fn mkfifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success());
 }

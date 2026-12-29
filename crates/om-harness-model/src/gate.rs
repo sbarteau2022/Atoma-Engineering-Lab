@@ -91,6 +91,8 @@
 //! (the recorded verifier of `om_harness::agent::replay`).
 
 use crate::dispatch::{decimal, digest_from_hex};
+use crate::tree::read_file;
+use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -495,7 +497,8 @@ impl ReadyGate {
             .protect
             .iter()
             .filter(|(path, want)| {
-                std::fs::read(self.dir.join(path)).ok().map(|b| sha256(&b)) != Some(*want)
+                let now = read_file(&self.dir.join(path), READ_LIMIT);
+                now.ok().map(|b| sha256(&b)) != Some(*want)
             })
             .map(|(path, _)| path.clone())
             .collect();

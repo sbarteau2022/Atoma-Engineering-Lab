@@ -38,9 +38,8 @@
 //! resolved once at [`DirWorkspace::open`]; and a hard link inside the
 //! root to a file outside it, which is the same file by device and inode
 //! and is read (a hard link is not a symbolic link and cannot be told from
-//! the file's own name). `O_NOFOLLOW` is not used: it would need the `libc`
-//! crate as a direct dependency of this crate, and the identity check
-//! above refuses the same swaps.
+//! the file's own name). The open is `om_harness::open_to_read`, so a pipe
+//! put at the name after the first walk is not waited at.
 //!
 //! The declared commit is not checked against the directory: nothing here
 //! can prove which commit its files are at.
@@ -160,10 +159,14 @@ impl DirWorkspace {
             return Err(WorkspaceFault::TooLarge);
         }
         between();
-        let file = match fs::File::open(self.root.join(text)) {
+        let file = match om_harness::open_to_read(&self.root.join(text), u64::MAX) {
             Ok(f) => f,
             Err(e) if e.kind() == ErrorKind::NotFound => return Err(WorkspaceFault::Missing),
-            Err(e) => return Err(WorkspaceFault::Unreadable(e.to_string())),
+            Err(e) => {
+                // The walk says what stands there now, a link by its own name.
+                self.walk(text)?;
+                return Err(WorkspaceFault::Unreadable(e.to_string()));
+            }
         };
         let held = file
             .metadata()

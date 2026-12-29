@@ -1878,7 +1878,7 @@ fn take_file(root: &Path, path: &Path, found: &mut BTreeMap<String, Digest32>) {
     } else if meta.is_file() {
         use std::io::Read;
         let mut bytes = Vec::new();
-        match std::fs::File::open(path)
+        match om_harness::open_to_read(path, u64::MAX)
             .and_then(|f| f.take(CONTROL_FILE_MAX).read_to_end(&mut bytes))
         {
             Ok(_) => {
@@ -1951,7 +1951,8 @@ fn take_module(
 fn hooks_path(tree: &Path, config: &Path) -> Option<PathBuf> {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(config)
+    // Git follows a link here; a pipe at its end is still not waited at.
+    om_harness::open_to_read(&std::fs::canonicalize(config).ok()?, u64::MAX)
         .ok()?
         .take(CONTROL_FILE_MAX)
         .read_to_string(&mut text)

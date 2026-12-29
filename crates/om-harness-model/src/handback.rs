@@ -54,6 +54,7 @@
 
 use crate::govern::Prediction;
 use crate::slice_command::manifest_of;
+use crate::tree::read_file;
 use crate::workspace::DirWorkspace;
 use om_code::contract::{ask_of, check, crossings, issue, issue_over, moved, Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
@@ -61,6 +62,7 @@ use om_contract::{open_points, path_word, Bound, Contract, Ends, Handback, Place
 use om_harness::agent::code::{CodePort, FileFact, FileLevel};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
+use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion, LoopPlan};
 use om_harness::{sha256, DeliverableStore, DirStore, LoopLog, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
@@ -169,10 +171,9 @@ impl HeldTree {
 fn held(dir: &Path, m: &Manifest, path: &str) -> Option<Vec<u8>> {
     let e = m.get(path.as_bytes())?;
     let full = dir.join(path);
-    if !full.symlink_metadata().ok()?.is_file() {
-        return None;
-    }
-    std::fs::read(full).ok().filter(|b| sha256(b) == e.content)
+    read_file(&full, READ_LIMIT)
+        .ok()
+        .filter(|b| sha256(b) == e.content)
 }
 
 impl Tree for HeldTree {

@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, Metadata, Permissions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -139,10 +139,15 @@ pub fn at(root: &Path, path: &[u8]) -> PathBuf {
     }
 }
 
-/// Opens `path`, which must be there itself and not by way of a link (the
-/// module text). `path` is absolute and free of links up to the tree's root.
+/// Opens the directory or regular file at `path`, which must be there itself
+/// and not by way of a link (the module text). `path` is absolute and free of
+/// links up to the tree's root.
 fn open(path: &Path) -> Result<File, Fault> {
-    let file = File::open(path).map_err(|e| fault("open", path, e))?;
+    let meta = fs::symlink_metadata(path).map_err(|e| fault("open", path, e))?;
+    if meta.is_symlink() {
+        return Err(Fault::Moved(format!("{} is now a link", path.display())));
+    }
+    let file = open_as(path, &meta).map_err(|e| fault("open", path, e))?;
     #[cfg(target_os = "linux")]
     {
         let real = fs::read_link(held(&file)).map_err(|e| fault("find", path, e))?;
@@ -152,6 +157,29 @@ fn open(path: &Path) -> Result<File, Fault> {
         }
     }
     Ok(file)
+}
+
+/// Opens what `meta` says stands at `path`, without waiting at a pipe that
+/// took its place since: a directory by a name only a directory answers to.
+fn open_as(path: &Path, meta: &Metadata) -> io::Result<File> {
+    match meta.is_dir() {
+        true => File::open(path.join(".")),
+        false => om_harness::open_to_read(path, u64::MAX),
+    }
+}
+
+/// The bytes of the regular file at `path`, at most `most`: for a file a
+/// command may have replaced. A link at the name is not followed, and a pipe
+/// or a device is refused without waiting at it.
+pub fn read_file(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    om_harness::open_to_read(path, most)?
+        .take(most.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    match bytes.len() as u64 > most {
+        true => Err(io::Error::other(format!("longer than {most} bytes"))),
+        false => Ok(bytes),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -601,7 +629,8 @@ fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, F
             return Ok(known.cloned().expect("matched above"));
         }
     }
-    if File::open(full).is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) {
+    let readable = om_harness::open_to_read(full, u64::MAX);
+    if readable.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) {
         return Ok(Node::Odd("a file that cannot be read".to_string()));
     }
     let bytes = contents(full)?;
@@ -695,7 +724,8 @@ fn set_mode(path: &Path, mode: u32) -> Result<(), Fault> {
 
 /// Works on a file with no write permission too: its owner may set times.
 fn set_mtime(path: &Path, mtime: SystemTime) -> Result<(), Fault> {
-    File::open(path)
+    fs::symlink_metadata(path)
+        .and_then(|meta| open_as(path, &meta))
         .and_then(|f| f.set_modified(mtime))
         .map_err(|e| fault("set the time of", path, e))
 }
@@ -869,6 +899,23 @@ mod tests {
             assert_eq!(fs::read(d.join(&name)).unwrap(), b"y");
         }
         assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
+        remove(&d).unwrap();
+    }
+
+    /// A script that outlived its supervisor can put a pipe in a file's
+    /// place between a look and the read.
+    #[test]
+    fn a_pipe_is_refused_and_not_waited_at() {
+        let d = tmp("pipe");
+        let pipe = d.join("p");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(contents(&pipe)));
+        let got = told
+            .recv_timeout(Duration::from_secs(20))
+            .expect("it waits");
+        assert!(got.is_err(), "{got:?}");
         remove(&d).unwrap();
     }
 }
