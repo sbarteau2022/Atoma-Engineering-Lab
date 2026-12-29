@@ -995,8 +995,14 @@ mod tests {
             let dir = tmp();
             let mut s = blocked(&dir);
             s.spill(&[1; 32], [1; 64]).unwrap();
-            s.spill(&[2; 32], [2; 32]).unwrap();
+            // The writer may have answered already, and then this call is the
+            // first to return the failure (night review 2026-12-29: about one
+            // run in eight under load).
+            let second = s.spill(&[2; 32], [2; 32]);
             let first = s.flush().unwrap_err().to_string();
+            if let Err(e) = second {
+                assert_eq!(e.to_string(), first);
+            }
             assert!(first.contains("cannot write a restore point"), "{first}");
             assert!(first.contains(&hex(&[1; 32])), "{first}");
             let again = [
