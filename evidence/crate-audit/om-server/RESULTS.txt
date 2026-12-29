@@ -36,7 +36,7 @@ AFTER THE REVIEW (the findings are in the SITREP)
   The test of a server whose edge.log takes no more needs root and the immutable flag; without them it says NOT CHECKED.
   crate_bits.sh was not run again.
 
-APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): 387 tests pass, none fails; 13 are set aside (real models, timings).
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): 418 tests pass, none fails; 13 are set aside (real models, timings).
 
 PLANTED FAULTS (GitHub: 246 of 1,872 unnoticed, 12 out of time; 258 lines judged here)
   Where each of the 258 stands after the work:

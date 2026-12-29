@@ -73,6 +73,7 @@ LIMITS, stated: the server listens on every interface with no password and no TL
 exit code is that of the last program of its pipe. Where two answers name the elements of a list in different ways, their values are said to
 be in one and not the other.
 
-APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): 111 tests pass, the library's 69 and all 24 of the served protocol among them; 20 fail, 18 of
-tests/brigade.rs and 2 of tests/limits.rs. In these the machine the test runs on plays the task's container: they need GNU find and cp, or
-/proc, which macOS lacks. The container is always Linux, and there they pass. So on a Mac the entry is shown up to the container and no further.
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): 207 tests pass, all 24 of the served protocol among them; 36 fail,
+15 of the library's, 19 of tests/brigade.rs and 2 of tests/limits.rs. In these the machine the test runs on plays the task's container: they
+need GNU `timeout`, `find` and `cp`, or /proc, which macOS lacks. The container is always Linux, and there they pass. So on a Mac the entry is
+shown up to the container and no further.

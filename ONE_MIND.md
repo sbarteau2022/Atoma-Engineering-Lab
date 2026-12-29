@@ -1314,7 +1314,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: the owner against an agent's work. Held by: reading again before writing, and refusing what cannot be read. If a layer fails: a named refusal, and the target stands as it was. Off by: nothing. Shown by: `crates/om-frontier/tests/frontier.rs`, `crates/om-freeze/tests/planted.rs`, `crates/om-bench/tests/`.
 
-**29 to 31. `om-ple`, `om-server`, `om-drive` (audited together on main `366dca2e`).** 16,167, 26,142 and 19,150 lines of source before, 16,452, 27,134 and 19,431 after; 0, 3 and 3 dependents. They are what a request meets: the entry for the engineering competition, the inference server, and the loop that runs the engine and writes the record. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+**29 to 31. `om-ple`, `om-server`, `om-drive` (audited together on main `366dca2e`).** 16,167, 26,142 and 19,150 lines of source before, 20,468, 27,297 and 19,970 after, most of the growth being tests; 0, 3 and 3 dependents. They are what a request meets: the entry for the engineering competition, the inference server, and the loop that runs the engine and writes the record. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1332,7 +1332,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Predictions checked* (`evidence/crate-audit/om-{ple,server,drive}/`, preregistered). 200,000 changed request bodies to the server and 100,000 changed model replies to the entry: 0 panics, 0 answers of 500. 100,000 streamed chat replies cut at random: the same words, calls and counts as the whole reply. 3,315 packages written to escape their folder: none did. 39,333 cut and zero-filled journals and 20,496 flipped bytes: none read as a shorter run. One was wrong: `verify` took a relay log without its last newline; it refuses it now.
 
-*Planted faults.* On GitHub 561 of 2,442 (`om-ple`), 246 of 1,872 (`om-server`) and @D (`om-drive`) went unnoticed. After new tests about 49 are left in `om-ple`, 4 of them in the finish gate and the second route; in `om-server` 16, with 25 more in code that only builds or runs on a device; in `om-drive` @E. Each is listed with its reason in the crate's RESULTS.txt. They showed one fault: a request of one message was marked for the provider's cache twice, the same key written twice in one object.
+*Planted faults.* On GitHub 561 of 2,442 (`om-ple`), 246 of 1,872 (`om-server`) and 247 of 2,000 (`om-drive`) went unnoticed. After new tests about 49 are left in `om-ple`, 4 of them in the finish gate and the second route; in `om-server` 16, with 25 more in code that only builds or runs on a device; in `om-drive` about 138, 9 of them in the files a run is verified by. Each is listed or counted with its reason in the crate's RESULTS.txt. They showed one fault: a request of one message was marked for the provider's cache twice, the same key written twice in one object.
 
 *What changes for a reader of old records.* Nothing recorded, no format and no policy text. All 15 committed relay records and the fixtures' runs verify with the same words. The last record of a run that died is dropped and counted where it was refused before when its damage was not at its end.
 

@@ -26,4 +26,4 @@ removed. A dynamic `import(...)` that stands alone is missed, though the module 
 LIMITS of the recorded method, left as they are: a swap that gives the same graph back counts as accepted (94 of 3,000 on the recorded
 component); three forms of TypeScript are misread (corpus_code.rs names them).
 
-APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 101 tests pass.
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): all 143 tests pass.
