@@ -63,8 +63,8 @@ use om_harness::agent::code::{CodePort, FileFact, FileLevel};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
 use om_harness::agent::workspace::READ_LIMIT;
-use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion, LoopPlan};
-use om_harness::{sha256, DeliverableStore, DirStore, LoopLog, VerifierPort, VerifyAnswer};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion};
+use om_harness::{sha256, DeliverableStore, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -607,10 +607,7 @@ impl VerifierPort for HandbackVerifier {
 /// The handback the sealed log of a run ends with. Refused when its plan names
 /// another checker or none: then nothing held its finish.
 pub fn of_run(run: &Path) -> Result<String, String> {
-    let read = |name: &str| {
-        std::fs::read(run.join(name)).map_err(|e| format!("cannot read the run's {name}: {e}"))
-    };
-    let plan = LoopPlan::decode(&read("plan.bin")?).map_err(|e| e.to_string())?;
+    let (plan, log, store) = crate::arms::sealed_run(run)?;
     let checker = plan.parts().verifier.as_ref().map(|v| v.name.as_slice());
     if checker != Some(HANDBACK.as_bytes()) {
         return Err(format!(
@@ -618,10 +615,6 @@ pub fn of_run(run: &Path) -> Result<String, String> {
             checker.map_or("none".into(), String::from_utf8_lossy)
         ));
     }
-    let head = String::from_utf8_lossy(&read("loop.head")?).into_owned();
-    let head = crate::dispatch::digest_from_hex(head.trim())
-        .ok_or_else(|| "the run's loop.head is not a digest".to_string())?;
-    let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| e.to_string())?;
     let mut found = None;
     for entry in log.entries() {
         let EntryKind::Turn(turn) = &entry.body().kind else {
@@ -638,7 +631,6 @@ pub fn of_run(run: &Path) -> Result<String, String> {
         }
     }
     let summary = found.ok_or_else(|| "the run has no finish its checker took".to_string())?;
-    let store = DirStore::open(run.join("store")).map_err(|e| e.to_string())?;
     let bytes = store
         .get(&summary)
         .map_err(|e| e.to_string())?

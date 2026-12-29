@@ -260,6 +260,11 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
     let e = enrol(&ran, None).unwrap_err();
     assert!(e.contains("does not say the work is right"), "{e}");
     assert!(enrol(&ran, Some(b"PASS cargo test\n")).is_ok());
+    // Reading a run whose store is gone leaves no new folder in it.
+    std::fs::rename(ran.join("store"), ran.join("store.was")).unwrap();
+    assert!(of_run(&ran).is_err());
+    assert!(!ran.join("store").exists());
+    std::fs::rename(ran.join("store.was"), ran.join("store")).unwrap();
     for (path, text) in [("base/src/a.rs", A), ("base/src/b.rs", B)] {
         assert_eq!(std::fs::read_to_string(out.join(path)).unwrap(), text);
     }

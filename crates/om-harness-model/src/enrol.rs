@@ -646,15 +646,8 @@ pub fn judged(
 
 /// Reads a run folder, checks its chain and replays it.
 fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
-    let plan = LoopPlan::decode(&read(&run_dir.join("plan.bin"))?).map_err(|e| e.to_string())?;
-    let head = String::from_utf8_lossy(&read(&run_dir.join("loop.head"))?).into_owned();
-    let head = om_mind::command::parse_digest("loop.head", head.trim())?;
-    let log = LoopLog::read_verified(&run_dir.join("loop.log"), head).map_err(|e| e.to_string())?;
-    let at = run_dir.join("store");
-    if !at.is_dir() {
-        return Err(format!("the run has no store (dir={})", at.display()).into());
-    }
-    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let (plan, log, store) = crate::arms::sealed_run(run_dir)?;
+    let head = log.head();
     let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(format!(

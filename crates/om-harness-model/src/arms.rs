@@ -327,18 +327,32 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
     Ok(m)
 }
 
+/// A recorded run's folder opened to be read: its plan, its chain read
+/// against its head, and its store. Nothing is made in the folder.
+pub(crate) fn sealed_run(dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), String> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let plan = LoopPlan::decode(&read("plan.bin")?)
+        .map_err(|e| format!("plan.bin does not decode: {e}"))?;
+    let head = String::from_utf8_lossy(&read("loop.head")?).into_owned();
+    let head = crate::dispatch::digest_from_hex(head.trim())
+        .ok_or_else(|| format!("{}/loop.head is not a digest", dir.display()))?;
+    let log = LoopLog::read_verified(&dir.join("loop.log"), head)
+        .map_err(|e| format!("loop.log does not verify: {e}"))?;
+    let at = dir.join("store");
+    if !at.is_dir() {
+        return Err(format!("the run has no store (dir={})", at.display()));
+    }
+    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    Ok((plan, log, store))
+}
+
 /// A run's chain read against its head and replayed from its store, and that
 /// store.
 pub(crate) fn read_run(dir: &Path) -> Result<(LoopLog, DirStore), String> {
-    let head_text =
-        fs::read_to_string(dir.join("loop.head")).map_err(|e| format!("no loop.head: {e}"))?;
-    let head = crate::dispatch::digest_from_hex(head_text.trim())
-        .ok_or_else(|| "loop.head is not a digest".to_string())?;
-    let log = LoopLog::read_verified(&dir.join("loop.log"), head)
-        .map_err(|e| format!("loop.log does not verify: {e}"))?;
-    let plan = LoopPlan::decode(&fs::read(dir.join("plan.bin")).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("plan.bin does not decode: {e}"))?;
-    let store = DirStore::open_recorded(dir.join("store")).map_err(|e| e.to_string())?;
+    let (plan, log, store) = sealed_run(dir)?;
     replay_loop(&plan, &log, &store).map_err(|e| format!("the run does not replay: {e}"))?;
     Ok((log, store))
 }
