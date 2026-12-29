@@ -1283,6 +1283,9 @@ fn the_way_to_a_held_directory_does_not_go_by_its_name() {
     let (dir, away) = (top.join("record"), top.join("away"));
     let (held, _) = hold(&dir).unwrap();
     let Some(way) = held.way() else {
+        if cfg!(target_os = "macos") {
+            panic!("no way to a held directory: /.vol did not lead to it");
+        }
         assert!(!cfg!(target_os = "linux") || fs::metadata("/proc/self/fd").is_err());
         eprintln!(
             "NOT CHECKED (machine): the way to a held directory. This system gives none \
@@ -1298,7 +1301,7 @@ fn the_way_to_a_held_directory_does_not_go_by_its_name() {
     set(&top, 0o077);
     let written = fs::write(way.join("again"), b"there");
     set(&top, 0o755);
-    written.unwrap();
+    written.unwrap_or_else(|e| panic!("{}: not written under a closed folder: {e}", way.display()));
     assert_eq!(fs::read(away.join("again")).unwrap(), b"there");
     fs::remove_dir_all(&top).unwrap();
 }
