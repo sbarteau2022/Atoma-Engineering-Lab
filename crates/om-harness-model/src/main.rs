@@ -3573,6 +3573,17 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Writes `run.txt`: made for its owner alone, as the one an error leaves is.
+fn write_run_record(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// The words of each failure the chain records by kind only.
 /// A lane as `run.txt` and the console show it.
 fn lane_text(lane: &Lane) -> String {
@@ -4383,6 +4394,25 @@ fn run_in(
         sums.push_str(&format!("{}  {meta_name}\n", sha256(meta.as_bytes())));
     }
     write(&out.join("transcript.sha256"), sums.as_bytes())?;
+    // The lines `run.txt` states of a run however it ended.
+    let shared_lines = |log: &LoopLog| {
+        [
+            mcp_lines(&args, turn_port.as_ref()),
+            library_lines(&plan, library.as_ref()),
+            executor_lines(&args),
+            grant_lines.clone(),
+            reach.clone(),
+            args.kit.as_ref().map(|k| k.line()).unwrap_or_default(),
+            work_lines(&args),
+            gate.as_ref().map(gate_line).unwrap_or_default(),
+            contract_line.clone(),
+            coord_lines(&args),
+            builtin_lines(&args, &plan, &engine),
+            model_end_lines(&plan),
+            later_lines(&plan, log),
+        ]
+        .concat()
+    };
     let run = match ran {
         Ok(run) => run,
         Err(abort) => {
@@ -4396,19 +4426,7 @@ fn run_in(
             text.push_str(&times);
             text.push_str(&step_lines);
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
-            text.push_str(&mcp_lines(&args, turn_port.as_ref()));
-            text.push_str(&library_lines(&plan, library.as_ref()));
-            text.push_str(&executor_lines(&args));
-            text.push_str(&grant_lines);
-            text.push_str(&reach);
-            text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-            text.push_str(&work_lines(&args));
-            text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
-            text.push_str(&contract_line);
-            text.push_str(&coord_lines(&args));
-            text.push_str(&builtin_lines(&args, &plan, &engine));
-            text.push_str(&model_end_lines(&plan));
-            text.push_str(&later_lines(&plan, &abort.log));
+            text.push_str(&shared_lines(&abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
             }
@@ -4430,7 +4448,7 @@ fn run_in(
             text.push_str(&fault_lines(&abort.faults));
             text.push_str(end.before);
             text.push_str(&end.before_the_record().0);
-            write(&end.way()?.join("run.txt"), text.as_bytes())?;
+            write_run_record(&end.way()?.join("run.txt"), text.as_bytes())?;
             end.recorded = true;
             say_part!("{text}");
             say!("written under {}", end.out.dir().display());
@@ -4520,19 +4538,7 @@ fn run_in(
             },
         );
     }
-    text.push_str(&mcp_lines(&args, turn_port.as_ref()));
-    text.push_str(&library_lines(&plan, library.as_ref()));
-    text.push_str(&executor_lines(&args));
-    text.push_str(&grant_lines);
-    text.push_str(&reach);
-    text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-    text.push_str(&work_lines(&args));
-    text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
-    text.push_str(&contract_line);
-    text.push_str(&coord_lines(&args));
-    text.push_str(&builtin_lines(&args, &plan, &engine));
-    text.push_str(&model_end_lines(&plan));
-    text.push_str(&later_lines(&plan, &run.log));
+    text.push_str(&shared_lines(&run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
@@ -4599,7 +4605,7 @@ fn run_in(
     text.push_str(end.before);
     let (folder_lines, unkept) = end.before_the_record();
     text.push_str(&folder_lines);
-    write(&end.way()?.join("run.txt"), text.as_bytes())?;
+    write_run_record(&end.way()?.join("run.txt"), text.as_bytes())?;
     end.recorded = true;
     say_part!("{text}");
     say!("written under {}", end.out.dir().display());

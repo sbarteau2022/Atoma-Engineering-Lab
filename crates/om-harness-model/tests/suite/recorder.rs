@@ -44,6 +44,12 @@ fn the_run_folder_is_closed_to_other_accounts() {
         assert_eq!(mode, 0o700, "{}", out.display());
         // The run inside it is whole: the folder is closed, not the run.
         assert!(out.join("loop.head").is_file());
+        let run = std::fs::metadata(out.join("run.txt")).unwrap();
+        assert_eq!(
+            run.permissions().mode() & 0o077,
+            0,
+            "run.txt is its owner's"
+        );
     }
 }
 

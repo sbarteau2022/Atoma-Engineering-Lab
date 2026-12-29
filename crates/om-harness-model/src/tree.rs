@@ -1044,7 +1044,9 @@ mod tests {
         fs::write(d.join("f"), "x").unwrap();
         std::os::unix::fs::symlink("f", d.join("l")).unwrap();
         std::os::unix::fs::symlink("/dev/zero", d.join("z")).unwrap();
-        let made = std::process::Command::new("mkfifo").arg(d.join("p")).status();
+        let made = std::process::Command::new("mkfifo")
+            .arg(d.join("p"))
+            .status();
         assert!(made.unwrap().success());
         assert_eq!(read_what(&d.join("f"), "record").unwrap(), b"x");
         assert_eq!(read_named(&d.join("l"), "record").unwrap(), b"x");
