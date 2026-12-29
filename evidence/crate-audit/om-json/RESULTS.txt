@@ -12,6 +12,7 @@ A3  HOLDS for strings without escapes, 20 MB, ms: read 34 -> 4.3, write 80 -> 3.
     Where one character in ten is escaped: read 35 -> 37, write 79 -> 30; one in three: read 39 -> 62 (SLOWER), write 75 -> 57; all: read
     49 -> 54, write 37 -> 41.
 A4  HOLDS. 6 of 238 planted faults unnoticed (2.5 %). One has a test now; the other five change nothing that can be seen.
+    Once more after the review: 7 of 252 (2.8 %). One has a test and one condition was needless and is gone; the other five change only time.
 List B is a forecast to the end of 2028 and stands open.
 
 FIXES

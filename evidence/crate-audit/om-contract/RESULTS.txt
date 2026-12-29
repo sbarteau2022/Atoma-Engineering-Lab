@@ -8,7 +8,7 @@ checked by tests and planted faults, not by a second reviewer. The owner's word 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. 200,000 edits of true records: 0 panics, 0 texts taken that render back to other bytes.
 A2  WRONG at first: 38 of 343 planted faults went unnoticed (11 %) on GitHub's machines. After one round of tests the 170 faults of handback.rs
-    and text.rs were planted again: 168 noticed, 2 that do not build, 0 unnoticed; the one of bound.rs has a test.
+    and text.rs were planted again: 168 noticed, 2 that do not build, 0 unnoticed. All of them once more after the review: 1 of 355 unnoticed, tested now.
 A3  HOLDS. 1,000 places in one file of 1 MiB: 121.2 ms before, 1.31 ms after (92 times).
 List B is a forecast to the end of 2028 and stands open.
 

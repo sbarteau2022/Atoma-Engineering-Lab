@@ -1,0 +1,33 @@
+om-contract, om-calc and om-json, independent review 1 (2026-12-29, at 937128b9), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. One review for the
+three crates (ONE_MIND 3.3.2, crates 17 to 19); the files beside om-contract and om-json only name this one. Numbers after the fixes are in each
+crate's RESULTS.txt.
+
+VERDICT OF THE REVIEW: om-json can be certified, nothing in it broke. om-calc and om-contract not before R1 to R3 and R10. Every fault it found was
+on main before this audit too.
+How it looked: 4,000,000 random texts through the old and the new JSON reader and serde_json, 0 differences but those stated; the calculator against
+mpmath and its workbook against a spreadsheet; formulas made to grow; rechecks made to deceive; handbacks written to lie.
+
+HIGH
+R1   om-calc: interp nested 31 times (497 characters) made writing the workbook ask for 7 GB and ended the process. FIXED (CAL-12).
+
+MEDIUM
+R2   om-calc: the sheet's floor and ceil differ from the calculator's near a whole number. FIXED (CAL-13).
+R3   om-calc: a first formula in the disguise of cos(0), exp(0), abs, max(x,x) or a flat table was taken as a second route. FIXED (CAL-14).
+R10  om-contract: a use moved from the top of a file into a test module counted as holding, and the true answer "changed" was refused.
+     FIXED (CON-8).
+
+LOW
+R4   om-calc: a corrected source or reason was dropped as "the same". FIXED (CAL-15): said, and not taken.
+R5   om-calc: a given with a formula, a line with a value. FIXED (CAL-16).
+R6   om-calc: a small result refused though enough digits are known. FIXED (CAL-17).
+R7   om-calc: a power worked out by a function refused for a number without a unit. FIXED (CAL-17).
+R8   om-calc: _x0041_ in the sheet's text; its first sentence; min of one value. FIXED (CAL-18).
+R9   om-calc: the sheet's check for zero is 1e-9 in the line's own unit; a bound for an inexact power of what may be zero had a gap.
+     STATED; refused.
+R11  om-contract: a law counted a copy of an evidence file as evidence of its own. FIXED (CON-9).
+R12  om-contract: the README on paths; the need of a resource bound; words parted by white space; characters nobody sees that Unicode's list
+     leaves out. FIXED or STATED.
+R13  om-hosted: a key a server wrote with \/ or \u00e9 and an error quoted again showed in our error. FIXED (JSN-6), in the shared reader.
+
+NOT LOOKED AT by the reviewer: macOS and big-endian builds (run by us since), and a second look at what was fixed after it.
