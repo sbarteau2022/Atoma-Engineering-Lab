@@ -1,7 +1,7 @@
 // Provenance: written in Atoma-Engineering-Lab for packet T-S1c (ONE_MIND.md 3.4.5.3). No source counterpart.
 // PROPOSED.
 //
-// The sweep and the digest of crates/om-pmath/tests/pmath.rs, for the C++ suites: every 4099th float32 bit pattern,
+// The sweep and the digest of the pinned math, for the C++ suites: every 4099th float32 bit pattern,
 // then 12 special values; FNV-1a 64 over the outputs' bits, little end first, every NaN read as 0x7fc00000. And
 // the file native/rt/pmath_digests.txt that holds the digests, read from the repository root.
 #pragma once

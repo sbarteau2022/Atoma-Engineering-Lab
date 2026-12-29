@@ -3860,10 +3860,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "om-pmath"
-version = "0.1.0"
-
-[[package]]
 name = "om-prereg"
 version = "0.1.0"
 
