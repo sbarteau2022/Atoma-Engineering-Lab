@@ -15,7 +15,8 @@ mkdir -p "$out/quick" "$out/whole"
 # A fault that asks for memory without end fails here; without the limit it starves the machine, and GitHub loses the job.
 ulimit -v "${MEMORY_KB:-5000000}"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2
-faults=(cargo mutants --package "$crate" --test-tool nextest --build-timeout 600
+# The copy it works in takes the history along: some tests read it.
+faults=(cargo mutants --package "$crate" --copy-vcs=true --test-tool nextest --build-timeout 600
     --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}" ${FEATURES:+--features "$FEATURES"})
 
 # cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.

@@ -12,15 +12,16 @@ on:
     paths: [.github/workflows/crate-heavy.yml, scripts/verify/crate_faults.sh]
 
 concurrency:
-  group: crate-heavy-${{ github.ref }}
+  # Named for its crates, so that the next set does not stop this one.
+  group: crate-heavy-26-28-31-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  CRATES: om-ple om-server
-  SLOW: "relay_load|far_more_live_requests|served_lane_run|served_chat_whose_history|larger_than_the_largest|longer_than_the_largest"
+  CRATES: om-drive om-frontier om-bench om-freeze
+  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
@@ -33,6 +34,8 @@ jobs:
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # om-freeze's and om-bench's tests read the history
       - uses: dtolnay/rust-toolchain@stable
       - name: Name the machine
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
@@ -47,12 +50,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [om-ple, om-server]
+        crate: [om-drive, om-frontier, om-bench, om-freeze]
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # om-freeze's and om-bench's tests read the history
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
