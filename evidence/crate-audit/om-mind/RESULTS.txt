@@ -1,0 +1,15 @@
+om-mind: results against PREREG.txt.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Measured 2026-12-29 on a shared four-core machine. Release builds here are at optimisation level 1: at level 3 the engine's
+core crate ran the machine out of memory.
+
+A1  holds.  200 random damages (28 rows changed, 42 rows cut, 45 rows dropped, 43 summaries dropped, 42 summaries
+    overwritten) of a local copy of 400 atoms with a home that holds 300 of them: nothing owed was missing.
+A2  holds.  29 records were not served in those runs, each in a bucket the open named as refused.
+A3  holds.  The view digests of the cost runs are the recorded ones: 2,079 atoms 7ddee128...8c8736, 100,000 atoms
+    8f325c2f...58256d, old code and new.
+A4  holds, on one run of each.  Reopen at 100,000 atoms: 1.086 s before, 0.964 s after.
+A5  not run here: the crate is over 3,000 lines, so GitHub runs the planted faults.
+
+All thirteen tests of tests/faults.rs failed on the old code, each for its own finding, and pass. crate_bits.sh om-mind
+passes on aarch64 and s390x (without the engine). om-harness-model's tests pass with `mind`.

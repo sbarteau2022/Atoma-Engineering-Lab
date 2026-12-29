@@ -47,11 +47,6 @@ pub struct MindView {
 }
 
 impl MindView {
-    /// The view of an empty mind.
-    pub fn empty() -> Self {
-        MindView::build(Vec::new())
-    }
-
     /// Builds the view from every stored record. Records of a withdrawn run
     /// are left out (and counted); links and trajectories that point at an
     /// atom the view does not hold are left out and named.
@@ -89,7 +84,9 @@ impl MindView {
                 _ => loose.dangling_links.push(l.id()),
             }
         }
-        kept.sort_by_key(|a| (a.0, a.1, a.2.id().0));
+        // A link held twice is one link, at its highest version.
+        kept.sort_by_key(|a| (a.0, a.1, a.2.id().0, std::cmp::Reverse(a.2.version)));
+        kept.dedup_by_key(|a| a.2.id().0);
         let mut out = vec![0u32; atom_ids.len() + 1];
         for (f, _, _) in &kept {
             out[*f as usize + 1] += 1;
@@ -205,19 +202,6 @@ impl MindView {
             .take_while(|(r, _)| r == run)
             .map(|(_, p)| self.atom_ids[*p as usize])
             .collect()
-    }
-
-    /// The trajectory named `id`.
-    pub fn trajectory(&self, id: &Digest32) -> Option<&Trajectory> {
-        self.trajectories
-            .binary_search_by(|(t, _)| t.0.cmp(&id.0))
-            .ok()
-            .map(|i| &self.trajectories[i].1)
-    }
-
-    /// Every trajectory, sorted by id.
-    pub fn trajectories(&self) -> impl Iterator<Item = (&Digest32, &Trajectory)> {
-        self.trajectories.iter().map(|(id, t)| (id, t))
     }
 
     /// Every record the view serves, plus its withdrawals: what a rebuild

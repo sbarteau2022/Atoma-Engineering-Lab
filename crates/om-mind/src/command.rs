@@ -14,7 +14,9 @@
 //! ```
 //!
 //! `open` opens the mind (cloning from the home when one is given and
-//! reachable) and prints what it found, one `key value` per line. `mint`
+//! reachable) and prints what it found, one `key value` per line. A home holds
+//! rows only, so a cloned mind lacks the payloads it did not mint itself:
+//! `payloads_missing` counts them, and reading one is refused. `mint`
 //! mints each FILE's bytes as one atom of the class, for the run under the
 //! receipt, unplaced (the origin of H³ at phase zero), and with
 //! `--trajectory` the trajectory through them in the order given; it prints
@@ -197,6 +199,9 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
         out.push(format!("links {}", rep.links));
         out.push(format!("trajectories {}", rep.trajectories));
         out.push(format!("digest {}", rep.digest));
+        if rep.payloads_missing > 0 {
+            out.push(format!("payloads_missing {}", rep.payloads_missing));
+        }
         out
     };
     match sub {

@@ -16,12 +16,13 @@
 //! - an address per atom (Lorentz H³ in Q32.31 × a T² phase), kept out of the
 //!   atom's identity (rule 4: coordinates name, hashes authorize);
 //! - payload bytes in content-addressed files ([`blob`]), never in the
-//!   database;
+//!   database, and so never at a home: a home holds rows only;
 //! - a local SurrealKV copy cloned from a canonical home and written behind to
 //!   it, compared and checked bucket by bucket ([`bucket`], `sync`), refusing
 //!   a bad bucket by name while the rest proceeds (rule 2), and starting from
 //!   the local copy alone when the home is unreachable (rule 3);
-//! - withdrawal by provenance (`withdraw`);
+//! - withdrawal by provenance (`withdraw`), which erases the payload files no
+//!   other served atom names;
 //! - an in-memory view ([`view`]) that every read goes to, with no store
 //!   handle, so no read reaches the store (rule 1).
 //!
@@ -35,6 +36,8 @@
 //! `om-memory` keeps Qdrant Edge behind `edge` (R-2): the default build holds
 //! the records, the view and the payload files, and `Mind::open` refuses and
 //! names the feature.
+
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod blob;
 pub mod bucket;

@@ -74,3 +74,5 @@
 "pub(crate) const BM25_AVG_LEN: f64 = 256.0;" = "a constant, named in the configuration digest as text"
 "let number = |site: &str, v: f64| {" = "a constant checked for NaN and handed to the engine"
 "let mut scores: Vec<f32> = points.iter().map(|p| p.score).collect();" = "the engine's scores, ordered by total_cmp; the engine computes them, so they are not certified across machines"
+
+[om-mind]

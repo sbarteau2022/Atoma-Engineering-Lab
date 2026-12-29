@@ -30,3 +30,16 @@ Proven with programs run against the `surreal` build (the 9 gate tests pass ther
 **What is kept and why.** The bucket summaries (rule 2), the view (rule 1), the `absent` build (R-2), `Mind::link` (the only writer of one link, used by the gates).
 
 **Open for the owner.** Payloads and a home (MND-5). Whether a withdrawal erases payload bytes that no other atom names (MND-4; proposed: yes). Whether two machines may write one home before a server is run (MND-9).
+
+## After the fixes (2026-12-29)
+
+Results against the predictions: `evidence/crate-audit/om-mind/RESULTS.txt`.
+
+MND-1 to MND-12 are fixed, with the three suspected points: a damaged summary at the home did fail `open` as a whole and a lower
+version did replace a higher one; a wait on a server home now ends after 30 s. A withdrawal erases the payload files no other
+served atom names, noted in `DIR/erase` first. A home holds rows only: a clone says how many payloads it lacks. `graph.txt`
+shows the crate as it was before.
+
+Limits. A row damaged so that it still decodes, under its own id (an atom's placement, a link's counts), is kept when no other
+copy holds that record: its bucket is reported once, then summed again over it. A payload whose atom row is damaged when it is
+withdrawn is not erased. An erasure waits while an atom bucket is refused. A server home is not tested against a real server.
