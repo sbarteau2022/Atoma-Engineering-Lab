@@ -1,0 +1,193 @@
+budget 753664 median_candidate_ids 1845548.0 median_pressure 2.4488 scored_lookups 958
+left_out s043 loader Refused("transduce.ingress: the input is not UTF-8 (offset=1, bytes=966440)")
+left_out_total 1 of 96
+budget_used 32768
+budget_holds_every_candidate 0 of 958 held lookups
+held_positives 2588 cost_over_budget 154
+session s001 held lookups 0
+session s002 held lookups 0
+session s003 held lookups 0
+session s004 held lookups 0
+session s005 held lookups 0
+session s006 held lookups 0
+session s007 held lookups 0
+session s008 held lookups 0
+session s009 held lookups 8 PW=0/8 (0bp) PWS=0/8 (0bp) W=0/8 (0bp) MRU=0/8 (0bp) BM25=8/8 (10000bp) POP=0/8 (0bp) TH=0/8 (0bp) SP=0/8 (0bp)
+cost session s009 PW_word_pairs 12.5
+session s010 held lookups 12 PW=25/27 (9259bp) PWS=1/27 (370bp) W=25/27 (9259bp) MRU=5/27 (1852bp) BM25=24/27 (8889bp) POP=5/27 (1852bp) TH=5/27 (1852bp) SP=25/27 (9259bp)
+cost session s010 PW_word_pairs 93.2
+session s011 held lookups 18 PW=34/63 (5397bp) PWS=5/63 (794bp) W=47/63 (7460bp) MRU=6/63 (952bp) BM25=50/63 (7937bp) POP=0/63 (0bp) TH=6/63 (952bp) SP=40/63 (6349bp)
+cost session s011 PW_word_pairs 255.1
+session s012 held lookups 15 PW=20/42 (4762bp) PWS=2/42 (476bp) W=3/42 (714bp) MRU=0/42 (0bp) BM25=19/42 (4524bp) POP=0/42 (0bp) TH=0/42 (0bp) SP=3/42 (714bp)
+cost session s012 PW_word_pairs 154.7
+session s013 held lookups 3 PW=4/7 (5714bp) PWS=4/7 (5714bp) W=4/7 (5714bp) MRU=5/7 (7143bp) BM25=0/7 (0bp) POP=3/7 (4286bp) TH=5/7 (7143bp) SP=5/7 (7143bp)
+cost session s013 PW_word_pairs 101.3
+session s014 held lookups 0
+session s015 held lookups 0
+session s016 held lookups 17 PW=25/46 (5435bp) PWS=4/46 (870bp) W=11/46 (2391bp) MRU=0/46 (0bp) BM25=15/46 (3261bp) POP=0/46 (0bp) TH=11/46 (2391bp) SP=8/46 (1739bp)
+cost session s016 PW_word_pairs 738.9
+session s017 held lookups 14 PW=9/43 (2093bp) PWS=0/43 (0bp) W=16/43 (3721bp) MRU=0/43 (0bp) BM25=2/43 (465bp) POP=0/43 (0bp) TH=0/43 (0bp) SP=9/43 (2093bp)
+cost session s017 PW_word_pairs 182.9
+session s018 held lookups 0
+session s019 held lookups 27 PW=37/83 (4458bp) PWS=38/83 (4578bp) W=40/83 (4819bp) MRU=0/83 (0bp) BM25=18/83 (2169bp) POP=48/83 (5783bp) TH=29/83 (3494bp) SP=39/83 (4699bp)
+cost session s019 PW_word_pairs 379.4
+session s020 held lookups 0
+session s021 held lookups 17 PW=37/111 (3333bp) PWS=30/111 (2703bp) W=31/111 (2793bp) MRU=30/111 (2703bp) BM25=23/111 (2072bp) POP=44/111 (3964bp) TH=31/111 (2793bp) SP=35/111 (3153bp)
+cost session s021 PW_word_pairs 475.2
+session s022 held lookups 10 PW=11/18 (6111bp) PWS=11/18 (6111bp) W=18/18 (10000bp) MRU=18/18 (10000bp) BM25=3/18 (1667bp) POP=18/18 (10000bp) TH=18/18 (10000bp) SP=18/18 (10000bp)
+cost session s022 PW_word_pairs 116.2
+session s023 held lookups 7 PW=2/18 (1111bp) PWS=0/18 (0bp) W=0/18 (0bp) MRU=0/18 (0bp) BM25=1/18 (556bp) POP=0/18 (0bp) TH=3/18 (1667bp) SP=3/18 (1667bp)
+cost session s023 PW_word_pairs 45.1
+session s024 held lookups 0
+session s025 held lookups 13 PW=23/27 (8519bp) PWS=0/27 (0bp) W=23/27 (8519bp) MRU=0/27 (0bp) BM25=11/27 (4074bp) POP=0/27 (0bp) TH=0/27 (0bp) SP=23/27 (8519bp)
+cost session s025 PW_word_pairs 211.1
+session s026 held lookups 7 PW=3/16 (1875bp) PWS=0/16 (0bp) W=3/16 (1875bp) MRU=0/16 (0bp) BM25=1/16 (625bp) POP=7/16 (4375bp) TH=4/16 (2500bp) SP=4/16 (2500bp)
+cost session s026 PW_word_pairs 76.6
+session s027 held lookups 19 PW=35/37 (9459bp) PWS=20/37 (5405bp) W=36/37 (9730bp) MRU=37/37 (10000bp) BM25=1/37 (270bp) POP=18/37 (4865bp) TH=36/37 (9730bp) SP=37/37 (10000bp)
+cost session s027 PW_word_pairs 221.9
+session s028 held lookups 14 PW=0/14 (0bp) PWS=0/14 (0bp) W=12/14 (8571bp) MRU=0/14 (0bp) BM25=0/14 (0bp) POP=14/14 (10000bp) TH=12/14 (8571bp) SP=12/14 (8571bp)
+cost session s028 PW_word_pairs 420.2
+session s029 held lookups 18 PW=34/84 (4048bp) PWS=17/84 (2024bp) W=47/84 (5595bp) MRU=18/84 (2143bp) BM25=37/84 (4405bp) POP=60/84 (7143bp) TH=47/84 (5595bp) SP=47/84 (5595bp)
+cost session s029 PW_word_pairs 270.1
+session s030 held lookups 31 PW=8/67 (1194bp) PWS=0/67 (0bp) W=9/67 (1343bp) MRU=0/67 (0bp) BM25=11/67 (1642bp) POP=0/67 (0bp) TH=7/67 (1045bp) SP=12/67 (1791bp)
+cost session s030 PW_word_pairs 521.9
+session s031 held lookups 0
+session s032 held lookups 0
+session s033 held lookups 10 PW=12/24 (5000bp) PWS=0/24 (0bp) W=16/24 (6667bp) MRU=0/24 (0bp) BM25=18/24 (7500bp) POP=18/24 (7500bp) TH=16/24 (6667bp) SP=16/24 (6667bp)
+cost session s033 PW_word_pairs 203.0
+session s034 held lookups 0
+session s035 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s035 PW_word_pairs 0.0
+session s036 held lookups 0
+session s037 held lookups 9 PW=7/16 (4375bp) PWS=0/16 (0bp) W=2/16 (1250bp) MRU=0/16 (0bp) BM25=2/16 (1250bp) POP=3/16 (1875bp) TH=2/16 (1250bp) SP=0/16 (0bp)
+cost session s037 PW_word_pairs 184.1
+session s038 held lookups 17 PW=0/27 (0bp) PWS=8/27 (2963bp) W=0/27 (0bp) MRU=0/27 (0bp) BM25=0/27 (0bp) POP=0/27 (0bp) TH=0/27 (0bp) SP=0/27 (0bp)
+cost session s038 PW_word_pairs 196.7
+session s039 held lookups 40 PW=16/126 (1270bp) PWS=22/126 (1746bp) W=60/126 (4762bp) MRU=16/126 (1270bp) BM25=12/126 (952bp) POP=27/126 (2143bp) TH=63/126 (5000bp) SP=19/126 (1508bp)
+cost session s039 PW_word_pairs 815.7
+session s040 held lookups 0
+session s041 held lookups 0
+session s042 held lookups 29 PW=27/151 (1788bp) PWS=2/151 (132bp) W=43/151 (2848bp) MRU=0/151 (0bp) BM25=7/151 (464bp) POP=42/151 (2781bp) TH=43/151 (2848bp) SP=39/151 (2583bp)
+cost session s042 PW_word_pairs 1283.7
+session s044 held lookups 0
+session s045 held lookups 5 PW=1/10 (1000bp) PWS=1/10 (1000bp) W=8/10 (8000bp) MRU=5/10 (5000bp) BM25=5/10 (5000bp) POP=0/10 (0bp) TH=4/10 (4000bp) SP=8/10 (8000bp)
+cost session s045 PW_word_pairs 155.6
+session s046 held lookups 15 PW=0/15 (0bp) PWS=0/15 (0bp) W=0/15 (0bp) MRU=0/15 (0bp) BM25=14/15 (9333bp) POP=0/15 (0bp) TH=0/15 (0bp) SP=0/15 (0bp)
+cost session s046 PW_word_pairs 284.4
+session s047 held lookups 6 PW=3/15 (2000bp) PWS=0/15 (0bp) W=6/15 (4000bp) MRU=0/15 (0bp) BM25=3/15 (2000bp) POP=0/15 (0bp) TH=8/15 (5333bp) SP=6/15 (4000bp)
+cost session s047 PW_word_pairs 213.3
+session s048 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s048 PW_word_pairs 0.0
+session s049 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s049 PW_word_pairs 0.0
+session s050 held lookups 12 PW=12/36 (3333bp) PWS=12/36 (3333bp) W=18/36 (5000bp) MRU=12/36 (3333bp) BM25=12/36 (3333bp) POP=36/36 (10000bp) TH=18/36 (5000bp) SP=6/36 (1667bp)
+cost session s050 PW_word_pairs 201.8
+session s051 held lookups 5 PW=0/6 (0bp) PWS=0/6 (0bp) W=4/6 (6667bp) MRU=0/6 (0bp) BM25=2/6 (3333bp) POP=0/6 (0bp) TH=4/6 (6667bp) SP=0/6 (0bp)
+cost session s051 PW_word_pairs 131.2
+session s052 held lookups 24 PW=22/68 (3235bp) PWS=2/68 (294bp) W=21/68 (3088bp) MRU=0/68 (0bp) BM25=19/68 (2794bp) POP=0/68 (0bp) TH=25/68 (3676bp) SP=20/68 (2941bp)
+cost session s052 PW_word_pairs 771.9
+session s053 held lookups 8 PW=2/14 (1429bp) PWS=0/14 (0bp) W=0/14 (0bp) MRU=0/14 (0bp) BM25=4/14 (2857bp) POP=6/14 (4286bp) TH=0/14 (0bp) SP=0/14 (0bp)
+cost session s053 PW_word_pairs 62.2
+session s054 held lookups 7 PW=0/7 (0bp) PWS=0/7 (0bp) W=0/7 (0bp) MRU=0/7 (0bp) BM25=6/7 (8571bp) POP=0/7 (0bp) TH=0/7 (0bp) SP=0/7 (0bp)
+cost session s054 PW_word_pairs 192.0
+session s055 held lookups 10 PW=7/19 (3684bp) PWS=7/19 (3684bp) W=7/19 (3684bp) MRU=0/19 (0bp) BM25=6/19 (3158bp) POP=8/19 (4211bp) TH=0/19 (0bp) SP=0/19 (0bp)
+cost session s055 PW_word_pairs 185.5
+session s056 held lookups 11 PW=25/29 (8621bp) PWS=9/29 (3103bp) W=25/29 (8621bp) MRU=0/29 (0bp) BM25=16/29 (5517bp) POP=0/29 (0bp) TH=0/29 (0bp) SP=25/29 (8621bp)
+cost session s056 PW_word_pairs 230.7
+session s057 held lookups 31 PW=71/215 (3302bp) PWS=8/215 (372bp) W=52/215 (2419bp) MRU=10/215 (465bp) BM25=11/215 (512bp) POP=26/215 (1209bp) TH=40/215 (1860bp) SP=38/215 (1767bp)
+cost session s057 PW_word_pairs 1461.4
+session s058 held lookups 37 PW=29/126 (2302bp) PWS=10/126 (794bp) W=12/126 (952bp) MRU=0/126 (0bp) BM25=7/126 (556bp) POP=0/126 (0bp) TH=10/126 (794bp) SP=12/126 (952bp)
+cost session s058 PW_word_pairs 1127.6
+session s059 held lookups 12 PW=7/30 (2333bp) PWS=7/30 (2333bp) W=9/30 (3000bp) MRU=0/30 (0bp) BM25=14/30 (4667bp) POP=19/30 (6333bp) TH=10/30 (3333bp) SP=9/30 (3000bp)
+cost session s059 PW_word_pairs 259.8
+session s060 held lookups 8 PW=0/9 (0bp) PWS=0/9 (0bp) W=0/9 (0bp) MRU=0/9 (0bp) BM25=1/9 (1111bp) POP=0/9 (0bp) TH=0/9 (0bp) SP=0/9 (0bp)
+cost session s060 PW_word_pairs 153.1
+session s061 held lookups 34 PW=0/35 (0bp) PWS=0/35 (0bp) W=0/35 (0bp) MRU=0/35 (0bp) BM25=0/35 (0bp) POP=0/35 (0bp) TH=0/35 (0bp) SP=0/35 (0bp)
+cost session s061 PW_word_pairs 308.8
+session s062 held lookups 23 PW=20/46 (4348bp) PWS=0/46 (0bp) W=5/46 (1087bp) MRU=0/46 (0bp) BM25=3/46 (652bp) POP=6/46 (1304bp) TH=4/46 (870bp) SP=19/46 (4130bp)
+cost session s062 PW_word_pairs 519.6
+session s063 held lookups 0
+session s064 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=1/1 (10000bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s064 PW_word_pairs 0.0
+session s065 held lookups 12 PW=0/12 (0bp) PWS=0/12 (0bp) W=0/12 (0bp) MRU=0/12 (0bp) BM25=0/12 (0bp) POP=0/12 (0bp) TH=0/12 (0bp) SP=0/12 (0bp)
+cost session s065 PW_word_pairs 208.8
+session s066 held lookups 11 PW=0/17 (0bp) PWS=0/17 (0bp) W=0/17 (0bp) MRU=0/17 (0bp) BM25=10/17 (5882bp) POP=0/17 (0bp) TH=0/17 (0bp) SP=0/17 (0bp)
+cost session s066 PW_word_pairs 260.7
+session s067 held lookups 3 PW=1/3 (3333bp) PWS=0/3 (0bp) W=0/3 (0bp) MRU=0/3 (0bp) BM25=1/3 (3333bp) POP=0/3 (0bp) TH=0/3 (0bp) SP=0/3 (0bp)
+cost session s067 PW_word_pairs 120.7
+session s068 held lookups 15 PW=0/35 (0bp) PWS=0/35 (0bp) W=0/35 (0bp) MRU=0/35 (0bp) BM25=0/35 (0bp) POP=0/35 (0bp) TH=7/35 (2000bp) SP=0/35 (0bp)
+cost session s068 PW_word_pairs 306.3
+session s069 held lookups 16 PW=27/43 (6279bp) PWS=0/43 (0bp) W=13/43 (3023bp) MRU=0/43 (0bp) BM25=7/43 (1628bp) POP=0/43 (0bp) TH=20/43 (4651bp) SP=15/43 (3488bp)
+cost session s069 PW_word_pairs 423.2
+session s070 held lookups 11 PW=11/24 (4583bp) PWS=5/24 (2083bp) W=11/24 (4583bp) MRU=0/24 (0bp) BM25=9/24 (3750bp) POP=0/24 (0bp) TH=11/24 (4583bp) SP=11/24 (4583bp)
+cost session s070 PW_word_pairs 369.1
+session s071 held lookups 11 PW=15/32 (4688bp) PWS=5/32 (1562bp) W=13/32 (4062bp) MRU=11/32 (3438bp) BM25=8/32 (2500bp) POP=18/32 (5625bp) TH=14/32 (4375bp) SP=15/32 (4688bp)
+cost session s071 PW_word_pairs 287.0
+session s072 held lookups 3 PW=2/6 (3333bp) PWS=0/6 (0bp) W=0/6 (0bp) MRU=0/6 (0bp) BM25=4/6 (6667bp) POP=0/6 (0bp) TH=0/6 (0bp) SP=0/6 (0bp)
+cost session s072 PW_word_pairs 126.0
+session s073 held lookups 3 PW=0/3 (0bp) PWS=0/3 (0bp) W=1/3 (3333bp) MRU=0/3 (0bp) BM25=3/3 (10000bp) POP=0/3 (0bp) TH=1/3 (3333bp) SP=1/3 (3333bp)
+cost session s073 PW_word_pairs 126.7
+session s074 held lookups 37 PW=48/202 (2376bp) PWS=17/202 (842bp) W=114/202 (5644bp) MRU=0/202 (0bp) BM25=65/202 (3218bp) POP=10/202 (495bp) TH=87/202 (4307bp) SP=48/202 (2376bp)
+cost session s074 PW_word_pairs 666.2
+session s075 held lookups 27 PW=12/100 (1200bp) PWS=0/100 (0bp) W=7/100 (700bp) MRU=0/100 (0bp) BM25=47/100 (4700bp) POP=27/100 (2700bp) TH=31/100 (3100bp) SP=21/100 (2100bp)
+cost session s075 PW_word_pairs 943.1
+session s076 held lookups 14 PW=0/36 (0bp) PWS=2/36 (556bp) W=0/36 (0bp) MRU=0/36 (0bp) BM25=2/36 (556bp) POP=6/36 (1667bp) TH=0/36 (0bp) SP=0/36 (0bp)
+cost session s076 PW_word_pairs 973.6
+session s077 held lookups 14 PW=0/14 (0bp) PWS=0/14 (0bp) W=0/14 (0bp) MRU=0/14 (0bp) BM25=0/14 (0bp) POP=0/14 (0bp) TH=0/14 (0bp) SP=0/14 (0bp)
+cost session s077 PW_word_pairs 348.0
+session s078 held lookups 30 PW=12/58 (2069bp) PWS=0/58 (0bp) W=0/58 (0bp) MRU=0/58 (0bp) BM25=16/58 (2759bp) POP=0/58 (0bp) TH=0/58 (0bp) SP=12/58 (2069bp)
+cost session s078 PW_word_pairs 555.6
+session s079 held lookups 5 PW=0/14 (0bp) PWS=0/14 (0bp) W=2/14 (1429bp) MRU=0/14 (0bp) BM25=2/14 (1429bp) POP=5/14 (3571bp) TH=2/14 (1429bp) SP=2/14 (1429bp)
+cost session s079 PW_word_pairs 250.8
+session s080 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s080 PW_word_pairs 0.0
+session s081 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s081 PW_word_pairs 0.0
+session s082 held lookups 8 PW=6/30 (2000bp) PWS=4/30 (1333bp) W=15/30 (5000bp) MRU=0/30 (0bp) BM25=5/30 (1667bp) POP=0/30 (0bp) TH=13/30 (4333bp) SP=6/30 (2000bp)
+cost session s082 PW_word_pairs 469.0
+session s083 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s083 PW_word_pairs 0.0
+session s084 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s084 PW_word_pairs 0.0
+session s085 held lookups 9 PW=0/14 (0bp) PWS=0/14 (0bp) W=0/14 (0bp) MRU=0/14 (0bp) BM25=0/14 (0bp) POP=0/14 (0bp) TH=0/14 (0bp) SP=0/14 (0bp)
+cost session s085 PW_word_pairs 303.7
+session s086 held lookups 8 PW=0/8 (0bp) PWS=0/8 (0bp) W=0/8 (0bp) MRU=0/8 (0bp) BM25=0/8 (0bp) POP=0/8 (0bp) TH=0/8 (0bp) SP=0/8 (0bp)
+cost session s086 PW_word_pairs 344.5
+session s087 held lookups 47 PW=47/77 (6104bp) PWS=8/77 (1039bp) W=45/77 (5844bp) MRU=0/77 (0bp) BM25=17/77 (2208bp) POP=10/77 (1299bp) TH=0/77 (0bp) SP=8/77 (1039bp)
+cost session s087 PW_word_pairs 1150.5
+session s088 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s088 PW_word_pairs 0.0
+session s089 held lookups 10 PW=7/30 (2333bp) PWS=7/30 (2333bp) W=9/30 (3000bp) MRU=0/30 (0bp) BM25=10/30 (3333bp) POP=15/30 (5000bp) TH=9/30 (3000bp) SP=9/30 (3000bp)
+cost session s089 PW_word_pairs 857.0
+session s090 held lookups 0
+session s091 held lookups 14 PW=0/28 (0bp) PWS=0/28 (0bp) W=13/28 (4643bp) MRU=0/28 (0bp) BM25=1/28 (357bp) POP=0/28 (0bp) TH=0/28 (0bp) SP=0/28 (0bp)
+cost session s091 PW_word_pairs 220.9
+session s092 held lookups 10 PW=0/11 (0bp) PWS=0/11 (0bp) W=0/11 (0bp) MRU=0/11 (0bp) BM25=0/11 (0bp) POP=0/11 (0bp) TH=0/11 (0bp) SP=0/11 (0bp)
+cost session s092 PW_word_pairs 265.2
+session s093 held lookups 6 PW=0/7 (0bp) PWS=0/7 (0bp) W=0/7 (0bp) MRU=0/7 (0bp) BM25=5/7 (7143bp) POP=0/7 (0bp) TH=0/7 (0bp) SP=0/7 (0bp)
+cost session s093 PW_word_pairs 185.0
+session s094 held lookups 1 PW=0/1 (0bp) PWS=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) TH=0/1 (0bp) SP=0/1 (0bp)
+cost session s094 PW_word_pairs 0.0
+session s095 held lookups 14 PW=0/21 (0bp) PWS=0/21 (0bp) W=0/21 (0bp) MRU=0/21 (0bp) BM25=3/21 (1429bp) POP=0/21 (0bp) TH=0/21 (0bp) SP=0/21 (0bp)
+cost session s095 PW_word_pairs 190.3
+session s096 held lookups 7 PW=2/18 (1111bp) PWS=0/18 (0bp) W=6/18 (3333bp) MRU=0/18 (0bp) BM25=1/18 (556bp) POP=7/18 (3889bp) TH=6/18 (3333bp) SP=6/18 (3333bp)
+cost session s096 PW_word_pairs 317.4
+gap PW-MRU held n=73 mean 1532.9bp ci95 [991.8, 2103.2] ABOVE_0 above 36 below 4
+gap PW-POP held n=73 mean 575.9bp ci95 [-122.7, 1286.6] CONTAINS_0 above 26 below 19
+gap PW-BM25 held n=73 mean -397.7bp ci95 [-1203.3, 383.1] CONTAINS_0 above 27 below 25
+gap PW-PWS held n=73 mean 1392.4bp ci95 [927.8, 1916.6] ABOVE_0 above 33 below 4
+gap PW-W held n=73 mean -396.5bp ci95 [-915.4, 97.4] CONTAINS_0 above 17 below 23
+gap PW-TH held n=73 mean 229.1bp ci95 [-419.5, 886.4] CONTAINS_0 above 22 below 24
+gap PW-SP held n=73 mean -39.3bp ci95 [-517.2, 409.8] CONTAINS_0 above 15 below 21
+mean_recall PW 2194bp over 73 held sessions
+mean_recall PWS 802bp over 73 held sessions
+mean_recall W 2591bp over 73 held sessions
+mean_recall MRU 662bp over 73 held sessions
+mean_recall BM25 2592bp over 73 held sessions
+mean_recall POP 1619bp over 73 held sessions
+mean_recall TH 1965bp over 73 held sessions
+mean_recall SP 2234bp over 73 held sessions
+cost held PW_word_pairs 519.7 per lookup, graph nodes 0, edge ends 0 (by construction)
+cost held recorded W nodes 126.3 edge_ends 25024.0 per lookup (mean of 73 session means)
+path_word_lookup UNDETERMINED
+path_word_against_walk LEVEL

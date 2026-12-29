@@ -20,7 +20,7 @@ fn what_a_start_costs_with_an_earlier_runs_checkpoints() {
     let mut bytes = vec![0u8; STATE];
     for i in 0..FILES {
         bytes.fill(i);
-        s.spill(&[i; 32], &bytes).unwrap();
+        s.spill(&[i; 32], bytes.clone()).unwrap();
     }
     drop(s);
     let held = Instant::now();

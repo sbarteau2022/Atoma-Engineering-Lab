@@ -1,0 +1,240 @@
+DISK sync=1 median_ms=26.9 min_ms=16.5 max_ms=39.4
+DISK sync=0 median_ms=5.3 min_ms=3.4 max_ms=125.1
+DISK sync=0 median_ms=4.3 min_ms=3.3 max_ms=103.5
+DISK sync=1 median_ms=9.7 min_ms=8.3 max_ms=15.8
+REUSE store=thread length=512 round=0 arm=read512 first_ms=1102.5 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=0 arm=lost first_ms=762.7 hit=0 load_ms=6286.6 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=0 arm=ssd first_ms=523.5 hit=512 load_ms=7349.5 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=842.3 restore_ms=67.6 disk=860504064
+REPLAY store=thread length=512 Ok(56)
+REUSE store=thread length=512 round=1 arm=read512 first_ms=569.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=1 arm=ssd first_ms=592.9 hit=512 load_ms=6012.3 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=412.7 restore_ms=213.0 disk=860504064
+REUSE store=thread length=512 round=1 arm=lost first_ms=664.0 hit=0 load_ms=5214.0 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=2 arm=ssd first_ms=492.3 hit=512 load_ms=5700.0 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=521.7 restore_ms=72.4 disk=860504064
+REUSE store=thread length=512 round=2 arm=read512 first_ms=491.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=2 arm=lost first_ms=704.2 hit=0 load_ms=5490.6 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=3 arm=ssd first_ms=518.6 hit=512 load_ms=5999.8 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=531.7 restore_ms=91.3 disk=860504064
+REUSE store=thread length=512 round=3 arm=lost first_ms=699.6 hit=0 load_ms=5487.6 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=3 arm=read512 first_ms=518.5 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=4 arm=lost first_ms=791.4 hit=0 load_ms=5437.8 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=4 arm=ssd first_ms=772.7 hit=512 load_ms=5636.3 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=587.1 restore_ms=52.1 disk=860504064
+REUSE store=thread length=512 round=4 arm=read512 first_ms=546.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=512 arm=read512 as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=thread length=512 arm=lost as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=thread length=512 arm=ssd as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+REUSE store=thread length=1024 round=0 arm=read512 first_ms=963.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=0 arm=lost first_ms=1467.9 hit=0 load_ms=5730.3 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=0 arm=ssd first_ms=1039.6 hit=1024 load_ms=6161.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=1141.4 restore_ms=199.3 disk=1196310528
+REPLAY store=thread length=1024 Ok(64)
+REUSE store=thread length=1024 round=1 arm=read512 first_ms=972.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=1 arm=ssd first_ms=1247.9 hit=1024 load_ms=6726.8 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=1252.9 restore_ms=264.0 disk=1196310528
+REUSE store=thread length=1024 round=1 arm=lost first_ms=1475.8 hit=0 load_ms=5475.9 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=2 arm=ssd first_ms=764.0 hit=1024 load_ms=6003.2 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=882.9 restore_ms=84.8 disk=1196310528
+REUSE store=thread length=1024 round=2 arm=read512 first_ms=985.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=2 arm=lost first_ms=1522.9 hit=0 load_ms=5418.9 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=3 arm=ssd first_ms=800.8 hit=1024 load_ms=6063.2 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=894.8 restore_ms=82.4 disk=1196310528
+REUSE store=thread length=1024 round=3 arm=lost first_ms=1359.5 hit=0 load_ms=5212.4 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=3 arm=read512 first_ms=967.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=4 arm=lost first_ms=1343.1 hit=0 load_ms=5344.4 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=4 arm=ssd first_ms=847.6 hit=1024 load_ms=5419.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=806.2 restore_ms=163.0 disk=1196310528
+REUSE store=thread length=1024 round=4 arm=read512 first_ms=952.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=1024 arm=read512 as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 2961]
+TOKENS store=thread length=1024 arm=lost as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS store=thread length=1024 arm=ssd as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+REUSE store=thread length=2048 round=0 arm=read512 first_ms=2024.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=0 arm=lost first_ms=2823.4 hit=0 load_ms=12408.7 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=0 arm=ssd first_ms=2064.9 hit=2048 load_ms=13009.1 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2911.1 restore_ms=238.2 disk=2539536384
+REPLAY store=thread length=2048 Ok(112)
+REUSE store=thread length=2048 round=1 arm=read512 first_ms=1952.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=1 arm=ssd first_ms=2444.3 hit=2048 load_ms=12345.0 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2547.5 restore_ms=230.1 disk=2539536384
+REUSE store=thread length=2048 round=1 arm=lost first_ms=2848.2 hit=0 load_ms=11728.6 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=2 arm=ssd first_ms=2312.4 hit=2048 load_ms=12776.0 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2716.7 restore_ms=187.5 disk=2539536384
+REUSE store=thread length=2048 round=2 arm=read512 first_ms=1948.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=2 arm=lost first_ms=2813.2 hit=0 load_ms=11844.3 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=3 arm=ssd first_ms=2663.1 hit=2048 load_ms=12749.9 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2548.2 restore_ms=326.0 disk=2539536384
+REUSE store=thread length=2048 round=3 arm=lost first_ms=2826.5 hit=0 load_ms=12450.4 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=3 arm=read512 first_ms=1957.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=4 arm=lost first_ms=2939.2 hit=0 load_ms=11404.0 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=4 arm=ssd first_ms=2021.0 hit=2048 load_ms=13152.1 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2908.2 restore_ms=172.3 disk=2539536384
+REUSE store=thread length=2048 round=4 arm=read512 first_ms=1938.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=2048 arm=read512 as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=thread length=2048 arm=lost as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=thread length=2048 arm=ssd as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+REUSE-END
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 503.06s
+REUSE store=main length=512 round=0 arm=read512 first_ms=1038.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=0 arm=lost first_ms=709.9 hit=0 load_ms=5222.1 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=0 arm=ssd first_ms=1296.7 hit=512 load_ms=8397.5 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=4068.4 restore_ms=128.8 disk=860504064
+REPLAY store=main length=512 Ok(56)
+REUSE store=main length=512 round=1 arm=read512 first_ms=493.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=1 arm=ssd first_ms=1624.3 hit=512 load_ms=7651.6 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=3754.4 restore_ms=148.0 disk=860504064
+REUSE store=main length=512 round=1 arm=lost first_ms=646.1 hit=0 load_ms=4945.8 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=2 arm=ssd first_ms=1485.3 hit=512 load_ms=8108.2 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=3974.4 restore_ms=133.3 disk=860504064
+REUSE store=main length=512 round=2 arm=read512 first_ms=496.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=2 arm=lost first_ms=628.7 hit=0 load_ms=4990.8 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=3 arm=ssd first_ms=1497.6 hit=512 load_ms=8295.2 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=4287.2 restore_ms=156.6 disk=860504064
+REUSE store=main length=512 round=3 arm=lost first_ms=664.9 hit=0 load_ms=5113.6 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=3 arm=read512 first_ms=499.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=4 arm=lost first_ms=641.4 hit=0 load_ms=5033.1 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=4 arm=ssd first_ms=1185.7 hit=512 load_ms=7440.3 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=3380.1 restore_ms=99.9 disk=860504064
+REUSE store=main length=512 round=4 arm=read512 first_ms=501.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=512 arm=read512 as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=main length=512 arm=lost as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=main length=512 arm=ssd as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+REUSE store=main length=1024 round=0 arm=read512 first_ms=983.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=0 arm=lost first_ms=1300.4 hit=0 load_ms=5025.5 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=0 arm=ssd first_ms=2958.3 hit=1024 load_ms=9747.9 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6583.7 restore_ms=201.9 disk=1196310528
+REPLAY store=main length=1024 Ok(64)
+REUSE store=main length=1024 round=1 arm=read512 first_ms=983.4 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=1 arm=ssd first_ms=2490.0 hit=1024 load_ms=9093.2 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=5892.0 restore_ms=159.2 disk=1196310528
+REUSE store=main length=1024 round=1 arm=lost first_ms=1237.6 hit=0 load_ms=4978.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=2 arm=ssd first_ms=2608.3 hit=1024 load_ms=8819.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=5691.9 restore_ms=191.1 disk=1196310528
+REUSE store=main length=1024 round=2 arm=read512 first_ms=970.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=2 arm=lost first_ms=1248.4 hit=0 load_ms=4905.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=3 arm=ssd first_ms=2249.9 hit=1024 load_ms=9036.7 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=5731.6 restore_ms=166.4 disk=1196310528
+REUSE store=main length=1024 round=3 arm=lost first_ms=1266.9 hit=0 load_ms=5003.5 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=3 arm=read512 first_ms=968.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=4 arm=lost first_ms=1310.1 hit=0 load_ms=5302.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=4 arm=ssd first_ms=2552.7 hit=1024 load_ms=9074.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6011.7 restore_ms=152.2 disk=1196310528
+REUSE store=main length=1024 round=4 arm=read512 first_ms=958.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=1024 arm=read512 as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 2961]
+TOKENS store=main length=1024 arm=lost as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS store=main length=1024 arm=ssd as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+REUSE store=main length=2048 round=0 arm=read512 first_ms=1922.5 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=0 arm=lost first_ms=2533.4 hit=0 load_ms=10458.7 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=0 arm=ssd first_ms=4526.5 hit=2048 load_ms=19341.8 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=12497.0 restore_ms=245.6 disk=2539536384
+REPLAY store=main length=2048 Ok(112)
+REUSE store=main length=2048 round=1 arm=read512 first_ms=1910.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=1 arm=ssd first_ms=4279.2 hit=2048 load_ms=18898.8 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=11867.7 restore_ms=241.3 disk=2539536384
+REUSE store=main length=2048 round=1 arm=lost first_ms=2556.1 hit=0 load_ms=10127.1 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=2 arm=ssd first_ms=4386.2 hit=2048 load_ms=19006.2 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=12302.9 restore_ms=211.5 disk=2539536384
+REUSE store=main length=2048 round=2 arm=read512 first_ms=1926.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=2 arm=lost first_ms=2540.1 hit=0 load_ms=10241.1 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=3 arm=ssd first_ms=4722.7 hit=2048 load_ms=18559.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=11734.1 restore_ms=256.5 disk=2539536384
+REUSE store=main length=2048 round=3 arm=lost first_ms=2571.6 hit=0 load_ms=9993.8 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=3 arm=read512 first_ms=1975.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=4 arm=lost first_ms=2601.5 hit=0 load_ms=10424.9 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=4 arm=ssd first_ms=3729.2 hit=2048 load_ms=20615.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=13120.0 restore_ms=193.8 disk=2539536384
+REUSE store=main length=2048 round=4 arm=read512 first_ms=1917.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=2048 arm=read512 as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=main length=2048 arm=lost as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=main length=2048 arm=ssd as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+REUSE-END
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 587.80s
+REUSE store=main length=512 round=0 arm=read512 first_ms=839.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=0 arm=lost first_ms=669.6 hit=0 load_ms=5387.6 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=0 arm=ssd first_ms=1503.3 hit=512 load_ms=8791.7 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=4365.6 restore_ms=123.5 disk=860504064
+REPLAY store=main length=512 Ok(56)
+REUSE store=main length=512 round=1 arm=read512 first_ms=492.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=1 arm=ssd first_ms=1354.7 hit=512 load_ms=8283.5 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=4065.6 restore_ms=121.1 disk=860504064
+REUSE store=main length=512 round=1 arm=lost first_ms=663.1 hit=0 load_ms=4973.5 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=2 arm=ssd first_ms=1429.3 hit=512 load_ms=8059.6 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=4028.5 restore_ms=130.5 disk=860504064
+REUSE store=main length=512 round=2 arm=read512 first_ms=518.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=2 arm=lost first_ms=635.2 hit=0 load_ms=4943.2 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=3 arm=ssd first_ms=1392.2 hit=512 load_ms=7935.8 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=3863.3 restore_ms=126.1 disk=860504064
+REUSE store=main length=512 round=3 arm=lost first_ms=694.5 hit=0 load_ms=5227.8 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=3 arm=read512 first_ms=496.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=4 arm=lost first_ms=659.8 hit=0 load_ms=4904.9 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=512 round=4 arm=ssd first_ms=1405.9 hit=512 load_ms=7943.9 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=3871.1 restore_ms=117.2 disk=860504064
+REUSE store=main length=512 round=4 arm=read512 first_ms=504.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=512 arm=read512 as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=main length=512 arm=lost as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=main length=512 arm=ssd as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+REUSE store=main length=1024 round=0 arm=read512 first_ms=969.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=0 arm=lost first_ms=1282.0 hit=0 load_ms=5978.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=0 arm=ssd first_ms=2716.8 hit=1024 load_ms=9496.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6272.7 restore_ms=198.2 disk=1196310528
+REPLAY store=main length=1024 Ok(64)
+REUSE store=main length=1024 round=1 arm=read512 first_ms=972.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=1 arm=ssd first_ms=2616.3 hit=1024 load_ms=9750.6 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6439.2 restore_ms=152.1 disk=1196310528
+REUSE store=main length=1024 round=1 arm=lost first_ms=1289.1 hit=0 load_ms=5202.1 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=2 arm=ssd first_ms=2344.1 hit=1024 load_ms=9500.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6106.6 restore_ms=159.9 disk=1196310528
+REUSE store=main length=1024 round=2 arm=read512 first_ms=965.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=2 arm=lost first_ms=1266.4 hit=0 load_ms=4985.7 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=3 arm=ssd first_ms=2563.2 hit=1024 load_ms=9171.1 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=5970.9 restore_ms=157.4 disk=1196310528
+REUSE store=main length=1024 round=3 arm=lost first_ms=1302.6 hit=0 load_ms=5157.5 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=3 arm=read512 first_ms=987.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=4 arm=lost first_ms=1261.5 hit=0 load_ms=5012.9 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=1024 round=4 arm=ssd first_ms=2682.8 hit=1024 load_ms=9350.4 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=6152.8 restore_ms=160.4 disk=1196310528
+REUSE store=main length=1024 round=4 arm=read512 first_ms=964.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=1024 arm=read512 as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 2961]
+TOKENS store=main length=1024 arm=lost as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS store=main length=1024 arm=ssd as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+REUSE store=main length=2048 round=0 arm=read512 first_ms=1940.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=0 arm=lost first_ms=2730.6 hit=0 load_ms=11274.5 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=0 arm=ssd first_ms=4676.8 hit=2048 load_ms=20194.3 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=13023.0 restore_ms=297.5 disk=2539536384
+REPLAY store=main length=2048 Ok(112)
+REUSE store=main length=2048 round=1 arm=read512 first_ms=1924.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=1 arm=ssd first_ms=5662.4 hit=2048 load_ms=21365.3 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=14745.4 restore_ms=268.7 disk=2539536384
+REUSE store=main length=2048 round=1 arm=lost first_ms=2705.4 hit=0 load_ms=10792.5 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=2 arm=ssd first_ms=5152.8 hit=2048 load_ms=19962.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=13147.3 restore_ms=276.6 disk=2539536384
+REUSE store=main length=2048 round=2 arm=read512 first_ms=1886.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=2 arm=lost first_ms=2538.3 hit=0 load_ms=10760.4 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=3 arm=ssd first_ms=4401.2 hit=2048 load_ms=20430.0 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=13904.7 restore_ms=224.7 disk=2539536384
+REUSE store=main length=2048 round=3 arm=lost first_ms=2605.1 hit=0 load_ms=10122.2 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=3 arm=read512 first_ms=1888.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=4 arm=lost first_ms=2523.2 hit=0 load_ms=9958.2 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=main length=2048 round=4 arm=ssd first_ms=4463.8 hit=2048 load_ms=19002.3 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=12364.9 restore_ms=315.4 disk=2539536384
+REUSE store=main length=2048 round=4 arm=read512 first_ms=1891.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=main length=2048 arm=read512 as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=main length=2048 arm=lost as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=main length=2048 arm=ssd as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+REUSE-END
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 555.93s
+REUSE store=thread length=512 round=0 arm=read512 first_ms=857.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=0 arm=lost first_ms=633.1 hit=0 load_ms=4813.4 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=0 arm=ssd first_ms=417.3 hit=512 load_ms=4983.5 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=186.9 restore_ms=45.0 disk=860504064
+REPLAY store=thread length=512 Ok(56)
+REUSE store=thread length=512 round=1 arm=read512 first_ms=480.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=1 arm=ssd first_ms=412.2 hit=512 load_ms=4863.1 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=142.3 restore_ms=50.9 disk=860504064
+REUSE store=thread length=512 round=1 arm=lost first_ms=618.7 hit=0 load_ms=4812.8 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=2 arm=ssd first_ms=425.1 hit=512 load_ms=4875.7 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=131.6 restore_ms=41.2 disk=860504064
+REUSE store=thread length=512 round=2 arm=read512 first_ms=484.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=2 arm=lost first_ms=672.9 hit=0 load_ms=4953.3 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=3 arm=ssd first_ms=474.8 hit=512 load_ms=5150.0 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=266.4 restore_ms=49.7 disk=860504064
+REUSE store=thread length=512 round=3 arm=lost first_ms=636.0 hit=0 load_ms=4859.7 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=3 arm=read512 first_ms=487.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=4 arm=lost first_ms=624.0 hit=0 load_ms=4954.0 evicted_pages=32 evicted_states=32 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=512 round=4 arm=ssd first_ms=545.9 hit=512 load_ms=5032.0 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=210.2 restore_ms=126.2 disk=860504064
+REUSE store=thread length=512 round=4 arm=read512 first_ms=486.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=512 arm=read512 as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=thread length=512 arm=lost as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS store=thread length=512 arm=ssd as_read64=None [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+REUSE store=thread length=1024 round=0 arm=read512 first_ms=941.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=0 arm=lost first_ms=1247.8 hit=0 load_ms=4932.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=0 arm=ssd first_ms=797.5 hit=1024 load_ms=4968.6 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=408.4 restore_ms=97.3 disk=1196310528
+REPLAY store=thread length=1024 Ok(64)
+REUSE store=thread length=1024 round=1 arm=read512 first_ms=958.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=1 arm=ssd first_ms=1072.4 hit=1024 load_ms=5186.4 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=538.4 restore_ms=191.3 disk=1196310528
+REUSE store=thread length=1024 round=1 arm=lost first_ms=1265.0 hit=0 load_ms=4843.6 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=2 arm=ssd first_ms=737.4 hit=1024 load_ms=5010.9 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=461.4 restore_ms=80.2 disk=1196310528
+REUSE store=thread length=1024 round=2 arm=read512 first_ms=951.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=2 arm=lost first_ms=1220.4 hit=0 load_ms=4789.2 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=3 arm=ssd first_ms=722.6 hit=1024 load_ms=4979.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=420.8 restore_ms=109.7 disk=1196310528
+REUSE store=thread length=1024 round=3 arm=lost first_ms=1237.9 hit=0 load_ms=4835.8 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=3 arm=read512 first_ms=951.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=4 arm=lost first_ms=1209.1 hit=0 load_ms=4782.7 evicted_pages=40 evicted_states=40 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=1024 round=4 arm=ssd first_ms=959.1 hit=1024 load_ms=4955.5 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=435.1 restore_ms=183.3 disk=1196310528
+REUSE store=thread length=1024 round=4 arm=read512 first_ms=952.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=1024 arm=read512 as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 2961]
+TOKENS store=thread length=1024 arm=lost as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS store=thread length=1024 arm=ssd as_read64=None [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+REUSE store=thread length=2048 round=0 arm=read512 first_ms=1903.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=0 arm=lost first_ms=2570.3 hit=0 load_ms=10637.9 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=0 arm=ssd first_ms=1726.5 hit=2048 load_ms=11013.9 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1691.2 restore_ms=180.0 disk=2539536384
+REPLAY store=thread length=2048 Ok(112)
+REUSE store=thread length=2048 round=1 arm=read512 first_ms=1913.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=1 arm=ssd first_ms=1855.7 hit=2048 load_ms=10514.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1430.3 restore_ms=124.5 disk=2539536384
+REUSE store=thread length=2048 round=1 arm=lost first_ms=2455.3 hit=0 load_ms=9904.3 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=2 arm=ssd first_ms=1784.2 hit=2048 load_ms=10149.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1300.8 restore_ms=111.8 disk=2539536384
+REUSE store=thread length=2048 round=2 arm=read512 first_ms=1899.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=2 arm=lost first_ms=2492.9 hit=0 load_ms=9860.5 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=3 arm=ssd first_ms=1969.3 hit=2048 load_ms=10163.9 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1393.0 restore_ms=172.0 disk=2539536384
+REUSE store=thread length=2048 round=3 arm=lost first_ms=2465.8 hit=0 load_ms=9895.4 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=3 arm=read512 first_ms=1894.4 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=4 arm=lost first_ms=2487.3 hit=0 load_ms=9885.7 evicted_pages=88 evicted_states=88 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+REUSE store=thread length=2048 round=4 arm=ssd first_ms=2066.6 hit=2048 load_ms=10146.7 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1440.3 restore_ms=119.9 disk=2539536384
+REUSE store=thread length=2048 round=4 arm=read512 first_ms=1896.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+TOKENS store=thread length=2048 arm=read512 as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=thread length=2048 arm=lost as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS store=thread length=2048 arm=ssd as_read64=None [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+REUSE-END
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 398.16s
