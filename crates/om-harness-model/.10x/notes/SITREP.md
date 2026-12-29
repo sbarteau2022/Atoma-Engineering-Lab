@@ -25,7 +25,10 @@ is opened again.
 | MDL-9 | low | The usage text of `om-loop` names neither `--mcp-url`, `--mcp-key-env` nor `--pack`. Run: the binary with no argument | the text is written by hand beside the option loop |
 | MDL-10 | low | The doc comment of `record_lines::mcp_confinement` stands on the constant above it. `acp::within` has no caller. `Args.tap` is always `Some` and `Args.hooks` always true | left over |
 
-Some further items are reported outside the repository until they are fixed.
+**After the fixes (stage 2, 2026-12-29).** MDL-1 to MDL-10 are fixed, and MDL-11, found on the way (a template with `--no-executor`
+stopped every child of its dispatch). Four items first kept outside the repository are fixed too (G1 to G4). What each did before and does
+now, the measurements and what was not done: `evidence/crate-audit/om-harness-model/RESULTS.txt`. The text below the table is as the crate
+stood before the fixes.
 
 **Math.** Two uses of floating point: the seconds of a run written into the campaign receipt, and the seconds in one message of a work
 plan. Nothing in this crate decides or compares with either. Search was for `f32`, `f64` and `as_secs_f`.
@@ -71,6 +74,6 @@ named for removal: no two functions have the same body but helpers, and the test
 **Open questions for the owner.**
 1. `om_memory::Memory::withdraw` takes entries back by their receipt and no command calls it. A command stays out of this pass (decided).
    Should one be added later, or does withdrawing stay with a library caller?
-2. Are the two archive options still wanted beside the reset options, which the command line refuses to combine with them?
+2. The two archive options stay: they set a feature that is on (decided).
 
 **Read.** Every file under `src/`, whole. Of the tests, the part of each file before its first test; no test body.

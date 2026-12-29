@@ -1,0 +1,58 @@
+om-harness-model: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2.
+
+STATUS: the findings are the author's own reading and tests; no independent review was made. Every file under src/ was read whole; of the
+tests, the part of each file before its first test.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, bytes turned, chain worked out again): 0 panics, and no record
+    read otherwise than by one of the two readers it replaces; 2,019 were read.
+A2  HOLDS. The two readers, before they were joined, differed on 913 of 100,000: a length written with a + or a leading zero.
+A3  HOLDS. With the joined reader, 936 records read while the dispatch, govern and kit tests ran were each written again byte for byte.
+A4  HOLDS. 39,576 source lines (39,609 before).
+A5  NOT MEASURED. Planted faults are left to GitHub.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES. Each fault has a test that failed before its fix, but where said.
+Id      Before                                                          After
+G1      a pipe a jailed command left at a gate's protected file, or at  one opener for such files: it neither waits nor follows a link,
+        .git/config, held the harness past its wall                     checks on the open file that it is regular, and reads a bound
+G2      a work step that grew a file was read whole into memory         hashed and copied in pieces; a step that leaves the copy past
+        (1,500 MiB: 1,518 MiB of memory) and passed                     512 MiB fails and names the limit
+G3      a model's reply was read up to 48 MiB and refused past 32 MiB   read up to 32 MiB; one of 47 MiB took 1,285 MiB of memory, now 111
+G4      a template option given twice was judged by its first value     judged by the value the run takes, the last
+        and run by its last
+MDL-1   dispatch verify panicked on a coordinated record cut short      refused
+MDL-2   a commit sent again after a failed flush flushed nothing        every commit flushes
+MDL-3   the help said the memory folder is made at the umask            it says what is so
+MDL-4   the record chain was read and written twice                     once
+MDL-5   a function and two exports only tests used                      gone, but wire::parse_arguments: it is the one public way to the
+                                                                        reading a request with no typed parameter gets
+MDL-6   two new files written by hand                                   om-private's writer; both files are now mode 0600
+MDL-7   template check refused --code and --graph-depth in a            accepted: one list of what a child is given
+        coordinated plan, which dispatch takes
+MDL-8   reading the handback of a run with no store made an empty one   nothing is made
+MDL-9   the usage text left out four options                            a test holds it against the parser
+MDL-10  a comment on the wrong item, a function with no caller, two     put right
+        fields that never changed
+MDL-11  found while fixing: a template with --no-executor stopped       --executor-label is not given to such a child
+        every child of its dispatch at its start
+
+BYTES: no record, plan, receipt, ledger or template changes, and no byte of a run.txt that was written before. Every recorded run under
+evidence/ that the crate can open gave the same answers before and after: 22 runs (step and context), 5 templates, 3 past-runs files. One of
+the 22 (review/relay-live beam-T2-r2) does not replay, and did not before. What does change: a streamed reply over 32 MiB on the wire is
+refused; a work step over the copy limit fails; a dispatch record with a + or a leading zero in a length is read; the texts of the
+errors for a run folder that cannot be opened are one set now; no script or document quoted them.
+
+SIZE: src 39,609 lines before, 39,576 after. tests 31,581 before, 31,532 after, with the new tests in. No test was removed or weakened.
+Short of the plan: of about 320 duplicated source lines estimated, the record chain, the run-folder opener, the review rules, the tree writer
+and the dead items came out. The --workspace options were not joined (tried: no line gained). The refusals run_in repeats after parse_args
+stay (they keep a later change of the parser from leaving a gate or a slice out in silence). The line rules of three file formats stay.
+
+MEMORY OF A REPLY, for om-json, unchanged here: at the peak of the whole program (18 MiB with a reply of a few bytes) a reply that is a dense
+array costs 58 MiB at 1 MiB and 913 MiB at 31 MiB: 30 to 40 bytes for each byte, members nobody asks for included.
+
+MATH CERTIFICATE: two uses of floating point, the seconds of a run written into the campaign receipt and the seconds in one message of a work
+plan. Nothing decides or compares with either.
+
+LIMITS, stated: the planted faults are not run; the new bounds and the opener were tried on Linux only.
