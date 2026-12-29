@@ -1,0 +1,22 @@
+PACKET MEM-10, read once on 2026-12-29. Provenance: written in this repository. Preregistration: ../PREREG-MEM-10.txt. Tables: dev.txt, held.txt (run.py).
+The scheduler alone over the recorded sessions of corpus c1, 4 GB, the folder with room for all. No model; the prices are estimates from one probe.
+
+G taken from dev: 64 pages (best summed net, 7,420.7 s against 7,399.6 for today's rule; ends 7,418.7).
+On held, G = 64 against today's rule, thoughts emptied:
+                      states written     tokens resumed    net
+  64, N = 16           178 of   559         0.9975         +7.5 s of 1,584
+  64, N = 32           124 of   217         0.9975         -1.2 s of 1,555
+  64, N = 64            72 of    72         1.0000          0.0 s of 1,434
+  512, N = 16          193 of 1,113         0.9980        +24.4 s of 1,592
+  512, N = 32          158 of   471         1.0003         +9.9 s of 1,436
+  512, N = 64           93 of   160         0.9821        -19.1 s of 1,175
+DECIDED: DROPPED, by the line written before. It keeps at least 97 % of the tokens in every case, and its net is below today's in two of six.
+
+  E1 HOLDS.  Ends writes 0.158 and 0.175 of the states at N = 16 (0.122 and 0.113 with pieces of 512).
+  E2 HOLDS.  Ends keeps at least 0.9821 of the tokens in all twelve cases.
+  E3 FAILS.  One of twelve is below: 512, N = 64, held, -18.9 s.
+WHAT IT SHOWS INSTEAD. In these sessions (dev prompts are 12,700 ids long on average) every state today's rule writes costs at most 2.1 % of what the
+resumed tokens save (512, N = 16, held: 33 s against 1,625 s), so there is little for a choice of states to win. The loss PR-RESTORE-PARTS saw comes
+from a short prompt with a state at every page: 32 written, one read.
+NOT SHOWN. Any time. How long one first token waits, which is what a user sees and what a sum over sessions hides. One corpus. Distances under 16
+pages, which 4 GB cannot serve well.

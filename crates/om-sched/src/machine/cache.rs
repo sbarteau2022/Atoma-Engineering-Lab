@@ -500,9 +500,35 @@ impl SchedulerCore {
             }
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
-            if spill && !self.spilled.contains(&hash) && !self.spill_pending.contains_key(&hash) {
+            let worth = self
+                .written_below
+                .get(&hash)
+                .is_none_or(|&d| d >= self.spill_gap)
+                || self.spilled_children.get(&hash).is_some_and(|&n| n >= 2);
+            if spill
+                && !worth
+                && !self.spilled.contains(&hash)
+                && !self.spill_pending.contains_key(&hash)
+            {
+                self.states_not_written += 1;
+            } else if spill
+                && !self.spilled.contains(&hash)
+                && !self.spill_pending.contains_key(&hash)
+            {
                 self.spill_pending.insert(hash, false);
                 self.io.push(IoAction::SpillSnapshot { hash, snap: c.snap });
+            }
+        }
+        if let (true, Some(p)) = (spill, parent) {
+            let here = self.spilled.contains(&hash) || self.spill_pending.contains_key(&hash);
+            let far = if here {
+                Some(1)
+            } else {
+                self.written_below.get(&hash).map(|d| d.saturating_add(1))
+            };
+            if let Some(far) = far {
+                let d = self.written_below.entry(p).or_insert(far);
+                *d = far.min(*d);
             }
         }
         if let (true, Some(info)) = (spill, info) {

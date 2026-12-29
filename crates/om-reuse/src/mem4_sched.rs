@@ -196,6 +196,9 @@ fn run(
         core,
         written: [0; 2],
     };
+    if let Ok(g) = std::env::var("OM_SPILL_GAP") {
+        alone.core.spill_gap = g.parse().expect("OM_SPILL_GAP");
+    }
     if let Some(d) = disk {
         alone.apply(InputEvent::DiskBudget {
             bytes: d.budget,
@@ -328,7 +331,8 @@ fn on_disk(
         "  a state every {each} pages, room for all: {pages} pages and {states} states written, {all} bytes: resumed {}",
         resumed(prompt, &s)
     );
-    for part in [5, 10, 20] {
+    println!("  preempted {}", s.preemptions);
+    for part in [0u64; 0] {
         for (name, page, state) in [
             ("raw", PAGE_BYTES, STATE_BYTES),
             ("pages coded", PAGE_BYTES * 1000 / 1395, STATE_BYTES),
@@ -382,7 +386,11 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
         shared: flag("--shared"),
     };
     let turn: Option<usize> = opt(args, "--in-turn").and_then(|n| n.parse().ok());
+    let only = std::env::var("OM_SPLIT").unwrap_or_default();
     for split in [Split::Dev, Split::Held] {
+        if !only.is_empty() && only != split.name() {
+            continue;
+        }
         let of: Vec<&Session> = corpus
             .sessions
             .iter()

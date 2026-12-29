@@ -504,6 +504,10 @@ pub struct SchedulerCore {
     /// when evicted even once no child is listed on disk: runs recorded
     /// before the budget decided so, and replay so.
     spilled_children: BTreeMap<BlockHash, u32>,
+    /// Probe MEM-10: pages from a block to the nearest state written below it.
+    written_below: BTreeMap<BlockHash, u32>,
+    pub spill_gap: u32,
+    pub states_not_written: u64,
     /// For a block, in the cache or not, how many of its children are cached:
     /// they need its page to be found.
     cached_children: BTreeMap<BlockHash, u32>,
@@ -605,6 +609,9 @@ impl SchedulerCore {
             page_spill_pending: BTreeMap::new(),
             spilled_pages: BTreeMap::new(),
             spilled_children: BTreeMap::new(),
+            written_below: BTreeMap::new(),
+            spill_gap: 1,
+            states_not_written: 0,
             cached_children: BTreeMap::new(),
             disk: disk::DiskBudget::default(),
         };
