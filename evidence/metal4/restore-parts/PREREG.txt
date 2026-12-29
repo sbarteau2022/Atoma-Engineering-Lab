@@ -35,3 +35,6 @@ What follows
   L5 fails: the split is not used until the rest has a name.
 Limits. A virtual GPU with 3 cores and a cloud disk. One stream asks at a time. The pool holds two contexts, so taking a long prompt back always gives
   up others; a server with room to spare would not pay that.
+
+Pilot, 2026-12-29: Actions run 52469333798, round 0 at 1,024 ids. Both checkpoints printed every part in all four arms, the arms' tokens and the
+replay were checked by the test, and no time was read. The run that is read follows with 8 rounds at 512, 1,024 and 2,048 ids.
