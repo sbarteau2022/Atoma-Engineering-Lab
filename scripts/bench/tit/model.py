@@ -88,14 +88,18 @@ class Model(nn.Module):
             h = block(h)
         return self.out(h[:, -1])
 
-    def forward(self, tokens, memory, target):
+    def paired(self, tokens, memory, target):
         h, shallow, gate = self.first(tokens, memory)
         deep = self.tail(h)
         early_loss = F.cross_entropy(shallow, target, reduction="none")
         late_loss = F.cross_entropy(deep, target, reduction="none")
         # Predict the observed gain from finishing rather than stopping.
         gain = (early_loss - late_loss).detach()
-        return late_loss.mean() + 0.5 * early_loss.mean() + F.mse_loss(gate, gain)
+        loss = late_loss.mean() + 0.5 * early_loss.mean() + F.mse_loss(gate, gain)
+        return loss, h[:, -1].detach(), shallow.detach(), deep.detach(), gain
+
+    def forward(self, tokens, memory, target):
+        return self.paired(tokens, memory, target)[0]
 
 
 class Memory:

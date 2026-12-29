@@ -42,7 +42,7 @@ def encode(xs, merges):
     return xs
 
 
-def prepare():
+def prepare(*, holdout=HOLDOUT, per_crate=2, calibration=0):
     rng = random.Random(90)
     pool = [
         p
@@ -61,12 +61,15 @@ def prepare():
             rows[str(p.relative_to(ROOT))] = (offset, raw[offset : offset + 4096])
         return rows
 
-    train = sample([p for p in pool if crate(p) not in HOLDOUT], 48)
+    train = sample([p for p in pool if crate(p) not in holdout], 48)
     test = {}
-    for name in HOLDOUT:
-        test.update(sample([p for p in pool if crate(p) == name], 2))
+    for name in holdout:
+        test.update(sample([p for p in pool if crate(p) == name], per_crate))
     # Learn merges on training bytes alone. Never join separate files.
-    seq = [list(b[:768]) for _, b in train.values()]
+    if not 0 <= calibration < len(train):
+        raise ValueError("invalid calibration size")
+    fit_rows = list(train.values())[: len(train) - calibration]
+    seq = [list(b[:768]) for _, b in fit_rows]
     merges = []
     for idx in range(256, VOCAB):
         counts = Counter(pair for xs in seq for pair in pairwise(xs))
@@ -88,7 +91,7 @@ def prepare():
     return {"merges": merges, "train": pack(train, 256), "test": pack(test, 128)}
 
 
-def split(data):
+def split(data, holdout=HOLDOUT):
     a, b = set(), set()
     sets = []
     for name, crates in (("train", a), ("test", b)):
@@ -101,7 +104,7 @@ def split(data):
                 raise ValueError("invalid token")
             rows.append(("train" if name == "train" else group, sid, ids))
         sets.append(rows)
-    if a & b or b != set(HOLDOUT):
+    if a & b or b != set(holdout):
         raise ValueError("invalid crate split")
     return sets
 

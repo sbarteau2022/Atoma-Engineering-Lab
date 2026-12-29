@@ -158,3 +158,5 @@ periodic on loss. No promotion to the served path. The next test should
 use new sessions and verified tool outcomes where a choice can change
 future observations. The first training timings overlap other workloads
 and must not be used for speed claims.
+
+See [dream replay and marginal routing](DREAM.md) for the offline confidence audit, replication and results.
