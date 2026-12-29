@@ -608,13 +608,27 @@ public:
             // to mean(x^2), so it is scaled by inv_scale^2. The eps itself is the model's (conventions).
             gd_rms_eps_ = float(double(conv_.gd_l2_eps) * inv_d * inv_d);
         }
-        // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
+        // Packet S-7c. A model whose matrices the kernel does not have is refused under this read (D3, below).
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
         // Off Metal there is no paged read: the pass gathers each sequence's K/V as its own step does (packet RES), and
         // so does a verify pass (packet DRAFT-M1).
         const uint32_t rows_read = rt::kMlxMetal ? RT_MLX_ATTN_PAGED_DECODE : RT_MLX_ATTN_GATHER_SDPA;
         // FX-5a: under RT_MATH_FIXED there is no rows pass; every sequence runs alone through run_fx_seq.
-        rows_ = !fixed_ && attn_read_ == rows_read && rows_take_every_matrix();
+        // Audit 2026-12-28, D3: the rows pass is this device's decode of several sequences at once, and the server
+        // binds the row kernel for it (om-server mlx.rs, RtQmvRows). A matrix it does not take is refused here, by
+        // name, not turned off in silence. The explicit way to run such a model is the other read
+        // (RT_MLX_ATTN_GATHER_SDPA on Metal), under which every sequence runs in its own pass by construction.
+        if (!fixed_ && attn_read_ == rows_read) {
+            const std::string why = rows_refusal();
+            if (!why.empty())
+                fail(RT_UNSUPPORTED, Diag("mlx executor: the rows pass of attn_read " +
+                                          std::string(rt::kMlxMetal ? "PAGED_DECODE" : "GATHER_SDPA") +
+                                          " does not take this model; pick the other attn_read to run each sequence "
+                                          "alone")
+                                         .kv("why", why)
+                                         .kv("attn_read", attn_read_));
+        }
+        rows_ = !fixed_ && attn_read_ == rows_read;
         if (verify_arm_ && !rows_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs this device's row read of the K/V and the row "
                                       "kernel for every matrix of the model")
@@ -1213,22 +1227,42 @@ private:
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                            {N, 1, q.weight.shape(0)}, *s_);
     }
-    // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
-    // Metal linear() takes any. The feed-forward must be dense either way.
-    bool rows_take_every_matrix() const {
-        std::vector<const QLinear*> all{&w_->embed_tokens};
-        if (w_->lm_head) all.push_back(&*w_->lm_head);
+    // Empty when the rows pass takes every matrix of the model; otherwise why not, naming the first matrix it does not
+    // take (audit 2026-12-28, D3). Until then a model with one such matrix had its rows pass turned off with no word,
+    // and every sequence of a multi-stream step ran alone under a kernel registry that had bound the row kernel.
+    std::string rows_refusal() const {
+        struct Named { std::string name; const QLinear* q; };
+        std::vector<Named> all{{"embed_tokens", &w_->embed_tokens}};
+        if (w_->lm_head) all.push_back({"lm_head", &*w_->lm_head});
         for (size_t i = 0; i < layers_.size(); ++i) {
-            if (layers_[i].mlp_kind != RT_MLP_DENSE) return false;
+            if (layers_[i].mlp_kind != RT_MLP_DENSE)
+                return "layer " + std::to_string(i) + ": the feed-forward is not dense (mlp_kind=" +
+                       std::to_string(layers_[i].mlp_kind) + "); the rows pass computes a dense one only";
             const LayerWeights& l = w_->layers[i];
-            for (const std::optional<QLinear>* q :
-                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
-                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
-                if (*q) all.push_back(&**q);
+            const std::pair<const char*, const std::optional<QLinear>*> named[] = {
+                {"q_proj", &l.q_proj},           {"k_proj", &l.k_proj},         {"v_proj", &l.v_proj},
+                {"o_proj", &l.o_proj},           {"in_proj_qkv", &l.in_proj_qkv}, {"in_proj_z", &l.in_proj_z},
+                {"in_proj_a", &l.in_proj_a},     {"in_proj_b", &l.in_proj_b},   {"out_proj", &l.out_proj},
+                {"ff_gate_proj", &l.ff_gate_proj}, {"ff_up_proj", &l.ff_up_proj}, {"ff_down_proj", &l.ff_down_proj}};
+            for (const auto& [name, q] : named)
+                if (*q) all.push_back({"layers." + std::to_string(i) + "." + name, &**q});
         }
-        for (const QLinear* q : all)
-            if (rt::kMlxMetal && !rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
-        return true;
+        if (!rt::kMlxMetal) return "";  // off Metal the rows pass is MLX's own product: it takes any matrix
+        for (const Named& n : all) {
+            if (rt_qmv_rows_takes(n.q->scales, n.q->group, n.q->bits)) continue;
+            const mx::array& sc = n.q->scales;
+            std::string why = "matrix " + n.name + " (group=" + std::to_string(n.q->group) +
+                              ", bits=" + std::to_string(n.q->bits) + ", scales_ndim=" + std::to_string(sc.ndim());
+            if (sc.ndim() == 2) {
+                const long long out = sc.shape(0), cols = static_cast<long long>(sc.shape(1)) * n.q->group;
+                why += ", out=" + std::to_string(out) + ", cols=" + std::to_string(cols);
+                std::string offsets = qmv_rows_offsets_refusal(kQmvRowsMax, cols, out, n.q->bits);
+                if (!offsets.empty()) why += ", " + offsets;
+            }
+            return why + "): the row kernel takes group 64, 4 or 8 bits, cols a multiple of 512 and out a multiple "
+                         "of 8, within 32-bit offsets";
+        }
+        return "";
     }
 
     mx::array rms(const mx::array& x, const mx::array& weight) const {
@@ -1732,6 +1766,9 @@ private:
     mx::array attention_streams(const rt_layer_desc& Ld, uint32_t li, const KvSlot& slot, const mx::array& q,
                                 const mx::array& k, const mx::array& v, const std::vector<StepGraph>* prev,
                                 PagePool& pages, rt::PagedKvStreams& streams, std::vector<StepGraph>& so) const {
+        using clk = std::chrono::steady_clock;
+        const auto host_ms = [](clk::time_point a) { return std::chrono::duration<double, std::milli>(clk::now() - a).count(); };
+        const auto t_in = clk::now();
         const int N = q.shape(0), Hq = q.shape(2), D = q.shape(3), Hkv = k.shape(2), fresh = prev ? 2 : 1;
         std::vector<int32_t> pos;
         for (const uint32_t ctx : streams.ctx) {
@@ -1765,12 +1802,15 @@ private:
         streams.page_tokens = layout_.page_tokens;
         streams.page_floats = uint32_t(layout_.page_floats());
         streams.slot_base = uint32_t(slot.base);
-        const auto o = rt::paged_sdpa_streams(turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos), kr, vr, streams,
-                                              Ld.attn_scale, arch_, *s_);
+        const mx::array qr = turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos);
+        const auto t_sdpa = clk::now();
+        const auto o = rt::paged_sdpa_streams(qr, kr, vr, streams, Ld.attn_scale, arch_, *s_);
+        sdpa_host_ms_ += host_ms(t_sdpa);
         for (int i = 0; i < N; ++i) {
             so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
             ++so[size_t(i)].attn_paged;
         }
+        attn_host_ms_ += host_ms(t_in);
         return mx::reshape(o, {N, 1, Hq * D}, *s_);
     }
     // a [N, H, 1, D], row i turned by position pos[i].
@@ -2316,6 +2356,9 @@ private:
     // encode, and wait is what the host then waited for this pass's outputs.
     struct RowsProfile {
         double build_ms = 0, encode_ms = 0, wait_ms = 0, host_cpu_ms = 0;
+        // Inside build_ms: the host's time in attention_streams over all layers, and of that in paged_sdpa_streams
+        // (its checks, block tables, launch groups and pipeline lookups, which every layer repeats).
+        double attn_host_ms = 0, sdpa_host_ms = 0;
         size_t graph_nodes = 0;
         uint32_t attn_paged = 0;
         bool ahead = false, hit = false;
@@ -2341,9 +2384,11 @@ private:
         const double c0 = prof ? cpu_ms() : 0;
         std::vector<StepGraph> graphs = take_ahead(in);
         const bool hit = !graphs.empty();
+        attn_host_ms_ = sdpa_host_ms_ = 0;
         if (!hit) graphs = build_rows(in, pages, snapshots, nullptr);
         std::vector<mx::array> outs = outs_of(graphs);
         const auto t_built = clk::now();
+        const double attn_host = attn_host_ms_, sdpa_host = sdpa_host_ms_;  // before a pass built ahead adds its own
         double count_cpu = 0;
         if (prof) {
             const double k0 = cpu_ms();
@@ -2377,6 +2422,8 @@ private:
             prof->ahead = arm;
             prof->hit = hit;
             prof->build_ms = ms(t0, t_built);
+            prof->attn_host_ms = attn_host;
+            prof->sdpa_host_ms = sdpa_host;
             prof->encode_ms = ms(t_enc0, t_enc1);
             prof->wait_ms = ms(t_enc1, t_done);
             prof->host_cpu_ms = cpu_ms() - c0 - count_cpu;
@@ -3593,6 +3640,8 @@ private:
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable bool ahead_void_ = false;   // no plan may use what ahead_ holds
     mutable OverlapCounts counts_;
+    // The host's time in the attention of the pass being built; run_rows clears and reads them on the stepping thread.
+    mutable double attn_host_ms_ = 0, sdpa_host_ms_ = 0;
     // Packet GDB, the buffers of a pass's states. A layer's states of N sequences are one buffer, and MLX reuses a
     // freed buffer only for a size at most two pages under its own. So when the number of sequences changes, the old
     // buffers fit nothing and MLX would keep every width's. return_buffers gives MLX's freed buffers back whenever
@@ -3812,10 +3861,10 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             std::fprintf(stderr,
                          "RT_PROFILE rows_in_one_pass=%zu ctx_min=%u ctx_max=%u build_ms=%.3f encode_ms=%.3f "
                          "wait_ms=%.3f writeback_ms=%.3f host_bytes_out=%llu attn_paged=%u host_cpu_ms=%.3f "
-                         "graph_nodes=%zu overlap=%d ahead_hit=%d\n",
+                         "graph_nodes=%zu overlap=%d ahead_hit=%d attn_host_ms=%.3f sdpa_host_ms=%.3f\n",
                          who.size(), ctx_min, ctx_max, prof.build_ms, prof.encode_ms, prof.wait_ms, writeback_ms,
                          (unsigned long long)rows_bytes_out, prof.attn_paged, prof.host_cpu_ms, prof.graph_nodes,
-                         int(prof.ahead), int(prof.hit));
+                         int(prof.ahead), int(prof.hit), prof.attn_host_ms, prof.sdpa_host_ms);
         }
     }
     for (size_t i : alone)

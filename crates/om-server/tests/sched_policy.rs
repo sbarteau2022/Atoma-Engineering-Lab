@@ -33,12 +33,19 @@ fn digest_of(p: SchedPolicy) -> om_ir::digest::Digest32 {
         SchedPolicy::FcfsLazyLru => om_sched::policy::policy_digest(&om_sched::FcfsLazyLru),
         SchedPolicy::FcfsReuse => om_sched::policy::policy_digest(&om_sched::policy::FcfsReuse),
         SchedPolicy::FcfsLane => om_sched::policy::policy_digest(&om_sched::FcfsLane),
-        SchedPolicy::FcfsLaneWidth => om_sched::policy::policy_digest_of(
-            om_drive::width::WIDTH_POLICY_NAME,
-            om_drive::width::WIDTH_POLICY_VERSION,
-            &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane), None),
-            None,
-        ),
+        SchedPolicy::FcfsLaneWidth | SchedPolicy::FcfsLaneWidthV3 => {
+            let rule = p.width_rule().expect("a width policy");
+            om_sched::policy::policy_digest_of(
+                om_drive::width::WIDTH_POLICY_NAME,
+                rule.version(),
+                &om_drive::width::width_rules_of(
+                    rule,
+                    om_sched::Policy::rules(&om_sched::FcfsLane),
+                    None,
+                ),
+                None,
+            )
+        }
     }
 }
 

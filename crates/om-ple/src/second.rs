@@ -1,0 +1,549 @@
+//! The whole answer worked again by one who saw nothing of the first.
+//!
+//! Provenance: written in this repository (packet BLIND-1, 2026-12-28). No
+//! source file is carried. Cause: a recorded run of the practice task read a
+//! water depth of 1.6 m where 2.15 m press on the wall, rechecked the thrust
+//! by another formula from the same 1.6 m, and called it proved (ONE_MIND.md
+//! section 8.4.80). A recheck in the calculator shares the inputs of the line
+//! it checks, so it finds a slip in the working and never one in the reading.
+//!
+//! [`work`] starts one agent with a context of its own. It gets the task's
+//! words and the project's files, writes the task's JSON files again in its
+//! own workspace, and reports the inputs it used. It is not told that a first
+//! answer says anything, and what this run wrote is not in its workspace.
+//! Where the container allows it, those files are also closed to its programs
+//! while it works. A script then sets the two answers side by side, value by
+//! value under its name, and the lead settles what differs from the sources.
+//! What still differs at the end is said in the final answer.
+//!
+//! What this cannot find: a mistake both make, which one model asked twice
+//! does make, and anything handed in that is not JSON. For the rest the lead
+//! has the second's report and compares by eye.
+
+use crate::coordinate::watched;
+use crate::delegate::{green, list, readable, run};
+use crate::meter::Allocation;
+use crate::packet::{absolute, clip, within, Packet, Role};
+use crate::plan::Desk;
+use crate::session::Session;
+use crate::workspace;
+use om_calc::num::written;
+use om_calc::Rat;
+use om_json::{Node, Value};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The agent's name, and that of its workspace.
+pub const SECOND: &str = "second-route";
+/// With less time than this left, no second route is asked for or started.
+pub const LEAST: Duration = Duration::from_secs(15 * 60);
+/// Two numbers agree when they differ by at most one part in this many.
+const ONE_IN: i64 = 100;
+/// The most values listed one by one, to the lead and in the final answer.
+const LISTED: usize = 40;
+/// The most of the second's report the lead is shown.
+const REPORT_BYTES: usize = 12_000;
+/// Longer texts, and those of several words, are prose and not results.
+const WORD_BYTES: usize = 64;
+/// Folders of the system, never a project's.
+const SYSTEM: [&str; 12] = [
+    "/", "/bin", "/dev", "/etc", "/home", "/lib", "/opt", "/proc", "/root", "/tmp", "/usr", "/var",
+];
+/// A whole task is more work than a package.
+const ALLOCATION: Allocation = Allocation {
+    replies: 300,
+    output_tokens: 250_000,
+    program_minutes: 60,
+    program_seconds: 300,
+};
+
+/// What the second gave: each file's values, by the file's path.
+#[derive(Clone, Debug, Default)]
+pub struct Second {
+    files: BTreeMap<String, Leaves>,
+    /// Why it ended before its time, if it did.
+    broke: Option<String>,
+}
+
+/// The results of a JSON file by their place in it: numbers as written, and
+/// texts of one word.
+type Leaves = BTreeMap<String, String>;
+
+/// Two answers side by side.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compared {
+    pub agree: usize,
+    /// Name, the first's value, the second's.
+    pub differ: Vec<(String, String, String)>,
+    /// What the second did not give.
+    pub alone: Vec<String>,
+}
+
+impl Compared {
+    fn all(&self) -> usize {
+        self.agree + self.differ.len() + self.alone.len()
+    }
+}
+
+/// How an element of a list is called: by its own name where every element
+/// has one and no two the same, or else by its number. Two who list the same
+/// things in another order are then still compared thing by thing.
+fn element_names(items: &[Node]) -> Vec<String> {
+    for key in ["id", "name", "label", "tag", "mark", "case"] {
+        let names: Vec<&str> = items
+            .iter()
+            .filter_map(|i| i.get(key)?.value.as_str())
+            .collect();
+        let mut once = names.clone();
+        once.sort_unstable();
+        once.dedup();
+        if names.len() == items.len() && once.len() == names.len() {
+            return names.into_iter().map(str::to_string).collect();
+        }
+    }
+    (0..items.len()).map(|i| i.to_string()).collect()
+}
+
+fn gather(node: &Node, bytes: &[u8], at: &str, out: &mut Leaves) {
+    let under = |name: &str| {
+        if at.is_empty() {
+            name.to_string()
+        } else {
+            format!("{at}.{name}")
+        }
+    };
+    match &node.value {
+        Value::Object(members) => {
+            for m in members {
+                gather(&m.value, bytes, &under(&m.key), out);
+            }
+        }
+        Value::Array(items) => {
+            for (item, name) in items.iter().zip(element_names(items)) {
+                gather(item, bytes, &format!("{at}[{name}]"), out);
+            }
+        }
+        Value::Str(text) => {
+            let text = text.trim();
+            if text.len() <= WORD_BYTES && !text.contains(char::is_whitespace) {
+                out.insert(at.to_string(), text.to_string());
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number { .. } => {
+            let raw = String::from_utf8_lossy(node.bytes(bytes)).into_owned();
+            out.insert(at.to_string(), raw);
+        }
+    }
+}
+
+fn leaves(bytes: &[u8]) -> Result<Leaves, String> {
+    let node = om_json::parse(bytes).map_err(|e| e.to_string())?;
+    let mut out = Leaves::new();
+    gather(&node, bytes, "", &mut out);
+    Ok(out)
+}
+
+/// Whether two values say the same: numbers within one part in [`ONE_IN`],
+/// anything else word for word but for its capitals.
+fn same(a: &str, b: &str) -> bool {
+    let (Ok(x), Ok(y)) = (Rat::parse(a), Rat::parse(b)) else {
+        return a.eq_ignore_ascii_case(b);
+    };
+    let near = || {
+        let apart = x.sub(&y)?.abs().mul(&Rat::int(ONE_IN))?;
+        Ok::<bool, om_calc::Refused>(apart <= x.abs().max(y.abs()))
+    };
+    near().unwrap_or(false)
+}
+
+fn compare(first: &Leaves, second: &Leaves) -> Compared {
+    let mut out = Compared::default();
+    for (name, value) in first {
+        match second.get(name) {
+            None => out.alone.push(name.clone()),
+            Some(other) if same(value, other) => out.agree += 1,
+            Some(other) => out
+                .differ
+                .push((name.clone(), value.clone(), other.clone())),
+        }
+    }
+    out
+}
+
+/// A number short enough to read, and any other value as it is.
+fn shown(value: &str) -> String {
+    Rat::parse(value).map_or_else(|_| value.to_string(), |v| written(&v, 9))
+}
+
+fn json(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".json")
+}
+
+/// Whether the entry has each answer worked again.
+pub fn wanted(desk: &Desk) -> bool {
+    desk.settings.blind_check && !desk.deliverables.is_empty()
+}
+
+fn kept(desk: &Desk) -> Option<Second> {
+    desk.second
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// The files handed in as they are now, against what the second gave.
+fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, String> {
+    let mut out = Compared::default();
+    for (path, theirs) in &second.files {
+        let file = session
+            .read_whole(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        if file.truncated {
+            return Err(format!("{path} is too long to compare"));
+        }
+        let mine = leaves(&file.bytes).map_err(|e| format!("{path}: {e}"))?;
+        let one = compare(&mine, theirs);
+        // The file's name only where it tells two apart.
+        let named = |name: String| match second.files.len() {
+            1 => name,
+            _ => format!("{} {name}", path.rsplit('/').next().unwrap_or(path)),
+        };
+        out.agree += one.agree;
+        let differ = one.differ.into_iter();
+        out.differ.extend(differ.map(|(n, a, b)| (named(n), a, b)));
+        out.alone.extend(one.alone.into_iter().map(named));
+    }
+    desk.board.note(
+        "compared",
+        &[
+            ("agree", &out.agree.to_string()),
+            ("differ", &out.differ.len().to_string()),
+            ("alone", &out.alone.len().to_string()),
+        ],
+    )?;
+    Ok(out)
+}
+
+/// `lines`, the first of them, and how many more there are.
+fn few(lines: impl ExactSizeIterator<Item = String>) -> String {
+    let more = lines.len().saturating_sub(LISTED);
+    let mut out: String = lines.take(LISTED).map(|l| format!("- {l}\n")).collect();
+    if more > 0 {
+        let _ = writeln!(out, "- and {more} more");
+    }
+    out
+}
+
+/// The absolute paths that the task's words name.
+fn paths_in(instruction: &str) -> Vec<String> {
+    let part = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
+    let mut out: Vec<String> = instruction
+        .split(|c| !part(c))
+        .filter(|w| w.starts_with('/'))
+        .map(|w| absolute("/", w.trim_end_matches('.')))
+        .filter(|p| !SYSTEM.contains(&p.as_str()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn brief(desk: &Desk, owns: &[String]) -> String {
+    let files = if owns.is_empty() {
+        "Write none of the files the task asks for. Give every result it asks for in your report instead, each by the name the task gives it, with its unit.".to_string()
+    } else {
+        format!("Of the files the task asks for write only: {}. Use exactly the names, units and form the task gives; a script reads them.", owns.join(", "))
+    };
+    format!(
+        "# The task, to be worked from its beginning\n\n{files} No other file it asks for is needed from you.\n\n## The task, as it was given\n{}\n",
+        desk.task.instruction
+    )
+}
+
+/// Has the whole answer worked again, and sets the two side by side.
+pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, String> {
+    if kept(desk).is_some() {
+        return Err("the second route has been worked; its values are kept, and the files are compared with them again when you finish".to_string());
+    }
+    let left = ends.saturating_duration_since(Instant::now());
+    if left < LEAST {
+        return Err("too little time is left to work the task a second time".to_string());
+    }
+    // The lead needs time to settle what differs.
+    let limit = Duration::from_secs(minutes.saturating_mul(60)).min(left * 3 / 5);
+    let session = &desk.session;
+    let owns: Vec<String> = desk
+        .deliverables
+        .iter()
+        .filter(|p| json(p))
+        .cloned()
+        .collect();
+    let mut packet = Packet {
+        scope: SECOND.to_string(),
+        role: Role::Second,
+        round: 1,
+        brief: brief(desk, &owns),
+        owns,
+        check: String::new(),
+        root: Packet::root_of(SECOND),
+        // They are shared, and hold what the lead did in them.
+        apps: false,
+        uid: desk.uid(),
+        sums: String::new(),
+        allocation: ALLOCATION,
+    };
+    let workdir = absolute(&desk.task.workdir, "");
+    let elsewhere = |p: &String| workdir == "/" || !within(p, &workdir);
+    let named: Vec<String> = paths_in(&desk.task.instruction)
+        .into_iter()
+        .filter(elsewhere)
+        .collect();
+    let mut there = named.clone();
+    if workdir != "/" {
+        there.push(workdir);
+    }
+    let made = desk.made(&there)?;
+    let mut reads = workspace::present(session, &named)?;
+    reads.retain(|path| !made.contains(path));
+    workspace::prepare(desk, &packet, &reads, workspace::Base::Real)?;
+    workspace::leave_out(session, &packet.root, &made)?;
+    // One of the task's own files that this run wrote over is gone as it was.
+    let lost = made.iter().filter(|path| {
+        desk.opening.held(path) || (named.contains(path) && !desk.deliverables.contains(path))
+    });
+    let lost: String = lost
+        .map(|path| format!("\n{path} was changed since the task began and is not shown as it was. Say what needs it.\n"))
+        .collect();
+    packet.brief.push_str(&lost);
+    if !desk.task.mcp_servers.is_empty() {
+        packet.brief.push_str("\nThe task's own applications cannot be reached from here. Say in your report which results need them.\n");
+    }
+    packet.brief.push_str(&readable(desk, &packet, &reads)?);
+    green(desk, &packet)?;
+    // Its programs are held by no path of the tools.
+    let shut = match packet.uid {
+        Some(_) => {
+            let scripts = desk.made(&["/tmp".to_string()])?;
+            Some(workspace::shut(session, &[made, scripts].concat())?)
+        }
+        None => None,
+    };
+    let said = watched(desk, &[packet.name()], |mut ends| {
+        desk.meters.open(&packet, Instant::now() + limit);
+        run(desk, &packet, limit, ends.pop())
+    });
+    let open = match &shut {
+        Some(shut) => shut.open.clone(),
+        None => vec!["every one".to_string()],
+    };
+    drop(shut);
+    // Nobody is there to be told; a later team's news must not hold these.
+    let _ = desk.meters.news();
+    let (report, broke) = match said? {
+        Ok(report) => (report, None),
+        Err(e) => (format!("It did not finish: {e}\n"), Some(e)),
+    };
+    let mut second = Second {
+        broke,
+        ..Second::default()
+    };
+    for path in &packet.owns {
+        let place = packet.place(path);
+        let read = session.read_whole(&place).map_err(|e| e.to_string());
+        match read.and_then(|file| leaves(&file.bytes)) {
+            Ok(values) => drop(second.files.insert(path.clone(), values)),
+            // Its finish was taken with every one of them whole.
+            Err(e) if second.broke.is_none() => return Err(format!("its {path}: {e}")),
+            Err(_) => {}
+        }
+    }
+    if let Some(e) = second.broke.as_ref().filter(|_| second.files.is_empty()) {
+        return Err(format!("the second route left nothing to compare: {e}"));
+    }
+    let compared = against(desk, session, &second);
+    *desk.second.lock().unwrap_or_else(PoisonError::into_inner) = Some(second);
+    Ok(told(&packet, compared, &format!("{report}{lost}"), &open))
+}
+
+/// What the lead is told.
+fn told(
+    packet: &Packet,
+    compared: Result<Compared, String>,
+    report: &str,
+    open: &[String],
+) -> String {
+    let mut out = String::from(
+        "The task was worked again from its files by one who saw nothing of your work.",
+    );
+    if !open.is_empty() {
+        let _ = write!(out, " Its workspace held none of your files, but this container could not keep a program of its from reading these in your folder: {}.", open.join(", "));
+    }
+    out.push('\n');
+    match compared {
+        _ if packet.owns.is_empty() => out.push_str("None of the files the task asks for is JSON, so nothing was compared for you. Compare each result in its report below with yours.\n"),
+        Err(e) => {
+            let _ = writeln!(out, "Your files could not be compared yet: {e}. They are compared when you finish.");
+        }
+        Ok(c) => {
+            let _ = writeln!(
+                out,
+                "Of {} values {} agrees with yours within 1 %, {} differ, {} it did not give.",
+                c.all(), c.agree, c.differ.len(), c.alone.len()
+            );
+            if !c.differ.is_empty() {
+                out.push_str("\nThese differ:\n");
+                let line = |(n, a, b): &(String, String, String)| {
+                    format!("{n}: yours {}, the second {}", shown(a), shown(b))
+                };
+                out.push_str(&few(c.differ.iter().map(line)));
+                out.push_str("\nNeither is right because it is yours, or because it is the later. Start with the first in the chain of the work: find the input, the formula or the step where the two part, open the source again and read its exact words, with the sentence before and after, and settle it there. Correct your files where they are wrong, and all that follows from it. Do not take a value over that you have not settled yourself.\n");
+            }
+            if !c.alone.is_empty() {
+                out.push_str(&list("It did not give", &c.alone.iter().take(LISTED).cloned().collect::<Vec<_>>()));
+            }
+        }
+    }
+    let _ = write!(out, "\nIts report:\n{}", clip(report, REPORT_BYTES));
+    out
+}
+
+/// Why the lead may not finish yet for want of a second route.
+pub fn unworked(desk: &Desk) -> bool {
+    wanted(desk) && kept(desk).is_none()
+}
+
+/// What of the files as they are now differs from the second route.
+pub fn differs(desk: &Desk) -> Result<Option<String>, String> {
+    let Some(second) = kept(desk).filter(|_| wanted(desk)) else {
+        return Ok(None);
+    };
+    let c = against(desk, &desk.session, &second)?;
+    let line = |(n, a, b): &(String, String, String)| {
+        format!("{n}: yours {}, the second {}", shown(a), shown(b))
+    };
+    Ok((!c.differ.is_empty()).then(|| few(c.differ.iter().map(line))))
+}
+
+/// What the final answer says of it; empty where the entry does not ask for
+/// it.
+pub fn closing(desk: &Desk, session: &Session) -> String {
+    if !wanted(desk) {
+        return String::new();
+    }
+    let Some(second) = kept(desk) else {
+        return "\n\nNo second route was worked for this answer: its numbers were checked only by the one who made them.\n".to_string();
+    };
+    if second.files.is_empty() {
+        return "\n\nThe task was worked a second time from its files without sight of this answer; the two were not compared by a script.\n".to_string();
+    }
+    let c = match against(desk, session, &second) {
+        Ok(c) => c,
+        Err(e) => {
+            return format!("\n\nThe task was worked a second time without sight of this answer, but the two could not be compared: {e}\n")
+        }
+    };
+    let mut out = format!(
+        "\n\nA second route, worked from the task's files without sight of this answer, agrees with {} of the {} values within 1 %.\n",
+        c.agree,
+        c.all()
+    );
+    if !c.differ.is_empty() {
+        out.push_str("Not confirmed by it:\n");
+        out.push_str(&few(c.differ.iter().map(|(n, a, b)| {
+            format!("{n}: {} here, {} by the second route", shown(a), shown(b))
+        })));
+    }
+    if !c.alone.is_empty() {
+        let _ = writeln!(out, "It gave no value for {} of them.", c.alone.len());
+    }
+    if let Some(e) = &second.broke {
+        let _ = writeln!(out, "It broke off before it was finished: {e}");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compared(a: &str, b: &str) -> Compared {
+        compare(
+            &leaves(a.as_bytes()).unwrap(),
+            &leaves(b.as_bytes()).unwrap(),
+        )
+    }
+
+    /// Values of the recorded run of 2026-12-28 against the reference program
+    /// of the practice task.
+    #[test]
+    fn the_recorded_run_differs_where_it_was_wrong_and_nowhere_else() {
+        let run = r#"{"frame_tendered": {"T1_s": 1.0507935108198982, "util_beams": 0.3157552830489471},
+            "frame_chosen": {"beams": "H360x170"}, "basin": {"inflow_volume_m3": 6639.51,
+            "chosen_orifice_m": 0.41, "tendered_peak_time_min": 130.0},
+            "wall": {"active_thrust_kN_m": 83.485112, "water_thrust_kN_m": 12.557438}}"#;
+        let reference = r#"{"frame_tendered": {"T1_s": 1.0507935108201436, "util_beams": 0.8045153028970764},
+            "frame_chosen": {"beams": "H400x180"}, "basin": {"inflow_volume_m3": 6639.51,
+            "chosen_orifice_m": 0.41, "tendered_peak_time_min": 124.73333333333333},
+            "wall": {"active_thrust_kN_m": 98.34113269102554, "water_thrust_kN_m": 22.673362500000007}}"#;
+        let c = compared(run, reference);
+        assert_eq!((c.agree, c.alone.len()), (3, 0));
+        let names: Vec<&str> = c.differ.iter().map(|(n, _, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "basin.tendered_peak_time_min",
+                "frame_chosen.beams",
+                "frame_tendered.util_beams",
+                "wall.active_thrust_kN_m",
+                "wall.water_thrust_kN_m"
+            ]
+        );
+    }
+
+    #[test]
+    fn numbers_agree_within_one_part_in_a_hundred() {
+        for (a, b, agree) in [
+            ("100", "99", true),
+            ("100", "98.9", false),
+            ("-100", "100", false),
+            ("0", "0.0", true),
+            ("0", "1e-9", false),
+            ("2.1e5", "210000", true),
+            ("true", "false", false),
+            ("H330x160", "h330X160", true),
+            ("null", "3", false),
+        ] {
+            assert_eq!(same(a, b), agree, "{a} and {b}");
+        }
+    }
+
+    #[test]
+    fn a_list_in_another_order_is_compared_thing_by_thing() {
+        let c = compared(
+            r#"{"beams": [{"id": "B1", "kN": 10}, {"id": "B2", "kN": 20}], "x": [1, 2]}"#,
+            r#"{"beams": [{"id": "B2", "kN": 20}, {"id": "B1", "kN": 11}], "x": [1]}"#,
+        );
+        let differ = [("beams[B1].kN".into(), "10".into(), "11".into())];
+        assert_eq!(c.differ, differ);
+        assert_eq!(c.alone, ["x[1]"]);
+    }
+
+    #[test]
+    fn prose_is_no_result() {
+        let c = compared(
+            r#"{"note": "sized for wind", "kg": 1}"#,
+            r#"{"note": "wind governs", "kg": 1}"#,
+        );
+        assert_eq!((c.agree, c.all()), (1, 1));
+    }
+
+    #[test]
+    fn the_folders_a_task_names_are_found_and_the_systems_are_not() {
+        assert_eq!(
+            paths_in("Read `/data/site/a.csv` and /data/loads. Use /tmp for notes, and/or /usr."),
+            ["/data/loads", "/data/site/a.csv"]
+        );
+    }
+}

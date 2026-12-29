@@ -1,0 +1,33 @@
+round=1
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=8.9 over_base_mib=0.0 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_zeros_as_today charged_mib=393.0 over_base_mib=384.1 resident_mib=16.4 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_dropped charged_mib=8.9 over_base_mib=0.1 resident_mib=16.4 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=2_over_own_memory charged_mib=9.0 over_base_mib=0.1 resident_mib=16.4 reusable_mib=0.0 mlx_cache_mib=0.0 no_copy=1
+POOL step=3_pages_written charged_mib=57.2 over_base_mib=48.3 resident_mib=64.4 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=4_device_read charged_mib=58.4 over_base_mib=49.6 resident_mib=55.2 reusable_mib=0.0 mlx_cache_mib=0.4 value_ok=1
+POOL step=5_given_back charged_mib=34.4 over_base_mib=25.6 resident_mib=55.2 reusable_mib=24.0 mlx_cache_mib=0.4 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=34.4 over_base_mib=25.6 resident_mib=55.3 reusable_mib=24.0 mlx_cache_mib=0.4 value_ok=1 reuse_refused=0
+POOL step=7_unmapped charged_mib=9.8 over_base_mib=1.0 resident_mib=13.0 reusable_mib=0.0 mlx_cache_mib=0.0
+round=2
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=8.8 over_base_mib=0.0 resident_mib=16.2 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_zeros_as_today charged_mib=392.9 over_base_mib=384.1 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_dropped charged_mib=8.8 over_base_mib=0.0 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=2_over_own_memory charged_mib=8.8 over_base_mib=0.0 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0 no_copy=1
+POOL step=3_pages_written charged_mib=57.0 over_base_mib=48.3 resident_mib=64.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=4_device_read charged_mib=58.1 over_base_mib=49.3 resident_mib=65.1 reusable_mib=0.0 mlx_cache_mib=0.4 value_ok=1
+POOL step=5_given_back charged_mib=34.1 over_base_mib=25.3 resident_mib=65.1 reusable_mib=24.0 mlx_cache_mib=0.4 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=34.1 over_base_mib=25.3 resident_mib=65.1 reusable_mib=24.0 mlx_cache_mib=0.4 value_ok=1 reuse_refused=0
+POOL step=7_unmapped charged_mib=9.5 over_base_mib=0.7 resident_mib=17.1 reusable_mib=0.0 mlx_cache_mib=0.0
+round=3
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=8.7 over_base_mib=0.0 resident_mib=16.2 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_zeros_as_today charged_mib=392.9 over_base_mib=384.1 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=1_dropped charged_mib=8.8 over_base_mib=0.1 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=2_over_own_memory charged_mib=8.8 over_base_mib=0.1 resident_mib=16.3 reusable_mib=0.0 mlx_cache_mib=0.0 no_copy=1
+POOL step=3_pages_written charged_mib=57.0 over_base_mib=48.3 resident_mib=64.3 reusable_mib=0.0 mlx_cache_mib=0.0
+POOL step=4_device_read charged_mib=58.1 over_base_mib=49.3 resident_mib=65.1 reusable_mib=0.0 mlx_cache_mib=0.4 value_ok=1
+POOL step=5_given_back charged_mib=34.1 over_base_mib=25.3 resident_mib=65.1 reusable_mib=24.0 mlx_cache_mib=0.4 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=34.1 over_base_mib=25.4 resident_mib=65.2 reusable_mib=24.0 mlx_cache_mib=0.4 value_ok=1 reuse_refused=0
+POOL step=7_unmapped charged_mib=9.5 over_base_mib=0.7 resident_mib=17.1 reusable_mib=0.0 mlx_cache_mib=0.0

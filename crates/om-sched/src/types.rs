@@ -77,6 +77,29 @@ pub struct SchedulerConfig {
     /// How a request finds its cached prefix. Packet DAG-2, ONE_MIND.md
     /// §3.5.2 and §8.4.13.
     pub prefix_index: PrefixIndex,
+    /// Packet MEM-8 (ONE_MIND.md §3.5.6). Which recurrent state is given up
+    /// when a slot is wanted: the idle one a cached state lies below, of the
+    /// fewest pages since the state above it, then the oldest use; with none
+    /// such, the idle one of the oldest use. A page edge of a running prompt
+    /// then always gets its state, and the page policy is offered only the
+    /// leaves no prompt can resume from while there is one. Needs a recurrent
+    /// model, the prefix cache on and no prompt-end states. Off is every run
+    /// before the packet, byte for byte.
+    pub resume_value: bool,
+    /// Packet MEM-8. One budget of bytes over the pages and the recurrent
+    /// states: the two pools given at open are ceilings, and what is in use
+    /// of both never takes more than the budget. Bytes move from one pool to
+    /// the other when one is short. Needs `resume_value`. The engine's pools
+    /// cannot give memory back yet, so no server sets it.
+    pub byte_budget: Option<ByteBudget>,
+}
+
+/// The bytes pages and recurrent states share, and what one of each takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteBudget {
+    pub bytes: u64,
+    pub page_bytes: u64,
+    pub state_bytes: u64,
 }
 
 /// How the prefix cache is searched.

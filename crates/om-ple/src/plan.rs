@@ -20,6 +20,7 @@ use crate::meter::Meters;
 use crate::model::{Settings, StreamPort};
 use crate::packet::{Packet, Role};
 use crate::receipts;
+use crate::second::{self, Second};
 use crate::session::{Session, Task};
 use crate::team::Team;
 use crate::tools::{For, PleTools};
@@ -144,6 +145,25 @@ The principal engineer found a value for each thing in your report. You are not 
 
 File everything with file_givens in one call, each with the exact words that hold it copied from its document, and what speaks for another value in doubts. Then call finish on its own with a summary of a few lines. If you cannot read what you need, call finish with a summary that starts with BLOCKED and says what is missing.";
 
+/// Added for a lead whose answer is worked a second time ([`crate::second`]).
+const AGAIN: &str = "
+
+A recheck in calc starts from the inputs you read, so it cannot show that you read one wrong. As soon as a first complete version of the deliverables stands, and while at least a third of the time is left, call second_route: another engineer works the task again from its files, told nothing of yours, and a script compares the two answers. Settle each value that differs by going back to the words of the source, not by choosing between the two. It can be called once, so hand it a version you would stand behind.";
+
+/// The one who works the task again. Like the reader of the givens it stands
+/// alone and is told nothing of what was found.
+const AGAINST_ALL: &str = "\
+You are the second route of a real piece of engineering work: you work the task from its beginning, as if nobody had, and a script compares your numbers with another engineer's. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell and no search: your report lists every file you may read, and run_program runs a Python program you wrote. You are in a workspace of your own: every path you name is in it. Your report is also at /SITREP.md there.
+
+What the other engineer found is not told to you and is not to be looked for. An answer of your own that differs is worth more here than one that agrees by chance.
+- Read the task and then every input to its end, notes and conditions too. The usual mistake is one of reading: a length measured to the wrong face or level, a case left out, a factor applied twice or not at all, a neighbour's row, a unit taken from habit. For each input write down, before you use it, its value, its unit, where it stands and what exactly it is measured from and to.
+- Set the problem up from those and from first principles. Never do arithmetic in your head: work in calc, in /scratch/workbook.jsonl, or in a program that reads its values from the inputs; keep its files in /scratch. Name every file in a program relative to the working directory.
+- Where results come from steps in time or a search, make the step so small and the search so complete that it changes nothing more.
+- Do not invent a value. Leave out what you could not work, and say so.
+- Write the files your report names early, then the parts that take longer. A result you had no time for is better left out than guessed.
+
+Call finish on its own. Its summary is your report, under 700 words: for each result the inputs it rests on, each with its value, unit, source and what it is measured from and to; the method; and what is doubtful.";
+
 /// The system prompt of an agent.
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
@@ -152,7 +172,8 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
         } else {
             ""
         };
-        return [SYSTEM, lead].concat();
+        let again = if second::wanted(desk) { AGAIN } else { "" };
+        return [SYSTEM, lead, again].concat();
     };
     let seat = match packet.role {
         Role::Engineer => {
@@ -164,6 +185,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
             return [CHILD, ENGINEER, profile].concat();
         }
         Role::Reader => return READER.to_string(),
+        Role::Second => return AGAINST_ALL.to_string(),
         Role::Signer(Seat::Auditor) => AUDIT,
         Role::Signer(Seat::Qa) => QA,
         Role::Signer(Seat::Security) => SECURITY,
@@ -434,6 +456,8 @@ pub struct Desk {
     pub meters: Meters,
     /// The agents at work while the lead was given back control.
     pub team: Mutex<Option<Team>>,
+    /// What the second route gave, once it was worked ([`crate::second`]).
+    pub second: Mutex<Option<Second>>,
 }
 
 impl Desk {
@@ -545,7 +569,7 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
             desk.session.log(&format!("om-ple: partial result ({})", ended.how));
         }
         let books = books_of(&desk, LEAD_NAME)?;
-        Ok(receipts::with_results(&ended.summary, &books))
+        Ok(receipts::with_results(&ended.summary, &books) + &second::closing(&desk, &closing))
     });
     crate::team::end(&desk);
     if let Ok(answer) = &answer {

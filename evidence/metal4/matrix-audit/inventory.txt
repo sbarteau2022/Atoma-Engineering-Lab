@@ -1,0 +1,40 @@
+$ python3 -I scripts/verify/matrix_inventory.py CONFIG 1024 4096 32768   (CONFIG: config.json of mlx-community/Qwen3.5-0.8B-8bit, fetched 2026-12-28)
+config sha256 be287fbd6f3549b1ca08a61d69833e48f72d884a0957084f4cbc7b5e3eac23db  bits 8  layers 24
+full_attention: 6 layers, 7 products a layer, 18,350,080 weights, 18.6 MiB a layer
+    q_proj       [  4096,  1024]     4.25 MiB
+    k_proj       [   512,  1024]     0.53 MiB
+    v_proj       [   512,  1024]     0.53 MiB
+    o_proj       [  1024,  2048]     2.12 MiB
+    ff_gate_proj [  3584,  1024]     3.72 MiB
+    ff_up_proj   [  3584,  1024]     3.72 MiB
+    ff_down_proj [  1024,  3584]     3.72 MiB
+linear_attention: 18 layers, 8 products a layer, 21,528,576 weights, 21.8 MiB a layer
+    in_proj_qkv  [  6144,  1024]     6.38 MiB
+    in_proj_z    [  2048,  1024]     2.12 MiB
+    in_proj_b    [    16,  1024]     0.02 MiB
+    in_proj_a    [    16,  1024]     0.02 MiB
+    out_proj     [  1024,  2048]     2.12 MiB
+    ff_gate_proj [  3584,  1024]     3.72 MiB
+    ff_up_proj   [  3584,  1024]     3.72 MiB
+    ff_down_proj [  1024,  3584]     3.72 MiB
+head [248320, 1024]: 254,279,680 weights, 257.7 MiB
+one pass: 187 products, 751,894,528 multiply-adds a row, 761.9 MiB of weights read once for all rows (head 34 %)
+grouped (q,k,v) (gate,up) (qkv,z,b,a): 97 products, 90 fewer
+attention: 6 layers, 8 query heads over 2 K/V heads, 4 query rows a K/V head, D 256
+    ctx   1024: K/V read   12.00 MiB a stream (1.6 % of the weights), 25,165,824 multiply-adds (3.35 % of the products')
+    ctx   4096: K/V read   48.00 MiB a stream (6.3 % of the weights), 100,663,296 multiply-adds (13.39 % of the products')
+    ctx  32768: K/V read  384.00 MiB a stream (50.4 % of the weights), 805,306,368 multiply-adds (107.10 % of the products')
+a 16-row tile at one new token holds 4 real rows of 16 (75 % padding)
+
+$ the same on mlx-community/Qwen3.5-0.8B-4bit
+config sha256 ba7770da23eae5ebd6827571f086e331956b33f4442a9e876fb4aa10969a6772  bits 4  layers 24
+full_attention: 6 layers, 7 products a layer, 18,350,080 weights, 9.8 MiB a layer
+linear_attention: 18 layers, 8 products a layer, 21,528,576 weights, 11.5 MiB a layer
+head [248320, 1024]: 254,279,680 weights, 136.4 MiB
+one pass: 187 products, 751,894,528 multiply-adds a row, 403.3 MiB of weights read once for all rows (head 34 %)
+grouped (q,k,v) (gate,up) (qkv,z,b,a): 97 products, 90 fewer
+attention: 6 layers, 8 query heads over 2 K/V heads, 4 query rows a K/V head, D 256
+    ctx   1024: K/V read   12.00 MiB a stream (3.0 % of the weights), 25,165,824 multiply-adds (3.35 % of the products')
+    ctx   4096: K/V read   48.00 MiB a stream (11.9 % of the weights), 100,663,296 multiply-adds (13.39 % of the products')
+    ctx  32768: K/V read  384.00 MiB a stream (95.2 % of the weights), 805,306,368 multiply-adds (107.10 % of the products')
+a 16-row tile at one new token holds 4 real rows of 16 (75 % padding)

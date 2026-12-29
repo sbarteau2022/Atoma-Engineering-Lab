@@ -607,12 +607,101 @@ class Ifc(unittest.TestCase):
         self.assertEqual(decode("Tr\\X2\\00E4\\X0\\ger 30\\X\\B0 O''Neil \\S\\d"), "Tr\u00e4ger 30\u00b0 O'Neil \u00e4")
 
     def test_a_file_that_is_not_step_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "x.ifc"
-            path.write_text("not a model")
-            r = om_read.read(path)
+        r = self.written("not a model")
         self.assertEqual(r.lines, [])
         self.assertIn("not a STEP file", r.unread[0].reason)
+        self.assertIn("not a STEP file", r.broken)
+
+    def written(self, text: str) -> Reading:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.ifc"
+            path.write_text(text)
+            return om_read.read(path)
+
+    # A model of this repository's own making: a yard with one shed in it.
+    SHED = """ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('shed.ifc','2026-12-28T00:00:00',('om'),('om'),'om','om','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Shed',$,$,$,$,(#10),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCSITE('0000000000000000000002',$,'Yard',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#5=IFCBUILDING('0000000000000000000003',$,'Shed',$,$,$,$,$,.ELEMENT.,$,$,$);
+#6=IFCRELAGGREGATES('0000000000000000000004',$,$,$,#1,(#4));
+#7=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#4,(#5));
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+ENDSEC;
+END-ISO-10303-21;
+"""
+
+    def test_a_sound_model_is_not_called_broken(self):
+        r = self.written(self.SHED)
+        self.assertIsNone(r.broken)
+        self.assertEqual(r.unread, [])
+        self.assertIn("LENGTHUNIT METRE", r.lines[1]["text"])
+        for name in ("wall-with-opening-and-window.ifc", "beam-standard-case.ifc"):
+            self.assertIsNone(om_read.read(DATA / name).broken, name)
+        self.assertIsNone(json.loads(om_read.facts.dumps(r))["broken"])
+
+    def test_one_reference_where_a_list_belongs_is_named(self):
+        r = self.written(self.SHED.replace("#4,(#5));", "#4,#5);"))
+        self.assertEqual(
+            r.broken,
+            "malformed: #7 IFCRELAGGREGATES: attribute 6 must be a list in brackets, and #5 stands there",
+        )
+        self.assertEqual(r.unread[-1].place, {"document": True})
+        self.assertEqual(json.loads(om_read.facts.dumps(r))["broken"], r.broken)
+
+    def test_a_list_where_one_reference_belongs_is_named(self):
+        r = self.written(self.SHED.replace("(#10),#2);", "(#10),(#3));"))
+        self.assertEqual(
+            r.broken,
+            "malformed: #1 IFCPROJECT: attribute 9 must be one reference, and a list stands there",
+        )
+
+
+class Broken(unittest.TestCase):
+    """A reading says so when its reader could not open the file at all."""
+
+    def failing(self, error: Exception) -> Reading:
+        """A reading of a sound model by a reader that raises `error`."""
+        import om_read.ifc
+        real = om_read.ifc.read
+
+        def fails(path, reading, render_dir):
+            raise error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.ifc"
+            path.write_text(Ifc.SHED)
+            om_read.ifc.read = fails
+            try:
+                return om_read.read(path)
+            finally:
+                om_read.ifc.read = real
+
+    def test_a_reader_that_fails_says_the_file_is_broken(self):
+        r = self.failing(KeyError("x"))
+        self.assertEqual(r.broken, "reader failed: KeyError: 'x'")
+        self.assertEqual([(u.place, u.reason) for u in r.unread], [({"document": True}, r.broken)])
+
+    def test_what_is_only_left_out_does_not_break_a_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.png"
+            path.write_bytes(b"\x89PNG")
+            r = om_read.read(path)
+        self.assertIn("no reader for", r.unread[0].reason)
+        self.assertIsNone(r.broken)
+
+    def test_a_reader_whose_library_is_missing_is_not_a_broken_file(self):
+        with self.assertRaises(ModuleNotFoundError):
+            self.failing(ModuleNotFoundError("No module named 'ezdxf'"))
 
 
 if __name__ == "__main__":

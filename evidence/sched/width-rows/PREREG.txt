@@ -1,0 +1,52 @@
+PR-WIDTH-ROWS  the width rule charges a step to the rows it ran
+Written 2026-12-28 before any of it was built. Packet WIDTH-ROWS.
+
+WHAT IS WRONG TODAY (read in the code, not yet shown by a test)
+  crates/om-drive/src/width.rs, State::answer, policy fcfs-lane+width version 3:
+      if self.pending == Some(o.plan_width) { self.controller.record(o.ns_per_row) ... }
+  The observation's `rows` is never read. A decode step that ran fewer rows
+  than the width it was planned under (fewer sequences were alive than the
+  answer allowed) is recorded as the cost of the answered width. With one
+  request alive, widths 1, 2 and 4 are each "measured" by a one-row step
+  and get the same cost; the lowest id leads an exact tie; width 1 then
+  holds later requests out of the step, so no wider step is ever measured.
+  The error is toward too few sequences a step. Found by the review of
+  2026-12-28 (/mnt/project-files/engine-audit/review-2026-12-28.md, row 10).
+
+WHAT IS BUILT (fcfs-lane+width version 4, its own rules text and digest)
+  R1  An observation is the pending answer's cost only when the step was
+      planned under it AND ran exactly that many rows (rows == plan_width).
+      Any other observation is passed over, as a step planned under another
+      width already is.
+  R2  While the pending answer is wider than the sequences there are
+      (running + waiting), it cannot be measured. The width in force is then
+      the controller's chosen width (its leader among what is measured), and
+      the pending answer stays pending. When the sequences are there, the
+      pending answer is in force again.
+  Version 3 stays as it is, under its own digest, for the replay of records
+  made under it (SchedPolicy::FcfsLaneWidthV3, not offered by any flag).
+  Not in this packet: the cost itself is still the engine's encode time
+  over its rows. Time outside the engine call (plan, submit, record,
+  digests) is not in it; that is the next packet and needs a logged input.
+
+PREDICTIONS (state-level tests, costs are the test's own table, not a
+measurement; nothing here is a speed result)
+  W1  Version 3, one request alive for the first asks, then four alive, with
+      a cost a row that falls as rows rise: the answer ends at 1 and stays.
+      Expected to reproduce: 90 %. If it does not reproduce, the fault as
+      written above is wrong and R1 is argued from the code alone.
+  W2  Version 4, same inputs: the answer ends at 4. 85 %.
+      Killed if it ends below 4.
+  W3  Every pinned trajectory of crates/om-drive/tests/sc4_width.rs whose
+      measured steps were all full (rows == width) is the same under
+      version 4, ask for ask. 70 % (R2 can change an ask where the load
+      was below the pending answer; which pins those are is not known
+      before the run).
+  W4  A run recorded under version 3 verifies after the change, and a run
+      under version 4 verifies; the two policy digests differ. Required,
+      not a prediction: a failure is a defect to fix.
+
+WHAT IS NOT CLAIMED
+  No throughput number. Whether version 4 serves more tokens a second on a
+  GPU is owed on GitHub's hosted M1 with real weights (the in-process bench
+  does not run the width policy today).

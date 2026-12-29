@@ -1,0 +1,49 @@
+PR-RECORD-M1  read 2026-12-28. Predictions: PREREG.txt (written before any run).
+Provenance: written in this repository.
+
+RUN
+  m1-hosted/{8bit,4bit}: GitHub's hosted "Apple M1 (Virtual)", 3 cores. Run 52242349426, commit 2f578b82 (the first run,
+  52230893960, was cancelled by GitHub before it had a machine). Arms served and nolease, journaled, three runs each.
+  The owner's machine did not run it: its session was refused the job and the owner has not answered. Nothing is read
+  from a real M1 here.
+
+AT 8 STREAMS, ms a step (three runs, low to high; parts are the patch's sums over 177 steps, divided)
+                        gap(mean)    wait        record     of which: pages    log(hand-over)   journal    step (median)
+  8-bit served        74.9-83.5   42.0-47.3   23.5-26.6     4.5-4.9      18.7-21.2        9.0-10.0     63.61
+  8-bit nolease       59.3-62.9   54.3-58.0    4.6-4.7      4.3-4.5       0.15-0.17       0.03         53.95   (0.848)
+  4-bit served        72.6-90.4   41.9-55.7   21.8-25.2     4.2-4.9      17.0-20.2        8.4-9.0      62.03
+  4-bit nolease       65.5-67.4   60.6-61.7    4.6-5.4      4.2-4.9       0.14-0.22       0.03-0.06    56.44   (0.910)
+  lease: 0.01 ms in every run. Tokens: nolease gives served's, 13 of 13; no request changes between runs.
+
+HYPOTHESES
+  R1  pages + lease + log >= 90 % of `record`      HOLDS: 98 to 100 %.
+  R2  the hand-over is the largest part, >= half   HOLDS: 78 to 82 %. The driver waits on the writer's bounded queue
+      while the writer waits for the states' digests.
+  R3  pages under 8 ms                              HOLDS: 4.2 to 4.9 ms for eight pages, 0.6 to 1.0 ms at one. Linear.
+  R4  nolease: record at most half of served's      HOLDS: 18 to 21 % of it.
+  R5  nolease: wait rises by at least half of record's fall, step within 0.95 to 1.05 of served
+      THE TRADE HOLDS, THE BAND DOES NOT. Record falls 19 to 21 ms and `wait` rises 10 to 16 ms (8-bit) and 6 to 19 ms
+      (4-bit). The step is 0.848 and 0.910 of served, not within 0.95: the journal's checkpoint, which also waits for
+      the digests, falls from 9 ms to 0.03 ms, and the prediction did not count it. Without a journal the same two
+      arms are 1.002 and 0.999 (floor-m1): there the trade is whole.
+
+WHAT IT IS (read from the code after the run, not predicted)
+  The bench runs with the step-ahead overlap on (mlx_residency.rs, `source.overlap = true`, as the server does). With
+  it the engine, before it answers a step, puts the NEXT step's graph on the GPU (rt_mlx_model_executor.cpp,
+  enqueue_ahead, mx::async_eval). So while the driver records step N, the GPU is already working on step N+1, and the
+  engine's `exec` of N+1 counts only what was left. Take the record's 20 ms away and the same GPU work shows in `wait`.
+  This replaces the guess written in step-ledger/RESULTS-M1.txt (that a reader of an array pays for the pass).
+
+WHAT FOLLOWS
+  1. The engine's pass for 8 streams is the whole step: 54 to 62 ms on the GPU with nothing of the driver's in the way
+     (nolease `wait`), against mlx-lm's 23 to 32 ms for its whole step on the same runner class (floor-m1). The gap is
+     inside the pass. PR-OUT-M1 already found 38 ms of it left with every matrix product, the recurrence and the
+     attention read taken out. The floor prereg's third branch stands: the pass is traced on the GPU's clock, part by
+     part, next. The first thing to look at is that a step builds one graph a stream (build_rows).
+  2. The record's hashing is hidden behind the GPU in a run with no journal and costs nothing there. No change.
+  3. In a journaled run (`om-server --run-dir`, a checkpoint every step) the checkpoint's wait for the digests is not
+     hidden: 9 to 15 % of the step at 8 streams on a 3-core runner with a slow disk. On the owner's 8-core M1 the
+     journaled step was 0.97 to 1.01 of the plain one (step-ledger, m1-local, swapping), so nothing is changed for it;
+     the cadence stays every step unless the owner says otherwise (asked 2026-12-28).
+  4. The engine's `exec` stamp under-reports a pass when the overlap is on. The ledger's table says so from now on.
+  Nothing here turns anything on.

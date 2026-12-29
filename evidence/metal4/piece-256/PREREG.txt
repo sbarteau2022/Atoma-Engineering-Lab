@@ -1,0 +1,69 @@
+PACKET PIECE-256: pieces of 256 tokens as the served default. 2026-12-28, before the run.
+Provenance: written in this repository.
+
+Why. The owner, 2026-12-28 16:57Z, after reading main: 256 as the default for concurrent serving, 512 kept as a measured
+option for long prompts under lighter load; and before either is called ready, four things checked on the current main:
+the recorded plan holds the piece, replay reproduces the cuts and decisions, every K/V and state boundary is covered,
+and parity is judged at each piece length. PR-PIECE-WAIT had found 256 within 4 % of 512's first token at 0.55 to 0.62
+of its longest pause, and PIECE-SERVE's gate found the working memory beside the counted parts 440 MiB at 256 against
+774 MiB at 512.
+
+The four, as found on main (merged into this branch at e1534f74)
+  1. The plan holds the piece. The scheduler's Open, the first entry of the input log, encodes `piece_tokens`
+     (om-sched/src/record.rs); the activation has the entry `piece_tokens` (om-drive/src/activation.rs); the server's
+     plan prints it. HOLDS, by tests that were there.
+  2. Replay reproduces the cuts. The scheduler's fuzz replays with pieces on (fuzz_with_pieces_that_end_where_spans_end).
+     No test replayed a driver's run read in pieces from its record. Added with this packet:
+     crates/om-drive/tests/pieces.rs, a_run_read_in_pieces_is_replayed_from_its_record_at_each_length (two lengths, one
+     twice the other, two waves with reuse; verify_run builds and runs every plan again; the two lengths' cuts differ).
+     It passes. Reference executor: it shows the decisions, not an Apple GPU's bits.
+  3. Boundaries. On the hosted M1 at 512 and at 256, several sequences together and reuse at the last shared cut gave
+     the reply alone and 185 of 185 pages byte-equal (evidence/metal4/piece-serve/RESULTS.txt, B1, B2). That run kept
+     states by value (`resume_value`), which the served plan does not: the same gate on the served plan's two fields
+     is still owed and is not paid here.
+  4. Parity at each length. PR-MLX-3 passed at 512, with and without turns (PIECE-PARITY). At 256 it has never been
+     judged; the turns setting read some pieces of 256 by the way. This packet runs it.
+
+What is run (.github/workflows/piece-parity-256.yml; the runner's new settings in sandbox/mlx-executor/parity)
+  paged-decode-256         pieces of 256; 1,024 ids end at 256, 512, 768 and 1,024
+  paged-decode-256-turns   pieces of 256 and a turn ending at every 300th id; 1,024 ids end at 256, 512, 576, 768, 896, 1,024
+  PR-MLX-3 as frozen: its thirteen cases, reference program, judge, bounds and calibration. Each setting on both
+  checkpoints, twice (A and B), the reference on A's ids, then the judge. GitHub's hosted M1 under the M1's name. The
+  control at 64 is not run again: PIECE-PARITY's equalled R-034 byte for byte on this machine.
+
+Hypotheses
+  H1  paged-decode-256 passes on both checkpoints, old cases and held-out prompts alone. 92 %.
+  H2  paged-decode-256-turns passes the same way. 92 %.
+  H3  A and B are equal in each. 97 %.
+  H4  The logits at 256 are not those at 512 in the cases longer than 512 ids (other shapes, other bits), and equal
+      them in the cases of at most 256 ids. 85 %. This is the owner's point: a pass is "within the judge's bounds of the
+      reference", never "the same bits as another length".
+
+Decision written before the run
+  H1 to H3 hold: the default of `om-server --engine mlx` under the library math becomes 256; `--piece-tokens 512` stays
+  for long prompts under light load; PIECE_TOKENS_MAX stays 512 (the kernels are bound for it). A run records its piece,
+  so runs made at 512 verify as before. Any of H1 to H3 fails: the default stays 512 and the failure is read.
+  Either way the served-plan gate of item 3 and a real M1 remain owed, and are said so where the default is documented.
+
+Amendment, 2026-12-28, before the gate below was run: the boundaries on the served plan's own fields
+  The boundary check of 2026-12-28 (piece-serve, Part B) held at 512 and at 256 on both checkpoints, on a plan that
+  gives states up by value, which no server plan does. The same test now takes OM_PIECE_BY_VALUE=0: `resume_value`
+  off and `--checkpoint-stride 1`, the store sized for a state at every page edge (2 + 64 a sequence at context
+  4,096), which is what `om-server --prefix dag --checkpoint-stride 1 --piece-tokens <n>` plans. Run by
+  `.github/workflows/piece-edges.yml` at 256 and 512, both checkpoints, hosted M1: three prompts of 1,300, 2,000 and
+  2,600 ids together, then three that reuse their first two spans; each reply and every cached K/V page byte-equal
+  to the request alone on a fresh driver, each reuse point the last page edge inside the shared span.
+  H5  It passes at 256 and at 512 on both checkpoints. 85 %. Killed by any differing page or reply, or a reuse point
+      other than the one stated: then the piece length that fails is not served under that plan and the cause is read
+      before the default moves.
+  Not known before the run: whether four sequences' states fit the runner's memory under this plan. A run that ends
+  for memory is not a pass and not a failure of the bits; it is reported as not run.
+  The decision above gains this: the default moves to 256 only if H5 holds at 256 as well.
+
+Second amendment, 2026-12-28, after the first run ended for memory and before any reply or page was read
+  Run 52351932560, 4 bit: the driver did not open. A state at every page edge at context 4,096 for four sequences is 264
+  states in one buffer, 5.33 GB, and the runner's GPU takes at most 3.76 GB a buffer. Not run, as stated above; nothing
+  was judged at 256 or at 512. The 8 bit job had the same plan and was cancelled before it started.
+  The plan becomes the server's for `--context 2688 --max-running 3 --prefix dag --checkpoint-stride 1`: 132 states, 2.67
+  GB. 2,688 is the least context in whole pages that holds the longest request (2,650 ids and 16 new), and three is the
+  number of prompts read together. The prompts, the reuse points, H5, its kill and the decision stay as they are.

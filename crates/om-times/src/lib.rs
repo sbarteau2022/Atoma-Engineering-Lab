@@ -33,7 +33,7 @@
 //!
 //! ```text
 //! log    = header frame*
-//! header = "om-times-log" (12 bytes) version:u16 (=1) side:u8 (1 server, 2 harness)
+//! header = "om-times-log" (12 bytes) version:u16 (2; 1 is read) side:u8 (1 server, 2 harness)
 //!          beside:32 unix_ms:u64
 //! frame  = len:u32 body digest:32
 //! body   = seq:u64 (1, 2, ...) prev:32 at:u64 kind:u8 fields
@@ -45,9 +45,18 @@
 //!          4 call      n:u32 request:32 sent:u64 answered:opt how:u8 cached:opt thinking:opt
 //!                      m:u32 piece:u64*
 //!          5 closed
+//!          6 stages    plan:u64 planned:u64 submit:u64 wait:u64 record:u64 apply:u64
+//!                      journal:u64
+//!          7 memory    active:opt cache:opt peak:opt pages_used:u32 pages:u32
+//!                      states_used:u32 states:u32
 //! engine = 0x01 | 0x02 submit:u64 start:u64 exec_end:u64 done:u64
 //! opt    = 0x01 | 0x02 u64
 //! ```
+//!
+//! Kinds 6 and 7 are version 2's (packet STEP-LEDGER, 2026-12-28,
+//! `evidence/times/step-ledger/PREREG.txt`): the server's own stages around a
+//! step's engine call, as durations in nanoseconds, and what the engine and
+//! the pools hold after it. A version 1 log holds neither and still reads.
 //!
 //! `beside` is a digest of what the log stands beside: the identity the
 //! server's record stands for, or the plan of the harness's run.
@@ -74,7 +83,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// The file's name in a run directory and in a run folder.
 pub const FILE_TIMES: &str = "times.log";
 const MAGIC: &[u8; 12] = b"om-times-log";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
+/// The oldest version read: it holds no frame of kind 6 or 7.
+const VERSION_FIRST: u16 = 1;
 const HEADER_LEN: usize = 12 + 2 + 1 + 32 + 8;
 const FRAME_DOMAIN: &[u8] = b"om-times-frame-v1";
 /// `seq`, `prev`, `at` and the kind.
@@ -159,6 +170,53 @@ pub struct Call {
     pub pieces: Vec<u64>,
 }
 
+/// Packet STEP-LEDGER. The server's own time around one step's engine call,
+/// each a duration in nanoseconds on the process's monotonic clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stages {
+    /// The scheduler input that made the plan.
+    pub planned: u64,
+    /// Mapping the plan and handing it to the engine.
+    pub submit: u64,
+    /// Blocked until the engine's result is in hand.
+    pub wait: u64,
+    /// The forward records, the state digests and the record's entries.
+    pub record: u64,
+    /// The scheduler taking the result.
+    pub apply: u64,
+    /// The journal's checkpoint after the step; 0 when none was due.
+    pub journal: u64,
+}
+
+impl Stages {
+    /// The six, in the order they are written.
+    pub fn each(&self) -> [u64; 6] {
+        [
+            self.planned,
+            self.submit,
+            self.wait,
+            self.record,
+            self.apply,
+            self.journal,
+        ]
+    }
+}
+
+/// Packet STEP-LEDGER. What the engine and the pools hold after a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The engine's bytes in use, kept for reuse, and the most ever in use.
+    /// `None`: the executor did not say.
+    pub active: Option<u64>,
+    pub cache: Option<u64>,
+    pub peak: Option<u64>,
+    /// Pages in use and in all; saved states in use and in all.
+    pub pages_used: u32,
+    pub pages: u32,
+    pub states_used: u32,
+    pub states: u32,
+}
+
 /// What one frame says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
@@ -182,6 +240,13 @@ pub enum What {
     Call(Call),
     /// The last frame of a log that was closed.
     Closed,
+    /// The server's stages around the step of `plan`.
+    Stages {
+        plan: u64,
+        stages: Stages,
+    },
+    /// What is held after a step.
+    Memory(Held),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +331,22 @@ fn encode_what(what: &What, out: &mut Vec<u8>) -> Result<(), OmError> {
             }
         }
         What::Closed => out.push(5),
+        What::Stages { plan, stages } => {
+            out.push(6);
+            out.extend_from_slice(&plan.to_le_bytes());
+            for v in stages.each() {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        What::Memory(h) => {
+            out.push(7);
+            for v in [h.active, h.cache, h.peak] {
+                put_opt(out, v);
+            }
+            for v in [h.pages_used, h.pages, h.states_used, h.states] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
     }
     Ok(())
 }
@@ -287,6 +368,15 @@ impl Writer {
     /// Makes `times.log` in `dir`, which must not hold one. The file is this
     /// account's own.
     pub fn create(dir: &Path, side: Side, beside: Digest32) -> Result<Writer, OmError> {
+        Writer::create_as(dir, side, beside, VERSION)
+    }
+
+    fn create_as(
+        dir: &Path,
+        side: Side,
+        beside: Digest32,
+        version: u16,
+    ) -> Result<Writer, OmError> {
         let path = dir.join(FILE_TIMES);
         let unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -295,7 +385,7 @@ impl Writer {
             .ok_or_else(|| refuse("the wall clock stands before 1970", path.display()))?;
         let mut header = Vec::with_capacity(HEADER_LEN);
         header.extend_from_slice(MAGIC);
-        header.extend_from_slice(&VERSION.to_le_bytes());
+        header.extend_from_slice(&version.to_le_bytes());
         header.push(match side {
             Side::Server => 1,
             Side::Harness => 2,
@@ -424,6 +514,7 @@ struct Cut<'a> {
     bytes: &'a [u8],
     at: usize,
     frame: u64,
+    version: u16,
 }
 
 impl<'a> Cut<'a> {
@@ -533,6 +624,26 @@ impl<'a> Cut<'a> {
                 })
             }
             5 => What::Closed,
+            6 if self.version > VERSION_FIRST => What::Stages {
+                plan: self.u64()?,
+                stages: Stages {
+                    planned: self.u64()?,
+                    submit: self.u64()?,
+                    wait: self.u64()?,
+                    record: self.u64()?,
+                    apply: self.u64()?,
+                    journal: self.u64()?,
+                },
+            },
+            7 if self.version > VERSION_FIRST => What::Memory(Held {
+                active: self.opt()?,
+                cache: self.opt()?,
+                peak: self.opt()?,
+                pages_used: self.u32()?,
+                pages: self.u32()?,
+                states_used: self.u32()?,
+                states: self.u32()?,
+            }),
             _ => return Err(self.bad("an unknown kind of frame")),
         })
     }
@@ -552,14 +663,16 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
         bytes,
         at: 12,
         frame: 0,
+        version: VERSION,
     };
     let version = u16::from_le_bytes([c.u8()?, c.u8()?]);
-    if version != VERSION {
+    if !(VERSION_FIRST..=VERSION).contains(&version) {
         return Err(refuse(
             "a version this build does not read",
-            format!("version={version}, known={VERSION}"),
+            format!("version={version}, known={VERSION_FIRST}..={VERSION}"),
         ));
     }
+    c.version = version;
     let side = match c.u8()? {
         1 => Side::Server,
         2 => Side::Harness,
@@ -598,6 +711,7 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
             bytes: body,
             at: 0,
             frame: c.frame,
+            version,
         };
         let seq = b.u64()?;
         if seq != c.frame {
@@ -632,7 +746,14 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
                     return Err(b.bad("a reply that was no stream has pieces"));
                 }
             }
-            (What::Admitted { .. } | What::Step { .. } | What::Ended { .. }, Side::Server) => {}
+            (
+                What::Admitted { .. }
+                | What::Step { .. }
+                | What::Ended { .. }
+                | What::Stages { .. }
+                | What::Memory(_),
+                Side::Server,
+            ) => {}
             _ => return Err(b.bad("a frame of the other side's kind")),
         }
         last_at = at;
@@ -713,6 +834,26 @@ mod tests {
                 engine: None,
                 tokens: vec![],
             },
+            What::Stages {
+                plan: 1,
+                stages: Stages {
+                    planned: 5,
+                    submit: 6,
+                    wait: 7,
+                    record: 8,
+                    apply: 9,
+                    journal: 10,
+                },
+            },
+            What::Memory(Held {
+                active: Some(10),
+                cache: None,
+                peak: Some(12),
+                pages_used: 3,
+                pages: 4,
+                states_used: 1,
+                states: 2,
+            }),
             What::Ended { ticket: 1 },
         ];
         let mut w = Writer::create(&d, Side::Server, Digest32([1; 32])).unwrap();
@@ -807,12 +948,43 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// Packet STEP-LEDGER. A log of version 1 reads as it did, and the two
+    /// kinds version 2 added are no frames of it.
+    #[test]
+    fn a_version_1_log_still_reads_and_holds_no_new_kind() {
+        let d = dir("v1");
+        let old = [What::Admitted { ticket: 1 }, What::Ended { ticket: 1 }];
+        let mut w = Writer::create_as(&d, Side::Server, Digest32([1; 32]), 1).unwrap();
+        for s in &old {
+            w.append(s).unwrap();
+        }
+        w.close().unwrap();
+        let t = read(&d).unwrap().unwrap();
+        assert_eq!(std::fs::read(d.join(FILE_TIMES)).unwrap()[12..14], [1, 0]);
+        assert_eq!(t.frames.len(), 3);
+        assert!(t.closed);
+        let d = dir("v1-new-kind");
+        let mut w = Writer::create_as(&d, Side::Server, Digest32([1; 32]), 1).unwrap();
+        w.append(&What::Memory(Held::default())).unwrap();
+        let e = read(&d).unwrap_err().to_string();
+        assert!(e.contains("an unknown kind of frame"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
+        // A version from after this build is refused by number.
+        let d = dir("v3");
+        let mut w = Writer::create_as(&d, Side::Server, Digest32([1; 32]), 3).unwrap();
+        w.close().unwrap();
+        let e = read(&d).unwrap_err().to_string();
+        assert!(e.contains("version=3, known=1..=2"), "{e}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn a_count_past_the_frame_allocates_nothing() {
         let mut c = Cut {
             bytes: &[0xff, 0xff, 0x0f, 0, 1, 2],
             at: 0,
             frame: 1,
+            version: VERSION,
         };
         assert!(c.len(8).is_err());
     }

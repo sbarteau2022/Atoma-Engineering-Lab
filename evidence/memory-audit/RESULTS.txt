@@ -312,3 +312,45 @@ What it means. Under --prefix dag every earlier number of this audit for reuse w
 conversation of many turns computed 1.09 million prompt tokens on paper where the server would have computed 7.94 (c3-24, wide pool). It
 holds for replies that the next prompt repeats, thus with thinking off or thoughts kept; where a template drops thoughts from the history the
 next prompt parts from this one at the reply and nothing changes. The default is --prefix off, so no served default moves.
+
+PACKET MEM-8, results. 2026-12-28. Which state is given up first (`resume_value`) and one budget of bytes over pages and states
+(`byte_budget`). PREREG-MEM-8.txt; output: mem8-sched.txt. The scheduler alone over the recorded sessions of corpus c1, replies as the next
+prompts repeat them, thinking off, 4 running. No model, no time measured, no real memory saved: the engine's pools cannot give memory back.
+Prompt tokens resumed (prompt tokens less prefill tokens), dev / held. Ceiling, a pool with room for everything: 1,577,728 / 1,855,616.
+            fixed, best N            valued, best N              one budget, no split     one budget against best fixed
+   2 GB       409,600 /    86,016      672,128 /   302,848         863,488 /   301,632      2.11 times / 3.51 times
+   4 GB     1,290,240 / 1,241,088    1,568,576 / 1,698,688       1,530,816 / 1,796,992      +18.6 % / +44.8 %
+   8 GB     1,519,616 / 1,650,688    1,575,168 / 1,846,656       1,571,328 / 1,847,936      + 3.4 % / +11.9 %
+  40 GB     1,572,352 / 1,835,520    1,577,216 / 1,854,912       1,577,088 / 1,854,912      + 0.3 % / + 1.1 %
+"Best N" is the best of N = 1 .. 128 pages for each state, chosen after the fact for each column; the budget needs no such choice.
+At 4 GB one budget resumes 97.0 % and 96.8 % of the ceiling; the best fixed split 81.8 % and 66.9 %.
+The same with prefill in pieces that end at every 512th token (`--piece 512`, §8.4.76), 4 GB:
+            fixed, best N            valued, best N              one budget
+            950,272 /   831,360      1,557,568 / 1,643,904       1,521,216 / 1,777,280
+Pieces cost the fixed rule 26 % and 33 % of what it resumed (fewer page edges get a state and the old rule kept the wrong ones); they
+cost the valued rule 0.7 % and 3.2 %, and one budget 0.6 % and 1.1 %.
+
+Predictions, at 4 GB and 40 GB, dev and held, as written before the build.
+  V1 HOLDS on all four. Best valued against best fixed: 4 GB +21.6 % dev, +36.9 % held; 40 GB +0.3 % and +1.1 %. The kill line is not met.
+  V2 FAILS at 4 GB, holds at 40 GB. At 4 GB the worst valued split of N = 8, 16, 32, 64 is N = 8: -256,078 dev, -213,245 held, as bad as
+     fixed N = 8 (-197,008, -358,603). A split that leaves the page pool 1,159 pages preempts whatever states it keeps: which state is
+     given up cannot mend too few pages. The reason given for the change, "no split has to be chosen right", is false for fixed pools.
+     It is true of the budget (S1), which has no split.
+  V3 FAILS at 4 GB, N = 8: 512 preemptions against 166 on dev, 71 against 63 on held. Zero against zero at N = 16, 32, 64 and at 40 GB.
+  V4 HOLDS. Off: tests/recorded.rs and the 231 unit tests of om-sched pass unchanged, and the server's pinned plans are main's. On: the
+     fuzz (400 seeds, alone, with pieces, with restore points on disk; every other seed under a budget) and the overcommitted workloads
+     (600 seeds) end with every reply the tokens it has alone, and replay. The fuzz was not quiet at first and found two faults, both in
+     the budget: (1) making room for a request's pages gave up the state that request was about to resume from; (2) a request running
+     alone ended for want of a page while idle states held the bytes, because a running sequence holds three states (its own two and
+     the one it resumed from) where the budget counted two. Both are fixed and each has its seed in the tests; the budget now needs room
+     for three states of every running sequence.
+  S1 FAILS as written, on one of four: 4 GB dev, 1,530,816 against the best valued split's 1,568,576, 2.4 % under where 1 % was allowed.
+     It holds on the other three (4 GB held +5.8 %; 40 GB -0.01 % and 0). By the line written beforehand the engine change is "not
+     asked for on this evidence". Read with it what the line did not foresee: the best valued split is a different N for each column
+     (64 dev, 128 held at 4 GB; 16 and 32 at 8 GB; 128 at 2 GB) and is known only after the run, and V2 shows that a wrong N costs
+     everything. Against any one N fixed beforehand the budget is ahead on at least one column at every size below 40 GB. So the
+     engine change is put to the owner as a decision, with this table, and not taken as asked for.
+What is not shown: time; a second corpus (c3-24 and c3-b need their sessions tokenized, not done here); a model; more than 4 running.
+What is wired: both options are recorded in the open record (bits 0x20 and 0x40 of the index byte) and are off in every server plan.
+`resume_value` needs nothing of the engine and can be served once measured on a model. `byte_budget` cannot be served until the page
+pool and the state store can be opened at a ceiling and give memory back (the audit's "physical pool elasticity").

@@ -1,0 +1,92 @@
+diff --git a/crates/om-drive/src/record.rs b/crates/om-drive/src/record.rs
+index a2a881df..b8bccfbc 100644
+--- a/crates/om-drive/src/record.rs
++++ b/crates/om-drive/src/record.rs
+@@ -315,6 +315,8 @@ pub(crate) struct Recorder {
+     digests: BTreeMap<u32, (u64, u64, Digest32)>,
+     /// Pages read and digested, and digests reused; for tests and telemetry.
+     pages_hashed: u64,
++    /// PR-RECORD-M1, never on a served path: nanoseconds of `record` by part, and its calls.
++    split: Split,
+     pages_reused: u64,
+     /// Check every reused digest against the page (see `set_verify_reuse`).
+     verify_reuse: bool,
+@@ -363,6 +365,7 @@ impl Recorder {
+             live: BTreeMap::new(),
+             digests: BTreeMap::new(),
+             pages_hashed: 0,
++            split: Split([0; 5]),
+             pages_reused: 0,
+             verify_reuse: false,
+             captured: BTreeMap::new(),
+@@ -672,6 +675,7 @@ impl Recorder {
+     ) -> Result<Vec<(u64, u32)>, OmError> {
+         let pt = u64::from(self.page_tokens);
+         let mut produced = Vec::new();
++        let split_all = std::time::Instant::now();
+         // Packet ASYNC-1: with a capture, every page the step wrote is
+         // digested from the copy the engine took as the step finished.
+         let fresh: BTreeMap<u64, Digest32> = match &report.capture {
+@@ -776,7 +780,12 @@ impl Recorder {
+                     generation: p.generation,
+                 };
+                 appended.push(match &report.capture {
+-                    None => self.page_ref(engine, page)?,
++                    None => {
++                        let t = std::time::Instant::now();
++                        let r = self.page_ref(engine, page)?;
++                        self.split.0[0] += t.elapsed().as_nanos() as u64;
++                        r
++                    }
+                     Some(_) => PageRef {
+                         id: page.packed(),
+                         digest: *fresh.get(&page.packed()).ok_or_else(|| {
+@@ -811,7 +820,12 @@ impl Recorder {
+                 // the next step may reuse the snapshot. With a capture, the
+                 // copy the engine took as the step finished.
+                 let lease = match &report.capture {
+-                    None => engine.lease_snapshot(snap)?,
++                    None => {
++                        let t = std::time::Instant::now();
++                        let l = engine.lease_snapshot(snap)?;
++                        self.split.0[1] += t.elapsed().as_nanos() as u64;
++                        l
++                    }
+                     Some(_) => None,
+                 };
+                 let state = match (lease, &report.capture) {
+@@ -892,7 +906,9 @@ impl Recorder {
+                 gpu_ns: Reported::NotReported(NotReportedReason::NoGpuTimer),
+                 launch_times: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+             };
++            let t = std::time::Instant::now();
+             self.log.step(core_id, draft, state, measured)?;
++            self.split.0[2] += t.elapsed().as_nanos() as u64;
+             if produces {
+                 let l = self.live.get_mut(&id).ok_or_else(|| {
+                     refuse(
+@@ -931,6 +947,8 @@ impl Recorder {
+             }
+         }
+         self.captured.extend(fresh);
++        self.split.0[3] += split_all.elapsed().as_nanos() as u64;
++        self.split.0[4] += 1;
+         Ok(produced)
+     }
+ 
+@@ -1989,3 +2007,15 @@ mod tests {
+         assert!(err.contains("index=4"), "{err}");
+     }
+ }
++
++/// PR-RECORD-M1 (evidence/metal4/record-m1/PREREG.txt), never on a served path: says where `record` spent its time.
++struct Split([u64; 5]);
++
++impl Drop for Split {
++    fn drop(&mut self) {
++        let [pages, lease, log, all, calls] = self.0;
++        if calls > 0 {
++            eprintln!("OM_RECORD_SPLIT calls={calls} pages_ns={pages} lease_ns={lease} log_ns={log} all_ns={all}");
++        }
++    }
++}

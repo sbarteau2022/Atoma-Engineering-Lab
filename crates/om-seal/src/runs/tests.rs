@@ -48,6 +48,8 @@ impl Logs {
             checkpoint_stride: None,
             prompt_end_states: false,
             prefix_index: PrefixIndex::Pages,
+            resume_value: false,
+            byte_budget: None,
         };
         let pages = (0..32).map(|index| PageRef {
             index,
