@@ -1,0 +1,31 @@
+PR-RESTORE-WAIT, read once on 2026-12-29. Actions run 52476131155 (8-bit job 162427791590, 4-bit job 162427789031), GitHub's hosted M1, 8 rounds, medians.
+The job logs were read, not the artifacts (their host is closed to this session); run/ keeps the log lines the numbers come from, sum.py makes summary.txt.
+
+Wait for the first token, ms (4-bit / 8-bit)
+                       512 ids        2,048 ids
+  kept, first           38 /  38        53 /  72
+  kept, again          323 / 322       554 / 677
+  kept, again-pause    396 / 395       607 / 616
+  kept-pause, first    117 / 165       127 / 167
+  ssd, first           449 / 448       787 / 859
+  ssd, again            41 /  44        44 /  48
+  ssd, again-pause     456 / 408       677 / 629
+
+Predictions, 2,048 ids (4-bit, 8-bit)
+  W1  kept-pause at least half of ssd: 0.16, 0.19. FAILS.
+  W2  ssd's again at most twice kept: 0.82, 0.67. Holds.
+  W3  80 % of the wait is wait_ms: 0.04, 0.06. FAILS. The time is in encode_ms (724 and 777 of 756 and 828 ms of the pass).
+  W4  again-pause at least half of ssd: 0.86, 0.73. Holds.
+By the packet's rule (W1 fails, W2 holds) the cause is (b): the pool behind what is read, not the restore and not the writer.
+
+What else the lines show (seen in the data, not predicted)
+  The slow passes are the ones that read the state from the saved states' store (graph_nodes 1104) when nothing had read the store just before. A pass
+  that goes on from the arrays the last step left (1014) is fast, and so is a read of the store right after another one.
+  So it is not the SSD: a prompt kept in memory pays the same from its SECOND return on (`kept, again`), 0.55 to 0.68 s at 2,048 ids. PR-REUSE-M1's
+  0.04 s for reuse from memory was a first return.
+  The driver's thread uses 10 to 23 ms of CPU in those passes and is blocked for the rest. Over ssd's first pass the wired memory grows by 67,000 to
+  69,000 pages of 16 KB, about 1.1 GB; one state is 20 MB. The store is ONE Metal buffer for all states, and read_state slices it, so a pass that wants
+  one state has the whole buffer brought back.
+  A rest of 1.2 s also costs 74 to 95 ms at 2,048 ids without the store (kept-pause against kept), a smaller gap of its own.
+Limits: the link from the one buffer to the wait is an inference from these lines; the test of it is the change (hand the pass a copy of its own state,
+nothing of the store), which needs its own preregistered run. A virtual GPU with 3 cores and 7 GB; a real M1 may hold its memory differently.
