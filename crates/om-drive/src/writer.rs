@@ -452,12 +452,9 @@ impl Drop for LogWriter {
 }
 
 #[cfg(test)]
-#[path = "../tests/common/mod.rs"]
-pub(crate) mod common;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_common as common;
     use om_core::ir::{NotReportedReason as Why, RowOutput, SamplingRule, StopReason};
     use om_engine_ir::ids::Phase;
     use om_ir::digest::Digest32;

@@ -30,6 +30,14 @@ use tungstenite::{Message, WebSocket};
 pub fn model(
     reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
 ) -> (String, Arc<Mutex<Vec<Value>>>) {
+    model_keyed("test-key", reply)
+}
+
+/// As [`model`], for a server whose key is `key`.
+pub fn model_keyed(
+    key: &'static str,
+    reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -48,7 +56,7 @@ pub fn model(
                 if let Some(v) = line.strip_prefix("Content-Length: ") {
                     len = v.parse().unwrap();
                 }
-                authorized |= line == "Authorization: Bearer test-key";
+                authorized |= line == format!("Authorization: Bearer {key}");
             }
             assert!(authorized, "a request came without the key");
             let mut body = vec![0; len];
@@ -115,6 +123,17 @@ pub fn connect_keeping(
     more: &[(&str, &str)],
     keep: bool,
 ) -> (WebSocket<TcpStream>, PathBuf) {
+    connect_keyed("test-key", name, base, more, keep)
+}
+
+/// As [`connect_keeping`], with a key of one's own.
+pub fn connect_keyed(
+    model_key: &str,
+    name: &str,
+    base: &str,
+    more: &[(&str, &str)],
+    keep: bool,
+) -> (WebSocket<TcpStream>, PathBuf) {
     // The tests' workspaces share one machine: each server has its own users.
     static SERVERS: AtomicU32 = AtomicU32::new(0);
     let first = 100_000
@@ -140,7 +159,7 @@ pub fn connect_keeping(
     ));
     let server = Server {
         settings,
-        key: "test-key".to_string(),
+        key: model_key.to_string(),
         proxies: Proxies::default(),
         records: records.clone(),
         keep,

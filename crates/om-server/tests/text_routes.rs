@@ -1545,3 +1545,56 @@ async fn the_generate_route_submits_the_lane_defaults_to_interactive_and_refuses
     }
     srv.shutdown().await.expect("serve result");
 }
+
+/// What is a picture, what a film and what neither; which tool message stands
+/// for which call; and the limits, which what is exactly at them passes.
+#[test]
+fn parts_call_ids_and_exact_limits_are_read_as_stated() {
+    use TextRoute::ChatCompletions as Chat;
+    let said = |messages: &str| {
+        let body = format!(r#"{{"messages":[{messages}],"temperature":0,"max_tokens":1}}"#);
+        refusal(Chat, &body, 100, 100).to_string()
+    };
+    let part = |p: &str| said(&format!(r#"{{"role":"user","content":[{p}]}}"#));
+    for (parts, kind) in [
+        (r#"{"type":"image_url"}"#, "image"),
+        (r#"{"image":"x"}"#, "image"),
+        (r#"{"image_url":"x"}"#, "image"),
+        (r#"{"type":"video"}"#, "video"),
+        (r#"{"video":"x"}"#, "video"),
+    ] {
+        let e = part(parts);
+        assert!(e.contains(&format!("feature={kind},")), "{parts}: {e}");
+    }
+    let neither = part(r#"{"text":"x"}"#);
+    assert!(neither.contains("is not text, image or video"), "{neither}");
+    let calls = r#"{"role":"assistant","content":null,"tool_calls":[
+        {"id":"a","function":{"name":"f","arguments":"{}"}},
+        {"id":"b","function":{"name":"f","arguments":"{}"}}]}"#;
+    let answers = |one: &str, two: &str| {
+        said(&format!(
+            r#"{calls},{{"role":"tool","content":"r","tool_call_id":"{one}"}},{{"role":"tool","content":"r","tool_call_id":"{two}"}}"#
+        ))
+    };
+    let in_order = answers("a", "b");
+    assert!(!in_order.contains("tool_call_id"), "{in_order}");
+    for swapped in [answers("b", "a"), answers("a", "a")] {
+        assert!(swapped.contains("tool_call_id"), "{swapped}");
+    }
+    let stray = said(r#"{"role":"user","content":"x","tool_call_id":"a"}"#);
+    assert!(stray.contains("not a tool's"), "{stray}");
+
+    let ask = br#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":3}"#;
+    let edge = small_edge();
+    let n = edge
+        .prepare(Chat, ask, 100, 100)
+        .unwrap()
+        .request
+        .prompt_tokens
+        .len();
+    let taken = edge.prepare(Chat, ask, n, 3).unwrap();
+    assert_eq!(taken.request.stop_tokens, edge.stop_tokens());
+    assert!(!edge.stop_tokens().is_empty());
+    assert!(edge.prepare(Chat, ask, n - 1, 3).is_err());
+    assert!(edge.prepare(Chat, ask, n, 2).is_err());
+}

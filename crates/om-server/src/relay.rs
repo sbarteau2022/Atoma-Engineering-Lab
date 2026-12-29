@@ -35,7 +35,12 @@
 //!   `relay.log`, one tab-separated line per exchange, each ending in the
 //!   chain digest `SHA-256("om-relay-v1" ‖ previous digest ‖ line)`;
 //!   `relay.head`, the last digest in hex. Durations are not in the chain
-//!   (they are not reproducible); they go to `timings.log`.
+//!   (they are not reproducible); they go to `timings.log`, and one that
+//!   cannot be written is a warning.
+//! - **A record that takes no more** (a part of a line that could not be cut
+//!   off, a log changed by something else, or one near the most a file of a
+//!   record may be): no further upstream call is made and `/healthz` answers
+//!   503.
 //! - **Replay** ([`Mode::Replay`]): the relay answers from an earlier record,
 //!   found by the digest of the forwarded bytes, and calls nothing. Every
 //!   recorded outcome is replayed, faults included: the k-th request with the
@@ -53,7 +58,10 @@
 //!   at once and the exchange is recorded then: a call that was made is in
 //!   the record whether or not anyone waited for its answer.
 //! - **Verify** ([`verify`]): re-reads a record, recomputes every file digest
-//!   and the chain, and answers the head.
+//!   and the chain, and answers the head. The chain has no key and
+//!   `relay.head` stands beside the log, so this finds damage and not a record
+//!   written again whole: what `--replay` answers from is as good as the
+//!   folder it reads. Only a sealed run proves the head.
 //!
 //! What it is not: the relay drafts nothing, caches nothing and schedules
 //! nothing; the upstream runs on someone else's machine. It answers whole
@@ -64,6 +72,8 @@
 //! `user-agent` names the relay.
 //! It is outside the model boundary, as the whole crate is: JSON stays here.
 
+use crate::engine::RecordClosed;
+use crate::record_file::{append_whole, read_regular, MAX_RECORD_BYTES};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{
@@ -480,7 +490,18 @@ pub struct Record {
     head: [u8; 32],
     /// Exchanges recorded so far.
     count: u64,
+    /// The bytes of `relay.log` as this record left it.
+    end: u64,
+    /// Set when no line may be written after those that are there.
+    broken: Option<&'static str>,
+    /// Set when no further exchange may be begun: the record is broken, or so
+    /// near its bound that only the exchanges already begun have room.
+    closed: RecordClosed,
 }
+
+/// The room a record keeps under [`MAX_RECORD_BYTES`] for the lines of the
+/// exchanges already begun: with less, no further one is begun.
+const LINE_ROOM: u64 = 1 << 20;
 
 impl Record {
     /// Opens a new record in `dir` (created if absent; refused if it holds
@@ -496,8 +517,7 @@ impl Record {
         let mode = match &cfg.mode {
             Mode::Live { url, .. } => format!("mode=live\tupstream={}", url.display()),
             Mode::Replay { from } => {
-                let head = std::fs::read_to_string(from.join("relay.head"))
-                    .map_err(|e| format!("{}: {e}", from.join("relay.head").display()))?;
+                let head = read_text(&from.join("relay.head"))?;
                 format!("mode=replay\tof={}", field(head.trim()))
             }
         };
@@ -510,29 +530,74 @@ impl Record {
             dir: dir.to_path_buf(),
             head: [0u8; 32],
             count: 0,
+            end: 0,
+            broken: None,
+            closed: RecordClosed::default(),
         };
         r.append(&line)?;
         Ok(r)
     }
 
+    /// Writes no more, for `why`; returns the words of the refusal.
+    fn close(&mut self, why: &'static str) -> String {
+        self.broken = Some(why);
+        let _ = self.closed.set(why);
+        format!("{}: {why}", self.dir.join("relay.log").display())
+    }
+
     fn append(&mut self, line: &str) -> Result<(), String> {
-        let next = chain_next(&self.head, line);
         let log = self.dir.join("relay.log");
+        let failed = |e: std::io::Error| format!("{}: {e}", log.display());
+        if let Some(why) = self.broken {
+            return Err(format!("{}: {why}", log.display()));
+        }
+        let next = chain_next(&self.head, line);
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&log)
-            .map_err(|e| format!("{}: {e}", log.display()))?;
-        writeln!(f, "{line}\tchain={}", hex(&next))
-            .and_then(|()| f.sync_data())
-            .map_err(|e| format!("{}: {e}", log.display()))?;
+            .map_err(failed)?;
+        // A line put after other bytes than the ones left here could join the
+        // line before it.
+        if f.metadata().map_err(failed)?.len() != self.end {
+            return Err(self.close("the log is not as this relay left it and takes no more"));
+        }
+        let full = format!("{line}\tchain={}\n", hex(&next));
+        let end = self.end + full.len() as u64;
+        if end > MAX_RECORD_BYTES {
+            return Err(
+                self.close("the log is at the most a record's file may be and takes no more")
+            );
+        }
+        // The line counts once the head names it. The new head is on disk
+        // before its name is, so a crash leaves the old head or the new one.
         let tmp = self.dir.join("relay.head.tmp");
         let head = self.dir.join("relay.head");
-        std::fs::write(&tmp, format!("{}\n", hex(&next)))
-            .and_then(|()| std::fs::rename(&tmp, &head))
-            .map_err(|e| format!("{}: {e}", head.display()))?;
+        let seal = || {
+            let mut t = std::fs::File::create(&tmp)?;
+            t.write_all(format!("{}\n", hex(&next)).as_bytes())?;
+            t.sync_all()?;
+            std::fs::rename(&tmp, &head)
+        };
+        append_whole(&mut f, self.end, full.as_bytes(), seal).map_err(|e| {
+            if e.left_torn {
+                self.close("the log is left with a part of a line and takes no more");
+            }
+            failed(e.why)
+        })?;
         self.head = next;
-        Ok(())
+        self.end = end;
+        if end + LINE_ROOM > MAX_RECORD_BYTES {
+            // The room left is for the lines of exchanges already begun.
+            let _ = self
+                .closed
+                .set("the log is at the most a record's file may be and takes no more");
+        }
+        // The names of the head and, the first time, of the log.
+        om_private::sync_parent(&head).map_err(|e| {
+            self.close("the folder of the record could not be synced; it takes no more");
+            failed(e)
+        })
     }
 
     /// Writes one exchange and chains it. Returns its number, from 1.
@@ -545,9 +610,12 @@ impl Record {
     ) -> Result<u64, String> {
         let seq = self.count + 1;
         let ex = self.dir.join("exchanges");
+        // Synced, with their names, before the line that names their bytes.
         let write = |name: String, bytes: &[u8]| {
             let p = ex.join(name);
-            std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
+            std::fs::File::create(&p)
+                .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+                .map_err(|e| format!("{}: {e}", p.display()))
         };
         write(format!("{seq:06}.request.json"), request)?;
         write(format!("{seq:06}.forwarded.json"), forwarded)?;
@@ -584,17 +652,21 @@ impl Record {
                 }
             }
         }
+        om_private::sync_parent(&ex.join("any")).map_err(|e| format!("{}: {e}", ex.display()))?;
         self.append(&line)?;
         self.count = seq;
+        // The exchange is recorded by now. Its duration is not in the chain,
+        // and losing it does not unrecord it.
         if let Some(t) = timing {
             let p = self.dir.join("timings.log");
-            let mut f = std::fs::OpenOptions::new()
+            let wrote = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&p)
-                .map_err(|e| format!("{}: {e}", p.display()))?;
-            writeln!(f, "seq={seq}\tupstream_ms={}", t.as_millis())
-                .map_err(|e| format!("{}: {e}", p.display()))?;
+                .and_then(|mut f| writeln!(f, "seq={seq}\tupstream_ms={}", t.as_millis()));
+            if let Err(e) = wrote {
+                eprintln!("om-server: warning: {}: {e}", p.display());
+            }
         }
         Ok(seq)
     }
@@ -606,6 +678,13 @@ impl Record {
     pub fn count(&self) -> u64 {
         self.count
     }
+}
+
+/// A text file of a record.
+fn read_text(path: &Path) -> Result<String, String> {
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let bytes = read_regular(path, MAX_RECORD_BYTES).map_err(|e| said(&e))?;
+    String::from_utf8(bytes).map_err(|e| said(&e))
 }
 
 /// One exchange as [`verify`] read it back.
@@ -647,11 +726,20 @@ fn get<'a>(f: &'a [(String, String)], key: &str) -> Option<&'a str> {
 /// the head file against the last line. The first thing that does not hold
 /// is the error, by line.
 pub fn verify(dir: &Path) -> Result<Verified, String> {
-    let log = std::fs::read_to_string(dir.join("relay.log"))
-        .map_err(|e| format!("{}: {e}", dir.join("relay.log").display()))?;
+    let log = read_text(&dir.join("relay.log"))?;
+    if !log.is_empty() && !log.ends_with('\n') {
+        return Err("relay.log: the last line has no end".into());
+    }
     let mut timings: HashMap<u64, u64> = HashMap::new();
-    if let Ok(t) = std::fs::read_to_string(dir.join("timings.log")) {
-        for l in t.lines() {
+    // A record need not hold durations; a file of them that cannot be read is
+    // still a fault of the record.
+    let p = dir.join("timings.log");
+    let t = match read_regular(&p, MAX_RECORD_BYTES) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        read => read.map_err(|e| format!("{}: {e}", p.display()))?,
+    };
+    {
+        for l in String::from_utf8_lossy(&t).lines() {
             let f = fields(l);
             if let (Some(s), Some(ms)) = (
                 get(&f, "seq").and_then(|v| v.parse().ok()),
@@ -695,7 +783,8 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         }
         let read = |suffix: &str, key: &str| -> Result<Vec<u8>, String> {
             let p = dir.join("exchanges").join(format!("{seq:06}.{suffix}"));
-            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let bytes =
+                read_regular(&p, MAX_RECORD_BYTES).map_err(|e| format!("{}: {e}", p.display()))?;
             let want =
                 get(&f, key).ok_or_else(|| format!("relay.log line {at}: no {key} digest"))?;
             if hex(&sha(&bytes)) != want {
@@ -753,8 +842,7 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         });
     }
     let header = header.ok_or("relay.log: empty")?;
-    let stated = std::fs::read_to_string(dir.join("relay.head"))
-        .map_err(|e| format!("{}: {e}", dir.join("relay.head").display()))?;
+    let stated = read_text(&dir.join("relay.head"))?;
     if stated.trim() != hex(&head) {
         return Err("relay.head is not the chain digest of relay.log's last line".into());
     }
@@ -773,6 +861,8 @@ pub struct Relay {
     /// Replay: forwarded-bytes digest to every outcome recorded for those
     /// bytes, in the record's order, and how many of them have been given.
     recorded: Mutex<HashMap<[u8; 32], Replayable>>,
+    /// The record's own note that it takes no more, read without its lock.
+    closed: RecordClosed,
     /// Set once by [`Relay::stop`]; every waiting exchange ends on it.
     stopping: tokio::sync::watch::Sender<bool>,
     /// Exchanges begun and not yet recorded.
@@ -801,16 +891,6 @@ impl Drop for InFlight<'_> {
         self.0.send_modify(|n| *n -= 1);
     }
 }
-
-/// Two relays are the same only when they are the same relay: each owns its
-/// record. (The edge's configuration compares by value.)
-impl PartialEq for Relay {
-    fn eq(&self, other: &Relay) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
-impl Eq for Relay {}
 
 /// What the edge answers for one request.
 #[derive(Debug)]
@@ -913,11 +993,18 @@ impl Relay {
         let record = Record::create(&cfg.run_dir, &cfg)?;
         Ok(Relay {
             cfg,
+            closed: Arc::clone(&record.closed),
             record: Arc::new(Mutex::new(record)),
             recorded: Mutex::new(recorded),
             stopping: tokio::sync::watch::Sender::new(false),
             in_flight: tokio::sync::watch::Sender::new(0),
         })
+    }
+
+    /// `None` while the record takes exchanges; why it does not once it
+    /// stopped. No further exchange is then begun.
+    pub fn closed(&self) -> Option<&'static str> {
+        self.closed.get().copied()
     }
 
     /// Tells every exchange still waiting on the upstream to end now, as the
@@ -1019,6 +1106,11 @@ impl Relay {
         forwarded: Vec<u8>,
         client_gone: impl std::future::Future<Output = ()>,
     ) -> Result<Relayed, String> {
+        // An upstream call may cost money: none is made whose exchange could
+        // not be recorded.
+        if let Some(why) = self.closed() {
+            return Err(format!("the record takes no more: {why}"));
+        }
         let _counted = InFlight::begin(&self.in_flight);
         let started = Instant::now();
         let (outcome, timing) = match &self.cfg.mode {
@@ -1631,6 +1723,39 @@ mod tests {
             "",
         ] {
             assert!(!literal_loopback(no), "{no}");
+        }
+    }
+
+    /// A line that would pass the most a record's file may be is refused, and
+    /// the record takes no more: the log would no longer be read.
+    #[test]
+    fn a_log_at_the_most_a_file_may_be_takes_no_more_lines() {
+        for (at, taken) in [
+            (MAX_RECORD_BYTES - 10, false),
+            (MAX_RECORD_BYTES - LINE_ROOM, true),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "om-server-relay-full-{}-{taken}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let log = std::fs::File::create(dir.join("relay.log")).unwrap();
+            log.set_len(at).unwrap();
+            let mut r = Record {
+                dir: dir.clone(),
+                head: [0; 32],
+                count: 0,
+                end: at,
+                broken: None,
+                closed: RecordClosed::default(),
+            };
+            let said = r.append("seq=1");
+            assert_eq!(said.is_ok(), taken, "{said:?}");
+            // Either way no further exchange is begun; one already begun
+            // still has its line where there is room for it.
+            assert!(r.closed.get().is_some());
+            assert_eq!(r.append("seq=2").is_ok(), taken);
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 }

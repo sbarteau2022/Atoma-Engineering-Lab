@@ -324,7 +324,7 @@ impl Graph {
                     matches!(n.kind, Kind::File | Kind::Line | Kind::Finding)
                         && n.edges.iter().any(|(_, to)| *to == at)
                 };
-                todo.extend((at + 1..self.nodes.len()).filter(|n| of(&self.nodes[*n])));
+                todo.extend((0..self.nodes.len()).filter(|n| of(&self.nodes[*n])));
             }
         }
         // What the whole task rests on is everybody's.
@@ -615,5 +615,80 @@ mod tests {
             assert!(said.contains(part), "{part:?} is not in {said}");
         }
         assert!(!said.contains("w = 1 kPa") && !said.contains("R2"));
+    }
+
+    #[test]
+    fn who_signed_the_leads_lines_and_what_a_slice_leaves_out() {
+        let board = board("signed");
+        let done = |path: &str| State::Integrated(format!("ab  {path}\n"));
+        board
+            .put("geometry", package(1, "q", &[], done("/app/geo.csv")))
+            .unwrap();
+        board
+            .put("other", package(1, "w", &[], done("/app/other.csv")))
+            .unwrap();
+        let line = om_calc::Entry::from_json(
+            &om_json::parse(br#"{"given":"a","value":"2","unit":"m","source":"s"}"#).unwrap(),
+            b"",
+        )
+        .unwrap();
+        let (book, _) = om_calc::call("", om_calc::Action::Run, &[line], &[]).unwrap();
+        board.book(LEAD, "/scratch/b.jsonl", &book);
+        board
+            .sign("geometry", Seat::Qa, "ab  /app/geo.csv\n", Vec::new())
+            .unwrap();
+        let finding = Finding {
+            id: "F1".to_string(),
+            severity: "blocking".to_string(),
+            place: "p".to_string(),
+            what: "wrong".to_string(),
+            evidence: "e".to_string(),
+            open: true,
+        };
+        board
+            .sign(
+                "other",
+                Seat::Auditor,
+                "ab  /app/other.csv\n",
+                vec![finding],
+            )
+            .unwrap();
+
+        let graph = Graph::of(&board);
+        let all = (0..graph.nodes.len()).collect();
+        let text = graph.render(&all, true);
+        assert_eq!(text.matches(&format!("\"{LEAD}/a\"")).count(), 1, "{text}");
+        for part in [
+            "\"qa_engineer on geometry\": signed -signs->",
+            "\"adversarial_auditor on other\": not signed",
+        ] {
+            assert_eq!(text.matches(part).count(), 1, "{part}: {text}");
+        }
+        let mine = graph.slice("geometry");
+        let seen = graph.render(&mine, false);
+        assert!(
+            seen.contains("/app/geo.csv") && !seen.contains("other"),
+            "{seen}"
+        );
+        assert!(!seen.contains(": "), "{seen}");
+        let about = graph.about(&mine, "geo.csv");
+        assert_eq!(
+            about.matches("File \"/app/geo.csv\"").count()
+                + about.matches("file \"/app/geo.csv\"").count(),
+            1,
+            "{about}"
+        );
+        assert!(!about.contains("5 kPa [loads.csv"), "{about}");
+    }
+
+    #[test]
+    fn a_seat_left_out_is_said_with_its_reason() {
+        let board = board("excused");
+        let mut p = package(1, "q", &[], State::Working);
+        board.put("loads", p.clone()).unwrap();
+        let said = |p: &Package| scoped(&board, "loads", p, Role::Engineer, &[], "").unwrap();
+        assert!(!said(&p).contains("Left out"));
+        p.excused = "one file".to_string();
+        assert!(said(&p).contains("Left out by the principal engineer, because: one file"));
     }
 }

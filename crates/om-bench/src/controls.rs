@@ -9,12 +9,19 @@
 //! comes first. The flat control decides nothing. Nothing here trains or
 //! measures quality.
 //!
+//! Limit, kept because a change would build other controls than the recorded
+//! ones: a swap of two edges that share a node can give the same graph back and
+//! is counted as accepted, 94 of 3,000 accepted swaps on the recorded
+//! `code-elle-worker` component (392 nodes, 933 edges). A matched realisation
+//! is mixed that much less than its count says.
+//!
 //! Graphs are rebuilt by walking [`Graph::neighbours`]. Edge-file bytes are
 //! emitted and parsed back with [`parse_edge_file`]. `Graph` fields stay private.
 
 use crate::graph::{parse_edge_file, Graph, Refuse, MAX_COMPONENT_NODES};
 use crate::hyperbolicity::{control_seed, SplitMix64};
 use crate::sha256_hex;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 use std::fs;
 use std::io;
@@ -119,7 +126,7 @@ pub fn build_controls(
             comp.n,
         )));
     }
-    let digest = sha256_bytes(edge_bytes);
+    let digest: [u8; 32] = Sha256::digest(edge_bytes).into();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut random = Vec::new();
     let mut flat = Vec::new();
@@ -128,7 +135,7 @@ pub fn build_controls(
     manifest.push_str(&format!("edge_file_sha256 {}\n", sha256_hex(edge_bytes)));
 
     let tree_edges = spanning_tree(comp.n, &comp.adj);
-    if comp.n > 0 && tree_edges.len() + 1 != comp.n {
+    if tree_edges.len() + 1 != comp.n {
         return Err(ControlFail::TreeDidNotSpan {
             nodes: comp.n,
             edges: tree_edges.len(),
@@ -420,13 +427,8 @@ fn flat_graph(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
         x[i] = rng.next_u64() >> 11;
         y[i] = rng.next_u64() >> 11;
     }
-    // `m` is at most the number of possible pairs; the heap holds only the best.
-    let total_pairs = (n as u64) * ((n as u64) - 1) / 2;
-    let keep = (m as u64).min(total_pairs) as usize;
-    if keep == 0 {
-        return Vec::new();
-    }
-    let mut heap: BinaryHeap<FlatPair> = BinaryHeap::with_capacity(keep);
+    // The heap holds only the best `m` pairs.
+    let mut heap: BinaryHeap<FlatPair> = BinaryHeap::with_capacity(m);
     for u in 0..n as u32 {
         for v in (u + 1)..n as u32 {
             let dx = x[u as usize] as i128 - x[v as usize] as i128;
@@ -436,7 +438,7 @@ fn flat_graph(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
                 u,
                 v,
             };
-            if heap.len() < keep {
+            if heap.len() < m {
                 heap.push(item);
             } else if let Some(best_worst) = heap.peek() {
                 // BinaryHeap is a max-heap under FlatPair's ordering, so the
@@ -567,14 +569,6 @@ fn emit_edge_file(n: usize, edges: &[(u32, u32)]) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(bytes);
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,5 +648,87 @@ mod tests {
         let mut v = vec![a, b, c];
         v.sort_unstable();
         assert_eq!(v, vec![c, a, b]);
+    }
+
+    fn set(n: usize, edges: &[(u32, u32)]) -> Vec<BTreeSet<u32>> {
+        let mut adj = vec![BTreeSet::new(); n];
+        for &(u, v) in edges {
+            adj[u as usize].insert(v);
+            adj[v as usize].insert(u);
+        }
+        adj
+    }
+
+    #[test]
+    fn a_component_is_counted_over_the_edges_that_are_on_its_nodes() {
+        // A self loop, an end out of range and a second component.
+        let edges = [(0, 1), (1, 1), (0, 3), (3, 1), (1, 2)];
+        assert_eq!(component_counts(3, &edges), (3, 2));
+        assert_eq!(component_counts(4, &[(0, 1), (4, 0), (2, 3)]), (2, 1));
+    }
+
+    #[test]
+    fn a_swap_of_no_two_edges_is_none() {
+        let path = [(0, 1), (1, 2), (2, 3)];
+        for (n, i, j) in [(4, 1, 1), (4, 3, 0), (4, 0, 3), (0, 0, 2)] {
+            assert_eq!(try_double_edge_swap(n, &path, i, j, 1), None, "{n} {i} {j}");
+        }
+        // A path of four nodes and a ring of four: the first is counted.
+        let two = [(0, 1), (1, 2), (2, 3), (4, 5), (5, 6), (6, 7), (4, 7)];
+        assert_eq!(component_counts(8, &two), (4, 3));
+    }
+
+    #[test]
+    fn of_two_components_of_one_size_the_first_is_taken() {
+        let g = parse_edge_file(b"om-edges 1\nnodes 8\n0 1\n1 2\n2 3\n4 5\n4 6\n4 7\n")
+            .expect("parses");
+        let comp = component_graph(&g);
+        assert_eq!(comp.edges, [(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(comp.adj, set(4, &comp.edges));
+        assert_eq!(spanning_tree(4, &comp.adj), comp.edges);
+    }
+
+    #[test]
+    fn matched_random_stops_at_its_target_or_its_cap() {
+        // On the complete graph a swap either repeats an edge or puts both
+        // back, and the second kind is counted (BE-6 in the notes).
+        let k4 = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+        let (edges, accepted, attempts, matched) = matched_random(4, &k4, 1, 2, 100);
+        assert_eq!((edges.as_slice(), accepted, matched), (&k4[..], 12, true));
+        assert!((12..600).contains(&attempts), "{attempts}");
+        // One edge has nothing to swap with.
+        let (_, accepted, attempts, matched) = matched_random(2, &[(0, 1)], 1, 2, 5);
+        assert_eq!((accepted, attempts, matched), (0, 5, false));
+        let ring = [(0, 1), (0, 5), (1, 2), (2, 3), (3, 4), (4, 5)];
+        let (_, accepted, attempts, matched) = matched_random(6, &ring, 1, 2, 100);
+        assert_eq!((accepted, matched), (12, true));
+        assert!((12..600).contains(&attempts), "{attempts}");
+    }
+
+    #[test]
+    fn the_controls_are_written_whole_and_refusals_say_why() {
+        let ring = b"om-edges 1\nnodes 6\n0 1\n0 5\n1 2\n2 3\n3 4\n4 5\n";
+        let dir = std::env::temp_dir().join(format!("om-bench-ctl-{}", std::process::id()));
+        write_controls(ring, &dir).expect("written");
+        let built = build_controls(
+            ring,
+            ACCEPTED_SWAPS_PER_EDGE,
+            ATTEMPT_CAP_PER_EDGE,
+            REALISATIONS,
+        )
+        .expect("built");
+        let read = |name: &str| fs::read(dir.join(name)).expect("read");
+        assert_eq!(read("manifest.txt"), built.manifest.as_bytes());
+        for (name, bytes) in &built.files {
+            assert_eq!(&read(name), bytes, "{name}");
+        }
+        fs::remove_dir_all(&dir).expect("removed");
+        let said = ControlFail::TreeDidNotSpan { nodes: 4, edges: 2 }.to_string();
+        assert_eq!(
+            said,
+            "spanning tree has 2 edges on 4 nodes, not a spanning tree"
+        );
+        let said = ControlFail::Io(io::Error::other("full")).to_string();
+        assert_eq!(said, "controls output: full");
     }
 }

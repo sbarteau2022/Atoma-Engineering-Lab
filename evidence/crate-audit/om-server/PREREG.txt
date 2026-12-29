@@ -1,0 +1,30 @@
+om-server: predictions, written before they were measured.
+Written 2026-12-29 on 1d744ab3.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (SRV-1 to SRV-8, so not predictions): crates/om-server/.10x/notes/SITREP.md.
+If this layer fails, a caller gets another's answer or a part of it, or the server's record cannot show what was served; the engine's own receipts still stand against the second.
+
+LIST A. Checked before the fixes are merged.
+
+A1  edge.log cut at every byte of its last frame reads with every earlier frame and the cut named; relay.log cut at every byte of its
+    last line is refused by relay verify every time. Wrong with one offset that does otherwise.
+A2  200,000 random and damaged bodies to the generate routes over the reference engine: no panic and no 500. Wrong with one.
+A3  With tests, under 10 % of the faults planted in edge_log.rs, auth.rs and intake.rs pass unnoticed. Wrong at 10 % or over.
+A4  100,000 replies with tool calls, cut into pieces at random: what is streamed, joined, equals what the whole reply gives.
+    Wrong with one difference.
+A5  At 8 sequences on a certified M1 with the 4-bit checkpoint, needed_bytes stays under the 1 GiB working reserve.
+    Wrong if reserve_passed reads true.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources looked up 2026-12-29, read as search
+summaries of their abstracts only.
+
+B1  Serving engines keep cached prefixes apart by tenant unless told to share.                                      (40 %, end of 2028)
+    Sources: arXiv 2409.20002 (timing side channels in LLM serving), arXiv 2603.10726 (CacheSolidarity, isolation turned on where
+    the channel can be used).
+    Taken here: the cache salt follows the principal. The step not taken: the run record states who shared a cache with whom.
+    Wrong if neither vLLM nor SGLang isolates by tenant by default on 31 Dec 2028.
+B2  A large hosted API returns, with each answer, a signed receipt binding request, model and output.               (25 %, end of 2028)
+    Sources: arXiv 2603.14283 (AEX, attestation beside JSON model APIs), IETF draft-chueayen-attestation-receipts-03.
+    Taken here: record id, ticket and edge.log already bind a request to a run. The step not taken: a signature the caller can check.
+    Wrong if no large provider documents one by 31 Dec 2028.

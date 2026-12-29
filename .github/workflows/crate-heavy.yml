@@ -7,55 +7,77 @@ name: crate-heavy
 
 on:
   workflow_dispatch:
+    inputs:
+      only_m1:
+        description: Crates whose whole suites run on the M1, with no planted faults (empty; the full run)
+      part:
+        description: One machine's part of the planted faults alone, as {"include":[{"crate":"om-bench","shard":4}]} (empty; all of them)
   push:
     branches: [claude/project-thread-h9rquv]
     paths: [.github/workflows/crate-heavy.yml, scripts/verify/crate_faults.sh]
 
 concurrency:
-  group: crate-heavy-${{ github.ref }}
+  group: crate-heavy-${{ inputs.only_m1 && 'm1' || inputs.part || 'faults' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  CRATES: om-contract om-calc om-json
-  SLOW: ""
+  CRATES: om-drive om-frontier om-bench om-freeze
+  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte"
+  # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
 jobs:
   m1:
     name: Whole suite (M1)
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && !inputs.part }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # om-freeze's and om-bench's tests read the history
       - uses: dtolnay/rust-toolchain@stable
       - name: Name the machine
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
-      - run: |
+      - env:
+          ONLY: ${{ inputs.only_m1 }}
+        run: |
           bad=0
-          for c in $CRATES; do cargo test --locked -p "$c" || bad=1; done
+          for c in ${ONLY:-$CRATES}; do cargo test --locked --no-fail-fast -p "$c" || bad=1; done
           exit $bad
 
   faults:
     name: Planted faults ${{ matrix.crate }} ${{ matrix.shard }}
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
-      matrix:
-        crate: [om-contract, om-calc, om-json]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-drive","om-frontier","om-bench","om-freeze"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # om-freeze's and om-bench's tests read the history
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - run: scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/8
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir "$RUNNER_TEMP/work"
+      # All its processes together stay under the machine's 16 GB: several faults that ask for memory without end, at once,
+      # are the likely cause of a machine GitHub lost (run 52443850752, om-calc 5). Past the limit only the process that asked
+      # is ended, a fault noticed; without OOMPolicy systemd ends the whole run (run 52461857375, om-bench 4).
+      - run: >
+          sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p OOMPolicy=continue --uid="$(id -u)" --gid="$(id -g)"
+          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" TMPDIR="$RUNNER_TEMP/work"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" nice
+          scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/10
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -67,7 +89,7 @@ jobs:
   read:
     name: What nobody noticed
     needs: faults
-    if: ${{ !cancelled() && !github.event.repository.private }}
+    if: ${{ !cancelled() && !github.event.repository.private && !inputs.only_m1 && !inputs.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -78,7 +100,7 @@ jobs:
       - run: |
           for c in $CRATES; do
               echo "== $c"
-              for i in $(seq 0 5); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
+              for i in $(seq 0 9); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
               echo "tried $(cat faults/faults-$c-*/tried.txt | paste -sd+ | bc)"
               echo "out of time:"; cat faults/faults-$c-*/timeout.txt | sort
               echo "not noticed: $(cat faults/faults-$c-*/missed.txt | wc -l)"; cat faults/faults-$c-*/missed.txt | sort

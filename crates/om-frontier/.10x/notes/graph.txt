@@ -1,0 +1,508 @@
+Scoped call graph (typed IR DAG) for om-frontier at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-frontier::codec::<impl Enc>::u8  (none)
+## om-frontier::codec::<impl Enc>::u32  (none)
+## om-frontier::codec::<impl Enc>::u64  (none)
+## om-frontier::codec::<impl Enc>::f64  (none)
+## om-frontier::codec::<impl Enc>::bool  (none)
+## om-frontier::codec::<impl Enc>::bytes  (none)
+## om-frontier::codec::<impl Enc>::digest  (none)
+## om-frontier::codec::<impl Enc>::opt_f64  (none)
+## om-frontier::codec::<impl Dec<'a>>::new
+crates/om-frontier/src/tree.rs from tree::restore
+crates/om-frontier/src/types.rs from types::<impl Event>::decode
+crates/om-frontier/src/types.rs from types::decode_prereg
+crates/om-frontier/src/types.rs from types::decode_order
+## om-frontier::codec::<impl Dec<'a>>::u8  (none)
+## om-frontier::codec::<impl Dec<'a>>::u32  (none)
+## om-frontier::codec::<impl Dec<'a>>::u64  (none)
+## om-frontier::codec::<impl Dec<'a>>::f64  (none)
+## om-frontier::codec::<impl Dec<'a>>::bool  (none)
+## om-frontier::codec::<impl Dec<'a>>::bytes  (none)
+## om-frontier::codec::<impl Dec<'a>>::digest  (none)
+## om-frontier::codec::<impl Dec<'a>>::opt_f64  (none)
+## om-frontier::codec::<impl Dec<'a>>::end  (none)
+## om-frontier::entry::entry_reason
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from frontier_line
+## om-frontier::frontier::MAX_ATTEMPTS
+crates/om-frontier/src/frontier.rs from frontier::step x2
+## om-frontier::frontier::MIN_SOURCES
+crates/om-frontier/src/frontier.rs from frontier::stage_check
+## om-frontier::frontier::MIN_DOCUMENT_BYTES
+crates/om-frontier/src/frontier.rs from frontier::stage_check
+## om-frontier::frontier::MAX_ORDERS
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+## om-frontier::frontier::STRIKES_BEFORE_REDESIGN
+crates/om-frontier/src/frontier.rs from frontier::step
+## om-frontier::frontier::CONTRACT_FILE
+crates/om-frontier/src/frontier.rs from frontier::run_order x3
+crates/om-frontier/src/frontier.rs from frontier::merge x2
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::GoalSpec
+crates/om-frontier/src/frontier.rs from frontier::Ctx
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::StageRequest
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::stage
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::StageAnswer
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::stage
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt x4
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::PlanRequest
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::plan
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::PlanAnswer
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::plan
+crates/om-frontier/src/frontier.rs from frontier::step x3
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::OrderRequest
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::work
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::WorkAnswer
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::work
+crates/om-frontier/src/frontier.rs from frontier::run_order x4
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::ReviewRequest
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::review
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::ReviewVerdict
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::review
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::FrontierPorts
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::RunEnd
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::close x2
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::blocked
+crates/om-frontier/src/frontier.rs from frontier::run x2
+crates/om-frontier/src/frontier.rs from frontier::step x2
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::Progress
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::fold
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::prereg
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/frontier.rs from frontier::design_text
+crates/om-frontier/src/frontier.rs from frontier::current_orders
+crates/om-frontier/src/frontier.rs from frontier::stage_feedback
+crates/om-frontier/src/frontier.rs from frontier::approved_stage_documents
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/views.rs from views
+## om-frontier::frontier::Lesson
+crates/om-frontier/src/frontier.rs from frontier::Progress
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_order_done
+crates/om-frontier/src/frontier.rs from frontier::lesson_reason
+## om-frontier::frontier::StageProgress
+crates/om-frontier/src/frontier.rs from frontier::Progress
+## om-frontier::frontier::StageFeedback
+crates/om-frontier/src/frontier.rs from frontier::StageProgress
+crates/om-frontier/src/frontier.rs from frontier::<impl StageFeedback>
+crates/om-frontier/src/frontier.rs from frontier::<impl StageFeedback>::text x7
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_stage_attempt x2
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_decision
+## om-frontier::frontier::<impl Progress>::fold
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/views.rs from views::goal_page
+## om-frontier::frontier::loop_dir
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::frontier::run
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::gates::GATE_OUTPUT_LIMIT
+crates/om-frontier/src/gates.rs from gates::one_run
+## om-frontier::gates::GateRunner
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/frontier.rs from frontier::read_gates
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::gates::ProcessGates
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+## om-frontier::gates::metric_value
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>::run
+## om-frontier::gates::reading_from
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>::run
+## om-frontier::gates::visible_pass
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::step
+## om-frontier::gates::visible
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::gate_lesson x2
+crates/om-frontier/src/frontier.rs from frontier::step
+## om-frontier::gates::regressed
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::gate_lesson
+crates/om-frontier/src/frontier.rs from frontier::merge
+## om-frontier::gates::check_gates
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::check_prereg
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+## om-frontier::gates::check_readings
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::read_gates
+## om-frontier::log::LOG_MAGIC
+crates/om-frontier/src/log.rs from log::decode_frames
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::create
+## om-frontier::log::LOG_VERSION
+crates/om-frontier/src/log.rs from log::decode_frames
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::create
+## om-frontier::log::MAX_BODY
+crates/om-frontier/src/log.rs from log::decode_frames
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::append
+## om-frontier::log::Entry
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::fold
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/log.rs from log::FrontierLog
+crates/om-frontier/src/log.rs from log::decode_frames x3
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::entries
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::append x2
+## om-frontier::log::FrontierLog
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::Ctx
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open x2
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::create x2
+crates/om-frontier/src/views.rs from views
+crates/om-frontier/src/views.rs from views::log_lines
+crates/om-frontier/src/views.rs from views::goal_page
+crates/om-frontier/src/views.rs from views::write_views
+## om-frontier::log::decode_frames
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open
+## om-frontier::log::<impl FrontierLog>::log_path
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::create
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::append
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::bytes
+## om-frontier::log::<impl FrontierLog>::head_path
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::open
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::append
+## om-frontier::log::<impl FrontierLog>::open
+crates/om-frontier/src/frontier.rs from frontier::run
+## om-frontier::log::<impl FrontierLog>::create
+crates/om-frontier/src/frontier.rs from frontier::run
+## om-frontier::log::<impl FrontierLog>::entries  (none)
+## om-frontier::log::<impl FrontierLog>::head  (none)
+## om-frontier::log::<impl FrontierLog>::append  (none)
+## om-frontier::log::<impl FrontierLog>::bytes  (none)
+## om-frontier::log::Blobs
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::<impl StageFeedback>::text
+crates/om-frontier/src/frontier.rs from frontier::Ctx
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/log.rs from log::<impl Blobs>
+crates/om-frontier/src/log.rs from log::<impl Blobs>::open x2
+crates/om-frontier/src/views.rs from views
+crates/om-frontier/src/views.rs from views::text
+crates/om-frontier/src/views.rs from views::log_lines
+crates/om-frontier/src/views.rs from views::goal_page
+crates/om-frontier/src/views.rs from views::write_views
+## om-frontier::log::<impl Blobs>::open
+crates/om-frontier/src/frontier.rs from frontier::run
+## om-frontier::log::<impl Blobs>::put  (none)
+## om-frontier::log::<impl Blobs>::get  (none)
+## om-frontier::skills::SKILL_BODY_LIMIT
+crates/om-frontier/src/skills.rs from skills::body_of
+## om-frontier::skills::body_of
+crates/om-frontier/src/skills.rs from skills::<impl SkillSet>::read
+## om-frontier::skills::SkillSet
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::StageRequest
+crates/om-frontier/src/frontier.rs from frontier::Ctx
+crates/om-frontier/src/frontier.rs from frontier::run
+crates/om-frontier/src/lib.rs from om-frontier (crate root)
+crates/om-frontier/src/skills.rs from skills::<impl SkillSet>
+crates/om-frontier/src/skills.rs from skills::<impl SkillSet>::new x2
+## om-frontier::skills::<impl SkillSet>::new  (none)
+## om-frontier::skills::<impl SkillSet>::pin  (none)
+## om-frontier::skills::<impl SkillSet>::pin_at  (none)
+## om-frontier::skills::<impl SkillSet>::pinned  (none)
+## om-frontier::skills::<impl SkillSet>::load  (none)
+## om-frontier::skills::<impl SkillSet>::names  (none)
+## om-frontier::tree::LOOP_DIR
+crates/om-frontier/src/frontier.rs from frontier
+crates/om-frontier/src/frontier.rs from frontier::loop_dir
+crates/om-frontier/src/tree.rs from tree::skipped
+## om-frontier::tree::read_tree
+crates/om-frontier/src/frontier.rs from frontier::read_target_and_snapshot
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::run_order x2
+crates/om-frontier/src/frontier.rs from frontier::merge x2
+## om-frontier::tree::tree_digest  (none)
+## om-frontier::tree::changed_paths
+crates/om-frontier/src/frontier.rs from frontier::restore_target_if_changed
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+## om-frontier::tree::write_tree
+crates/om-frontier/src/frontier.rs from frontier::run_order
+## om-frontier::tree::path_allowed
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/gates.rs from gates::check_gates
+## om-frontier::tree::check_scope_path
+crates/om-frontier/src/frontier.rs from frontier::check_prereg
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+## om-frontier::tree::snapshot
+crates/om-frontier/src/frontier.rs from frontier::read_target_and_snapshot
+crates/om-frontier/src/frontier.rs from frontier::run_order
+## om-frontier::tree::restore
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/frontier.rs from frontier::restore_target_if_changed
+crates/om-frontier/src/frontier.rs from frontier::merge
+## om-frontier::tree::apply_paths
+crates/om-frontier/src/frontier.rs from frontier::merge
+## om-frontier::types::Stage
+crates/om-frontier/src/frontier.rs from frontier::StageRequest x2
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::approve
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::approval_reason
+crates/om-frontier/src/frontier.rs from frontier::RunEnd::AwaitingApproval
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_decision
+crates/om-frontier/src/frontier.rs from frontier::step x3
+crates/om-frontier/src/frontier.rs from frontier::design_text
+crates/om-frontier/src/frontier.rs from frontier::stage_feedback
+crates/om-frontier/src/frontier.rs from frontier::approved_stage_documents x2
+crates/om-frontier/src/frontier.rs from frontier::stage_check x14
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/types.rs from types::<impl Stage>
+crates/om-frontier/src/types.rs from types::<impl Stage>::ALL x5
+crates/om-frontier/src/types.rs from types::<impl Stage>::name x5
+crates/om-frontier/src/types.rs from types::<impl Stage>::document x5
+crates/om-frontier/src/types.rs from types::<impl Stage>::from_tag
+crates/om-frontier/src/types.rs from types::Event::StageAttempt
+crates/om-frontier/src/types.rs from types::Event::Decision
+## om-frontier::types::<impl Stage>::ALL
+crates/om-frontier/src/frontier.rs from frontier::step
+crates/om-frontier/src/frontier.rs from frontier::approved_stage_documents
+crates/om-frontier/src/types.rs from types::<impl Stage>::from_tag
+crates/om-frontier/src/views.rs from views::goal_page
+## om-frontier::types::<impl Stage>::name  (none)
+## om-frontier::types::<impl Stage>::document  (none)
+## om-frontier::types::Usage
+crates/om-frontier/src/frontier.rs from frontier::StageAnswer::Document
+crates/om-frontier/src/frontier.rs from frontier::StageAnswer::Failed
+crates/om-frontier/src/frontier.rs from frontier::StageAnswer::Blocked
+crates/om-frontier/src/frontier.rs from frontier::PlanAnswer::Orders
+crates/om-frontier/src/frontier.rs from frontier::PlanAnswer::Blocked
+crates/om-frontier/src/frontier.rs from frontier::WorkAnswer::Submitted
+crates/om-frontier/src/frontier.rs from frontier::WorkAnswer::Failed
+crates/om-frontier/src/frontier.rs from frontier::WorkAnswer::Blocked
+crates/om-frontier/src/frontier.rs from frontier::ReviewVerdict
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::redesign
+crates/om-frontier/src/frontier.rs from frontier::Progress x2
+crates/om-frontier/src/frontier.rs from frontier::add x2
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_stage_attempt
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_redesign
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_plan
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_merge_intent
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_order_done
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/types.rs from types::Event::StageAttempt
+crates/om-frontier/src/types.rs from types::Event::Redesign
+crates/om-frontier/src/types.rs from types::Event::Plan
+crates/om-frontier/src/types.rs from types::Event::MergeIntent
+crates/om-frontier/src/types.rs from types::Event::OrderDone
+crates/om-frontier/src/types.rs from types::put_usage
+crates/om-frontier/src/types.rs from types::get_usage x2
+## om-frontier::types::SourceReceipt
+crates/om-frontier/src/frontier.rs from frontier::StageAnswer::Document
+crates/om-frontier/src/frontier.rs from frontier::stage_check
+crates/om-frontier/src/types.rs from types::Event::StageAttempt
+crates/om-frontier/src/types.rs from types::decode_stage_attempt
+## om-frontier::types::Gate
+crates/om-frontier/src/frontier.rs from frontier::read_gates
+crates/om-frontier/src/gates.rs from gates
+crates/om-frontier/src/gates.rs from gates::GateRunner::run
+crates/om-frontier/src/gates.rs from gates::one_run
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>::run
+crates/om-frontier/src/gates.rs from gates::reading_from
+crates/om-frontier/src/gates.rs from gates::check_gates
+crates/om-frontier/src/gates.rs from gates::check_readings
+crates/om-frontier/src/types.rs from types::Prereg
+crates/om-frontier/src/types.rs from types::Order
+crates/om-frontier/src/types.rs from types::put_gate
+crates/om-frontier/src/types.rs from types::get_gate x2
+## om-frontier::types::Prereg
+crates/om-frontier/src/frontier.rs from frontier::StageAnswer::Document
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::prereg
+crates/om-frontier/src/frontier.rs from frontier::check_prereg
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+crates/om-frontier/src/frontier.rs from frontier::stage_check
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/types.rs from types::encode_prereg
+crates/om-frontier/src/types.rs from types::decode_prereg x2
+## om-frontier::types::GateReading
+crates/om-frontier/src/frontier.rs from frontier::PlanRequest
+crates/om-frontier/src/frontier.rs from frontier::Progress x2
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_baseline
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_cycle_start
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_order_done
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::gate_lesson
+crates/om-frontier/src/frontier.rs from frontier::read_gates
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/gates.rs from gates
+crates/om-frontier/src/gates.rs from gates::GateRunner::run
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>::run
+crates/om-frontier/src/gates.rs from gates::reading_from x2
+crates/om-frontier/src/gates.rs from gates::visible_pass
+crates/om-frontier/src/gates.rs from gates::visible x2
+crates/om-frontier/src/gates.rs from gates::regressed x3
+crates/om-frontier/src/gates.rs from gates::check_readings
+crates/om-frontier/src/types.rs from types::Event::Baseline
+crates/om-frontier/src/types.rs from types::Event::CycleStart
+crates/om-frontier/src/types.rs from types::Event::OrderDone
+crates/om-frontier/src/types.rs from types::put_reading
+crates/om-frontier/src/types.rs from types::get_reading x2
+crates/om-frontier/src/types.rs from types::put_readings
+crates/om-frontier/src/types.rs from types::get_readings
+crates/om-frontier/src/views.rs from views::readings_line
+## om-frontier::types::GateEnd
+crates/om-frontier/src/gates.rs from gates
+crates/om-frontier/src/gates.rs from gates::one_run x9
+crates/om-frontier/src/gates.rs from gates::<impl GateRunner for ProcessGates>::run x4
+crates/om-frontier/src/gates.rs from gates::reading_from
+crates/om-frontier/src/types.rs from types::GateReading
+crates/om-frontier/src/types.rs from types::put_reading x7
+crates/om-frontier/src/types.rs from types::get_reading x6
+## om-frontier::types::Order
+crates/om-frontier/src/frontier.rs from frontier::PlanAnswer::Orders
+crates/om-frontier/src/frontier.rs from frontier::OrderRequest
+crates/om-frontier/src/frontier.rs from frontier::current_orders
+crates/om-frontier/src/frontier.rs from frontier::check_plan
+crates/om-frontier/src/frontier.rs from frontier::contract_text
+crates/om-frontier/src/frontier.rs from frontier::work_dir
+crates/om-frontier/src/frontier.rs from frontier::run_order
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/types.rs from types::<impl Order>
+crates/om-frontier/src/types.rs from types::<impl Order>::shown
+crates/om-frontier/src/types.rs from types::encode_order
+crates/om-frontier/src/types.rs from types::decode_order x2
+## om-frontier::types::<impl Order>::shown  (none)
+## om-frontier::types::<impl Order>::signature  (none)
+## om-frontier::types::OrderVerdict
+crates/om-frontier/src/frontier.rs from frontier::Lesson
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_order_done x2
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::gate_lesson x4
+crates/om-frontier/src/frontier.rs from frontier::lesson_reason x10
+crates/om-frontier/src/frontier.rs from frontier::run_order x8
+crates/om-frontier/src/frontier.rs from frontier::merge x2
+crates/om-frontier/src/types.rs from types::<impl OrderVerdict>
+crates/om-frontier/src/types.rs from types::<impl OrderVerdict>::label x10
+crates/om-frontier/src/types.rs from types::Event::OrderDone
+crates/om-frontier/src/types.rs from types::put_verdict x11
+crates/om-frontier/src/types.rs from types::get_verdict x10
+crates/om-frontier/src/views.rs from views::log_lines x7
+## om-frontier::types::<impl OrderVerdict>::label  (none)
+## om-frontier::types::StageCheck
+crates/om-frontier/src/frontier.rs from frontier::StageFeedback::Check
+crates/om-frontier/src/frontier.rs from frontier::<impl StageFeedback>::text x5
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_stage_attempt x5
+crates/om-frontier/src/frontier.rs from frontier::stage_check x9
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt x5
+crates/om-frontier/src/types.rs from types::Event::StageAttempt
+crates/om-frontier/src/types.rs from types::put_check x9
+crates/om-frontier/src/types.rs from types::get_check x8
+## om-frontier::types::Approval
+crates/om-frontier/src/frontier.rs from frontier::FrontierPorts::approve
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_decision x4
+crates/om-frontier/src/frontier.rs from frontier::step x5
+crates/om-frontier/src/types.rs from types::Event::Decision
+crates/om-frontier/src/types.rs from types::<impl Event>::encode x3
+crates/om-frontier/src/types.rs from types::decode_decision x2
+crates/om-frontier/src/views.rs from views::log_lines x3
+## om-frontier::types::Status
+crates/om-frontier/src/frontier.rs from frontier::RunEnd::Closed
+crates/om-frontier/src/frontier.rs from frontier::Progress
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_close
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::close
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::blocked
+crates/om-frontier/src/frontier.rs from frontier::step x6
+crates/om-frontier/src/types.rs from types::Event::Close
+crates/om-frontier/src/types.rs from types::<impl Event>::encode x4
+crates/om-frontier/src/types.rs from types::decode_close x3
+crates/om-frontier/src/views.rs from views::log_lines x2
+crates/om-frontier/src/views.rs from views::goal_page x2
+## om-frontier::types::EntryReason
+crates/om-frontier/src/entry.rs from entry
+crates/om-frontier/src/entry.rs from entry::entry_reason x3
+crates/om-frontier/src/frontier.rs from frontier::GoalSpec
+crates/om-frontier/src/types.rs from types::Event::Open
+crates/om-frontier/src/types.rs from types::decode_open x4
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from frontier_line x3
+## om-frontier::types::Event
+crates/om-frontier/src/frontier.rs from frontier::<impl Progress>::apply_entry x15
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::close
+crates/om-frontier/src/frontier.rs from frontier::run x3
+crates/om-frontier/src/frontier.rs from frontier::step x8
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt x2
+crates/om-frontier/src/frontier.rs from frontier::run_order x2
+crates/om-frontier/src/frontier.rs from frontier::merge
+crates/om-frontier/src/log.rs from log
+crates/om-frontier/src/log.rs from log::Entry
+crates/om-frontier/src/log.rs from log::body_of
+crates/om-frontier/src/log.rs from log::decode_frames x4
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::create x3
+crates/om-frontier/src/log.rs from log::<impl FrontierLog>::append x2
+crates/om-frontier/src/types.rs from types::<impl Event>
+crates/om-frontier/src/types.rs from types::<impl Event>::encode x13
+crates/om-frontier/src/types.rs from types::<impl Event>::decode
+crates/om-frontier/src/types.rs from types::decode_open x2
+crates/om-frontier/src/types.rs from types::decode_stage_attempt x2
+crates/om-frontier/src/types.rs from types::decode_decision x2
+crates/om-frontier/src/types.rs from types::decode_pinned x2
+crates/om-frontier/src/types.rs from types::decode_baseline x2
+crates/om-frontier/src/types.rs from types::decode_cycle_start x2
+crates/om-frontier/src/types.rs from types::decode_redesign x2
+crates/om-frontier/src/types.rs from types::decode_plan x2
+crates/om-frontier/src/types.rs from types::decode_merge_intent x2
+crates/om-frontier/src/types.rs from types::decode_order_done x2
+crates/om-frontier/src/types.rs from types::decode_cycle_end x2
+crates/om-frontier/src/types.rs from types::decode_close x2
+crates/om-frontier/src/views.rs from views::log_lines x13
+## om-frontier::types::encode_prereg
+crates/om-frontier/src/frontier.rs from frontier::stage_attempt
+## om-frontier::types::encode_order
+crates/om-frontier/src/frontier.rs from frontier::step
+## om-frontier::types::<impl Event>::encode  (none)
+## om-frontier::types::<impl Event>::decode
+crates/om-frontier/src/log.rs from log::decode_frames
+## om-frontier::types::decode_prereg
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::prereg
+crates/om-frontier/src/frontier.rs from frontier::step
+## om-frontier::types::decode_order
+crates/om-frontier/src/frontier.rs from frontier::current_orders
+## om-frontier::views::log_lines
+crates/om-frontier/src/views.rs from views::write_views
+## om-frontier::views::goal_page
+crates/om-frontier/src/views.rs from views::write_views
+## om-frontier::views::write_views
+crates/om-frontier/src/frontier.rs from frontier::<impl Ctx<'_>>::close
+crates/om-frontier/src/frontier.rs from frontier::run x2

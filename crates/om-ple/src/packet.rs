@@ -785,4 +785,96 @@ mod tests {
         assert_eq!(clip("short", 10), "short");
         assert!(clip("ééé", 3).starts_with("é\n[cut"));
     }
+
+    #[test]
+    fn an_agent_is_told_what_it_may_write() {
+        for (role, owns, said) in [
+            (Role::Engineer, true, "/app/loads and the folder /scratch"),
+            (Role::Second, true, "/app/loads and the folder /scratch"),
+            (Role::Engineer, false, "only the folder /scratch"),
+            (Role::Signer(Seat::Qa), true, "only the folder /scratch"),
+        ] {
+            let mut p = engineer(role);
+            if !owns {
+                p.owns.clear();
+            }
+            assert_eq!(p.writes(), said, "{role:?}");
+        }
+        let paths = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        for (a, b, both) in [
+            ("/a/b/c", "/a/b", Some("/a/b/c")),
+            ("/a/b", "/a/b/c", Some("/a/b/c")),
+            ("/a/b", "/a/c", None),
+        ] {
+            assert_eq!(overlap(&paths(&[a]), &paths(&[b])).as_deref(), both);
+        }
+    }
+
+    #[test]
+    fn the_shells_quoting_is_undone_before_a_program_is_read() {
+        for (command, program) in [
+            (r#"python3 -c "a\$b \"c\" \\ \d""#, Some(r#"a$b "c" \ \d"#)),
+            ("python3 -c \"a\\\nb\"", Some("ab")),
+            (r"python3 -c a\ b", Some("a b")),
+            ("python3 -c a\\\nb", Some("ab")),
+            ("python3 -c a$x", None),
+            (r#"python3 -c "a`x`""#, None),
+            (r#"python3 -c "a$x""#, None),
+            ("python3 -c 'a$x'", Some("a$x")),
+        ] {
+            let found = programs(command);
+            assert_eq!(found, Vec::from_iter(program), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn packets_stay_within_their_number_their_names_and_one_owner() {
+        let ok = |b: &Board, packets: &[String]| list(b, packets).is_ok();
+        let b = board("bounds");
+        let many = |n: usize| -> Vec<String> {
+            (0..n)
+                .map(|i| packet(&format!("p{i}"), &format!(r#"["o{i}.csv"]"#), ""))
+                .collect()
+        };
+        assert!(ok(&b, &many(3)));
+        assert!(!ok(&b, &many(4)) && !ok(&b, &[]));
+        for (length, taken) in [(40, true), (41, false)] {
+            let name = "n".repeat(length);
+            assert_eq!(ok(&b, &[packet(&name, r#"["t.csv"]"#, "")]), taken);
+        }
+
+        // What another needs must be in, or be a report that was handed in.
+        for (name, owns, state, met) in [
+            ("in", "a.csv", State::Integrated("s".into()), true),
+            ("report", "", State::Submitted("s".into()), true),
+            ("handed", "b.csv", State::Submitted("s".into()), false),
+            ("signed", "c.csv", State::Certified("s".into()), false),
+        ] {
+            let b = board(name);
+            let before = if owns.is_empty() {
+                "[]".to_string()
+            } else {
+                format!(r#"["{owns}"]"#)
+            };
+            let mut first = list(&b, &[packet(name, &before, "")]).unwrap().remove(0);
+            first.state = state;
+            b.put(name, first).unwrap();
+            let after = packet("next", r#"["n.csv"]"#, &format!(r#","needs":["{name}"]"#));
+            assert_eq!(ok(&b, &[after]), met, "{name}");
+        }
+
+        // A file that is signed and not yet in may be written only by its own
+        // package, which then begins its next round.
+        let b = board("signed-file");
+        let mut first = list(&b, &[packet("p", r#"["t.csv"]"#, "")])
+            .unwrap()
+            .remove(0);
+        assert_eq!(first.round, 1);
+        first.state = State::Certified("s".into());
+        b.put("p", first).unwrap();
+        assert!(!ok(&b, &[packet("q", r#"["t.csv"]"#, "")]));
+        assert!(ok(&b, &[packet("q", r#"["u.csv"]"#, "")]));
+        let again = list(&b, &[packet("p", r#"["t.csv"]"#, "")]).unwrap();
+        assert_eq!(again[0].round, 2);
+    }
 }

@@ -51,6 +51,7 @@ const USAGE: &str =
                   [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N | --gpu-throughput] [--max-waiting N]
+                  [--piece-tokens N|page]
                   [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--recurrence library|one-token]
@@ -233,7 +234,8 @@ const USAGE: &str =
                   dag (the typed DAG: found by span path, only state the
                   request's own planned prefill wrote; text routes submit the
                   chat template's spans). --engine mlx takes off (default) or
-                  dag, and refuses pages.
+                  dag, and refuses pages. Where --principals names more than
+                  one, each reuses its own prefixes and no other's.
   --checkpoint-stride
                   on a model with recurrent layers: keep a reuse checkpoint
                   every PAGES pages (reuse ends only at one; 1 lets it end at
@@ -287,7 +289,7 @@ const USAGE: &str =
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
-  --run-dir DIR   with --engine: where the run record (four logs and
+  --run-dir DIR   with --engine: where the run record (five logs and
                   a manifest) is written at shutdown, in Drain mode; the
                   directory must be new or empty. The manifest digest is
                   printed.
@@ -326,11 +328,12 @@ const USAGE: &str =
                   and --step-program and --math fixed are refused
   --draft counted  with --engine: draft lane N (packets SPEC-D8 and DRAFT-ON,
                   ONE_MIND 3.7.21 and 3.7.23): nothing is trained and no weight
-                  is added. Every repeat of the last tokens in this request and
-                  in earlier ones, and the tokens the model itself ranked next,
+                  is added. Every repeat of the last tokens in this request,
+                  and the tokens the model itself ranked next,
                   are counted by how often their kind was right; the likeliest
-                  line is drafted at the length the prices say pays. Requests
-                  with a salt are neither read by others nor leave anything
+                  line is drafted at the length the prices say pays. Every
+                  request of this server carries a salt, and such a request is
+                  given nothing from earlier ones and leaves them nothing
   --draft-prices N=C,...,after=C  with --draft counted: what a step with N
                   drafts costs here, in hundredths of a plain step, longest
                   first, and what the plain step after one costs more, as
@@ -446,7 +449,9 @@ const USAGE: &str =
                   give (the live client left with nothing), so that exchange
                   is held until this client leaves too or the server is
                   stopped. A request the record does not hold is a 404
-                  replay_miss.
+                  replay_miss. The record's chain has no key and its head
+                  stands beside it: a replay shows damage, not a record that
+                  was written again whole. Only a sealed run proves the head.
   auth-issue      add one principal to FILE, which is made if nothing stands
                   there. --new-token draws a token and writes it to the new
                   file OUT, mode 0600, to be carried to who will use it and
@@ -621,7 +626,10 @@ impl AuthArgs {
             );
         }
         if let (Some(log), Some(run_dir)) = (&self.log, run_dir) {
-            if log.starts_with(run_dir) {
+            // Absolute, so that no spelling tells two names apart (`..` and
+            // links are not resolved). Where that fails, as written.
+            let placed = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+            if placed(log).starts_with(placed(run_dir)) {
                 return Err(format!(
                     "--auth-log {}: inside --run-dir {}; the run record's directory holds only the record",
                     log.display(),
@@ -937,6 +945,18 @@ struct DraftFlags {
     prices: Option<CountedLane>,
 }
 
+/// The bytes of a regular file that may honestly be large (a store, an id
+/// file, a decision log): a pipe or a device is refused.
+fn read_any(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    om_server::read_regular(path, u64::MAX)
+}
+
+/// The text of a regular file no honest one of which is large.
+fn read_small(path: &std::path::Path) -> std::io::Result<String> {
+    let bytes = om_server::read_regular(path, om_server::MAX_RECORD_BYTES)?;
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
 /// best HOME tokens per step in `evidence/review/toroidal-recall-r22.txt`
 /// part 6, chosen on HOME only as part 4 fixed before the measurement.
@@ -1042,7 +1062,7 @@ impl DraftFlags {
                         format!("--recall-rule {r}: need recent, freq, torus, flat or scope")
                     })?,
                 };
-                let bytes = std::fs::read(&path)
+                let bytes = read_any(&path)
                     .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
                 let store = om_torus::recall_store::Store::decode(&bytes)
                     .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
@@ -1081,36 +1101,15 @@ impl DraftFlags {
     }
 }
 
-/// Refuses a scope store whose byte table is not the tokenizer's in `dir`,
-/// naming the first id that differs: the scope key reads a context's text
-/// through the table, so another tokenizer's table would type the wrong text.
+/// Refuses a scope store whose byte table is not the tokenizer's in `dir`
+/// ([`TextEdge::check_table`]).
 fn scope_table_matches(
     store: &om_torus::recall_store::Store,
     dir: &std::path::Path,
 ) -> Result<(), String> {
-    let edge =
-        TextEdge::load(dir).map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
-    let program = edge.program();
-    let table = store
-        .pieces()
-        .ok_or("--recall-rule scope: the store has no byte table")?;
-    if table.len() != program.id_count() {
-        return Err(format!(
-            "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
-            table.len(),
-            dir.display(),
-            program.id_count()
-        ));
-    }
-    for id in 0..table.len() as u32 {
-        if table.get(id) != program.bytes_of(id) {
-            return Err(format!(
-                "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
-                dir.display()
-            ));
-        }
-    }
-    Ok(())
+    TextEdge::load(dir)
+        .map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?
+        .check_table(store.pieces(), dir)
 }
 
 /// A count of at least 1.
@@ -1720,8 +1719,12 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     }
     // Packet DRAFT-ON: without --draft, the lane the run's record states.
     let draft = match draft.lane {
-        None if draft.len.is_none() => Some(DraftLane::counted_at_open()),
-        _ => draft.lane()?,
+        // The other draft flags are refused without it, as serve refuses them.
+        None => {
+            draft.lane()?;
+            Some(DraftLane::counted_at_open())
+        }
+        Some(_) => draft.lane()?,
     };
     if step_program != StepProgram::Off && engine != EngineName::Mlx {
         return Err(format!(
@@ -1860,7 +1863,7 @@ fn relay_draft(
         .map_err(|e| format!("--tokenizer-dir {}: {e}", tokenizer_dir.display()))?;
     let mut read = Vec::with_capacity(stores.len());
     for (name, p) in stores {
-        let bytes = std::fs::read(p).map_err(|e| format!("--store {}: {e}", p.display()))?;
+        let bytes = read_any(p).map_err(|e| format!("--store {}: {e}", p.display()))?;
         let store = om_torus::recall_store::Store::decode(&bytes)
             .map_err(|e| format!("--store {}: {e}", p.display()))?;
         read.push((name.clone(), store));
@@ -1942,7 +1945,7 @@ fn recall_store_build(
         );
     }
     for p in inputs {
-        let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let b = read_any(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if b.len() % 4 != 0 {
             return Err(format!(
                 "{}: {} bytes is not a whole number of little-endian u32 ids",
@@ -2156,6 +2159,7 @@ fn parse_auth_issue(mut args: impl Iterator<Item = String>) -> Result<Command, S
 /// it may be a token.
 fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let (mut log, mut principals, mut head) = (None, None, Head::Beside);
+    let mut unchecked = false;
     let mut served = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -2171,7 +2175,7 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                     .ok_or("--head needs 64 hexadecimal characters")?;
                 head = Head::Given(parse_head(&v).map_err(|e| format!("--head: {e}"))?);
             }
-            "--without-head" => head = Head::Unchecked,
+            "--without-head" => unchecked = true,
             "--served" => {
                 let v = args.next().ok_or("--served needs a run record's DIR")?;
                 served = Some(PathBuf::from(v));
@@ -2186,6 +2190,12 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                 log = Some(PathBuf::from(other));
             }
         }
+    }
+    if unchecked {
+        if matches!(head, Head::Given(_)) {
+            return Err("auth-verify: --head and --without-head are not given together".into());
+        }
+        head = Head::Unchecked;
     }
     Ok(Command::AuthVerify {
         log: log.ok_or("auth-verify needs FILE (a decision log)")?,
@@ -2338,7 +2348,7 @@ fn auth_verify(
     let given = principals.map(Principals::read).transpose();
     let given = given.map_err(|e| e.to_string())?;
     // Once, so that every check is of the same bytes.
-    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let bytes = read_any(log).map_err(|e| format!("cannot read the log: {e}"))?;
     let says = |found: &Verified| -> Result<String, String> {
         let served = served.map(|dir| served_words(dir, &bytes, given.as_ref()));
         Ok(verified_words(log, found, principals) + &served.transpose()?.unwrap_or_default())
@@ -2357,7 +2367,7 @@ fn auth_verify(
         Head::Beside => {
             let path = head_path(log);
             let from = path.display().to_string();
-            let text = std::fs::read_to_string(&path).map_err(|e| {
+            let text = read_small(&path).map_err(|e| {
                 format!(
                     "{from}: {e}; give --head HEX, which the server printed when it stopped. One \
                      that was killed printed none: --without-head checks the frames alone"
@@ -2467,8 +2477,8 @@ fn relay_report(
     let store = match recall {
         None => None,
         Some((path, rule)) => {
-            let bytes = std::fs::read(path)
-                .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+            let bytes =
+                read_any(path).map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
             let store = om_torus::recall_store::Store::decode(&bytes)
                 .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
             if *rule == om_torus::recall_store::Rule::Scope {
@@ -2821,7 +2831,7 @@ fn d2_verify(
     // `verify` refused any file but the committed one, so this is its digest.
     let body = om_server::d2::receipt(&report, &machine, &commit, om_server::d2::VECTORS_SHA256);
     if let Some(path) = replay {
-        let lines = std::fs::read_to_string(vectors)
+        let lines = read_small(vectors)
             .map_err(|e| e.to_string())
             .and_then(|text| om_server::d2::replay_lines(&text))
             .and_then(|lines| om_server::d2::write_receipt(path, &(lines.join("\n") + "\n")));
@@ -3352,11 +3362,13 @@ fn attach(
     if let Some(dir) = tokenizer_dir {
         // The text routes tokenize with --tokenizer-dir; the engine's identity
         // binds the tokenizer of --model. They must be the same one.
-        let same = om_discover::vocabulary(dir)?.digest()
-            == om_discover::vocabulary(model)?.digest()
-            && om_discover::template(dir)?.source_digest()
-                == om_discover::template(model)?.source_digest();
-        if !same {
+        let read = |d| {
+            Ok::<_, om_ir::OmError>((
+                *om_discover::vocabulary(d)?.digest(),
+                *om_discover::template(d)?.source_digest(),
+            ))
+        };
+        if read(dir)? != read(model)? {
             return Err(om_ir::OmError::Refused(format!(
                 "server.engine: --tokenizer-dir is not the tokenizer of --model (tokenizer_dir={}, model={})",
                 dir.display(),
@@ -3865,6 +3877,38 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Command, String> {
         parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_usage_lines_of_the_mlx_engine_name_the_piece_flag() {
+        let (_, mlx) = USAGE.split_once("[--engine mlx ").unwrap();
+        let (mlx, _) = mlx.split_once("om-server verify-run").unwrap();
+        assert!(mlx.contains("[--piece-tokens N|page]"), "{mlx}");
+    }
+
+    #[test]
+    fn an_auth_log_inside_the_run_folder_is_refused_however_it_is_spelled() {
+        let here = std::env::current_dir().unwrap();
+        let absolute = here.join("p/auth.log");
+        for log in [
+            "p/auth.log",
+            "./p/auth.log",
+            "p//./auth.log",
+            absolute.to_str().unwrap(),
+        ] {
+            for run_dir in ["p", "./p", "p/"] {
+                let args = AuthArgs {
+                    principals: Some("principals".into()),
+                    log: Some(log.into()),
+                    ..AuthArgs::default()
+                };
+                let said = args.checked(Some(Path::new(run_dir))).map(|_| ());
+                assert!(
+                    said.as_ref().is_err_and(|e| e.contains("inside --run-dir")),
+                    "{log} under {run_dir}: {said:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -5770,5 +5814,49 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("give it mode"), "{text}");
+    }
+
+    #[test]
+    fn a_head_given_and_left_unchecked_at_once_is_refused() {
+        let head = "0".repeat(64);
+        for pair in [
+            ["auth-verify", "/a", "--head", &head, "--without-head"],
+            ["auth-verify", "/a", "--without-head", "--head", &head],
+        ] {
+            let said = parse(&pair).unwrap_err();
+            assert!(said.contains("not given together"), "{said}");
+        }
+    }
+
+    #[test]
+    fn verify_run_refuses_a_draft_flag_without_draft_as_serve_does() {
+        let digest = "0".repeat(64);
+        let base = [
+            "verify-run",
+            "--run-dir",
+            "r",
+            "--model",
+            "m",
+            "--manifest-digest",
+            &digest,
+        ];
+        assert!(parse(&base).is_ok());
+        for (flag, value) in [
+            ("--recall-store", "s"),
+            ("--recall-rule", "freq"),
+            ("--efe-beta", "1"),
+            ("--draft-pools", "3=216,1=163"),
+            ("--draft-prices", "3=180,1=127,after=36"),
+        ] {
+            let args: Vec<&str> = base.iter().copied().chain([flag, value]).collect();
+            let said = parse(&args).unwrap_err();
+            assert!(said.contains("belongs to --draft"), "{flag}: {said}");
+        }
+    }
+
+    #[test]
+    fn the_help_of_the_counted_lane_promises_nothing_from_earlier_requests() {
+        assert!(!USAGE.contains("in earlier ones"));
+        assert!(USAGE.contains("given nothing from earlier ones"));
     }
 }

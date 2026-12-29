@@ -207,11 +207,13 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
 # 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
 # memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
+# 19200 -> 19450 with the crate audit of 2026-12-29 and its review (journal.rs, front.rs, run.rs). The count is 19,431.
 # 19200 -> 19700, packet MEM-9 (ONE_MIND.md 3.5.6), 2026-12-29: the restore folder's writer thread and what a write that failed
 # does to every later call and to the end of a run, half of it tests. The count is 19,565.
-# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 19700 -> 20000 for the recorder and the writer proving a step by
-# what it added and a request by the whole. The count is 19,895.
-src_lines = 20000
+# 19700 -> 20000 where the two met, 2026-12-29. The count is 19,931.
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 20000 -> 20500 for the recorder and the writer proving a step by
+# what it added and a request by the whole. The count is 20,214.
+src_lines = 20500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -267,8 +269,11 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Both merged, 2026-12-28: 26200. The count is 26,110.
 # 26200 -> 26300 with packet GDN-ONE, 2026-12-29: `--recurrence` for serve and verify-run (mlx.rs, main.rs).
 # 26300 -> 26500 the same day: the kernel served by default, with its own row and pin, and read from a run's record.
+# 26500 -> 27200 with the crate audit, 2026-12-29: a record that takes no more stops the work before it, whole appends and
+# synced names (record_file.rs), and about 350 lines for tests. The count is 27,134.
+# 27200 -> 27300 the same day: unit tests of six private planning rules in mlx.rs whose planted faults passed unnoticed.
 [om-server]
-src_lines = 26500
+src_lines = 27300
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

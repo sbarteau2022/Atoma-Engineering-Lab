@@ -1152,16 +1152,13 @@ pub(crate) fn speculation_choice(
     }
     let mut options = Vec::with_capacity(actions.len());
     for action in actions {
-        let PlanAction::Speculate { draft_len, lanes } = *action else {
+        let PlanAction::Speculate { draft_len, .. } = *action else {
             return Err(refuse(
                 "drive.forward",
                 "a speculation option is not a draft",
                 format!("seq={seq}, action={action:?}"),
             ));
         };
-        if lanes != 0 {
-            return Ok(absent);
-        }
         // speculation.rs: a decode has one query row, and a draft of L is
         // 1 + L rows of that sequence.
         let own = 1u32.saturating_add(u32::from(draft_len));
@@ -1764,6 +1761,41 @@ mod tests {
             panic!("live");
         };
         assert!(log.receipts().is_empty(), "the regulator was not asked");
+    }
+
+    /// A rate is measured once tokens ran, and priced from all of them.
+    #[test]
+    fn a_rate_is_measured_only_once_tokens_ran() {
+        let mut know = Knowledge::new();
+        assert_eq!((know.measured(), know.micros(50)), (false, 0));
+        know.measure(3_000_000, 0);
+        assert!(!know.measured());
+        know.measure(3_000_000, 100);
+        assert_eq!((know.measured(), know.micros(50)), (true, 3000));
+        assert!(lane_acting_rules().contains("fcfs-lane's victim"));
+    }
+
+    /// The default comes first; a lane is not priced, so nothing is asked;
+    /// and Acting takes the default that is chosen.
+    #[test]
+    fn what_is_asked_of_an_offered_set() {
+        let mut know = Knowledge::new();
+        know.measure(1_000_000, 100);
+        let ask = |mode: Mode, set: &[PlanAction]| {
+            let mut reg =
+                RegSide::live(regulator_policy(mode, 2, unit_weights().unwrap()).unwrap());
+            reg.event(|r| r.admit(SeqId(1), &[pooled_key()])).unwrap();
+            speculation_choice(mode, Backend::Reference, &mut reg, &know, 1, 4, 4, set)
+        };
+        let lane = PlanAction::Speculate {
+            draft_len: 1,
+            lanes: 1,
+        };
+        assert!(ask(Mode::Shadow, &[draft(1), draft(0)]).is_err());
+        let unpriced = ask(Mode::Shadow, &[draft(0), lane]).unwrap();
+        assert_eq!(unpriced.regulator_answer, None);
+        let acting = ask(Mode::Acting, &[draft(0), draft(1)]).unwrap();
+        assert_eq!(acting.taken_answer, Some(0));
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //! repository root, one line per id.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod boundary;
 pub mod claims;
@@ -39,9 +40,8 @@ pub use doc::{
     ALLOWED_ROOT_FILES,
 };
 pub use freeze::{
-    block, document_at, enter, find_root, freeze_commit, hex_lower, introducing_commit,
-    parse_freeze, sha256_hex, utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT,
-    FREEZE_FILE,
+    block, document_at, enter, find_root, freeze_commit, hex_lower, parse_freeze, sha256_hex,
+    utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
 };
 pub use holes::{check_holes, hole_rows};
 pub use intake::{

@@ -1,0 +1,77 @@
+om-server: what the predictions became.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). The fixed code, probes in probe/, debug build of
+the tests, cloud machine of 4 CPUs with other work running.
+
+A1  WRONG, by one offset in one of its two halves.
+    edge.log: the two sealed fixtures (1 frame) and a served run of 5 frames, each cut at each of the 196 bytes inside the last
+    frame: every earlier frame read, the cut named, every time.
+    relay.log: the two committed records of acp-1, cut at each byte of the last line (367 and 368 cuts). All refused but one in
+    each: the cut that takes only the final newline.
+    After the review (finding R12) verify refuses a log whose last line has no end, so that cut is refused too
+    (tests/relay.rs, a_log_changed_under_the_relay_is_not_written_after; the probe was not run again).
+A2  HOLDS. 200,000 bodies to the three generate routes over the reference engine, one at a time: 2,085 answered 200, 193,894
+    400, 4,021 422. No panic, no 500, no engine fault in a reply.
+A3  HOLDS. Measured on GitHub after the review: of the faults planted in edge_log.rs, auth.rs and intake.rs (132, 16 and 24
+    listed by cargo-mutants, some of which do not compile), 1, 0 and 1 passed unnoticed.
+A4  HOLDS. 100,000 chat replies with tools offered, fed to the stream's own splitter in pieces cut at random at character
+    boundaries: 8,648 with calls read, 60,609 refused as calls, 0 where the streamed words, calls, finish reason or account
+    differ from the whole reply's.
+A5  NOT MEASURED: needs a certified M1. The command is in the SITREP.
+
+RECORDS ALREADY IN THE REPOSITORY, on the fixed code (a temporary test, not committed)
+  The logs of 9 closed runs (om-drive's fixture, om-seal's fixtures a and b, six runs under evidence/m1) each decode against
+  the heads their manifest binds; the edge.log and record-id.bin of fixtures a and b read.
+  relay-verify on all 15 committed relay records: all verify, with the same words from the program before the fixes and after.
+  The files named edge.log under evidence/harness/acp-1 are another program's (they do not start with this header).
+
+OTHER MACHINES (scripts/verify/crate_bits.sh, run for what it can show; om-server has no math certificate)
+  ARM64 under qemu: tests record_writers and reuse_principals pass; library tests 147 of 150, the three that fail are
+  intel::tests, which expect the receipts of x86_64.
+  s390x under qemu: record_writers passes; library tests 137 of 150 and reuse_principals 0 of 2, each for the same reason: the
+  substrate probe does not name that CPU, so no engine starts.
+
+AFTER THE REVIEW (the findings are in the SITREP)
+  Tests: om-server 394 passed, 13 ignored; om-seal, om-reuse and om-harness-model 625 passed, 5 ignored.
+  relay-verify on all 15 committed relay records: all verify.
+  The test of a server whose edge.log takes no more needs root and the immutable flag; without them it says NOT CHECKED.
+  crate_bits.sh was not run again.
+
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): 418 tests pass, none fails; 13 are set aside (real models, timings).
+
+PLANTED FAULTS (GitHub: 246 of 1,872 unnoticed, 12 out of time; 258 lines judged here)
+  Where each of the 258 stands after the work:
+    191  a test now fails
+      9  the tests hang, which the run counts as noticed by time: draft_walk walk; ids head; relay_report recall_walk (3);
+         sse next; tools visit_map; backend carry and cancel_departed
+     16  gone with code that was removed
+      1  does not compile when planted here (relay.rs tls)
+     16  still unnoticed, below
+     20  in tap.rs mod live and the mlx build of `tap::run`: not compiled here
+      5  in mlx.rs, below
+  How it was checked: cargo mutants on the listed faults, in several runs (the machine was shared with other runs, and two
+  runs reached their time limit); the last tls, width_store, tap and forced_reply faults were planted by hand, one at a
+  time, against the named test. Not one run over all 258 with the final tree.
+
+  Still unnoticed, with no difference to see (6): d2.rs Acc::note and handle_krun `>=` (differs only for a value exactly on
+  its bound); ids.rs head `>= 0` (valid text never steps back to 0); tools.rs `expecting` (never asked: every JSON value has
+  a visit) and visit_map `<=`; relay.rs kx_groups dropped (the library's own list is the same today; the line keeps an
+  upgrade from changing it, and the hello test would see that).
+  Still unnoticed, not reachable here (7): main.rs run_relay_load replaced (needs a real tokenizer); its two Device arms
+  (need a device); decisions_text PageRestored (the reference engine refuses restore points); reference.rs snapshot_count
+  (needs a recurrent model on the reference engine); relay_report `untokenized` (the tests' byte tokenizer refuses no text);
+  intel.rs rotary fraction `<` (needs a family that takes an unstated partial_rotary_factor).
+  Still unnoticed, left (3): main.rs the count of refusals not recorded (needs more than 256 refusals in one second);
+  relay.rs AbortOnDrop (the HTTP library closes the connection itself once its sender goes); intake.rs `need >=
+  capacity` (takes a larger share of the body budget than needed when a body exactly fills its buffer).
+
+  mlx.rs (11): all but one block of this file is compiled without the mlx feature. Six are private planning rules
+  (fixed_units, Proven::on, executor_runs twice, plan_sourced twice); each has a unit test now, and each fault planted by
+  hand fails it. Five need a device and stay (check_told_arch, served_kernels, attached_entries, attach_checkpoint,
+  start).
+
+  Code removed with the faults: `PartialEq`/`Eq` on the relay, the TLS edge and the server's HTTP settings; a redundant
+  branch in the text stream's end; two needless `+ 1` / default forms; an unused count in the report's harness part. The
+  scope-store check moved from main.rs to TextEdge::check_table. No behaviour change. No bug found.
+  Tests: om-server 425 passed, 13 ignored; relay, relay_proxy and tls with upstream-tls 51 passed, 1 ignored; om-seal,
+  om-reuse and om-harness-model 627 passed, 5 ignored (one timing test of om-harness-model failed once under load and passed
+  on the full rerun). Clippy clean, also with upstream-tls. Source lines: 27,297 of 27,300.

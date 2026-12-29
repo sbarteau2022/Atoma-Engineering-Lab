@@ -1553,7 +1553,9 @@ async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins
     for (edge, ticket, record, body, prompt) in seen {
         assert_eq!(record, id.record.to_string());
         let f = log
-            .by_edge_id(edge)
+            .frames
+            .iter()
+            .find(|f| f.edge_id == edge)
             .expect("an admitted request has a frame");
         assert_eq!(f.ticket, ticket);
         assert_eq!(f.body, body);
@@ -1562,6 +1564,99 @@ async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins
         assert!(
             closed_ids.contains(&ticket),
             "ticket {ticket} closed in the core log"
+        );
+    }
+}
+
+/// What the backend was given is named in the activation by the flag it came
+/// from; a request of the most positions a sequence may take is served and one
+/// more is refused; and the handle sees the driver's end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_started_backend_names_its_flags_holds_its_share_and_is_seen_to_end() {
+    use om_drive::SchedPolicy;
+    use om_server::backend::{Backend, BackendConfig};
+    let (identity, spec) = attached(&checkpoint("named-flags", 260));
+    let cfg = ReferenceConfig {
+        sched_policy: SchedPolicy::FcfsLaneWidth,
+        ..ReferenceConfig::default()
+    };
+    let widths = Dir::new("named-flags-widths");
+    let substrate = om_engine_sys::describe().unwrap();
+    let path = widths.file("widths");
+    let file = om_server::width_store::WidthFile::new(
+        &path,
+        cfg.sched_policy,
+        &substrate,
+        None,
+        identity.record().parts().weights.0,
+    )
+    .unwrap();
+    let start_with = |run: &Dir| {
+        let backend = BackendConfig {
+            sched: om_server::reference::scheduler_config(&spec, &cfg),
+            ingress: cfg.ingress,
+            queue: cfg.queue,
+            regulator: cfg.regulator,
+            max_positions: Some(10),
+            pipeline_depth: cfg.pipeline_depth,
+            sched_policy: cfg.sched_policy,
+            width_costs: Some(path.clone()),
+            attached: om_server::reference::attached_entries().unwrap(),
+            planned: Vec::new(),
+            restore_points: None,
+            checkpoint_every: cfg.checkpoint_every,
+            memory: None,
+        };
+        let kind = om_server::EngineKind::Reference;
+        Backend::start(kind, identity.clone(), spec.clone(), backend, &run.0).unwrap()
+    };
+    let serve_one = |engine: EngineHandle| async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let served = tokio::spawn(serve(listener, engine, ServerConfig::default(), async {
+            let _ = stopped.await;
+        }));
+        // Eight and three, less the last token that is never fed back: ten.
+        for (new, fits) in [(3, true), (4, false)] {
+            let body = generate_body(&prompt(1, 8), new, false);
+            let a = post_json(Version::HTTP_11, addr, "/v1/generate", &body).await;
+            let text = String::from_utf8_lossy(&a.body);
+            assert_eq!(a.status == StatusCode::OK, fits, "{new}: {text}");
+            assert_eq!(text.contains("max_positions=10"), !fits, "{new}: {text}");
+        }
+        stop.send(()).unwrap();
+        served.await.unwrap().unwrap();
+    };
+    // A first run measures, and its record is merged into the file.
+    let first = Dir::new("named-flags-first");
+    let (backend, engine) = start_with(&first);
+    let watch = engine.backend_info().unwrap().liveness.clone();
+    assert_eq!(format!("{watch:?}"), "Liveness(alive)");
+    serve_one(engine).await;
+    let end = backend.shutdown().await.unwrap();
+    assert!(
+        format!("{watch:?}").starts_with("Liveness(stopped: "),
+        "{watch:?}"
+    );
+    assert!(file.merge_run(&end.record.unwrap()).unwrap() > 0);
+
+    let second = Dir::new("named-flags-second");
+    let (backend, engine) = start_with(&second);
+    serve_one(engine).await;
+    backend.shutdown().await.unwrap();
+    let bytes = std::fs::read(second.0.join(om_drive::run::FILE_ACTIVATION)).unwrap();
+    let a = om_drive::Activation::decode(&bytes).unwrap();
+    for (name, source) in [
+        ("regulator", "--regulator"),
+        ("sched_policy", "--sched-policy"),
+        ("spill_snapshots", "--restore-points"),
+        ("width_seeds", "--width-costs: the file as read at start"),
+    ] {
+        assert_eq!(
+            a.get(name).map(|e| e.source.as_str()),
+            Some(source),
+            "{name}"
         );
     }
 }
