@@ -92,6 +92,8 @@
 //! lines: where else the reason holds, or `none-found` and where that was
 //! looked for.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 mod bound;
 mod handback;
 mod record;

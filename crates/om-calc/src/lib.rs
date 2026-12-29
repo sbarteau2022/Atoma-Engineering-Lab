@@ -25,6 +25,7 @@
 //!   `ceil`, the end of a table or of a domain, zero) is taken to be on it.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod ball;
 pub mod book;

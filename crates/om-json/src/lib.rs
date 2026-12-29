@@ -49,6 +49,8 @@
 //! a sub-value (`&input[node.start..node.end]`) can be hashed, stored or
 //! compared without re-serializing.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 use std::collections::HashSet;
 use std::fmt;
 
