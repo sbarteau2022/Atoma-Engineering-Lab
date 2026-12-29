@@ -1,0 +1,18 @@
+parity mlx2: kernel_answer=8ad9ae9618cc8401be484a8684db93c5cf26e1424f92ed8729103d544229faff
+parity mlx2: case chat-b02 written, pieces end at [13]
+parity mlx2: case chat-b04 written, pieces end at [24]
+parity mlx2: case p1-64 written, pieces end at [64]
+parity mlx2: case p1-256 written, pieces end at [256]
+parity mlx2: case p1-1024 written, pieces end at [256, 512, 576, 768, 896, 1024]
+parity mlx2: case one written, pieces end at [1]
+parity mlx2: case new-a written, pieces end at [128]
+parity mlx2: case new-b written, pieces end at [256, 512]
+parity mlx2: case new-c written, pieces end at [256, 512, 576, 768, 896, 1024]
+parity mlx2: case held-a written, pieces end at [34]
+parity mlx2: case held-b written, pieces end at [256]
+parity mlx2: case held-c written, pieces end at [256, 512]
+parity mlx2: case held-d written, pieces end at [256, 512, 576, 768, 896, 1024]
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: wrote /Users/runner/work/_temp/paged-decode-256-turns-one/A/8bit-ours.txt

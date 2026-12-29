@@ -1,0 +1,30 @@
+PACKET GDN-ONE, results, 2026-12-29: Parts A and B (G1 to G5). Part C and the 1-stream timing on a real M1 are not in
+here yet. Provenance: written in this repository.
+Run: GitHub Actions 52438289264 at commit 2e13dbae (.github/workflows/gdn-one.yml), hosted M1, both checkpoints. The files
+beside this one are the jobs' text output; the logits are not kept, their hashes are.
+
+Read by the lines of PREREG.txt
+  G1 holds. paged-decode-256-one passes PR-MLX-3 on both checkpoints, old cases and held-out prompts alone.
+  G2 holds. paged-decode-256-turns-one passes the same way.
+  G3 holds. A and B are equal in each (gate 5, and the hashes).
+  G4 holds. Every reply is the reply alone, with 2, 3, 4, 5, 6, 7 and 8 together, on both checkpoints
+     (alone-together-4bit.txt, alone-together-8bit.txt); the eight replies differ from each other.
+  G5 holds. The known answers are not the pinned ones, so the new kernel did run:
+     4 bit  057f06a89c8676a465f65bf933e98103c5f8a12b47ea4efe596c3509115fc69f
+     8 bit  8ad9ae9618cc8401be484a8684db93c5cf26e1424f92ed8729103d544229faff
+No position fails a gate in any of the four judgements. Two sequences in one plan give the bits of each alone.
+
+  setting                     width  word  mean offset, old / held-out, and its bound   positions decided, old, held-out
+  paged-decode-256-one        4bit   PASS  0.01301 / 0.01112  of 0.02847   249 of 297, 114 of 132
+  paged-decode-256-one        8bit   PASS  0.01319 / 0.01170  of 0.02967   231 of 297, 111 of 132
+  paged-decode-256-turns-one  4bit   PASS  0.01282 / 0.01131  of 0.02847   249 of 297, 114 of 132
+  paged-decode-256-turns-one  8bit   PASS  0.01318 / 0.01179  of 0.02967   231 of 297, 111 of 132
+
+Beside MLX's kernel (../piece-256/RESULTS.txt) the mean offsets are 0.0127 to 0.0131 there and 0.0128 to 0.0132 here on the
+old cases, and 0.0102 to 0.0108 there and 0.0111 to 0.0118 here on the held-out prompts: a little larger, both under half
+of the bound.
+
+What it settles. The kernel is correct by this repository's own standard, on this hosted machine. By the written decision
+it stays off until 1 stream on a real M1 is no slower on both checkpoints, or the owner decides without that number.
+What it does not: speed, prompts over 1,024 ids in Part A, other models, a real M1, and the kernel together with the row
+kernels of PR 326.
