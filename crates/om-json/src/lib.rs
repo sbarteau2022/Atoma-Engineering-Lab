@@ -138,9 +138,7 @@ fn character(at: &[u8], times: u8) -> Option<(char, usize)> {
                 }
             }
         }
-        // The first byte of a longer character is not an escape of it.
-        c if c.is_ascii() => c,
-        _ => return None,
+        c => c,
     };
     Some((is, len))
 }

@@ -549,7 +549,7 @@ pub fn atan_at(x: &Rat, places: u32) -> Result<Rat, Refused> {
     Rat::from_fixed(if x.is_negative() { -m } else { m }, places)
 }
 
-/// The decimal text of x: exact if it ends within 40 characters, else
+/// The decimal text of x: exact if it has under 40 characters, else
 /// `digits` significant figures, rounded half to even.
 pub fn written(x: &Rat, digits: u32) -> String {
     // Forty places are forty characters at least.
@@ -644,6 +644,11 @@ mod tests {
             "66670000000000000000"
         );
         assert_eq!(written(&Rat::int(0), 12), "0");
+        // All 39 characters of a value stand, but not 40.
+        let long = format!("1{}1", "0".repeat(37));
+        assert_eq!(written(&r(&long), 12), long);
+        let longer = format!("1{}1", "0".repeat(38));
+        assert_eq!(written(&r(&longer), 12), format!("1{}", "0".repeat(39)));
         // Half to even.
         assert_eq!(r("2.5").to_fixed(0), BigInt::from(2));
         assert_eq!(r("3.5").to_fixed(0), BigInt::from(4));

@@ -581,6 +581,8 @@ fn more_formulas_that_are_not_the_same() {
         ("sqrt(2*2*a*a*2)", "m", "2*2*a"),
         // Only sqrt is a root.
         ("a*sin(r)", "m", "a*sqrt(r)"),
+        // Powers count inside a function too.
+        ("min(r**2, r)", "1", "min(r**3, r)"),
     ] {
         let mut b = book();
         b.add(&line("x", first, unit)).unwrap();

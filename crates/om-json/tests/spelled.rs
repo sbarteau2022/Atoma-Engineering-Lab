@@ -117,6 +117,7 @@ fn what_only_looks_like_an_escape_is_not_taken() {
         (br"\ud83d\ude01", "\u{1f600}"),
         (br"\ud83d\u0041", "\u{1f600}"),
         (br"\ud83d\ue000", "\u{1f600}"),
+        (br"\ud83d\ue000", "\u{1f800}"),
         (br"\ude00\ud83d", "\u{1f600}"),
         (br"\u{100000041}", "A"),
         (br"\u{1f601}", "\u{1f600}"),
@@ -141,6 +142,7 @@ fn an_empty_text_is_spelled_nowhere() {
 fn a_match_ends_between_characters() {
     assert_eq!(spelled("\\é".as_bytes(), "\u{c3}"), None);
     assert_eq!(spelled("\\é".as_bytes(), "\\é"), Some(3));
+    assert_eq!(spelled("\\é".as_bytes(), "é"), Some(3));
 }
 
 #[test]
