@@ -5,8 +5,8 @@ STATUS: the findings are the author's own reading and tests; no independent revi
 tests, the part of each file before its first test.
 
 PREDICTIONS (PREREG.txt, list A)
-A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, bytes turned, chain worked out again): 0 panics, and no record
-    read otherwise than by one of the two readers it replaces; 2,019 were read.
+A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, bytes turned, inserted or taken out): 0 panics, and each
+    of the 638 it read is written again byte for byte.
 A2  HOLDS. The two readers, before they were joined, differed on 913 of 100,000: a length written with a + or a leading zero.
 A3  HOLDS. With the joined reader, 936 records read while the dispatch, govern and kit tests ran were each written again byte for byte.
 A4  HOLDS. 39,576 source lines (39,609 before).
@@ -25,7 +25,8 @@ G4      a template option given twice was judged by its first value     judged b
 MDL-1   dispatch verify panicked on a coordinated record cut short      refused
 MDL-2   a commit sent again after a failed flush flushed nothing        every commit flushes
 MDL-3   the help said the memory folder is made at the umask            it says what is so
-MDL-4   the record chain was read and written twice                     once
+MDL-4   the record chain was read and written twice, numbers checked    once, and a number is a plain decimal in every record
+        two ways
 MDL-5   a function and two exports only tests used                      gone, but wire::parse_arguments: it is the one public way to the
                                                                         reading a request with no typed parameter gets
 MDL-6   two new files written by hand                                   om-private's writer; both files are now mode 0600
@@ -41,7 +42,8 @@ MDL-11  found while fixing: a template with --no-executor stopped       --execut
 BYTES: no record, plan, receipt, ledger or template changes, and no byte of a run.txt that was written before. Every recorded run under
 evidence/ that the crate can open gave the same answers before and after: 22 runs (step and context), 5 templates, 3 past-runs files. One of
 the 22 (review/relay-live beam-T2-r2) does not replay, and did not before. What does change: a streamed reply over 32 MiB on the wire is
-refused; a work step over the copy limit fails; a dispatch record with a + or a leading zero in a length is read; the texts of the
+refused; a work step over the copy limit fails; a govern record or kit ledger with a + or a leading zero in a length is refused, as a
+dispatch record was (the program writes neither); the texts of the
 errors for a run folder that cannot be opened are one set now; no script or document quoted them.
 
 SIZE: src 39,609 lines before, 39,576 after. tests 31,581 before, 31,532 after, with the new tests in. No test was removed or weakened.

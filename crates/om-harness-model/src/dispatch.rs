@@ -949,7 +949,7 @@ pub(crate) fn parse_record_in(
         let ["entry", k, p, l] = parts.as_slice() else {
             return Err(fault("a line is not `entry N PREV LEN`", at));
         };
-        if *k != n.to_string() {
+        if decimal(k.as_bytes()) != Some(u64::from(n)) {
             return Err(fault(&format!("entry {n} is not numbered {n}"), at));
         }
         if digest_from_hex(p) != Some(prev) {
@@ -958,11 +958,11 @@ pub(crate) fn parse_record_in(
                 at,
             ));
         }
-        let Ok(l) = l.parse::<usize>() else {
+        let Some(l) = decimal(l.as_bytes()) else {
             return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
         };
         let start = at + len + 1;
-        let end = start.saturating_add(l);
+        let end = start.saturating_add(l as usize);
         if end >= text.len() || text[end] != b'\n' {
             return Err(fault(
                 &format!("entry {n}'s body is cut short or not followed by a line feed"),
@@ -4177,6 +4177,14 @@ mod tests {
         assert_ne!(other, head);
         let (_, one) = record_text(&bodies[..1]);
         assert_ne!(one, head);
+        // A length is a plain decimal: the same number written another way
+        // is refused, though the chain it gives is the same.
+        for other in ["+", "0"] {
+            let line = format!(" {}\n", bodies[0].len());
+            let written = text.replacen(&line, &format!(" {other}{}\n", bodies[0].len()), 1);
+            assert_ne!(written, text);
+            assert!(parse_record(written.as_bytes()).is_err(), "{other}");
+        }
         // Packet COORD-3: the same bodies as version 3 read back as version
         // 3, with another head.
         let (v3, v3_head) = record_text_of(true, &bodies);
