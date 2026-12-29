@@ -401,6 +401,7 @@ pub fn main(args: &[String]) -> ! {
             moe_path: MoePath::DecodeFast,
             profile: false,
             test_arm,
+            recurrence: Default::default(),
             math: om_engine_sys::engine::Math::Library,
             ignored_prefixes: ignored.clone(),
         };

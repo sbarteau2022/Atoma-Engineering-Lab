@@ -1,0 +1,3 @@
+commit=df79eaa8a9bbd9bfbfdcc79cf2345b8dc4dded85b395fa01536b02db5f3c91b2 patch=78c0c3722714964d19a432204f9bf2106243f3cd51fae2a85fc43d6fe94ecccc tile=8444e51f5ae15f9aca65968da0aaebc4eb023ad524478e35ff9d49e32feb3fc4 out=c5d1cfbc23d36af04a5afd53f4b2dca0f9ea31b5616ee00830c7afffe925cfd7
+Darwin 27.2.0 arm64
+mlx 0.32.5 mlx-lm 0.32.2 {'device_name': 'Apple M1', 'max_recommended_working_set_size': 5726633984, 'memory_size': 8589934592, 'architecture': 'applegpu_g13g', 'max_buffer_length': 4294967296, 'resource_limit': 499000}

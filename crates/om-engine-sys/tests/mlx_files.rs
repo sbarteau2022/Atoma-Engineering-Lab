@@ -92,6 +92,7 @@ fn refusal() -> String {
         moe_path: MoePath::General,
         profile: false,
         test_arm: TestArm::Off,
+        recurrence: Default::default(),
         math: Math::Library,
         ignored_prefixes: vec![],
     };

@@ -9,7 +9,7 @@
 # The suites are built side by side, each source file once for all the suites that take it with the same flags, and
 # then run one after another: a suite has the machine to itself, as before (ONE_MIND.md 3.3.1, Result 16).
 #
-# The MLX suites (test_paged_decode, test_qmv_rows, test_mlx_model_executor) need MLX's C++ library. They run
+# The MLX suites (test_paged_decode, test_qmv_rows, test_mlx_gdn_one, test_mlx_model_executor) need MLX's C++ library. They run
 # when OM_MLX_ROOT names a directory holding include/mlx/mlx.h and lib/libmlx.dylib. With OM_MLX_ROOT unset they
 # are reported as not run and the portable suites decide the result; with OM_MLX_ROOT set to a directory that
 # does not hold the library the script fails before building anything.
@@ -27,12 +27,12 @@ FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-saniti
 
 ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated test_cuda_rows_emulated)
 
-MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
+MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_gdn_one test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
 MLX_NOTE=""
 if [ -n "${OM_MLX_ROOT:-}" ]; then
     # macOS: MLX with Metal (libmlx.dylib), every MLX suite. Linux: MLX's CPU library (libmlx.so, the mlx-cpu wheel
     # of the pinned version), which has no Metal kernels: only the executor suite runs there, on the CPU, and the
-    # two kernel suites are named as not run (packet T-S1a, ONE_MIND.md 3.4.5.2).
+    # three kernel suites are named as not run (packet T-S1a, ONE_MIND.md 3.4.5.2).
     if [ "$(uname -s)" = Darwin ]; then MLX_LIB=lib/libmlx.dylib; else MLX_LIB=lib/libmlx.so; fi
     for part in include/mlx/mlx.h "$MLX_LIB"; do
         if [ ! -f "$OM_MLX_ROOT/$part" ]; then
@@ -54,7 +54,7 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     else
         ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
-        MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
+        MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows test_mlx_gdn_one"
         if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then ALL_TESTS+=(test_mlx_cuda_rows); else MLX_NOTE="$MLX_NOTE; (no CUDA): test_mlx_cuda_rows"; fi
     fi
 else
@@ -62,13 +62,13 @@ else
 fi
 
 is_mlx_test() {
-    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step | test_mlx_cuda_rows) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_gdn_one | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step | test_mlx_cuda_rows) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_cuda_rows) echo "" ;;
+        test_qmv_rows | test_mlx_gdn_one | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_cuda_rows) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program | test_mlx_fx_step)

@@ -1,0 +1,19 @@
+PR-GDN-M1, 1 stream on a real M1, by the lines of PREREG-1.txt, results. 2026-12-29. Provenance: written in this repository.
+The owner allowed this one run on his own machine. MacBook Air (M1, 8 GB, 8 CPUs), macOS 27.2.1, on power, no thermal
+warning; commit df79eaa8; `scripts/bench/step_inproc.sh gdn1` once for each checkpoint, 4 bit 03:38 to 03:43Z, 8 bit 03:43
+to 03:49Z. 1.2 GB of swap was in use and did not grow: no page was swapped out from before the first run to after the last.
+The summaries and the environment line are copied from that machine (summary-2-, env-2.txt); its raw files were not kept.
+
+                          4 bit            8 bit
+  served, middle five     12.63 to 12.68   18.62 to 18.69 ms: under 1 % apart, the line was 10
+  packed over served      0.864            0.912   the median of nine rounds
+  rounds                  0.838 to 0.867   0.906 to 0.954
+  tok/s, served, packed   79, 92           54, 59
+
+READ on both checkpoints. G2b holds: at most 1.00 on both, and every round of the eighteen is under 1.00.
+The tokens of packed are not served's: another order of sums, counted here and judged by parity (../gdn-one/RESULTS.txt).
+
+Decision, as written: every line is met. At 4 and 8 streams 0.856 to 0.926 on the hosted M1 (RESULTS.txt), at 1 stream
+0.864 and 0.912 here. The kernel becomes the default (packet GDN-ONE).
+Not shown: om-server itself, 4 and 8 streams on a real M1, a pass with a step run ahead.
+To run it again: at df79eaa8 or older. The patch of modes gdn and gdn1 is written against that tree; the kernel is now in the engine.

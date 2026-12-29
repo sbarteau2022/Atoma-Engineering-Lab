@@ -509,6 +509,7 @@ fn main() {
         moe_path: MoePath::DecodeFast,
         profile,
         test_arm: om_engine_sys::engine::TestArm::Off,
+        recurrence: Default::default(),
         math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
