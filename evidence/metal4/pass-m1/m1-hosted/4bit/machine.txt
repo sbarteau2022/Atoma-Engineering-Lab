@@ -1,0 +1,7 @@
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3

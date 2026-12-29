@@ -2,7 +2,7 @@
 //! went on, beside the record of the run.
 //!
 //! Provenance: written in this repository (2026-12-28, packet ENERGY-1,
-//! ONE_MIND.md §8.4.80). The chained frame is the one of `om-times`. No
+//! ONE_MIND.md §8.4.83). The chained frame is the one of `om-times`. No
 //! source file is carried.
 //!
 //! # What is read

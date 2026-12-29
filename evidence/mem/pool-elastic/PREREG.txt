@@ -1,0 +1,64 @@
+PR-POOL-ELASTIC: can the K/V page pool open at a ceiling and give memory back as one MLX array. 2026-12-28, before
+any run on Metal. Provenance: written in this repository.
+
+Why
+  MEM-8 built one budget of bytes for pages and recurrent states in the scheduler (`byte_budget`) and left it off: the
+  engine's page pool is one MLX array of a fixed count of pages, made with mx::zeros and evaluated when the engine
+  opens (rt_page_pool.cpp), so every page's memory is taken from the start and a page the scheduler frees gives
+  nothing back. A budget that lets pages and states trade bytes needs a pool that opens at the most pages the budget
+  could ever hold and costs only what is written. The paged attention kernels take the pool as one array and address
+  a page by its row; splitting the pool into several arrays would change every paged kernel's inputs.
+
+The design under test (no kernel changes)
+  The pool stays one array of [ceiling, page_floats]. Its memory is ours (anonymous mmap, which the system fills on
+  first touch) and is handed to MLX without a copy: MLX's array constructor over a raw pointer and its Metal
+  allocator's make_buffer exist for that (mlx/array.h, mlx/backend/metal/allocator.h, 0.32.5). alloc() zeroes the
+  page it hands out, so no bit of a served page depends on what the memory held. free() of a page gives its
+  786,432 bytes back with madvise (48 whole system pages of 16 KiB on macOS; 192 of 4 KiB on Linux).
+  What only a device can answer: whether MLX takes the memory without copying, whether memory nobody wrote is
+  charged, whether the GPU's use of the buffer charges all of it, and whether a page given back and written again
+  is read right.
+
+What is run (native/rt/tests/probe_pool_elastic.cpp, run_pool_elastic.sh, .github/workflows/pool-elastic.yml)
+  A ceiling of 512 pages (384 MiB), 64 written, spread over the pool, 32 given back. The process's charged memory
+  (phys_footprint on macOS) after each step: the pool as today; the pool over our own memory, nothing written;
+  pages written; the device reads them (a gather of their rows); pages given back (MADV_FREE_REUSABLE); written
+  again and read. Three rounds. GitHub's hosted M1, MLX 0.32.5.
+
+Trial already run, MLX CPU in the cloud (Linux), recorded here before the Metal run
+  MLX copies (no_copy=0), so the copy's memory is all charged (384 MiB at every step) and madvise is refused on it
+  (32 of 32: the copy's pages do not start on a system page). The reads are right. So this design does nothing off
+  Metal; the CPU build is the checking build, not the served one, and keeps today's pool.
+
+Hypotheses on Metal, with what kills each
+  E1  MLX takes the memory without a copy (no_copy=1). 80 %.
+  E2  The pool over our own memory with nothing written is charged under 8 MiB. 70 %.
+  E3  64 pages written charge 48 MiB, within 10 %. 70 %.
+  E4  The device's read of those pages adds at most 16 MiB: using the buffer does not charge the unwritten rest. 55 %.
+      This is the line most likely to fail, and the design falls with it.
+  E5  Giving 32 pages back lowers the charge by at least 19 MiB of their 24. 60 %.
+  E6  Both device reads give the host's sum. 90 %. A wrong read after the give-back ends the design at once.
+
+Decision, written before the run
+  E1, E2, E4, E5 and E6 hold in all three rounds: the pool is built this way for Metal behind a setting, proven by
+  the paged suite on the same pool (every row's bits unchanged), then the engine takes a ceiling and the server an
+  option for `byte_budget`. It is turned on by default only after the same probe has run on a real M1, which is the
+  owner's machine and his to allow.
+  Any of them fails: this design is refused on that evidence and `byte_budget` stays off. What is left is a pool of
+  several arrays, which changes the paged kernels' inputs and gets a packet of its own, or MLX's own buffers with a
+  pool that grows by copying; neither is started here.
+
+Limits
+  The hosted M1's GPU is virtual: how it charges a buffer the GPU has used may differ from hardware. The recurrent
+  states are not in this probe: with state residency they are MLX arrays of their own, made and dropped by the
+  executor, and what the snapshot store holds besides is read next.
+
+Amendment, 2026-12-28, after run 1 (RESULTS.txt) and before run 2
+  Run 1 failed E4 as written. The probe is changed in three ways and nothing else: the device's read takes 2 KiB of
+  each page (the slice before the gather), so its output cannot be taken for the pool's memory; every line also
+  prints the resident set, the system's reusable bytes and MLX's cache; and a refused MADV_FREE_REUSE is counted.
+  E1 to E6 stand as written, and run 2 decides by them. Added:
+  E7  After the 32 pages are written again the charge is back within 4 MiB of what it was before the give-back.
+      50 %. Killed otherwise: the charge cannot be trusted after a give-back, a budget of bytes cannot be checked
+      against it, and the design is refused whatever E4 and E5 say.
+  This is the last run of the design on this machine. Any line that fails in run 2 refuses it.

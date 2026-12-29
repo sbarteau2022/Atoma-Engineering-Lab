@@ -330,13 +330,15 @@ pub fn prefix_name(s: &SchedulerConfig) -> &'static str {
 /// manifest's regulator mode, the policy its scheduler digest names and the
 /// width seeds file. The writer of an activation states them with these
 /// values and [`crate::run::verify_run`] holds it to them. `None`:
-/// the run has no width seeds, so the activation must not state any.
+/// the run has no width seeds, reads its prompts a page a piece or gives
+/// states up as every run before packet MEM-8 did, so the activation must
+/// not state the entry.
 pub fn logged_entries(
     sched: &SchedulerConfig,
     mode: Mode,
     policy: SchedPolicy,
     seeds: Option<&WidthSeeds>,
-) -> [(&'static str, Option<String>); 14] {
+) -> [(&'static str, Option<String>); 16] {
     let mode = match mode {
         Mode::Off => "off",
         Mode::Shadow => "shadow",
@@ -365,5 +367,10 @@ pub fn logged_entries(
         ("regulator", Some(mode.to_string())),
         ("sched_policy", Some(policy.name().to_string())),
         ("width_seeds", seeds.map(seeds_digest)),
+        ("piece_tokens", sched.piece_tokens.and_then(n)),
+        (
+            "resume_value",
+            sched.resume_value.then(|| "true".to_string()),
+        ),
     ]
 }

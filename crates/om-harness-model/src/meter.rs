@@ -1,5 +1,5 @@
 //! What a run records beside its chain so its report can say what it cost
-//! (packet ENERGY-1, ONE_MIND.md §8.4.80): the machine's energy counters
+//! (packet ENERGY-1, ONE_MIND.md §8.4.83): the machine's energy counters
 //! (`energy.log`, crate `om-energy`) and the name of the model it asked
 //! (`model.name`).
 //!

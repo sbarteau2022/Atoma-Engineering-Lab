@@ -1,5 +1,5 @@
 om-prices v1
-# Prices of the models this project's harness runs have used (packet ENERGY-1, ONE_MIND.md §8.4.80).
+# Prices of the models this project's harness runs have used (packet ENERGY-1, ONE_MIND.md §8.4.83).
 # Each line was read on the day it gives, on the provider's own page, and is that day's price.
 # Units: micro-dollars per million tokens, which is pico-dollars per token. Copy this file to
 # om-prices.txt beside om-loop and om-report, or pass it to `om-report compile --prices`.

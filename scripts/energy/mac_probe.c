@@ -1,5 +1,5 @@
 // What energy counters a user (not root) can read on this Mac (packet ENERGY-1,
-// ONE_MIND.md §8.4.80). Run on GitHub's hosted M1 (.github/workflows/energy-m1.yml),
+// ONE_MIND.md §8.4.83). Run on GitHub's hosted M1 (.github/workflows/energy-m1.yml),
 // never on the owner's Mac. Prints what each source read, or why it could not.
 //
 // Sources tried:

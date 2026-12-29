@@ -1214,18 +1214,24 @@ fn verify_run_inner(
     // recorded seeds (packet INT-4), so it replays with the reported costs
     // whatever the run was fed.
     let width_seeds = recorded_seeds(dir)?;
-    let width_digests = [
-        om_sched::Policy::rules(&om_sched::FcfsLane),
-        crate::policy::lane_acting_rules(),
-    ]
-    .map(|inner| {
-        om_sched::policy::policy_digest_of(
-            crate::width::WIDTH_POLICY_NAME,
-            crate::width::WIDTH_POLICY_VERSION,
-            &crate::width::width_rules(inner, width_seeds.as_ref()),
-            drafts.as_deref(),
-        )
-    });
+    let width_digests_of = |rule: crate::width::WidthRule| {
+        [
+            om_sched::Policy::rules(&om_sched::FcfsLane),
+            crate::policy::lane_acting_rules(),
+        ]
+        .map(|inner| {
+            om_sched::policy::policy_digest_of(
+                crate::width::WIDTH_POLICY_NAME,
+                rule.version(),
+                &crate::width::width_rules_of(rule, inner, width_seeds.as_ref()),
+                drafts.as_deref(),
+            )
+        })
+    };
+    // Packet WIDTH-ROWS: a record made under version 3 replays under it.
+    let width_now = width_digests_of(crate::width::WidthRule::RowsRun);
+    let width_v3 = width_digests_of(crate::width::WidthRule::PlannedWidth);
+    let width_digests = [width_now[0], width_now[1], width_v3[0], width_v3[1]];
     if width_seeds.is_some() && !width_digests.contains(&manifest.sched_policy) {
         return Err(refuse(
             "drive.verify",
@@ -1258,7 +1264,9 @@ fn verify_run_inner(
         SchedPolicy::FcfsReuse
     } else if lane_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsLane
-    } else if width_digests.contains(&manifest.sched_policy) {
+    } else if width_v3.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsLaneWidthV3
+    } else if width_now.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsLaneWidth
     } else {
         SchedPolicy::FcfsLazyLru

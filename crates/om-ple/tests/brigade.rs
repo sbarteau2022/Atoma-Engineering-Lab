@@ -77,7 +77,12 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-        for at in ["auditor-givens", "auditor-result", "qa-result"] {
+        for at in [
+            "auditor-givens",
+            "auditor-result",
+            "qa-result",
+            "second-route",
+        ] {
             let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
         }
         for name in &self.packages {
@@ -93,6 +98,20 @@ impl Drop for Place {
 /// Plays the evaluator with this machine as the container: every command runs
 /// and every file is read and written. Gives `done` and the log.
 fn serve(ws: &mut WebSocket<TcpStream>, workdir: &Path) -> (String, String) {
+    serve_with(ws, workdir, None)
+}
+
+/// As [`serve`], with one more folder where the container looks for programs.
+fn serve_with(
+    ws: &mut WebSocket<TcpStream>,
+    workdir: &Path,
+    programs: Option<&Path>,
+) -> (String, String) {
+    // A container's, with nothing under a home folder.
+    let mut found = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string();
+    if let Some(more) = programs {
+        found = format!("{found}:{}", more.display());
+    }
     let mut logs = String::new();
     loop {
         let frame = next(ws);
@@ -104,11 +123,7 @@ fn serve(ws: &mut WebSocket<TcpStream>, workdir: &Path) -> (String, String) {
                     .arg("-c")
                     .arg(frame["command"].as_str().unwrap())
                     .current_dir(workdir)
-                    // A container's, with nothing under a home folder.
-                    .env(
-                        "PATH",
-                        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                    )
+                    .env("PATH", &found)
                     .output()
                     .unwrap();
                 let said = [ran.stdout, ran.stderr].concat();
@@ -156,6 +171,8 @@ enum Who {
     Auditor,
     /// The auditor who reads the givens.
     Reader,
+    /// The one who works the task again without seeing the first answer.
+    Second,
     Coordinator,
 }
 
@@ -168,7 +185,9 @@ fn who(body: &Value) -> Who {
         ("You are QA.", Who::Qa),
         ("adversarial auditor.", Who::Auditor),
         ("Write only the files your package owns", Who::Engineer),
+        ("You are the second route", Who::Second),
         ("You are the principal engineer", Who::Lead),
+        ("engineering work on your own", Who::Lead),
     ] {
         if system.contains(words) {
             return who;
@@ -476,7 +495,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
                 (true, true, 0) => make("file_findings", finding("F9", "closed")),
                 _ => make("finish", finish(0, "Filed.")),
             },
-            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -509,7 +528,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     }
     assert_eq!(
         done,
-        "The mass is 19.6 kg.\n\nResults of the computation workbook, each recomputed by a second route:\n- M = 19.6 kg\n",
+        "The mass is 19.6 kg.\n\nResults of the computation workbook, each reached again by another formula from the same inputs:\n- M = 19.6 kg\n",
         "{logs}"
     );
     assert!(logs.contains("om-ple: receipt (sha256="), "{logs}");
@@ -661,7 +680,7 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
             (Who::Auditor, 0) => export("mine.xlsx"),
             (Who::Auditor, 1) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Signed.")),
-            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -841,7 +860,7 @@ fn work_done_outside_the_calculator_is_sent_back_and_shown_to_the_signers() {
             ),
             (Who::Auditor, 1) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
@@ -1045,7 +1064,7 @@ fn what_a_signer_did_not_verify_is_not_signed_and_it_may_run_a_program_to_verify
             (Who::Auditor, 2) => run(json!([])),
             (Who::Auditor, 3) => file(json!([])),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -1179,7 +1198,7 @@ fn a_program_over_its_limit_is_stopped_with_all_it_started() {
             ),
             (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
@@ -1274,7 +1293,7 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
             (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
             (Who::Coordinator, _) => say("Go on."),
-            (Who::Reader, _) => panic!("not of this test"),
+            (Who::Reader | Who::Second, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -1474,7 +1493,7 @@ fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
             ),
             (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Signed.")),
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Coordinator | Who::Second, _) => panic!("no proposal was made"),
         }
     });
     let settings = [READERS[0], READERS[1], ("OM_PLE_SUBAGENTS", "3")];
@@ -1783,4 +1802,253 @@ fn a_document_longer_than_one_read_is_read_and_kept_whole() {
     assert_eq!(whole.matches("\treading ").count(), lines);
     let last = format!("line={lines}\treading {lines} mm{said}");
     assert_eq!(whole.lines().last(), Some(last.as_str()));
+}
+
+/// The setting that has every answer worked a second time, blind.
+const BLIND: (&str, &str) = ("OM_PLE_BLIND_CHECK", "true");
+
+/// What the recorded run of 2026-12-28 handed in for the wall of the practice
+/// task, and what the task's reference program gives. The run read the water
+/// as 1.6 m deep, where 2.15 m press on the wall, and rechecked its number by
+/// another formula from the same depth.
+const WALL: &str =
+    r#"{"wall": {"water_thrust_kN_m": 12.557438, "heel_m": 2.25, "surcharge_kPa": 10}}"#;
+const REFERENCE: &str =
+    r#"{"wall": {"water_thrust_kN_m": 22.6733625, "heel_m": 3.05, "surcharge_kPa": 10.0}}"#;
+
+/// Plays a lead that hands in [`WALL`] and has it worked again by one who
+/// gives [`REFERENCE`]; `lead` plays the lead's calls after that. Gives the
+/// final answer, what each was told and the log. `one_user` plays a container
+/// that can give no check a user of its own, whatever this machine can: one
+/// of its folders of programs is its first user's alone.
+fn worked_twice(
+    name: &str,
+    one_user: bool,
+    lead: impl Fn(usize, &str) -> (u16, String) + Send + 'static,
+) -> (String, Vec<Value>, String, String) {
+    let place = Place::new(name);
+    let alone = std::env::temp_dir().join(format!("om-ple-alone-{}-{name}", std::process::id()));
+    if one_user {
+        std::fs::create_dir_all(&alone).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(&alone, mode).unwrap();
+    }
+    std::fs::write(place.at("basis.md"), "Water stands 2.15 m over the base.\n").unwrap();
+    let results_at = place.at("results.json").display().to_string();
+    let notes = place.at("notes.md").display().to_string();
+    let (at, peek) = (
+        results_at.clone(),
+        format!("print(open({results_at:?}).read())\n"),
+    );
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let write =
+            |path: &str, text: &str| make("write_file", json!({"path": path, "content": text}));
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => write(&at, WALL),
+            (Who::Lead, 1) => write(&notes, "The water is 1.6 m deep.\n"),
+            (Who::Lead, 2) => make("second_route", json!({"minutes": 60})),
+            (Who::Lead, n) => lead(n, &at),
+            // It looks for the first answer by every way it has.
+            (Who::Second, 0) => make("read_file", json!({"path": at})),
+            (Who::Second, 1) => make("read_file", json!({"path": notes})),
+            (Who::Second, 2) => write("/scratch/peek.py", &peek),
+            (Who::Second, 3) => make("run_program", json!({"path": "/scratch/peek.py"})),
+            (Who::Second, 4) => make("finish", finish(0, "Nothing written.")),
+            (Who::Second, 5) => write(&at, REFERENCE),
+            (Who::Second, _) => make("finish", finish(1, "Water 2.15 m deep, basis.md line 1.")),
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[BLIND], true);
+    send(
+        &mut ws,
+        place.task(7200, &format!("Write the thrusts to `{results_at}`.")),
+    );
+    let (done, logs) = serve_with(&mut ws, &place.dir, one_user.then_some(alone.as_path()));
+    let _ = std::fs::remove_dir_all(&alone);
+    let mode = std::fs::metadata(&results_at).unwrap().permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode) & 0o044,
+        0o044,
+        "the answer can be read again by all"
+    );
+    let handed = std::fs::read_to_string(&results_at).unwrap();
+    let kept = records_after(ws, &dir);
+    let said = om_ple::receipts::replay(&kept[0], None);
+    assert!(said.is_ok(), "{said:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let asked = asked.lock().unwrap().clone();
+    (done, asked, handed, logs)
+}
+
+/// The words the lead reads where a program of the second route could open
+/// the lead's files.
+const STAYED_OPEN: &str =
+    "could not keep a program of its from reading these in your folder: every one";
+
+/// The misreading of a recorded run: two formulas from one wrong depth agree.
+/// One who reads the task again, blind, gets another number, and the lead is
+/// shown both.
+#[test]
+fn a_misread_input_is_found_by_a_second_route_that_sees_nothing_of_the_first() {
+    blind("blind", false);
+}
+
+/// A container that gives no user of its own cannot close the lead's files to
+/// a program of the second route. Its tools still show it none of them, the
+/// lead is told that every file stayed open, and the two are compared.
+#[test]
+fn a_second_route_without_a_user_of_its_own_says_that_the_files_stayed_open() {
+    blind("blind-one-user", true);
+}
+
+fn blind(name: &str, one_user: bool) {
+    let (done, asked, handed, logs) = worked_twice(name, one_user, |n, at| match n {
+        3 => call("f", "finish", json!({"summary": "All checked."})),
+        4 => call("w", "write_file", json!({"path": at, "content": REFERENCE})),
+        _ => call(&format!("g{n}"), "finish", json!({"summary": "Mended."})),
+    });
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    // Blind: not in what it is told, not in its files, not by its programs.
+    let second = last(Who::Second);
+    let said = second["messages"].to_string();
+    let seconds = results(second);
+    let lead = results(last(Who::Lead));
+    let walled = logs.contains("each check runs as a user of its own");
+    assert!(!(one_user && walled), "{logs}");
+    // What only the lead's notes hold reaches it by no way.
+    assert!(!said.contains("1.6 m deep"), "{said}");
+    // Its tools open neither file, with a user of its own or without.
+    for read in &seconds[..2] {
+        assert!(
+            !read.contains("12.557438") && !read.contains("1.6 m"),
+            "{read}"
+        );
+    }
+    if walled {
+        assert!(!said.contains("12.557438"), "the answer reached it: {said}");
+        assert!(!lead[2].contains(STAYED_OPEN), "{}", lead[2]);
+    } else {
+        // Its own program could open the answer, and the lead is told so.
+        assert!(seconds[3].contains("12.557438"), "{}\n{logs}", seconds[3]);
+        assert!(lead[2].contains(STAYED_OPEN), "{}\n{logs}", lead[2]);
+    }
+    let told = second["messages"][1]["content"].as_str().unwrap();
+    assert!(told.contains("/basis.md"), "{told}");
+    assert!(!told.contains("notes.md"), "{told}");
+    for tool in ["bash", "find_files", "graph", "second_route", "mcp_call"] {
+        assert!(!tools(second).contains(&tool), "it has {tool}");
+    }
+    assert!(seconds[4].contains("is missing or empty"), "{}", seconds[4]);
+    // The lead is shown each value that differs, and what the other rests on.
+    for part in [
+        "1 agrees",
+        "wall.water_thrust_kN_m: yours 12.557438, the second 22.6733625",
+        "wall.heel_m: yours 2.25, the second 3.05",
+        "Water 2.15 m deep, basis.md line 1.",
+    ] {
+        assert!(lead[2].contains(part), "{part:?}: {}\n{logs}", lead[2]);
+    }
+    assert!(!lead[2].contains("surcharge_kPa:"), "{}", lead[2]);
+    // It may not finish over them unsaid.
+    assert!(lead[3].contains("wall.heel_m"), "{}\n{logs}", lead[3]);
+    assert_eq!(handed, REFERENCE);
+    assert!(
+        done.contains("agrees with 3 of the 3 values"),
+        "{done}\n{logs}"
+    );
+}
+
+/// The lead may keep its value, but the answer then says what differs.
+#[test]
+fn what_the_second_route_does_not_confirm_is_said_in_the_answer() {
+    let (done, _, handed, logs) = worked_twice("unconfirmed", false, |n, _| {
+        call(
+            &format!("f{n}"),
+            "finish",
+            json!({"summary": "Mine stands."}),
+        )
+    });
+    assert_eq!(handed, WALL);
+    for part in [
+        "Mine stands.",
+        "agrees with 1 of the 3 values",
+        "wall.water_thrust_kN_m: 12.557438 here, 22.6733625 by the second route",
+    ] {
+        assert!(done.contains(part), "{part:?}: {done}\n{logs}");
+    }
+}
+
+/// What a second route wrote before it broke off is still compared, and it is
+/// told which file of the task it cannot be shown as it was.
+#[test]
+fn a_second_route_that_breaks_off_leaves_what_it_wrote() {
+    let place = Place::new("broken-off");
+    for file in ["basis.md", "loads.csv"] {
+        std::fs::write(place.at(file), "surcharge,10\n").unwrap();
+    }
+    let at = place.at("results.json").display().to_string();
+    let loads = place.at("loads.csv").display().to_string();
+    let file = at.clone();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let write = |path: &str, text: &str| {
+            call(&id, "write_file", json!({"path": path, "content": text}))
+        };
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => write(&file, WALL),
+            (Who::Lead, 1) => write(&loads, "surcharge,12\n"),
+            (Who::Lead, 2) => call(&id, "second_route", json!({"minutes": 60})),
+            (Who::Second, 0) => write(&file, REFERENCE),
+            (Who::Second, _) => (400, "no more".to_string()),
+            _ => call(&id, "finish", json!({"summary": "Mine stands."})),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[BLIND], false);
+    send(&mut ws, place.task(7200, &format!("Write to `{at}`.")));
+    let (done, logs) = serve(&mut ws, &place.dir);
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let told = last(Who::Second)["messages"][1]["content"].to_string();
+    assert!(told.contains("loads.csv was changed"), "{told}");
+    let lead = results(last(Who::Lead));
+    for part in ["did not finish", "1 agrees", "loads.csv was changed"] {
+        assert!(lead[2].contains(part), "{part:?}: {}\n{logs}", lead[2]);
+    }
+    assert!(
+        done.contains("agrees with 1 of the 3 values"),
+        "{done}\n{logs}"
+    );
+    assert!(done.contains("broke off"), "{done}\n{logs}");
+}
+
+/// A lead that never asks for it is sent back while there is time, and not for
+/// ever; the answer then says that nobody worked it again.
+#[test]
+fn a_finish_without_the_second_route_is_refused_and_then_said_openly() {
+    for (seconds, refusals) in [(7200, 3), (300, 0)] {
+        let place = Place::new("unasked");
+        let at = place.at("results.json").display().to_string();
+        let file = at.clone();
+        let (base, asked) = model(move |n, _| match n {
+            0 => call("w", "write_file", json!({"path": file, "content": WALL})),
+            _ => call(&format!("f{n}"), "finish", json!({"summary": "Done."})),
+        });
+        let (mut ws, dir) = connect_keeping("gemini-test", &base, &[BLIND], false);
+        send(&mut ws, place.task(seconds, &format!("Write to `{at}`.")));
+        let (done, logs) = serve(&mut ws, &place.dir);
+        let asked = asked.lock().unwrap();
+        assert!(tools(&asked[0]).contains(&"second_route"));
+        let last = results(asked.last().unwrap());
+        let sent_back = last.iter().filter(|r| r.contains("call second_route"));
+        assert_eq!(sent_back.count(), refusals, "{last:?}\n{logs}");
+        assert!(done.contains("No second route"), "{done}\n{logs}");
+        drop(asked);
+        drop(ws);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

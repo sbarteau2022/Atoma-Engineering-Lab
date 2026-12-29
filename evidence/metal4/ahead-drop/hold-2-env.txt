@@ -1,0 +1,10 @@
+base=16e16e1d119af7056951f335b9304e74de20661b49a0205df7b517d78fbaaa1a
+hold=673e8e23a4a6de4125d4a3445ed9186d2094edff85adb7ecb23b997b783cd7bd
+Darwin 27.0.0 arm64
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3

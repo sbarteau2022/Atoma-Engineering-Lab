@@ -160,6 +160,8 @@ pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: None,
+        resume_value: false,
+        byte_budget: None,
         page_tokens: 4,
         page_count: s.pages,
         snapshot_count: if f.recurrent { 16 } else { 0 },

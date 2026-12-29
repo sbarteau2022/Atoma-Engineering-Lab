@@ -1,0 +1,47 @@
+PACKET MEM-8, preregistration. 2026-12-28. Written before the code. Provenance: written in this repository.
+Which recurrent state is given up first, and one byte budget over pages and states.
+
+Why. An outside audit of main (owner's message of 2026-12-28 02:09Z) names the unit: a state is 20,201,472 bytes and a page 786,432, so one
+state costs what 25.69 pages do, and what is worth keeping is a place a prompt can resume from: a state with the pages under it. Read on main
+d93156a before any change:
+  a  Baseline, `om-reuse mem4-sched --corpus c1.txt --budget-gb 4 --no-think --replies`. Tokens resumed, dev / held, by pages for each state:
+       4: -3,173,610 / -2,899,295 (5,206 and 2,346 preemptions)     8: -144,832 / -342,768     16: 617,472 / 396,288
+       32: 1,222,656 / 643,072     64: 1,290,240 / 1,241,088     128: 1,089,536 / 1,228,800.  With room for all: 1,577,728 / 1,855,616.
+     At 40 GB (evidence/metal4/piece-sched/mem4-sched.txt): 1: 678,016 / 420,416   2: 1,572,352 / 1,601,152   4: 1,561,856 / 1,835,520.
+     So the split decides nearly everything, the best one moves with the bytes and the corpus, and a wrong one computes more than no cache.
+  b  `handle_step_result` keeps a state at a page edge only when a slot is free (`!self.free_snaps.is_empty()`); it never gives an older
+     state up for it. Once the slots are full the newest edge of a running prompt, where its next turn will resume, gets no state.
+  c  `evict_snapshots` takes the oldest idle state whatever lies below it; its pages stay cached with nothing to resume from at their end.
+  d  `evict_pages` asks the policy over all idle leaves alike. A leaf with no state at it (and none below, being a leaf) can be resumed
+     from by no prompt of a recurrent model, and can outlive a leaf that can.
+  e  Both pools are arrays filled at engine creation (`rt_page_pool.cpp`, `rt_snapshot_store.cpp`), so a split is fixed for a run.
+
+What is built, in om-sched, each a recorded option that is off in every record before it.
+  1  `resume_value`. With it:
+     - a state is "covered" when a cached state lies below it on some chain; its gap is the pages between it and the nearest state above it
+       (or the start). When a slot is wanted and none is free, the idle covered state of the least gap goes, ties to the oldest use, then the
+       hash; with no covered one, the idle state of the oldest use. A state a running request stands on never goes.
+     - a page edge of a running prompt always gets its state by that rule (b).
+     - page eviction offers the policy only the leaves with no state while there is one (d).
+     Under pressure this thins the states of every chain evenly, to 2, 4, 8 pages apart, and keeps each chain's end.
+  2  `byte_budget` (bytes, page bytes, state bytes). The two pools are opened wide and are ceilings; pages and slots in use never take more
+     bytes than the budget, and bytes move between them by rule 1 and the page policy. On the engine this needs pools that can give memory
+     back (e), which is not built: it is measured here on the scheduler alone to say what such pools would buy.
+
+Nearest others. vLLM and SGLang hold no recurrent state. LMCache keeps a chunk's end state at a fixed grid, as our stride does. A thinning
+by gap is the pebbling used for checkpoints of long computations (binomial checkpointing, Griewank 1992); nothing read applies it to a
+prefix cache.
+
+Predictions, `om-reuse mem4-sched --corpus c1.txt --no-think --replies`, at 4 GB and 40 GB, dev and held. "Fixed" is main, a state every N
+pages; "valued" is option 1 with a state allowed at every page and the pools split as fixed N splits them.
+  V1  The best valued split resumes at least what the best fixed split does, on all four (budget x split of the corpus).
+  V2  The worst valued split among N = 8, 16, 32, 64 resumes at least 0.90 of the best fixed one on all four. (Fixed at 4 GB: its worst of
+      those four is below zero.) This is the reason for the change: no split has to be chosen right.
+  V3  No valued run of V2 preempts more than the fixed run of the same split.
+  V4  With the option off every log replays to the same bytes; with it on, the fuzz tests and the writer oracle stay quiet.
+  S1  Option 2 on top of 1, one budget and no split: at least the best valued split less 1 %, on all four.
+The rule is chosen on dev and read once on held. Kill line: V1 false on held by more than 2 % at either budget ends option 1 as designed,
+and its numbers are kept. S1 false means pools that give memory back buy nothing a well chosen split does not, and the engine change (e)
+is not asked for on this evidence.
+Not claimed: any time, any real memory saved (e), any effect on a reply's bits (none is possible: which state is kept decides only where a
+prompt resumes, and a resumed prompt computes the same pieces).

@@ -1,0 +1,26 @@
+1 streams ours-served      step  14.78 ms (runs 14.78 13.88 14.93),   68 tok/s, 1.000 of ours-served
+1 streams ours-alone       step  18.90 ms (runs 18.90 17.95 21.61),   53 tok/s, 1.279 of ours-served
+1 streams ours-bare        step  17.46 ms (runs 21.80 17.46 16.81),   57 tok/s, 1.182 of ours-served
+1 streams mlxlm-served     step  12.16 ms (runs 12.16 12.86 12.07),   82 tok/s, 0.823 of ours-served
+4 streams ours-served      step  30.92 ms (runs 39.99 29.80 30.92),  129 tok/s, 1.000 of ours-served
+4 streams ours-alone       step  37.39 ms (runs 37.17 37.39 39.47),  107 tok/s, 1.210 of ours-served
+4 streams ours-bare        step  36.08 ms (runs 37.16 36.08 35.21),  111 tok/s, 1.167 of ours-served
+4 streams mlxlm-served     step  18.33 ms (runs 18.33 19.84 17.40),  218 tok/s, 0.593 of ours-served
+8 streams ours-served      step  58.80 ms (runs 57.85 58.80 61.72),  136 tok/s, 1.000 of ours-served
+8 streams ours-alone       step  84.77 ms (runs 84.77 82.08 86.64),   94 tok/s, 1.442 of ours-served
+8 streams ours-bare        step  64.40 ms (runs 64.40 63.49 64.91),  124 tok/s, 1.095 of ours-served
+8 streams mlxlm-served     step  22.97 ms (runs 23.27 22.97 21.32),  348 tok/s, 0.391 of ours-served
+requests whose tokens change between runs of one arm: 0
+ours-alone: 13 of 13 requests give the tokens of ours-served
+ours-bare: 13 of 13 requests give the tokens of ours-served
+mlxlm-served: 11 of 13 requests give the tokens of ours-served
+ours-bare    rows 1  passes  132  build   0.56  encode   6.98  wait   9.56  write-back  0.06  sum  17.16 ms  host CPU   6.40 ms (0.37 of the sum)  nodes 833  ahead taken 0
+ours-bare    rows 4  passes  124  build   1.10  encode  13.12  wait  18.57  write-back  0.16  sum  32.95 ms  host CPU   7.64 ms (0.23 of the sum)  nodes 1402  ahead taken 0
+             rows 4  attention host  0.135 ms (0.0041 of the sum)  of it paged_sdpa_streams  0.093 ms (0.0028 of the sum)
+ours-bare    rows 8  passes  124  build   1.00  encode  23.53  wait  33.99  write-back  0.34  sum  58.86 ms  host CPU   8.33 ms (0.14 of the sum)  nodes 1602  ahead taken 0
+             rows 8  attention host  0.120 ms (0.0020 of the sum)  of it paged_sdpa_streams  0.077 ms (0.0013 of the sum)
+ours-served  rows 1  passes  132  build   0.03  encode  11.05  wait   0.03  write-back  0.05  sum  11.15 ms  host CPU   5.69 ms (0.51 of the sum)  nodes 0  ahead taken 0
+ours-served  rows 4  passes  124  build   0.01  encode  18.73  wait   0.03  write-back  0.18  sum  18.95 ms  host CPU   9.10 ms (0.48 of the sum)  nodes 0  ahead taken 124
+             rows 4  attention host  0.000 ms (0.0000 of the sum)  of it paged_sdpa_streams  0.000 ms (0.0000 of the sum)
+ours-served  rows 8  passes  124  build   0.02  encode  34.37  wait   0.04  write-back  0.28  sum  34.72 ms  host CPU   8.92 ms (0.26 of the sum)  nodes 0  ahead taken 124
+             rows 8  attention host  0.000 ms (0.0000 of the sum)  of it paged_sdpa_streams  0.000 ms (0.0000 of the sum)

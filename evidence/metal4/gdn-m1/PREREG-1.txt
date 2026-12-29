@@ -1,0 +1,21 @@
+PR-GDN-M1, 1 stream again. 2026-12-29, written before the run. Provenance: written in this repository.
+
+Seen: RESULTS.txt. At 4 and 8 streams packed is 0.856 to 0.926 of served on both checkpoints. At 1 stream served's own
+three runs were over 10 % apart, so the line "at most 1.00 at 1 stream" was not read. Packed read 0.922 and 1.050 there.
+
+Changed, for a steadier read (scripts/bench/step_inproc.sh gdn1): 1 stream only; served and packed only; 512 tokens, not
+128; a round before the first that is not read, since the first round was the slowest; then nine rounds, each arm first by
+turns. Same patch, same prompts, no step run ahead, the state unread.
+
+Read: in each round packed's median step over served's; the median of the nine is the number.
+Readable: served's third to seventh of nine runs, by size, within 10 % of each other. Else 1 stream is unread again.
+
+  G2b  At most 1.00 on both checkpoints. 75 %. One row has one tile of 8 tokens for one real one, so the arithmetic saved
+       is the same share as at 8 rows, but it is a small part of the step.
+
+Decision. The line of PREREG.txt stands as it was.
+  At most 1.00 on both: every line is met. The kernel for one token is built in the engine in its own packet after PR 312,
+  for decode, verify rows and replay alike, with parity and the pin made again before it serves.
+  Over 1.00 on either: not built. It cannot be used for several streams only: a sequence's tokens would then depend on how
+  many run beside it.
+  Unread on either: not built on this machine's word; a real M1 is needed, which is the owner's to allow.

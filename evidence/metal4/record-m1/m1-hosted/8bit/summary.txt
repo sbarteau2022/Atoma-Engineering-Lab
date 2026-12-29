@@ -1,0 +1,284 @@
+== served, run 1: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=151056874 lease_ns=460173 log_ns=133503924 all_ns=287365462
+OM_RECORD_SPLIT calls=177 pages_ns=571498707 lease_ns=1382992 log_ns=1367228961 all_ns=1943561874
+OM_RECORD_SPLIT calls=177 pages_ns=805158605 lease_ns=2265133 log_ns=3653274373 all_ns=4467394576
+== served, run 1, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16 115065.7  92348.8 143272.1     49.9     34.3 113067.5   1797.2     29.0     23.9       63.9    99.9%    572.4  |   1186.2 111358.0     28.7
+      1    160  35395.3  26904.7 123114.2     30.6    107.5  33329.7   1838.5     28.8     22.2       37.9    99.9%    183.6  |   2426.6  30578.2     26.4
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.4 at the end
+  engine bytes kept for reuse: 62.9 to 406.9 MB, 404.7 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== served, run 1, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 570535.0 488205.5 993370.4     95.5    158.5 551328.9  13205.4     48.6   6162.6     -464.5   100.1%    222.2  |  12197.5 538821.4     43.6
+      1      3 500490.2 164172.6 164172.6    163.0     60.8 482740.6   1911.0     95.2     34.1    15485.5    96.9%    159.9  |   8393.5 448956.0  25283.3
+      3      3 588498.6 393593.0 393593.0     77.8     72.0 570094.8  14221.3     47.0   9243.5    -5257.9   100.9%     97.5  |   1920.4 562844.7   5159.8
+      4    157  55770.2  37769.2 151408.8     55.6    120.8  42629.0  11267.8     76.3   1607.4       13.3   100.0%    170.6  |   1520.2  40807.8     31.1
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.8 to 1544.0 MB, 1343.8 at the end
+  engine bytes kept for reuse: 56.7 to 876.1 MB, 56.7 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== served, run 1, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 799233.2 768217.8 886535.3    108.6     84.1 764730.6  23594.9     36.8  10246.0      432.2    99.9%    203.2  |   1244.8 763093.1     80.5
+      1      2 484577.9 232447.3 232447.3     50.9     52.4 457327.5  13019.4    116.8   3732.4    10278.6    97.9%    153.8  |   1401.0 391879.2  63985.7
+      3      1 203762.2 203762.2 203762.2     44.4     47.3 177535.9   2285.2    205.3  14731.4     8912.6    95.6%    145.6  |     74.6 132412.6  44996.8
+      5      1 629450.2 629450.2 629450.2     84.4     57.8 605646.9  16084.5     90.8  13489.3    -6003.5   101.0%    242.0  |     79.3 605327.1    160.9
+      7      2 775696.4 175455.0 175455.0     97.9     85.3 741278.1  23257.1   8543.2   5411.1    -2976.3   100.4%    209.0  |    306.0 731211.8   9588.4
+      8    157  83485.2  63509.5 197119.3     85.9    158.3  47250.4  25851.6     56.5   9996.6       85.7    99.9%    205.9  |    696.5  46275.6     51.4
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.9 to 1261.1 MB, 152.9 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+== served, run 2: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=116423584 lease_ns=485632 log_ns=5163342 all_ns=123259916
+OM_RECORD_SPLIT calls=177 pages_ns=407398421 lease_ns=1248782 log_ns=1015507123 all_ns=1428640255
+OM_RECORD_SPLIT calls=177 pages_ns=866860423 lease_ns=2588429 log_ns=3758985062 all_ns=4635690459
+== served, run 2, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16  93280.5  90687.6 115822.4     38.0     42.3  92293.2    793.9     30.6     23.0       59.4    99.9%    134.3  |    379.0  91510.6     36.0
+      1    160  28809.7  24553.1  51428.9     27.9     36.5  27826.0    828.5     30.5     17.6       42.6    99.9%    139.0  |    153.6  27349.5     23.1
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.6 at the end
+  engine bytes kept for reuse: 164.8 to 415.6 MB, 415.2 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== served, run 2, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 339418.1 324526.0 398236.5     54.5     48.3 336456.5   2622.3     30.5     30.8      175.2    99.9%    126.8  |   2317.3 333702.7     86.3
+      1      3 292862.9 102140.5 102140.5     57.3     45.7 286510.4   1745.6     51.7     22.0     4430.1    98.5%    114.7  |    632.4 275814.4   9870.6
+      3      3 230157.2 290256.9 290256.9     65.1     62.9 223226.1   2306.2     51.6   4387.8       57.5   100.0%    160.8  |   1747.2 218679.1   2720.1
+      4    157  38955.8  35341.0  91360.0     50.0    110.5  29065.4   8908.8     34.4    807.8      -21.1   100.1%    128.2  |    948.5  27798.8     33.9
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.8 to 1544.0 MB, 1343.8 at the end
+  engine bytes kept for reuse: 56.7 to 854.5 MB, 56.7 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== served, run 2, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 784320.5 703383.7 954845.5     87.2     65.8 749978.4  24032.5     42.8  10274.4     -160.5   100.0%    179.1  |    772.5 748791.1     82.3
+      1      2 432638.0  92086.4  92086.4     61.2     58.2 396010.9  26373.5    116.8  11274.7    -1257.3   100.3%    197.5  |   1097.9 386871.1   7992.6
+      3      1 167288.6 167288.6 167288.6     75.6     71.5 143671.5   2061.3    364.3  11289.1     9755.3    94.2%    226.3  |    116.9 116328.2  27215.5
+      5      1 657830.2 657830.2 657830.2    185.8    141.2 603500.5  31018.0     41.5  11999.2    10944.0    98.3%    127.0  |    173.7 603126.4     41.8
+      7      2 320184.7 165975.8 165975.8     59.3     53.5 278418.3  31074.2   6929.0  13325.3    -9675.0   103.0%    145.8  |    274.2 273326.8   4769.6
+      8    157  79909.9  67034.8 168081.8     85.2    128.8  43866.4  26588.8     88.4   8972.1      180.2    99.8%    212.9  |    491.0  43050.1     51.6
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.9 to 1295.8 MB, 152.9 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+== served, run 3: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=99904411 lease_ns=374257 log_ns=4212800 all_ns=105472255
+OM_RECORD_SPLIT calls=177 pages_ns=423640234 lease_ns=1306545 log_ns=249531552 all_ns=677750335
+OM_RECORD_SPLIT calls=177 pages_ns=795965705 lease_ns=2501179 log_ns=3305529041 all_ns=4110753746
+== served, run 3, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16  83408.8  80370.7  95409.0     47.9     27.2  82618.0    648.2     21.6     14.3       31.6   100.0%    107.1  |     82.6  82236.2     19.2
+      1    160  24570.7  23382.1  51260.7     22.2     30.8  23745.1    707.8     22.4     12.1       30.1    99.9%    113.3  |    308.3  23058.8     20.9
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.6 at the end
+  engine bytes kept for reuse: 178.8 to 416.9 MB, 416.0 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== served, run 3, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 348469.2 340760.5 358226.6     54.5    415.6 342946.7   4180.1     35.7    567.6      268.9    99.9%    293.4  |   2225.0 340779.3     51.4
+      1      3 348981.5 184063.7 184063.7     49.6     52.0 342801.6   1047.8     41.1     13.4     4975.9    98.6%    187.0  |    685.4 324055.0  17736.7
+      3      3 330037.7 322655.8 322655.8     49.6     49.3 322117.5   3125.4    120.3   4821.9     -246.1   100.1%    708.9  |   1049.5 312492.7   8290.3
+      4    157  39599.0  36215.1  62718.0     53.4     87.8  34576.0   4082.8     37.3    776.0      -14.4   100.0%    211.6  |   1261.3  32975.7     40.4
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.8 to 1544.0 MB, 1343.8 at the end
+  engine bytes kept for reuse: 56.5 to 918.3 MB, 56.5 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== served, run 3, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 765472.7 764707.9 830875.8     90.3    339.7 728416.0  24761.0     30.9   8716.9     3117.9    99.6%    185.8  |    746.2 727422.8     70.4
+      1      2 436778.3 158099.5 158099.5     53.1     40.7 414295.4  12127.0    168.4   2725.1     7368.5    98.3%    180.7  |    977.6 383888.2  29100.6
+      3      1 288385.0 288385.0 288385.0    119.7    141.4 250404.0   2218.3    258.4  12884.1    22359.0    92.2%    218.7  |    330.4 170545.6  79050.1
+      5      1 852961.4 852961.4 852961.4     94.6     58.8 823017.0  24244.8     84.7   7364.9    -1903.5   100.2%    167.2  |   1989.1 820770.2     74.8
+      7      2 368490.6 280406.5 280406.5     96.4    115.2 336233.8  22817.1  12345.9  10927.7   -14045.6   103.8%    141.1  |    677.5 326926.8   8388.9
+      8    157  74917.7  64207.0 190955.8     84.6     77.0  42004.9  23469.7     85.5   9079.4      116.8    99.8%    211.6  |    557.6  41086.5     51.7
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.5 to 1352.0 MB, 152.5 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+== nolease, run 1: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=105906997 lease_ns=419623 log_ns=5182707 all_ns=112832834
+OM_RECORD_SPLIT calls=177 pages_ns=359770244 lease_ns=944786 log_ns=12405484 all_ns=375671798
+OM_RECORD_SPLIT calls=177 pages_ns=765078912 lease_ns=1980907 log_ns=25721287 all_ns=797885750
+== nolease, run 1, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16  83511.9  80618.8  94416.2     32.9     28.6  82619.0    731.8     22.3     26.8       50.6    99.9%    121.8  |     90.3  82238.7     29.6
+      1    160  24843.1  24493.5  33187.8     29.6     35.2  23922.8    764.5     27.7     22.0       41.3    99.8%    139.2  |     94.6  23504.2     21.4
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.4 at the end
+  engine bytes kept for reuse: 169.7 to 409.0 MB, 408.8 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== nolease, run 1, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 322128.1 320128.5 334360.9     55.2     72.8 319679.9   2221.9     27.3     34.0       36.9   100.0%     97.9  |    175.5 319169.2     38.7
+      1      3 334963.7 213492.8 213492.8     50.2    118.6 333285.5   1354.3     55.6     27.8       71.6   100.0%    113.4  |    413.3 307177.3  25677.0
+      3      3 332787.7 343242.0 343242.0     70.1     56.7 329978.9   2495.4     85.6     34.0       67.0   100.0%    134.4  |     97.0 311435.8  18066.5
+      4    157  35942.9  32204.4  57121.8     48.9     47.2  33501.9   2255.6     28.0     24.7       36.6    99.9%    123.5  |     88.9  32993.3     33.4
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.3 to 1544.0 MB, 1343.3 at the end
+  engine bytes kept for reuse: 56.8 to 879.5 MB, 56.8 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== nolease, run 1, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 668614.7 662039.3 690343.2     88.0     75.3 663660.3   4649.8     35.2     39.9       66.2   100.0%    104.8  |    157.5 663204.1     55.8
+      1      2 454290.1 116319.8 116319.8     42.8     45.3 451931.8   2163.7    238.7     33.2     -165.3   100.0%    107.7  |     64.0 430561.0  20854.5
+      3      1 207609.1 207609.1 207609.1     33.7     48.8 205049.0   2075.3    207.8     19.5      174.9    99.9%     56.5  |     74.2 115916.5  88595.2
+      5      1 613789.6 613789.6 613789.6     60.5     50.0 608566.7   5036.4     32.0     24.9       19.3   100.0%     76.6  |     43.8 608067.5     49.0
+      7      2 345612.9 156182.1 156182.1     73.2     78.7 340673.4   4504.0    156.7     23.6      103.4   100.0%     97.1  |     72.1 328366.4  11889.6
+      8    157  62917.0  53719.3 321522.3     67.3     77.1  57992.2   4671.6     35.8     31.8       41.2    99.9%    124.9  |    113.7  57507.9     52.3
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.9 to 1278.7 MB, 152.9 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+== nolease, run 2: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=121415290 lease_ns=435010 log_ns=4956213 all_ns=128233417
+OM_RECORD_SPLIT calls=177 pages_ns=411068457 lease_ns=1432470 log_ns=15282203 all_ns=431494125
+OM_RECORD_SPLIT calls=177 pages_ns=792374941 lease_ns=2466416 log_ns=27792148 all_ns=828334046
+== nolease, run 2, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16  96833.8  83472.0  95216.1     33.6     51.2  95652.6   1013.1     24.1     20.0       39.2   100.0%    104.1  |    197.7  95193.4     33.4
+      1    160  25037.1  23240.9  41843.7     39.3     36.4  24044.1    826.0     30.3     21.8       39.2    99.8%    129.6  |    181.0  23527.0     26.5
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.6 at the end
+  engine bytes kept for reuse: 178.8 to 417.0 MB, 416.1 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== nolease, run 2, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 360832.0 334873.1 423143.2     51.1     54.2 358081.6   2551.3     32.3     37.6       23.8   100.0%    105.1  |    124.2 357709.9     39.2
+      1      3 321609.8  99323.6  99323.6     78.7    655.4 319478.3   1160.8     70.1     21.6      144.8   100.0%     84.3  |     73.4 309894.9   9943.6
+      3      3 260894.7 313914.4 313914.4     51.5     50.7 258184.1   2477.4    157.2     31.3      -57.5   100.0%     94.8  |    101.6 249336.9   8512.5
+      4    157  40690.1  36634.1 109596.3     52.4     87.9  37824.2   2592.4     34.6     53.7       45.0    99.9%    132.2  |    127.3  37394.3     33.7
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.8 to 1544.0 MB, 1343.8 at the end
+  engine bytes kept for reuse: 56.7 to 890.1 MB, 56.7 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== nolease, run 2, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 689193.8 672697.3 736660.3    114.0     98.1 682680.5   6128.8     40.2     43.0       89.2   100.0%    122.8  |    161.1 682236.2     77.7
+      1      2 475552.2 212990.5 212990.5     89.3     75.2 472133.4   2765.0    129.6     27.2      332.5    99.9%    129.4  |    122.8 448490.2  23338.2
+      3      1 400057.9 400057.9 400057.9     40.0     33.5 397418.9   2332.6    697.6     72.0     -536.8   100.1%    110.2  |     72.2 231996.7 165041.2
+      5      1 620948.7 620948.7 620948.7     56.8     60.5 614758.3   5897.0     76.5     24.5       75.0   100.0%     60.5  |     86.1 614170.0     47.0
+      7      2 391400.1 290112.5 290112.5     97.5     75.4 385638.5   5438.2    149.8     36.9      -36.0   100.0%    100.6  |     92.9 371776.0  13523.7
+      8    157  59281.2  53929.6 125965.9     70.1     89.8  54279.2   4720.9     32.1     32.3       56.8    99.9%    138.5  |    110.3  53692.1    196.8
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.5 to 1319.3 MB, 152.5 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+== nolease, run 3: record by part, one line a width in the order run (1 4 8 streams)
+OM_RECORD_SPLIT calls=177 pages_ns=107869592 lease_ns=356496 log_ns=4485713 all_ns=113692956
+OM_RECORD_SPLIT calls=177 pages_ns=371310127 lease_ns=1079530 log_ns=12736492 all_ns=387775591
+OM_RECORD_SPLIT calls=177 pages_ns=776917600 lease_ns=2213472 log_ns=29664361 all_ns=813902070
+== nolease, run 3, 1 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     16  94460.5  87756.1 111869.1     47.7    137.5  93405.5    764.8     23.6     23.1       58.3    99.9%    119.9  |    232.2  92966.3     26.8
+      1    160  26092.0  22731.9  59970.8     25.9     32.2  25214.2    740.1     25.9     21.0       32.7    99.9%    105.4  |    125.1  24779.1     21.6
+
+held after a step, over 177 readings
+  engine bytes in use: 925.8 to 958.1 MB, 952.6 at the end
+  engine bytes kept for reuse: 121.0 to 415.4 MB, 414.8 at the end
+  engine bytes, most ever in use: 1185.3 MB
+  pages: at most 20 of 20 in use
+  saved states: at most 2 of 6 in use
+== nolease, run 3, 4 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 371308.2 335380.4 467131.3     76.2     48.9 368614.4   2431.3     34.4     27.9       75.0   100.0%    163.9  |     77.8 368142.9     37.4
+      1      3 332466.1 118594.1 118594.1     41.4     37.1 330667.4   1442.5     66.5     26.8      184.5    99.9%    116.2  |    140.7 318773.3  11545.0
+      3      3 282719.8 351312.5 351312.5     43.9     52.9 280202.7   2258.7    181.1     29.5      -49.0   100.0%    169.3  |    140.1 274011.6   6014.9
+      4    157  36557.0  33170.7  51926.4     46.1     47.1  34046.9   2299.3     29.2     53.7       34.6    99.9%    107.2  |    112.9  33569.4     30.7
+
+held after a step, over 177 readings
+  engine bytes in use: 1343.7 to 1544.0 MB, 1343.7 at the end
+  engine bytes kept for reuse: 56.8 to 817.0 MB, 56.8 at the end
+  engine bytes, most ever in use: 1756.3 MB
+  pages: at most 75 of 80 in use
+  saved states: at most 8 of 24 in use
+== nolease, run 3, 8 streams
+microseconds a step, means; streams = requests the step gave a token to
+streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect
+      0     13 686231.0 669038.0 727210.2     81.7     61.5 679213.1   4842.6     26.6   1921.4       84.2   100.0%    297.3  |     68.9 678841.6     63.3
+      1      2 441055.9 104213.2 104213.2     73.6     54.9 438708.2   2062.0     82.1     16.6       58.4   100.0%     66.7  |    144.7 421298.0  17146.3
+      3      1 160491.4 160491.4 160491.4     29.5     79.0 158529.7   1680.9    237.9     14.2      -79.9   100.0%     61.1  |     69.1 105872.8  52105.1
+      5      1 559409.0 559409.0 559409.0     52.6     40.4 525885.6  33369.1    116.1   6284.6    -6339.4   101.1%  24893.9  |     50.1 525343.9     89.7
+      7      2 292993.6 150022.9 150022.9     51.2     54.7 272022.3   5131.9     82.5     46.8    15604.2    94.7%    108.1  |     89.2 264549.2   6934.2
+      8    157  59545.8  54897.1 109679.7     68.8    184.5  54623.5   4560.9     31.8     35.3       40.9    99.9%    108.5  |    101.4  54288.2     45.1
+
+held after a step, over 177 readings
+  engine bytes in use: 1883.0 to 2325.1 MB, 1883.0 at the end
+  engine bytes kept for reuse: 152.9 to 1354.3 MB, 152.9 at the end
+  engine bytes, most ever in use: 2537.5 MB
+  pages: at most 150 of 160 in use
+  saved states: at most 16 of 48 in use
+1 streams ours-served      step  24.38 ms (runs 26.24 24.38 23.31),   41 tok/s, 1.000 of ours-served
+1 streams ours-nolease     step  23.33 ms (runs 24.83 23.33 22.48),   43 tok/s, 0.957 of ours-served
+4 streams ours-served      step  36.26 ms (runs 38.45 34.63 36.26),  110 tok/s, 1.000 of ours-served
+4 streams ours-nolease     step  32.87 ms (runs 32.01 36.77 32.87),  122 tok/s, 0.907 of ours-served
+8 streams ours-served      step  63.61 ms (runs 63.61 67.45 63.09),  126 tok/s, 1.000 of ours-served
+8 streams ours-nolease     step  53.95 ms (runs 53.70 53.95 55.34),  148 tok/s, 0.848 of ours-served
+requests whose tokens change between runs of one arm: 0
+ours-nolease: 13 of 13 requests give the tokens of ours-served

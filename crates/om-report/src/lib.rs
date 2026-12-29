@@ -45,6 +45,7 @@
 //! source file is carried.
 
 pub mod index;
+pub mod ledger;
 mod served;
 
 pub use om_task::prices::{Prices, FILE_PRICES};

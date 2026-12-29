@@ -720,6 +720,17 @@ fn two_requests_that_do_not_fit_together_both_end() {
 /// every kind of model: all end, with the tokens each has alone.
 #[test]
 fn every_overcommitted_workload_ends() {
+    overcommitted(false);
+}
+
+/// The same with states given up by what resumes from them (packet MEM-8),
+/// and on every odd seed with one budget of bytes over wider pools.
+#[test]
+fn every_overcommitted_workload_ends_with_states_given_up_by_value() {
+    overcommitted(true);
+}
+
+fn overcommitted(valued: bool) {
     let (mut kept, mut hashes) = (0, 0);
     for seed in 0..600u64 {
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
@@ -729,7 +740,8 @@ fn every_overcommitted_workload_ends() {
             x ^= x << 17;
             x % n
         };
-        let mut k = cfg(seed % 2 == 1, seed / 2 % 2 == 1);
+        let mut k = cfg(valued || seed % 2 == 1, valued || seed / 2 % 2 == 1);
+        k.resume_value = valued;
         k.page_count = 5 + below(3) as u32;
         k.max_running = 2 + below(3) as u32;
         k.max_seqs_per_step = k.max_running;
@@ -742,8 +754,17 @@ fn every_overcommitted_workload_ends() {
                 _ => Box::new(FcfsLane),
             }
         };
-        let mut s = session_with(k.clone(), policy());
         let room = k.page_count * k.page_tokens;
+        if valued && seed % 2 == 1 {
+            k.byte_budget = Some(crate::ByteBudget {
+                bytes: u64::from(k.page_count) * 3 + u64::from(k.max_running) * 30,
+                page_bytes: 3,
+                state_bytes: 10,
+            });
+            k.page_count += 7;
+            k.snapshot_count += 3;
+        }
+        let mut s = session_with(k.clone(), policy());
         let mut want = BTreeMap::new();
         for id in 1..=2 + below(4) {
             let prompt = 1 + below(u64::from(room) / 2) as u32;

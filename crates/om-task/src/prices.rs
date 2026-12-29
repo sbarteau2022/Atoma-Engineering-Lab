@@ -1,5 +1,5 @@
 //! What a run's model calls cost, from a dated price list (packet ENERGY-1,
-//! ONE_MIND.md §8.4.80).
+//! ONE_MIND.md §8.4.83).
 //!
 //! A price is a whole number of micro-dollars per million tokens, which is
 //! the same number as pico-dollars per token, so a cost is `tokens × price`

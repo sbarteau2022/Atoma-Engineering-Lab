@@ -1,4 +1,4 @@
-# Packet ENERGY-1 (ONE_MIND.md §8.4.80): which energy counters a user, not root,
+# Packet ENERGY-1 (ONE_MIND.md §8.4.83): which energy counters a user, not root,
 # can read on GitHub's hosted Apple silicon (macos-latest; xcode-27 was not staffed in three tries
 # on 2026-12-28). Runs the probe only; the owner's Mac is never used.
 name: energy-m1

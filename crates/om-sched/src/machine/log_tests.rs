@@ -18,6 +18,7 @@ use crate::log::{Body, Chain, DecisionBody, DecisionLog, InputBody, InputLog, Lo
 use crate::replay::{replay, verify};
 use crate::types::DiskFile;
 use crate::types::PrefixIndex;
+use crate::ByteBudget;
 use std::collections::{BTreeMap, BTreeSet};
 
 // ------------------------------------------------------------------ the rng
@@ -1693,6 +1694,8 @@ fn the_piece_length_reads_back_and_other_index_tags_are_refused() {
             config: SchedulerConfig {
                 prefix_index,
                 piece_tokens,
+                resume_value: false,
+                byte_budget: None,
                 ..cfg(true, true)
             },
             pages: Vec::new(),
@@ -1709,6 +1712,20 @@ fn the_piece_length_reads_back_and_other_index_tags_are_refused() {
         for p in [None, Some(piece)] {
             let b = body(index, p);
             assert_eq!(InputBody::decode(&b.encode(), 0).unwrap(), b);
+            // Packet MEM-8: both options read back beside either.
+            let budget = ByteBudget {
+                bytes: u64::MAX - 1,
+                page_bytes: 786_432,
+                state_bytes: 20_201_472,
+            };
+            for byte_budget in [None, Some(budget)] {
+                let mut v = b.clone();
+                if let InputEvent::Open { config, .. } = &mut v.event {
+                    config.resume_value = true;
+                    config.byte_budget = byte_budget;
+                }
+                assert_eq!(InputBody::decode(&v.encode(), 0).unwrap(), v);
+            }
         }
     }
     let bytes = body(PrefixIndex::Dag, Some(piece)).encode();
@@ -1719,8 +1736,11 @@ fn the_piece_length_reads_back_and_other_index_tags_are_refused() {
         b[at] = tag;
         let e = InputBody::decode(&b, 0).map_err(|e| e.to_string());
         match tag {
-            0x11..=0x13 => assert!(e.is_ok(), "{tag}"),
-            1..=3 => assert!(e.is_err()), // no length: its bytes are left over
+            // 0x20 is `resume_value` (packet MEM-8), with a length or without.
+            0x11..=0x13 | 0x31..=0x33 => assert!(e.is_ok(), "{tag}"),
+            1..=3 | 0x21..=0x23 => assert!(e.is_err()), // no length: its bytes are left over
+            // 0x40: a byte budget follows, and these bytes do not hold one.
+            0x41..=0x43 | 0x51..=0x53 | 0x61..=0x63 | 0x71..=0x73 => assert!(e.is_err()),
             _ => assert!(e.unwrap_err().contains("prefix_index"), "{tag}"),
         }
     }
