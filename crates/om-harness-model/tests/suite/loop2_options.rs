@@ -14,21 +14,6 @@ use om_harness::ir::harness_loop::{
 };
 #[cfg(feature = "edge")]
 use om_harness::DirStore;
-use std::path::{Path, PathBuf};
-
-fn task_file(dir: &TempDir) -> PathBuf {
-    let path = dir.path().join("task.txt");
-    std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
-    path
-}
-
-fn run_txt(out: &Path) -> String {
-    std::fs::read_to_string(out.join("run.txt")).unwrap()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
 
 /// Packet SEAL: `--seal` makes a version 21 plan whose every model attempt
 /// records the request id and, when the answer names both, om-server's

@@ -18,9 +18,9 @@ use super::dispatch::{
 };
 use om_coord::{read_tap_chain, CoordLog};
 use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
-use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
-use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_model::dispatch::{digest_from_hex, verify};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome};
+use om_harness::{DirStore, LoopLog};
+use om_harness_model::dispatch::verify;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -40,10 +40,6 @@ pub(super) fn clean_manifest() -> String {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/ph2/cases/clean.json"),
     )
     .unwrap()
-}
-
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 pub(super) fn attempt(id: &str, answers: u32, summary: &str) -> String {
@@ -83,27 +79,6 @@ fn stall_redesign_finish_after(first: &str) -> Vec<String> {
         call("c2", "shell", serde_json::json!({"script": A_SCRIPT})),
         attempt("f2", 2, &clean_manifest()),
     ]
-}
-
-fn hex(text: &str) -> Digest32 {
-    digest_from_hex(text.trim()).unwrap_or_else(|| panic!("not a digest: {text:?}"))
-}
-
-/// A run's plan and chain, read against its head and replayed.
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn outcome(log: &LoopLog) -> LoopOutcome {
-    match log.entries().last().unwrap().body().kind {
-        EntryKind::Close { outcome, .. } => outcome,
-        ref other => panic!("the chain ends in {other:?}"),
-    }
 }
 
 fn redesigns(log: &LoopLog) -> Vec<(u32, Trigger)> {

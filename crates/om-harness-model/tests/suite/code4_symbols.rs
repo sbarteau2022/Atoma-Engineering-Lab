@@ -16,35 +16,6 @@ use om_harness::{replay_loop, sha256, DirStore, LoopLog};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-const KIND_RS: &str = "\
-pub enum Kind {
-    A,
-    B,
-}
-
-impl Kind {
-    pub fn tag(&self) -> u8 {
-        match self {
-            Kind::A => 1,
-            Kind::B => 2,
-        }
-    }
-}
-";
-
-const USER_RS: &str = "\
-use crate::kind::Kind;
-
-pub fn name(k: &Kind) -> &'static str {
-    match k {
-        Kind::A => \"a\",
-        Kind::B => \"b\",
-    }
-}
-";
-
 const SOFT_RS: &str = "\
 use crate::kind::Kind;
 
@@ -55,10 +26,6 @@ pub fn is_a(k: &Kind) -> bool {
     }
 }
 ";
-
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
 
 /// One cargo workspace of one member: an enum, a match over it with no
 /// catch-all arm in another file, one with a catch-all arm in a third, and
@@ -552,10 +519,6 @@ fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
         1,
     );
     assert!(e.contains("--seams-out belongs to slice merge"), "{e}");
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 /// A run under `--code`: the plan is version 10 and carries the graph's

@@ -10,6 +10,7 @@
 //! No code from other repositories; every file below is written by the
 //! test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
@@ -123,13 +124,6 @@ pub(super) fn repo(dir: &Path) -> PathBuf {
     write(&root, "tests/main.rs", "mod a;\nmod b;\n");
     write(&root, ".git/HEAD", "ref: refs/heads/main\n");
     root
-}
-
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
 }
 
 fn manifest_digest(root: &Path, dir: &Path) -> String {
@@ -252,13 +246,6 @@ fn retry_from(prev: &Path, root: &Path, out: &Path) -> Output {
         "--out",
         s(out),
     ])
-}
-
-fn head_of(out: &Path) -> String {
-    std::fs::read_to_string(out.join("dispatch.head"))
-        .unwrap()
-        .trim()
-        .to_string()
 }
 
 fn record(out: &Path) -> String {
@@ -1261,22 +1248,6 @@ fn a_base_that_moved_after_the_copy_is_refused_at_the_merge() {
     assert_eq!(verify(&out).unwrap().merge, "refused");
 }
 
-const KIND_RS: &str = "\
-pub enum Kind {
-    A,
-    B,
-}
-
-impl Kind {
-    pub fn tag(&self) -> u8 {
-        match self {
-            Kind::A => 1,
-            Kind::B => 2,
-        }
-    }
-}
-";
-
 /// Version 2: two slices own two symbols of one file. The dispatcher
 /// builds the base graph once for its own checks, adds `--code` to each
 /// child (which `--slice` needs for a version 2 decomposition), and the
@@ -1710,16 +1681,6 @@ fn the_children_run_in_the_jail_the_template_picks_and_a_version_1_template_is_r
         seen[0].iter().all(|a| !seen[1].contains(a)),
         "the two templates share an approach digest: {seen:?}"
     );
-}
-
-fn mode_of(dir: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
-}
-
-/// The lines of a record that speak of a folder or of a credential.
-fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
-    text.lines().filter(|l| l.starts_with(prefix)).collect()
 }
 
 const FOLDER_OPENED: &str = "a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";

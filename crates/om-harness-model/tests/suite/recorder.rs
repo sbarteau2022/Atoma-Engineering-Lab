@@ -17,15 +17,6 @@ fn task_file(dir: &TempDir) -> std::path::PathBuf {
     path
 }
 
-fn hex(text: &str) -> Digest32 {
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
 /// Packet HARDEN-1: the run's folder holds its prompts, replies and tool
 /// output, so the recorder closes it to every other account, whether it made
 /// the folder or was given an empty one that others could enter.

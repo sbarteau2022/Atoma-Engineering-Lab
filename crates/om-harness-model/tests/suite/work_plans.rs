@@ -20,8 +20,6 @@ use om_harness::ir::harness_loop::Disposition;
 use om_harness_model::task_set::tree_digest;
 use serde_json::{json, Value};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
 /// A `work` call with `args`.
 fn work(id: &str, args: Value) -> String {
     format!("call\t{id}\twork\t{args}")

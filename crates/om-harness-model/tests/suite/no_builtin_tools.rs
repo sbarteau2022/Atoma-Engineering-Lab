@@ -28,17 +28,6 @@ use om_harness::ir::harness_loop::{
 };
 use std::path::{Path, PathBuf};
 
-/// The names of the tools a recorded request offers, in order.
-fn offered(peer: &Peer, n: usize) -> Vec<String> {
-    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
-    body["tools"].as_array().map_or(Vec::new(), |tools| {
-        tools
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
-            .collect()
-    })
-}
-
 /// The messages of a recorded request with the given role, as their text.
 fn messages(peer: &Peer, n: usize, role: &str) -> Vec<String> {
     let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();

@@ -21,8 +21,6 @@ use om_harness::{DeliverableStore, DirStore, LoopLog};
 use om_telemetry::DecisionKind;
 use std::process::Command;
 
-const TASK: &str = "Look at the pump and say what is wrong.";
-
 fn resets(log: &LoopLog) -> Vec<ResetBody> {
     log.entries()
         .iter()
@@ -33,10 +31,6 @@ fn resets(log: &LoopLog) -> Vec<ResetBody> {
             Some(*r)
         })
         .collect()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 fn restate(id: &str, goal: &str) -> String {

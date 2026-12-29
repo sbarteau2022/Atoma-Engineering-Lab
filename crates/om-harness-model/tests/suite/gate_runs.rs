@@ -13,9 +13,8 @@ use super::dispatch::{
     code, files_under, s, says_the_loss_once, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO,
     B_SCRIPT,
 };
-use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
-use om_harness_model::dispatch::digest_from_hex;
 use om_harness_model::task_set::tree_digest;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
@@ -39,10 +38,6 @@ pub(super) fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
 pub(super) fn attempt(id: &str, answers: u32) -> String {
     call(
         id,
@@ -58,17 +53,6 @@ pub(super) fn attempt(id: &str, answers: u32) -> String {
 
 pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", serde_json::json!({ "script": script }))
-}
-
-fn hex(text: &str) -> Digest32 {
-    digest_from_hex(text.trim()).unwrap_or_else(|| panic!("not a digest: {text:?}"))
-}
-
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    (plan, log)
 }
 
 fn attempts(log: &LoopLog) -> Vec<GateResult> {
@@ -580,15 +564,6 @@ fn template_v2(path: &Path, endpoint: &str, wall: u64, more: &[&str]) {
         t.push_str(&format!("arg {a}\n"));
     }
     std::fs::write(path, t).unwrap();
-}
-
-fn mode_of(dir: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
-}
-
-fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
-    text.lines().filter(|l| l.starts_with(prefix)).collect()
 }
 
 /// Second review, findings HV2-4, HV2-5 and HV2-8, on a real arms run of

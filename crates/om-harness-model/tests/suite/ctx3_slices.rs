@@ -23,24 +23,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TASK: &str = "Add the packet to the ledger.";
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
 
 /// Two packets' worth of a repository: a shared ledger, a shared test
 /// list, one source file and one test file per packet, and files the
@@ -287,10 +269,6 @@ fn h_sl_4_the_merge_equals_the_submissions_applied_on_disk() {
 }
 
 // ------------------------------------------------------------------ H-SL-5
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
 
 /// H-SL-5 through the command: a run under `--slice` carries the slice the
 /// check resolved, reads its boundary, is refused a file outside its slice

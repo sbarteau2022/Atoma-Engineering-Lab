@@ -35,10 +35,6 @@ fn task_file(dir: &TempDir, text: &str) -> PathBuf {
     path
 }
 
-fn run_txt(out: &Path) -> String {
-    std::fs::read_to_string(out.join("run.txt")).unwrap()
-}
-
 /// `{"summary": <text>}` as the arguments string of a finish call.
 fn finish_args(summary: &[u8]) -> String {
     serde_json::json!({ "summary": std::str::from_utf8(summary).unwrap() }).to_string()

@@ -7,6 +7,7 @@
 //! No code from other repositories; every file below is written by the
 //! test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, decomposition, dispatch, repo, s, shell, shown, two_packets, write, RoutedPeer, ALPHA,
@@ -16,7 +17,7 @@ use super::handbacks::{finish, Work};
 use om_harness_model::govern::{parse_governed_block, parse_record, record_text, verify_governed};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const ID: &str = "PR-GOV-T";
 
@@ -46,17 +47,6 @@ fn prereg_root(dir: &Path, block: &str, frozen: bool) -> PathBuf {
     };
     std::fs::write(root.join("preregistrations.freeze"), line).unwrap();
     root
-}
-
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 /// A review file and its evidence files in `dir`.
@@ -94,13 +84,6 @@ fn review(
     let path = d.join("review.txt");
     std::fs::write(&path, text).unwrap();
     path
-}
-
-fn head_of(out: &Path) -> String {
-    std::fs::read_to_string(out.join("dispatch.head"))
-        .unwrap()
-        .trim()
-        .to_string()
 }
 
 /// G1 (no run without frozen predictions), G2 (claim before any child),

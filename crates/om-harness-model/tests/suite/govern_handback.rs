@@ -6,6 +6,7 @@
 //! Provenance: written in this repository (packet GOVERN-2, 2026-12-24). No
 //! code from other repositories; every file below is written by the test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, copy_dir, decomposition, dispatch, s, shell, shown, write, RoutedPeer, ALPHA, BRAVO,
@@ -22,7 +23,7 @@ use om_harness_model::govern::{
 };
 use om_harness_model::handback::{of_run, take, HeldTree};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const ID: &str = "PR-GOV-H";
 const BLOCK: &str = "\n**Design.** One slice raises a() and one b(), which calls it.\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 30 | b() returns anything else |\n";
@@ -157,17 +158,6 @@ impl Bench {
         write(&at, "review.txt", &text);
         om_loop(&["govern", "review", s(out), s(&at.join("review.txt"))])
     }
-}
-
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 fn said(o: &Output) -> String {

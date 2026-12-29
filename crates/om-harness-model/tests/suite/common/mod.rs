@@ -4,7 +4,9 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
-use om_harness::ir::harness_loop::{EntryKind, LoopPlan, ToolDecl, ToolTarget, TurnBody};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, LoopOutcome, LoopPlan, ToolDecl, ToolTarget, TurnBody,
+};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::digest::Digest32;
@@ -551,4 +553,124 @@ pub fn write_turns(turns: &[Vec<u8>]) -> Vec<u8> {
         out.push(b'\n');
     }
     out
+}
+
+pub fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+/// The names of the tools a recorded request offers.
+pub fn offered(peer: &Peer, n: usize) -> Vec<String> {
+    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
+    body["tools"].as_array().map_or(Vec::new(), |tools| {
+        tools
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    })
+}
+
+pub fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// The task most of the option tests give.
+pub const TASK: &str = "Look at the pump and say what is wrong.";
+
+pub fn restate(id: &str) -> String {
+    restate_of(id, TASK)
+}
+
+pub fn restate_of(id: &str, goal: &str) -> String {
+    let args =
+        serde_json::json!({"attempts": "", "gates": "", "goal": goal, "next_step": "finish"});
+    json_call(id, "restate", args)
+}
+
+pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+pub const USER_RS: &str = "\
+use crate::kind::Kind;
+
+pub fn name(k: &Kind) -> &'static str {
+    match k {
+        Kind::A => \"a\",
+        Kind::B => \"b\",
+    }
+}
+";
+
+pub fn mode_of(dir: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
+}
+
+pub fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
+    text.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+pub fn head_of(out: &Path) -> String {
+    std::fs::read_to_string(out.join("dispatch.head"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+pub fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+pub fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+pub const KIND_RS: &str = "\
+pub enum Kind {
+    A,
+    B,
+}
+
+impl Kind {
+    pub fn tag(&self) -> u8 {
+        match self {
+            Kind::A => 1,
+            Kind::B => 2,
+        }
+    }
+}
+";
+
+pub fn run_txt(out: &Path) -> String {
+    std::fs::read_to_string(out.join("run.txt")).unwrap()
+}
+
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+pub fn outcome(log: &LoopLog) -> LoopOutcome {
+    match log.entries().last().unwrap().body().kind {
+        EntryKind::Close { outcome, .. } => outcome,
+        ref other => panic!("{other:?}"),
+    }
+}
+
+pub fn dispositions(log: &om_harness::LoopLog) -> Vec<Disposition> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.calls.iter().map(|c| c.disposition.clone())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }

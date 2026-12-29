@@ -22,7 +22,7 @@ use super::dispatch as d;
 use super::text_yield::{ok, read_run, refused, run_txt, task_file};
 use hosted::{answer, capture, point_json, query_bodies, snapshot};
 use om_harness::ir::harness_loop::{
-    Disposition, EntryKind, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,
+    Disposition, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,
 };
 use om_harness::{replay_loop, DirStore};
 use om_harness_model::dispatch::check_template_args;
@@ -63,17 +63,6 @@ fn requests(got: &Receiver<Vec<u8>>, n: usize) -> Vec<String> {
     all
 }
 
-/// The names of the tools a recorded request offers.
-fn offered(peer: &Peer, n: usize) -> Vec<String> {
-    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
-    body["tools"].as_array().map_or(Vec::new(), |tools| {
-        tools
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
-            .collect()
-    })
-}
-
 /// The text the model was shown as the result of its first tool call, read
 /// from the request that followed.
 fn tool_result(peer: &Peer, n: usize) -> String {
@@ -87,24 +76,6 @@ fn tool_result(peer: &Peer, n: usize) -> String {
         .as_str()
         .unwrap()
         .to_string()
-}
-
-fn dispositions(log: &om_harness::LoopLog) -> Vec<Disposition> {
-    log.entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t.calls.iter().map(|c| c.disposition.clone())),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
-fn outcome(log: &om_harness::LoopLog) -> LoopOutcome {
-    match log.entries().last().unwrap().body().kind {
-        EntryKind::Close { outcome, .. } => outcome,
-        ref other => panic!("{other:?}"),
-    }
 }
 
 /// Every output of a run: what it printed and every file it wrote.

@@ -17,17 +17,6 @@ use super::text_yield::{
 };
 use om_harness::ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 
-/// The names of the tools a recorded request offers.
-fn offered(peer: &Peer, n: usize) -> Vec<String> {
-    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
-    body["tools"].as_array().map_or(Vec::new(), |tools| {
-        tools
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
-            .collect()
-    })
-}
-
 /// `--turns FILE --text-yields --mcp-tool-from-turn echo=2`: the server's
 /// `echo` is in neither request of turn 1, a call to it there is refused
 /// naming turn 2 and the server is not asked; from the first request of

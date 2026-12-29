@@ -11,8 +11,6 @@ use super::common::om_loop_args as om_loop;
 use super::common::*;
 use std::path::{Path, PathBuf};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
 /// 1 `use` line, a blank, then an `impl` block of three methods: 20 lines.
 const BIG_RS: &str = "\
 use crate::small::Small;
@@ -37,10 +35,6 @@ impl Small {
 ";
 
 const SMALL_RS: &str = "pub struct Small;\n";
-
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
 
 fn repo(dir: &TempDir, name: &str, big: &str) -> PathBuf {
     let root = dir.path().join(name);

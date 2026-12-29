@@ -112,10 +112,6 @@ fn run_with_kit(peer: &Peer, out: &Path, dir: &TempDir, kit_dir: &Path) -> std::
     )
 }
 
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
 fn attempt(id: &str, answers: u32) -> String {
     call(
         id,

@@ -16,7 +16,6 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_mcp::file_sha256;
-use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -74,16 +73,6 @@ pub(super) fn refused(result: &Output, code: i32) -> String {
     String::from_utf8(result.stderr.clone()).unwrap()
 }
 
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
 pub(super) fn task_file(dir: &TempDir) -> PathBuf {
     let task = dir.path().join("task.txt");
     std::fs::write(&task, TASK).unwrap();
@@ -124,13 +113,6 @@ fn user_turns(log: &LoopLog) -> Vec<(u32, u32, TurnFrom)> {
             _ => None,
         })
         .collect()
-}
-
-fn outcome(log: &LoopLog) -> LoopOutcome {
-    match log.entries().last().unwrap().body().kind {
-        EntryKind::Close { outcome, .. } => outcome,
-        ref other => panic!("{other:?}"),
-    }
 }
 
 /// The MCP server and its pinned digest.
