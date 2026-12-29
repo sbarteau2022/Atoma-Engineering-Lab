@@ -39,6 +39,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+/// The sets of seams whose cost is measured, by the name each is printed by.
+const MEASURED: [(&str, &[SeamClass]); 2] = [
+    ("hard seams", &[SeamClass::Hard]),
+    ("hard and soft seams", &[SeamClass::Hard, SeamClass::Soft]),
+];
+
 /// The code graph of `paths` (a workspace's listing or a manifest's paths),
 /// read through `dir`. A path that is not UTF-8 is no file of the graph.
 pub fn linked_code(
@@ -386,13 +392,7 @@ pub fn seams_report(
             .cloned()
             .collect()
     };
-    for (title, classes) in [
-        ("hard seams", &[SeamClass::Hard][..]),
-        (
-            "hard and soft seams",
-            &[SeamClass::Hard, SeamClass::Soft][..],
-        ),
-    ] {
+    for (title, classes) in MEASURED {
         let picked = of(classes);
         for (unit, sites_only) in [
             ("the sites alone", true),
@@ -423,13 +423,7 @@ pub fn seams_report(
         permille(all.set, all.files)
     ));
     if let Some(input) = pins {
-        for (title, classes) in [
-            ("hard seams", &[SeamClass::Hard][..]),
-            (
-                "hard and soft seams",
-                &[SeamClass::Hard, SeamClass::Soft][..],
-            ),
-        ] {
+        for (title, classes) in MEASURED {
             let c = pin_cost(port, changed, &of(classes), input.commit, input.read)?;
             let by_symbols = c.files.iter().filter(|f| f.1 > 0).count();
             text.push_str(&format!(

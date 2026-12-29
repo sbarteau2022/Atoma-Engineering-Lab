@@ -1204,6 +1204,17 @@ fn keep_version(kit: &Path, l: &Ledger, d: Digest32, tree: &Tree) -> Result<(), 
     version(kit, d).map(|_| ())
 }
 
+/// What `apply` does before it moves `live/`: the new version is kept and the
+/// intent is recorded.
+fn begin_apply(kit: &Path, l: &Ledger, p: &Proposal) -> Result<Tree, String> {
+    let tree = ready_to_apply(kit, l, p)?;
+    keep_version(kit, l, p.kit, &tree)?;
+    let (digest, from, to) = (p.digest, p.base, p.kit);
+    let intent = format!("kind applying\nproposal {digest}\nfrom {from}\nto {to}");
+    append(kit, intent)?;
+    Ok(tree)
+}
+
 /// `kit apply KIT PROPOSAL`.
 pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     let mut note = String::new();
@@ -1218,15 +1229,7 @@ pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     }
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
-    let tree = ready_to_apply(kit, &l, &p)?;
-    keep_version(kit, &l, p.kit, &tree)?;
-    append(
-        kit,
-        format!(
-            "kind applying\nproposal {}\nfrom {}\nto {}",
-            p.digest, p.base, p.kit
-        ),
-    )?;
+    begin_apply(kit, &l, &p)?;
     swap_live(kit, p.kit)?;
     append(kit, format!("kind applied\nfrom {}\nto {}", p.base, p.kit))?;
     Ok(format!("{note}applied: {} -> live {}", p.digest, p.kit))
@@ -1238,15 +1241,7 @@ pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
 pub fn apply_killed_midway(kit: &Path, proposal: &str) -> Result<(), String> {
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
-    let tree = ready_to_apply(kit, &l, &p)?;
-    keep_version(kit, &l, p.kit, &tree)?;
-    append(
-        kit,
-        format!(
-            "kind applying\nproposal {}\nfrom {}\nto {}",
-            p.digest, p.base, p.kit
-        ),
-    )?;
+    let tree = begin_apply(kit, &l, &p)?;
     write_tree(&kit.join("live.next"), &tree)?;
     fs::rename(kit.join("live"), kit.join("live.old")).map_err(|e| e.to_string())
 }
