@@ -1,0 +1,12 @@
+PR-SSD-READ, run 52532370030, read once 2026-12-29. Medians of 8 rounds, ms to the first token of the first return.
+4bit 512 read 511 (502-538) ssd 253 (209-341) ratio 0.495 n=8,8 ssd faster in 8 of 8 rounds
+4bit 1024 read 997 (973-1017) ssd 534 (372-900) ratio 0.536 n=8,8 ssd faster in 8 of 8 rounds
+4bit 2048 read 2032 (2016-2059) ssd 1297 (1221-1598) ratio 0.638 n=8,8 ssd faster in 8 of 8 rounds
+4bit same tokens: [('512', 'Some(true)'), ('1024', 'Some(true)'), ('2048', 'Some(true)')] replay: [('512', 'Ok'), ('1024', 'Ok'), ('2048', 'Ok')]
+8bit 512 read 551 (518-597) ssd 299 (270-364) ratio 0.543 n=8,8 ssd faster in 8 of 8 rounds
+8bit 1024 read 1005 (978-1011) ssd 597 (506-683) ratio 0.594 n=8,8 ssd faster in 8 of 8 rounds
+8bit 2048 read 2025 (1995-2081) ssd 1527 (1124-2241) ratio 0.754 n=8,8 ssd faster in 7 of 8 rounds
+8bit same tokens: [('512', 'Some(true)'), ('1024', 'Some(true)'), ('2048', 'Some(true)')] replay: [('512', 'Ok'), ('1024', 'Ok'), ('2048', 'Ok')]
+S1 holds at both widths (0.638, 0.754; at most 0.90). S2 holds (0.536, 0.594; at most 0.90). S3 holds (0.495, 0.543; at most 0.70). S4 holds: the same tokens.
+Not measured: what the writes cost the prompts that did the pushing; several clients at once; the owner's M1; a run through om-server, whose start on this
+runner's chip is refused (no correctness proof there). run/ has the lines that were read.

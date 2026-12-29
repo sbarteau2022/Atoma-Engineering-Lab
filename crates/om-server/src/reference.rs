@@ -281,6 +281,7 @@ pub fn start(
         attached: attached_entries()?,
         planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
+        restore_points_by_default: false,
         checkpoint_every: cfg.checkpoint_every,
         memory: None,
     };
