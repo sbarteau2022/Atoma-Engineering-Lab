@@ -39,7 +39,8 @@
  *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
  *  - logits_capacity and logits_count are counted in floats; each sequence
  *    with emit_logits contributes exactly vocab_size floats (vocab_size +
- *    hidden_size when it is 2), in plan order;
+ *    hidden_size when it is 2, vocab_size + (1 + 2 * layer_count) *
+ *    hidden_size when it is 3), in plan order;
  *    with drafts, (1 + draft_count) * vocab_size, one row a position, the
  *    rows after the first rejected draft included.
  *  - in_flight counts a ticket from submit until it is collected.
@@ -315,10 +316,15 @@ typedef struct rt_seq_plan {
     rt_sample_spec sample;
     uint32_t draft_offset; /* into plan.draft_tokens */
     uint32_t draft_count;
-    uint32_t emit_logits;  /* 0, 1 or 2. 1: copy final-row logits (with drafts, every row's) into the result.
+    uint32_t emit_logits;  /* 0, 1, 2 or 3. 1: copy final-row logits (with drafts, every row's) into the result.
                               2 (One Mind addition): the final-row logits followed by that row's hidden state
                               after the final norm, widened to float32: vocab_size + hidden_size floats. Refused
-                              with drafts and with RT_SEQ_RELAY. */
+                              with drafts and with RT_SEQ_RELAY.
+                              3 (One Mind addition, packet TC-1): what 2 returns, then for each layer in order the
+                              final row's feed-forward input (after the post-attention norm) and output (before
+                              the residual add), float32: vocab_size + (1 + 2 * layer_count) * hidden_size
+                              floats. Refused as 2 is, and for a model with a layer whose feed-forward is not
+                              dense. */
     uint32_t reserved;     /* must be 0 */
     uint32_t embed_offset; /* must be 0 */
     uint32_t embed_count;  /* must be 0 */

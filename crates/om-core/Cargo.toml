@@ -23,6 +23,8 @@ sha2 = "0.10.9"
 
 [dev-dependencies]
 om-discover = { path = "../om-discover" }
+# The f64 gated block the feed-forward tap is checked against (packet TC-1).
+om-torus = { path = "../om-torus" }
 
 [[test]]
 name = "mlx_real_model"

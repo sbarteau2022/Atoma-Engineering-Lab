@@ -566,6 +566,8 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
 
 #[path = "mlx_real_model/draft.rs"]
 mod draft;
+#[path = "mlx_real_model/ff_tap.rs"]
+mod ff_tap;
 #[path = "mlx_real_model/rebuild.rs"]
 mod rebuild;
 #[path = "mlx_real_model/residency.rs"]
