@@ -23,6 +23,8 @@ jobs:
       MLX_METAL_GPU_ARCH: applegpu_g13g
     strategy:
       fail-fast: false
+      # One at a time: a job that waits 15 minutes for a machine is dropped, and one width runs longer than that.
+      max-parallel: 1
       matrix:
         include:
           # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors, as metal-out.yml.
