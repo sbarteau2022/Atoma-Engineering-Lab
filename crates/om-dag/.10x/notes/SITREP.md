@@ -23,3 +23,13 @@ Times are of a release build on this shared machine, two spans a node, all secon
 **What is kept and why.** `Writer::Decode` (the reuse rule rests on it), the `Value` policy and `evict_by` (om-reuse), the second chunk plan (om-sched and the parity program).
 
 **Open for the owner.** DAG-5: delete the restart store and the reply insert (about 250 lines and their tests), or keep them for the restart that §3.5.2 rule 5 and SV-7b speak of.
+
+## After the fixes (2026-12-29)
+
+Results against the predictions: `evidence/crate-audit/om-dag/RESULTS.txt`.
+
+DAG-1 to DAG-4 are fixed. DAG-5 is deleted: the DAG keeps no writer, no decode nodes and no restart store, and only prefilled
+prompt spans can be put in. The last commit with the deleted items is `706adeb8`; the scheduler's half of the restart was removed
+in `5a9870fa`. `graph.txt` shows the crate as it was before.
+
+Left as it is: one victim a call is still one pass over every node. The guard on a pin count at 2^32 cannot be reached by a test.

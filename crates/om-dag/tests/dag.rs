@@ -2,7 +2,7 @@
 //!
 //! Provenance: written in this repository with the crate (packet DAG-1).
 
-use om_dag::{path_of, Dag, NodeRecord, Policy, Store, Writer};
+use om_dag::{path_of, Dag, Node, Policy};
 use om_ir::text::{Span, SpanKind};
 
 fn span(kind: SpanKind, start: u32, end: u32) -> Span {
@@ -23,78 +23,34 @@ fn conversation(user: [u32; 2]) -> (Vec<Span>, Vec<u32>) {
 
 #[test]
 fn a_shared_prefix_is_found_and_the_first_difference_stops_the_walk() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     dag.insert_prompt(&spans, &ids, b"").unwrap();
     let (spans2, ids2) = conversation([7, 9]);
     let hit = dag.lookup(&path_of(&spans2, &ids2, b"").unwrap()).unwrap();
-    assert_eq!(
-        (hit.found, hit.found_ids, hit.reusable, hit.reusable_ids),
-        (2, 8, 2, 8)
-    );
+    assert_eq!((hit.reusable, hit.reusable_ids), (2, 8));
     let same = dag.lookup(&path_of(&spans, &ids, b"").unwrap()).unwrap();
-    assert_eq!((same.found, same.reusable_ids), (3, 10));
+    assert_eq!((same.reusable, same.reusable_ids), (3, 10));
 }
 
 #[test]
 fn the_same_document_after_another_system_prompt_is_another_node() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     dag.insert_prompt(&spans, &ids, b"").unwrap();
     let mut other = ids.clone();
     other[0] = 99;
     let hit = dag.lookup(&path_of(&spans, &other, b"").unwrap()).unwrap();
-    assert_eq!(hit.found, 0, "a node names its whole prefix");
+    assert_eq!(hit.reusable, 0, "a node names its whole prefix");
     let salted = dag
         .lookup(&path_of(&spans, &ids, b"tenant").unwrap())
         .unwrap();
-    assert_eq!(salted.found, 0, "a salt separates tenants");
-}
-
-#[test]
-fn a_reply_written_by_decode_is_found_but_not_reused_until_prefilled() {
-    let mut dag = Dag::new(64).unwrap();
-    let (spans, ids) = conversation([7, 8]);
-    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
-    let reply = dag
-        .insert_reply(
-            path.last().unwrap(),
-            SpanKind::AssistantTurn,
-            &[20, 21, 22],
-            b"",
-        )
-        .unwrap();
-    assert_eq!(dag.get(&reply).unwrap().writer, Writer::Decode);
-
-    // The next turn's prompt holds the reply and a new user turn.
-    let mut next_spans = spans.clone();
-    next_spans.push(span(SpanKind::AssistantTurn, 10, 13));
-    next_spans.push(span(SpanKind::UserTurn, 13, 15));
-    let mut next_ids = ids.clone();
-    next_ids.extend([20, 21, 22, 30, 31]);
-    let next = path_of(&next_spans, &next_ids, b"").unwrap();
-    assert_eq!(
-        next[3].id, reply,
-        "the tokenizer's path names the stored reply"
-    );
-    let hit = dag.lookup(&next).unwrap();
-    assert_eq!((hit.found, hit.found_ids), (4, 13));
-    assert_eq!(
-        (hit.reusable, hit.reusable_ids),
-        (3, 10),
-        "decode bytes are not a prefill's"
-    );
-    assert!(dag.record_reuse(&next, 4).is_err(), "found is not reusable");
-
-    dag.insert_prompt(&next_spans, &next_ids, b"").unwrap();
-    assert_eq!(dag.get(&reply).unwrap().writer, Writer::Prefill);
-    let again = dag.lookup(&next).unwrap();
-    assert_eq!((again.reusable, again.reusable_ids), (5, 15));
+    assert_eq!(salted.reusable, 0, "a salt separates tenants");
 }
 
 #[test]
 fn a_path_that_disagrees_with_a_node_is_refused() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     dag.insert_prompt(&spans, &ids, b"").unwrap();
     let mut path = path_of(&spans, &ids, b"").unwrap();
@@ -113,7 +69,7 @@ fn a_path_that_disagrees_with_a_node_is_refused() {
 
 #[test]
 fn reuse_is_counted_by_kind_and_cannot_exceed_the_reusable_prefix() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     dag.insert_prompt(&spans, &ids, b"").unwrap();
     let path = path_of(&spans, &ids, b"").unwrap();
@@ -128,7 +84,7 @@ fn reuse_is_counted_by_kind_and_cannot_exceed_the_reusable_prefix() {
 
 #[test]
 fn eviction_takes_leaves_only_spares_pins_and_refuses_when_nothing_can_go() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
     assert_eq!(dag.held_ids(), 10);
@@ -148,7 +104,7 @@ fn eviction_takes_leaves_only_spares_pins_and_refuses_when_nothing_can_go() {
 fn value_keeps_the_kind_that_is_reused_where_recency_would_not() {
     // Root system prompt; two leaves of equal length: a tool result (reused)
     // inserted first, then a document (never reused) inserted later.
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let sys = [span(SpanKind::System, 0, 2)];
     dag.insert_prompt(&sys, &[1, 2], b"").unwrap();
     let a_spans = [
@@ -173,199 +129,13 @@ fn value_keeps_the_kind_that_is_reused_where_recency_would_not() {
 
 #[test]
 fn value_weighs_the_ids_a_leaf_would_cost_to_recompute() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let short = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 3)];
     let long = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 9)];
     let s = dag.insert_prompt(&short, &[1, 5, 6], b"").unwrap();
     dag.insert_prompt(&long, &[1, 7, 7, 7, 7, 7, 7, 7, 7], b"")
         .unwrap();
     assert_eq!(dag.evict(Policy::Value, 9).unwrap(), vec![s[1]]);
-}
-
-#[test]
-fn records_round_trip_and_a_tampered_record_is_refused_by_index() {
-    let mut dag = Dag::new(64).unwrap();
-    let (spans, ids) = conversation([7, 8]);
-    let path = dag.insert_prompt(&spans, &ids, b"k").unwrap();
-    dag.insert_reply(&path[2], SpanKind::AssistantTurn, &[40, 41], b"k")
-        .unwrap();
-    let store = dag.export();
-    assert_eq!(store.records.len(), 4);
-    let back = Dag::from_store(&store, 64).unwrap();
-    assert_eq!(back.export(), store);
-    assert_eq!(back.held_ids(), dag.held_ids());
-
-    // A changed id with its digest written again: the identity is re-derived.
-    let mut bad = store.clone();
-    bad.records[2].ids[0] ^= 1;
-    bad.records[2] = bad.records[2].clone().sealed();
-    let err = Dag::from_store(&bad, 64).unwrap_err().to_string();
-    assert!(
-        err.contains("record=2") && err.contains("identity"),
-        "{err}"
-    );
-    let mut orphan = store.clone();
-    orphan.records.remove(0);
-    assert!(
-        Dag::from_store(&orphan, 64).is_err(),
-        "a parent must come first"
-    );
-}
-
-/// One store with a reused prefix, a reply and an evicted node, for the
-/// restart tests.
-fn used_store() -> (Dag, Store) {
-    let mut dag = Dag::new(64).unwrap();
-    let (spans, ids) = conversation([7, 8]);
-    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
-    dag.record_reuse(&path_of(&spans, &ids, b"").unwrap(), 2)
-        .unwrap();
-    let reply = dag
-        .insert_reply(&path[2], SpanKind::AssistantTurn, &[40, 41], b"")
-        .unwrap();
-    // Evicted nodes stay counted: a second document, then gone.
-    let s2 = [span(SpanKind::System, 0, 4), span(SpanKind::Document, 4, 6)];
-    let gone = dag.insert_prompt(&s2, &[1, 2, 3, 4, 90, 91], b"").unwrap()[1];
-    dag.record_reuse(&path_of(&s2, &[1, 2, 3, 4, 90, 91], b"").unwrap(), 2)
-        .unwrap();
-    dag.pin(&[reply]).unwrap();
-    assert_eq!(dag.evict(Policy::Lru, 12).unwrap(), vec![gone]);
-    dag.unpin(&[reply]).unwrap();
-    let store = dag.export();
-    (dag, store)
-}
-
-#[test]
-fn a_restart_keeps_counts_hits_and_use_times() {
-    let (dag, store) = used_store();
-    assert_eq!(dag.kind_counts(SpanKind::Document), (2, 2));
-    let back = Dag::from_store(&store, 64).unwrap();
-    assert_eq!(
-        back.kind_counts(SpanKind::Document),
-        (2, 2),
-        "an evicted reused node stays counted"
-    );
-    assert_eq!(back.kind_counts(SpanKind::System), (1, 1));
-    assert_eq!(back.export(), store, "clock, counts, hits and times kept");
-    for r in &store.records {
-        let n = back.get(&r.id).unwrap();
-        assert_eq!((n.hits, n.last_use, n.pins), (r.hits, r.last_use, 0));
-    }
-}
-
-#[test]
-fn a_store_under_another_chunk_length_or_with_short_counts_is_refused() {
-    let (_, store) = used_store();
-    assert!(Dag::from_store(&store, 32).is_err(), "other bytes");
-    let mut short = store.clone();
-    short.seen[SpanKind::UserTurn.index() as usize] = 0;
-    assert!(Dag::from_store(&short, 64).is_err(), "seen below held");
-    let mut over = store.clone();
-    over.reused[SpanKind::Code.index() as usize] = 1;
-    assert!(Dag::from_store(&over, 64).is_err(), "reused above seen");
-    let mut late = store.clone();
-    late.records[0].last_use = store.clock + 1;
-    late.records[0] = late.records[0].clone().sealed();
-    assert!(Dag::from_store(&late, 64).is_err(), "used after the clock");
-    let mut twice = store.clone();
-    let unused = twice.records.iter().find(|r| r.hits == 0).unwrap().clone();
-    twice.records.push(unused);
-    assert!(Dag::from_store(&twice, 64).is_err(), "a record held twice");
-    assert!(Dag::new(0).is_err());
-}
-
-#[test]
-fn a_record_must_start_where_its_parent_ends_and_a_first_span_at_0() {
-    let (_, store) = used_store();
-    let mut moved = store.clone();
-    moved.records[1].start += 1;
-    moved.records[1] = moved.records[1].clone().sealed();
-    let err = Dag::from_store(&moved, 64).unwrap_err().to_string();
-    assert!(err.contains("record=1"), "{err}");
-    let root = store
-        .records
-        .iter()
-        .position(|r| r.parent.is_none())
-        .unwrap();
-    let mut first = store.clone();
-    first.records[root].start = 3;
-    first.records[root] = first.records[root].clone().sealed();
-    let err = Dag::from_store(&first, 64).unwrap_err().to_string();
-    assert!(err.contains(&format!("record={root}")), "{err}");
-}
-
-#[test]
-fn a_start_near_the_end_of_the_id_range_is_refused_not_overflowed() {
-    let (_, store) = used_store();
-    let mut far = store.clone();
-    let last = far.records.len() - 1;
-    far.records[last].start = u32::MAX - 1;
-    far.records[last] = far.records[last].clone().sealed();
-    let err = Dag::from_store(&far, 64).unwrap_err().to_string();
-    assert!(err.contains("past the id range"), "{err}");
-}
-
-#[test]
-fn a_prefill_node_under_a_decode_node_is_refused() {
-    let (_, store) = used_store();
-    // The reply is decode-written; relabel its parent's child chain so a
-    // prefill record sits under it.
-    let reply = store
-        .records
-        .iter()
-        .position(|r| r.writer == Writer::Decode)
-        .unwrap();
-    let r = &store.records[reply];
-    let child_ids = vec![60, 61];
-    let child = NodeRecord {
-        parent: Some(r.id),
-        kind: SpanKind::UserTurn,
-        start: r.start + r.ids.len() as u32,
-        salt: r.salt.clone(),
-        ids: child_ids.clone(),
-        writer: Writer::Prefill,
-        id: om_transduce::span_identity(Some(&r.id), SpanKind::UserTurn, &r.salt, &child_ids),
-        hits: 0,
-        last_use: 0,
-        digest: [0; 32],
-    }
-    .sealed();
-    let mut bad = store.clone();
-    bad.seen[SpanKind::UserTurn.index() as usize] += 1;
-    bad.records.push(child.clone());
-    let err = Dag::from_store(&bad, 64).unwrap_err().to_string();
-    assert!(err.contains("decode-written parent"), "{err}");
-    let mut ok = store.clone();
-    ok.seen[SpanKind::UserTurn.index() as usize] += 1;
-    ok.records.push(
-        NodeRecord {
-            writer: Writer::Decode,
-            ..child
-        }
-        .sealed(),
-    );
-    Dag::from_store(&ok, 64).unwrap();
-}
-
-#[test]
-fn prefilling_a_reply_is_written_to_its_record() {
-    let mut dag = Dag::new(64).unwrap();
-    let (spans, ids) = conversation([7, 8]);
-    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
-    dag.insert_reply(&path[2], SpanKind::AssistantTurn, &[20, 21], b"")
-        .unwrap();
-    let mut next_spans = spans.clone();
-    next_spans.push(span(SpanKind::AssistantTurn, 10, 12));
-    let mut next_ids = ids.clone();
-    next_ids.extend([20, 21]);
-    dag.insert_prompt(&next_spans, &next_ids, b"").unwrap();
-    let store = dag.export();
-    assert!(store.records.iter().all(|r| r.writer == Writer::Prefill));
-    let back = Dag::from_store(&store, 64).unwrap();
-    let hit = back
-        .lookup(&path_of(&next_spans, &next_ids, b"").unwrap())
-        .unwrap();
-    assert_eq!(hit.reusable_ids, 12, "reusable after a restart");
 }
 
 #[test]
@@ -377,7 +147,7 @@ fn an_insert_and_a_reuse_both_refresh_a_node_for_lru() {
             [1, 10 + d, 20],
         )
     };
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (s0, i0) = make(0);
     let (s1, i1) = make(1);
     let d0 = dag.insert_prompt(&s0, &i0, b"").unwrap()[1];
@@ -395,7 +165,7 @@ fn an_insert_and_a_reuse_both_refresh_a_node_for_lru() {
 
 #[test]
 fn eviction_below_the_pinned_floor_evicts_nothing() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
     let other = [span(SpanKind::System, 0, 4), span(SpanKind::Code, 4, 9)];
@@ -403,16 +173,17 @@ fn eviction_below_the_pinned_floor_evicts_nothing() {
         .unwrap();
     dag.pin(&[path[1]]).unwrap();
     // Floor: the document and the system prompt, 8 ids; held 15.
-    let before = dag.export();
+    let held = |d: &Dag| d.nodes().copied().collect::<Vec<Node>>();
+    let before = held(&dag);
     assert!(dag.evict(Policy::Lru, 7).is_err());
-    assert_eq!(dag.export(), before, "nothing evicted by a refused call");
+    assert_eq!(held(&dag), before, "nothing evicted by a refused call");
     assert_eq!(dag.evict(Policy::Lru, 8).unwrap().len(), 2);
     assert_eq!(dag.held_ids(), 8);
 }
 
 #[test]
 fn a_node_named_twice_is_pinned_and_released_twice() {
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
     dag.pin(&[path[2]]).unwrap();
@@ -429,36 +200,10 @@ fn a_node_named_twice_is_pinned_and_released_twice() {
 }
 
 #[test]
-fn value_evicts_a_decode_written_leaf_first() {
-    // A reused tool result (old) and a newer, longer reply written by decode.
-    let mut dag = Dag::new(64).unwrap();
-    let t_spans = [
-        span(SpanKind::System, 0, 1),
-        span(SpanKind::ToolResult, 1, 3),
-    ];
-    let t_ids = [1, 30, 31];
-    let tool = dag.insert_prompt(&t_spans, &t_ids, b"").unwrap();
-    let reply = dag
-        .insert_reply(&tool[0], SpanKind::AssistantTurn, &[5, 6, 7, 8], b"")
-        .unwrap();
-    // Make the assistant kind look reused, so only the writer can decide.
-    let a_spans = [
-        span(SpanKind::System, 0, 1),
-        span(SpanKind::AssistantTurn, 1, 2),
-    ];
-    dag.insert_prompt(&a_spans, &[1, 9], b"").unwrap();
-    dag.record_reuse(&path_of(&a_spans, &[1, 9], b"").unwrap(), 2)
-        .unwrap();
-    dag.record_reuse(&path_of(&t_spans, &t_ids, b"").unwrap(), 2)
-        .unwrap();
-    assert_eq!(dag.evict(Policy::Value, 4).unwrap()[0], reply);
-}
-
-#[test]
 fn value_counts_reuse_per_kind_and_breaks_ties_by_age() {
     // Three documents never reused, one tool result reused once, all four ids
     // long under one system prompt. P(document) = 1/5, P(tool result) = 2/3.
-    let mut dag = Dag::new(64).unwrap();
+    let mut dag = Dag::new();
     let mut docs = Vec::new();
     for d in 0..3u32 {
         let spans = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 5)];
@@ -482,66 +227,23 @@ fn value_counts_reuse_per_kind_and_breaks_ties_by_age() {
     assert_eq!(dag.evict(Policy::Value, 5).unwrap(), vec![docs[2]]);
 }
 
-/// Packet DAG-2b (§3.5.2 d). Every field the span identity does not cover is
-/// under the record digest: a writer flipped from decode to prefill, a start,
-/// a hit count or a use time changed is refused by index before it is read.
+/// Packet DAG-2b (owner 2026-12-17): the shared starts of a span. Every
+/// sibling that shares an id is returned (packet B1-DAG, review N4: the caller
+/// asks which is still cached), longest first, and of two that share as many
+/// ids the smaller identity first, so the answer does not depend on the order
+/// of inserts.
 #[test]
-fn a_record_changed_outside_its_identity_is_refused_by_its_digest() {
-    let (_, store) = used_store();
-    let reply = store
-        .records
-        .iter()
-        .position(|r| r.writer == Writer::Decode)
-        .unwrap();
-    type Change = (&'static str, fn(&mut NodeRecord));
-    let changes: [Change; 6] = [
-        ("writer", |r| r.writer = Writer::Prefill),
-        ("start", |r| r.start += 1),
-        ("hits", |r| r.hits += 1),
-        ("last use", |r| r.last_use = r.last_use.saturating_sub(1)),
-        ("digest", |r| r.digest[31] ^= 1),
-        ("zero digest", |r| r.digest = [0; 32]),
-    ];
-    for (what, change) in changes {
-        let mut bad = store.clone();
-        change(&mut bad.records[reply]);
-        let err = Dag::from_store(&bad, 64).unwrap_err().to_string();
-        assert!(
-            err.contains("digest") && err.contains(&format!("record={reply}")),
-            "{what}: {err}"
-        );
-    }
-    // The digest is over the fields alone: the same record sealed again is the
-    // same record.
-    for r in &store.records {
-        assert_eq!(r.clone().sealed(), *r);
-        assert_eq!(om_dag::record_digest(r), r.digest);
-    }
-}
-
-/// Packet DAG-2b (owner 2026-12-17): the shared starts of a span. Only a
-/// prefill-written sibling is matched; every one that shares an id is
-/// returned (packet B1-DAG, review N4: the caller asks which is still
-/// cached), longest first, and of two that share as many ids the smaller
-/// identity first, so the answer does not depend on the order of inserts.
-#[test]
-fn a_shared_start_is_matched_against_prefill_written_siblings_only() {
-    let mut dag = Dag::new(64).unwrap();
+fn a_shared_start_is_matched_against_the_siblings_of_the_span() {
+    let mut dag = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
-    // A decode-written reply after the user turn: [20, 21, 22].
-    dag.insert_reply(&path[2], SpanKind::AssistantTurn, &[20, 21, 22], b"")
-        .unwrap();
-    // A prompt whose assistant turn starts [20, 21, 30]: the reply shares two
-    // ids but was written by decode, so nothing is matched.
+    // A prompt whose assistant turn starts [20, 21, 30], after one that
+    // held [20, 21, 22]: shared to 12.
     let mut asks = ids.clone();
     asks.extend([20, 21, 30]);
     let turn = span(SpanKind::AssistantTurn, 10, 13);
-    assert_eq!(
-        dag.shared_starts(Some(path[2]), &turn, &asks, b"").unwrap(),
-        vec![]
-    );
-    // The same reply prefilled as part of a prompt is matched: shared to 12.
+    let none = dag.shared_starts(Some(path[2]), &turn, &asks, b"");
+    assert_eq!(none.unwrap(), vec![]);
     let mut full = spans.clone();
     full.push(turn);
     let mut prefilled = ids.clone();
@@ -549,16 +251,26 @@ fn a_shared_start_is_matched_against_prefill_written_siblings_only() {
     let pre = dag.insert_prompt(&full, &prefilled, b"").unwrap();
     let got = dag.shared_starts(Some(path[2]), &turn, &asks, b"").unwrap();
     assert_eq!(got, vec![(pre[3], 12)]);
+    // Another salt or another kind is not a sibling.
+    let salted = dag.shared_starts(Some(path[2]), &turn, &asks, b"tenant");
+    assert_eq!(salted.unwrap(), vec![]);
+    let other = span(SpanKind::ToolResult, 10, 13);
+    let got = dag.shared_starts(Some(path[2]), &other, &asks, b"");
+    assert_eq!(got.unwrap(), vec![]);
     // The prompt's own span, once a node, is among its shared starts, whole.
     let own = dag
         .shared_starts(Some(path[2]), &turn, &prefilled, b"")
         .unwrap();
     assert_eq!(own, vec![(pre[3], 13)]);
+    // An evicted node is no sibling.
+    dag.evict(Policy::Lru, 10).unwrap();
+    let got = dag.shared_starts(Some(path[2]), &turn, &asks, b"");
+    assert_eq!(got.unwrap(), vec![]);
 
     // Documents after the system prompt: [50, 51, 60, 61] and
     // [50, 51, 70, 71] each share two ids with [50, 51, 80, 81], and
     // [50, 80, 90, 91] one.
-    let mut two = Dag::new(64).unwrap();
+    let mut two = Dag::new();
     let doc = |a: u32, b: u32| {
         let mut v = vec![1, 2, 3, 4];
         v.extend([50, a, b, b + 1]);
@@ -578,7 +290,7 @@ fn a_shared_start_is_matched_against_prefill_written_siblings_only() {
 #[test]
 fn an_outside_order_keeps_the_leaf_rule_the_floor_and_the_refusal() {
     // Two conversations that share the system prompt and the document.
-    let mut a = Dag::new(64).unwrap();
+    let mut a = Dag::new();
     let (spans, ids) = conversation([7, 8]);
     let p1 = a.insert_prompt(&spans, &ids, b"").unwrap();
     let (_, ids2) = conversation([9, 9]);
@@ -605,4 +317,166 @@ fn an_outside_order_keeps_the_leaf_rule_the_floor_and_the_refusal() {
     assert!(b.evict_by(9, |_, _| std::cmp::Ordering::Equal).is_err());
     assert_eq!(b.held_ids(), held);
     assert_eq!(b.nodes().count(), b.len());
+}
+
+/// One system prompt with `n` documents under it, all leaves.
+fn star(n: u32) -> (Dag, om_ir::text::SpanId) {
+    let mut dag = Dag::new();
+    let spans = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 3)];
+    let mut root = None;
+    for i in 0..n {
+        root = Some(dag.insert_prompt(&spans, &[1, 1000 + i, 0], b"").unwrap()[0]);
+    }
+    (dag, root.unwrap())
+}
+
+/// DAG-3 of the crate audit: many victims in one call do not compare every
+/// leaf once per victim.
+#[test]
+fn many_victims_in_one_call_do_not_rescan_every_leaf() {
+    let (mut dag, _) = star(500);
+    let mut asked = 0u32;
+    let gone = dag
+        .evict_by(dag.held_ids() - 200, |a, b| {
+            asked += 1;
+            a.last_use.cmp(&b.last_use)
+        })
+        .unwrap();
+    assert_eq!(gone.len(), 100);
+    assert!(asked < 5_000, "{asked} comparisons for 100 of 500 leaves");
+}
+
+/// DAG-1 of the crate audit: the cost of a shared start does not grow with the
+/// nodes elsewhere in the DAG. The margin is wide so that a loaded machine
+/// does not fail it: a scan of every node is about a thousand times over.
+#[test]
+fn a_shared_start_does_not_read_the_nodes_elsewhere_in_the_dag() {
+    let asked = [1, 900, 0];
+    let doc = span(SpanKind::Document, 1, 3);
+    let time = |dag: &Dag, root| {
+        let at = std::time::Instant::now();
+        for _ in 0..200 {
+            let got = dag.shared_starts(Some(root), &doc, &asked, b"").unwrap();
+            assert_eq!(got.len(), 0);
+        }
+        at.elapsed()
+    };
+    let (small, root) = star(10);
+    let alone = time(&small, root);
+    // The same small DAG beside 20,000 nodes under other system prompts.
+    let (mut large, root) = star(10);
+    let spans = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 3)];
+    for i in 0..10_000u32 {
+        large
+            .insert_prompt(&spans, &[5_000 + i, 2, 0], b"")
+            .unwrap();
+    }
+    let beside = time(&large, root);
+    assert!(
+        beside < alone * 20 + std::time::Duration::from_millis(50),
+        "alone {alone:?}, beside 20,000 other nodes {beside:?}"
+    );
+}
+
+/// The same bits on every machine (`scripts/verify/crate_bits.sh`): the
+/// identities a path gives its nodes, and the order they are evicted in under
+/// `Value`, which compares products of counts.
+#[test]
+fn identities_and_the_value_order_are_pinned() {
+    let mut dag = Dag::new();
+    let (spans, ids) = conversation([7, 8]);
+    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
+    let other = [span(SpanKind::System, 0, 4), span(SpanKind::Code, 4, 9)];
+    let code = dag
+        .insert_prompt(&other, &[1, 2, 3, 4, 5, 6, 7, 8, 9], b"")
+        .unwrap();
+    let first: String = path[0]
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        first,
+        "5690fc714cb2ddf3a3d7706f2a26330a3dfdff686774bbbf8f784fc31a2ff237"
+    );
+    let gone = dag.evict(Policy::Value, 0).unwrap();
+    assert_eq!(gone, vec![path[2], path[1], code[1], path[0]]);
+}
+
+#[test]
+fn many_victims_come_out_lowest_first_and_a_parent_takes_its_turn_when_it_is_a_leaf() {
+    // Sixty leaves, fifty under one node and ten under another, in an order
+    // that is neither that of the inserts nor that of the identities.
+    let mut dag = Dag::new();
+    for i in 0..60u32 {
+        let spans = [span(SpanKind::System, 0, 1), span(SpanKind::Document, 1, 2)];
+        let ids = [u32::from(i < 50), (i * 37) % 60 + 100];
+        dag.insert_prompt(&spans, &ids, b"").unwrap();
+    }
+    let scrambled = |n: &Node| (n.start == 0, (n.last_use * 37) % 61);
+    let mut leaves: Vec<Node> = dag.nodes().filter(|n| n.children == 0).copied().collect();
+    leaves.sort_by_key(scrambled);
+    let want: Vec<_> = leaves.iter().map(|n| n.id).collect();
+    let roots: Vec<_> = dag.nodes().filter(|n| n.children > 0).copied().collect();
+    let out = dag
+        .evict_by(0, |a, b| scrambled(a).cmp(&scrambled(b)))
+        .unwrap();
+    assert_eq!(out.len(), 62);
+    let (roots_out, leaves_out): (Vec<_>, Vec<_>) = out
+        .iter()
+        .copied()
+        .partition(|id| roots.iter().any(|r| r.id == *id));
+    assert_eq!(leaves_out, want);
+    assert_eq!(roots_out.len(), 2);
+    assert!(dag.is_empty() && dag.held_ids() == 0);
+}
+
+#[test]
+fn a_parent_freed_by_an_eviction_goes_next_when_it_is_the_lowest() {
+    let mut dag = Dag::new();
+    let (spans, ids) = conversation([7, 8]);
+    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
+    let other = [span(SpanKind::System, 0, 2)];
+    let last = dag.insert_prompt(&other, &[9, 9], b"").unwrap();
+    let out = dag.evict_by(0, |a, b| a.last_use.cmp(&b.last_use)).unwrap();
+    assert_eq!(out, [path[2], path[1], path[0], last[0]]);
+}
+
+#[test]
+fn the_clock_counts_inserts_and_reuses_and_an_empty_dag_says_so() {
+    let mut dag = Dag::new();
+    assert!(dag.is_empty());
+    assert_eq!((dag.len(), dag.clock()), (0, 0));
+    let (spans, ids) = conversation([7, 8]);
+    dag.insert_prompt(&spans, &ids, b"").unwrap();
+    dag.insert_prompt(&spans, &ids, b"").unwrap();
+    dag.record_reuse(&path_of(&spans, &ids, b"").unwrap(), 1)
+        .unwrap();
+    assert!(!dag.is_empty());
+    assert_eq!((dag.len(), dag.clock()), (3, 3));
+}
+
+#[test]
+fn a_span_outside_its_prompt_is_refused_and_an_empty_one_matches_nothing() {
+    let mut dag = Dag::new();
+    let (spans, ids) = conversation([7, 8]);
+    dag.insert_prompt(&spans, &ids, b"").unwrap();
+    let starts = |s, e| dag.shared_starts(None, &span(SpanKind::System, s, e), &ids, b"");
+    let end = ids.len() as u32;
+    assert!(starts(3, 2).is_err());
+    assert!(starts(0, end + 1).is_err());
+    assert!(starts(end + 1, end + 2).is_err());
+    assert!(starts(0, 0).unwrap().is_empty());
+    assert!(starts(end, end).unwrap().is_empty());
+    assert_eq!(starts(0, end).unwrap()[0].1, 4);
+}
+
+#[test]
+fn a_turn_edge_is_named_once_and_only_by_the_span_it_lies_inside() {
+    let spans = [
+        span(SpanKind::System, 0, 64),
+        span(SpanKind::UserTurn, 64, 70),
+        span(SpanKind::UserTurn, 70, 130),
+    ];
+    assert_eq!(om_dag::turn_edges(&spans, 64), [64, 128]);
 }
