@@ -5,7 +5,6 @@
 //!
 //! Provenance: written in this repository for packet SSD-ON, 2026-12-29.
 
-#[allow(dead_code)]
 #[path = "../../om-core/tests/common/fixture.rs"]
 mod fixture;
 
