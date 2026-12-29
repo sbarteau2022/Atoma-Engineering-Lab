@@ -7,13 +7,15 @@ name: crate-heavy
 
 on:
   workflow_dispatch:
+    inputs:
+      only_m1:
+        description: Crates whose whole suites run on the M1, with no planted faults (empty; the full run)
   push:
     branches: [claude/project-thread-h9rquv]
     paths: [.github/workflows/crate-heavy.yml, scripts/verify/crate_faults.sh]
 
 concurrency:
-  # Named for its crates, so that the next set does not stop this one.
-  group: crate-heavy-26-28-31-${{ github.ref }}
+  group: crate-heavy-${{ inputs.only_m1 && 'm1' || 'faults' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -39,14 +41,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Name the machine
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
-      - run: |
+      - env:
+          ONLY: ${{ inputs.only_m1 }}
+        run: |
           bad=0
-          for c in $CRATES; do cargo test --locked -p "$c" || bad=1; done
+          for c in ${ONLY:-$CRATES}; do cargo test --locked --no-fail-fast -p "$c" || bad=1; done
           exit $bad
 
   faults:
     name: Planted faults ${{ matrix.crate }} ${{ matrix.shard }}
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +88,7 @@ jobs:
   read:
     name: What nobody noticed
     needs: faults
-    if: ${{ !cancelled() && !github.event.repository.private }}
+    if: ${{ !cancelled() && !github.event.repository.private && !inputs.only_m1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
