@@ -21,7 +21,7 @@
 //! A search here is exact: no index is built unless the caller asks
 //! ([`Memory::optimize`]), and the engine runs no optimizer of its own.
 
-use crate::entry::{Answer, Committed, Entry, EntryId, Hit};
+use crate::entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SOURCES};
 use crate::identity::{
     parse_hex32, Identity, BM25_AVG_LEN, BM25_B, BM25_K, IDENTITY_FILE, LANGUAGE, SCHEMA_VERSION,
     SHARD_DIR, TEXT_VECTOR,
@@ -42,7 +42,7 @@ use qdrant_edge::{
 use std::cmp::Ordering;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Threads of the engine's search pool. The engine's default is four per core;
 /// `om-loop` shares the four performance cores of the M1 with the served model
@@ -81,7 +81,7 @@ fn engine<T, E: std::fmt::Display>(site: &str, r: Result<T, E>) -> Result<T, OmE
 /// One process owns a shard directory. `commit` and `withdraw` take `&mut
 /// self`, so one `Memory` has one writer; `recall` and `verify` take `&self`.
 pub struct Memory {
-    shard: EdgeShard,
+    shard: Arc<EdgeShard>,
     bm25: EdgeBm25,
     identity: Identity,
     dir: PathBuf,
@@ -125,6 +125,16 @@ fn shard_config() -> qdrant_edge::EdgeConfig {
         .build()
 }
 
+impl Drop for Memory {
+    /// Dropping the engine's shard writes it, so a broken one is forgotten
+    /// instead; the process then keeps its lock until it ends.
+    fn drop(&mut self) {
+        if self.broken.get().is_some() {
+            std::mem::forget(Arc::clone(&self.shard));
+        }
+    }
+}
+
 /// Runs one call into the engine, turning a panic of it (a damaged file can
 /// cause one) into a refusal that keeps the engine's words. The panic itself is
 /// still printed by the process's panic hook. Carrying on is sound only if what
@@ -156,6 +166,8 @@ fn unpanicked<T>(site: &str, dir: &Path, call: impl FnOnce() -> T) -> Result<T, 
 /// modifier).
 pub fn open(dir: &Path) -> Result<Memory, OmError> {
     let expected = Identity::current();
+    // A link to the directory is followed here: `keep` refuses one.
+    let dir = &dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     // The memory holds what past runs said: only this account may enter it.
     om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
     let shard_path = dir.join(SHARD_DIR);
@@ -207,7 +219,7 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
         }
     }
     Ok(Memory {
-        shard,
+        shard: Arc::new(shard),
         bm25: bm25_model()?,
         identity: expected,
         dir: dir.to_path_buf(),
@@ -384,6 +396,14 @@ impl Memory {
     /// Refused when the summary has no indexable terms (only stopwords or
     /// punctuation): such an entry could never be recalled.
     pub fn commit(&mut self, entry: &Entry) -> Result<Committed, OmError> {
+        // Checked here and not in `Entry::new`, which also reads what an
+        // earlier build stored.
+        if entry.sources().len() > MAX_SOURCES {
+            return Err(OmError::Invalid(format!(
+                "om-memory commit: more sources than the limit (sources={}, limit={MAX_SOURCES})",
+                entry.sources().len()
+            )));
+        }
         let id = entry.id();
         let request = RetrieveRequestBuilder::new(vec![point_id(id)])
             .with_payload(WithPayloadInterface::Bool(true))
@@ -545,6 +565,8 @@ impl Memory {
             }
         }
         if ids.is_empty() {
+            // An earlier call may have deleted them and failed to flush.
+            self.flush()?;
             return Ok(0);
         }
         let count = ids.len();

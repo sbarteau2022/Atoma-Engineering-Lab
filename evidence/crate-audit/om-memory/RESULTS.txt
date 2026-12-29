@@ -15,3 +15,8 @@ A4  wrong as written.  96 planted faults tried, 25 not noticed, 4 noticed only b
 
 The new tests of the two faults failed on the old code. crate_bits.sh om-memory passes on aarch64 and s390x (the digests, without
 the engine). om-hosted's tests and om-harness-model's with `edge` pass.
+
+After the independent review. Four tests of tests/memory.rs failed on 91b618e6 and pass (a broken memory's drop writes no file,
+an empty withdrawal flushes, a linked directory opens, more sources than the limit are read and not committed); the 30 tests
+pass. The unit test of the limit moved into the last of them, since the check moved to the commit. A1 to A4 were not measured
+again.

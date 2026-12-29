@@ -30,8 +30,8 @@ Damage sweep for MEM-1 and MEM-2: 20 entries, each of 24 files with its first 64
 Results against the predictions: `evidence/crate-audit/om-memory/RESULTS.txt`.
 
 MEM-2: a panic of the engine, at open or in a later call, is a refusal that names the folder and keeps the engine's words; after
-one the `Memory` refuses every call. MEM-3: the head of the crate is corrected. MEM-4: at most 4096 distinct sources (a shard
-holding an entry with more is now refused on read). A withdrawal is flushed before it returns, and the folder is synced after the
+one the `Memory` refuses every call, and its drop leaves the shard to the process, which keeps the engine's lock until it ends. MEM-3: the head of the crate is corrected. MEM-4: a commit takes at most 4096 distinct sources
+(an entry an earlier build stored with more is read). A withdrawal is flushed before it returns, one that finds nothing too, and the folder is synced after the
 identity record is renamed into it; no test can show the second.
 
 MEM-1 is a stated limit. Counting the engine's mappings against its versions before it opens would refuse a sound folder: a flush
@@ -43,4 +43,5 @@ refuse a shard that holds less. It adds a flush and two syncs to each commit, an
 Seen in the sweep and not a fault of the answers: a damaged file can also make `commit`, `recall` or `verify` refuse later.
 
 MEM-5, found after the report above: the memory folder was made under the umask (0755 here). `open` now takes it through
-`om_private::keep`, as om-mind does: for this account only, and refused where a folder above it is writable by others.
+`om_private::keep`, as om-mind does: for this account only, and refused where a folder above it is writable by others. A symbolic link to the folder is
+followed first.

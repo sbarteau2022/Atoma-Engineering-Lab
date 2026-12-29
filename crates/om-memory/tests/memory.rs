@@ -9,7 +9,9 @@ mod common;
 use common::{corpus_query, corpus_text, digest_of, TempDir};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use om_memory::{open, Entry, EntryId, Memory, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR};
+use om_memory::{
+    open, Entry, EntryId, Memory, IDENTITY_FILE, MAX_SOURCES, SCHEMA_VERSION, SHARD_DIR,
+};
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
     EdgeShard, PointId, PointInsertOperations, PointOperations, PointStruct,
@@ -719,11 +721,107 @@ fn a_panic_in_a_search_is_a_refusal_and_the_shard_is_not_used_again() {
         bytes[..64].fill(0xff);
         std::fs::write(p, bytes).unwrap();
     }
-    let memory = open(dir.path()).unwrap();
+    let mut memory = open(dir.path()).unwrap();
+    // Something the drop of a whole shard would write.
+    memory.commit(&entry(5000, 1)).unwrap();
     let err = memory.recall(&corpus_query(3), 5).unwrap_err();
     assert!(message(&err).contains("panicked"), "{err:?}");
     let err = memory.len().unwrap_err();
     assert!(message(&err).contains("not used again"), "{err:?}");
+    let before = files(dir.path());
+    drop(memory);
+    assert!(before == files(dir.path()), "the drop wrote the shard");
+}
+
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            found.extend(files(&p));
+        } else {
+            found.insert(p.clone(), std::fs::read(&p).unwrap());
+        }
+    }
+    found
+}
+
+/// A first call may have deleted and failed to flush; the retry finds nothing.
+#[test]
+fn a_withdrawal_that_finds_nothing_still_flushes() {
+    let dir = TempDir::new("withdraw-nothing");
+    let mut memory = open(dir.path()).unwrap();
+    fill(&mut memory, 4, 2);
+    let before = files(dir.path());
+    assert_eq!(memory.withdraw(digest_of("receipt", 9)).unwrap(), 0);
+    assert!(before != files(dir.path()), "nothing was flushed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_memory_directory_reached_by_a_link_opens() {
+    let dir = TempDir::new("linked");
+    drop(open(&dir.path().join("real")).unwrap());
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+    let mut memory = open(&dir.path().join("link")).unwrap();
+    memory.commit(&entry(1, 1)).unwrap();
+}
+
+/// The limit is on what is committed, repeats not counted. An entry an earlier
+/// build stored with more is still read.
+#[test]
+fn more_sources_than_the_limit_are_not_committed_and_stored_ones_are_read() {
+    let dir = TempDir::new("sources-limit");
+    let receipt = digest_of("receipt", 1);
+    let most: Vec<_> = (0..MAX_SOURCES as u64)
+        .map(|i| digest_of("source", i))
+        .collect();
+    let over = [most.clone(), vec![digest_of("source", MAX_SOURCES as u64)]].concat();
+    let small = Entry::new("a summary", receipt, vec![]).unwrap();
+    let large = Entry::new("a summary", receipt, over).unwrap();
+    {
+        let mut memory = open(dir.path()).unwrap();
+        let twice = [most.clone(), most].concat();
+        memory
+            .commit(&Entry::new("a summary", receipt, twice).unwrap())
+            .unwrap();
+        let err = memory.commit(&large).unwrap_err();
+        assert!(matches!(&err, OmError::Invalid(m) if m.contains("sources=4097")));
+        memory.commit(&small).unwrap();
+    }
+    let sources = large.sources().iter().map(|d| Value::from(d.to_string()));
+    store_under(dir.path(), small.id(), large.id(), sources.collect());
+    assert_eq!(open(dir.path()).unwrap().verify().unwrap(), 3);
+}
+
+/// Stores a copy of the point `from` under `to`, with `sources` for its own.
+fn store_under(dir: &Path, from: EntryId, to: EntryId, sources: Vec<Value>) {
+    let shard = EdgeShard::load(&dir.join(SHARD_DIR), None).unwrap();
+    let id = |e: EntryId| PointId::Uuid(qdrant_edge::external::uuid::Uuid::from_bytes(e.0));
+    let record = shard
+        .retrieve(
+            RetrieveRequestBuilder::new(vec![id(from)])
+                .with_payload(WithPayloadInterface::Bool(true))
+                .with_vector(WithVector::Bool(true))
+                .build(),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let mut payload = record.payload.unwrap().0;
+    payload.insert("sources".to_string(), Value::Array(sources));
+    let point = PointStruct::new(
+        id(to),
+        Vectors(record.vector.unwrap()),
+        Value::Object(payload),
+    );
+    shard
+        .update(UpdateOperation::PointOperation(
+            PointOperations::UpsertPoints(PointInsertOperations::PointsList(vec![point.into()])),
+        ))
+        .unwrap();
 }
 
 #[test]

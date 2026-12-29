@@ -47,7 +47,8 @@
 //!
 //! Damage. The engine can panic on a damaged shard file. That becomes a refusal
 //! that names the folder and the engine's words, and a [`Memory`] that has seen
-//! one refuses every later call. The
+//! one refuses every later call and is dropped without the engine, so the
+//! process keeps the shard's lock until it ends. The
 //! engine can also drop entries without a word when a file that maps them is
 //! damaged, and then [`Memory::len`] and [`Memory::verify`] count what is left:
 //! the crate keeps no account of its own. Counting the engine's files before it
