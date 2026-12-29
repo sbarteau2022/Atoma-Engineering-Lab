@@ -135,3 +135,45 @@ impl SkillSet {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_plain_and_a_body_is_cut_on_a_character() {
+        for good in ["a", "A-b_c.9", &"a".repeat(64)] {
+            assert!(valid_name(good), "{good}");
+        }
+        for bad in ["", "a b", "a/b", "é", &"a".repeat(65)] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+        assert_eq!(body_of("---\na: b\n---\n body \n"), "body");
+        assert_eq!(body_of("---\nopen"), "---\nopen");
+        assert_eq!(body_of("x\n---\n"), "x\n---");
+        // The limit falls inside the last character, which goes whole.
+        let long = format!("{}é!", "a".repeat(SKILL_BODY_LIMIT - 1));
+        assert_eq!(body_of(&long), "a".repeat(SKILL_BODY_LIMIT - 1));
+    }
+
+    #[test]
+    fn the_names_are_of_folders_that_hold_a_skill_each_once() {
+        let d = std::env::temp_dir().join(format!("om-frontier-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (folder, file) in [
+            ("x/b", "SKILL.md"),
+            ("x/a", "SKILL.md"),
+            ("y/a", "SKILL.md"),
+            ("x/a b", "SKILL.md"),
+            ("x/none", "other"),
+        ] {
+            std::fs::create_dir_all(d.join(folder)).unwrap();
+            std::fs::write(d.join(folder).join(file), "").unwrap();
+        }
+        let mut skills = SkillSet::new(vec![d.join("x"), d.join("y")]);
+        assert_eq!(skills.names(), ["a", "b"]);
+        let digest = skills.pin("a").unwrap();
+        assert_eq!(skills.pinned(), [(b"a".to_vec(), digest)]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

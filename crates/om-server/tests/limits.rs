@@ -350,3 +350,39 @@ fn a_body_that_was_read_is_let_go_before_the_reply_begins() {
         drop(held);
     }
 }
+
+/// What is exactly at a limit is taken: the prompt, the new tokens and the
+/// body's bytes. One over each is refused.
+#[test]
+fn a_request_exactly_at_the_limits_is_taken() {
+    let rt = Runtime::new().unwrap();
+    let (engine, mut asked) = EngineHandle::channel(4);
+    let cfg = ServerConfig {
+        max_body_bytes: 80,
+        max_prompt_tokens: 3,
+        max_new_tokens: 4,
+        ..ServerConfig::default()
+    };
+    let srv = rt.block_on(start(engine, cfg));
+    let said = |tokens: &str, new: u32, bytes: usize| {
+        let body = format!(r#"{{"prompt_tokens":{tokens},"max_new_tokens":{new},"stream":true}}"#);
+        let body = format!("{body:bytes$}");
+        let head = format!("Content-Length: {}", body.len());
+        send(srv.addr, "/v1/generate", &head, &body)
+    };
+    let held = said("[1,2,3]", 4, 80);
+    let until = std::time::Instant::now() + LONG;
+    while asked.try_recv().is_err() {
+        assert!(std::time::Instant::now() < until, "not taken at the limits");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for (tokens, new, bytes, status) in [
+        ("[1,2,3,4]", 4, 80, "400 Bad Request"),
+        ("[1,2,3]", 5, 80, "400 Bad Request"),
+        ("[1,2,3]", 4, 81, "413 Payload Too Large"),
+    ] {
+        let line = first_line(&mut said(tokens, new, bytes));
+        assert_eq!(line, format!("HTTP/1.1 {status}"), "{tokens} {new} {bytes}");
+    }
+    held.shutdown(std::net::Shutdown::Both).unwrap();
+}

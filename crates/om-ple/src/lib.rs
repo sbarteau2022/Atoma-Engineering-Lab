@@ -34,6 +34,8 @@ pub mod plan;
 pub mod receipts;
 pub mod second;
 pub mod session;
+#[cfg(test)]
+mod stand;
 pub mod stream;
 pub mod team;
 pub mod tools;

@@ -262,3 +262,20 @@ fn a_pipe_where_a_file_is_read_is_refused_by_the_commands() {
     let export = answers(move || om_server::atom_store::read_export(&d).is_ok());
     assert_eq!(export, Ok(false), "atoms.txt");
 }
+
+/// A file that does not start with the whole header of an edge log is
+/// refused, whatever its length.
+#[test]
+fn an_edge_log_without_its_whole_header_is_refused() {
+    use om_server::edge_log::{decode_edge_log, EDGE_HEADER_LEN};
+    let mut whole = b"om-server-edge-log".to_vec();
+    whole.extend(2u16.to_le_bytes());
+    whole.resize(EDGE_HEADER_LEN, 7);
+    decode_edge_log(&whole).unwrap();
+    let mut other = whole.clone();
+    other[0] ^= 1;
+    for bytes in [&other[..], &whole[..20], &whole[..EDGE_HEADER_LEN - 1]] {
+        let e = decode_edge_log(bytes).unwrap_err().to_string();
+        assert!(e.contains("does not start with its header"), "{e}");
+    }
+}

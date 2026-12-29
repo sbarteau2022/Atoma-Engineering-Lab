@@ -266,8 +266,9 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # 26300 -> 26500 the same day: the kernel served by default, with its own row and pin, and read from a run's record.
 # 26500 -> 27200 with the crate audit, 2026-12-29: a record that takes no more stops the work before it, whole appends and
 # synced names (record_file.rs), and about 350 lines for tests. The count is 27,134.
+# 27200 -> 27300 the same day: unit tests of six private planning rules in mlx.rs whose planted faults passed unnoticed.
 [om-server]
-src_lines = 27200
+src_lines = 27300
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

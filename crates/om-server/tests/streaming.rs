@@ -728,3 +728,37 @@ async fn stream_usage_comes_on_a_chunk_of_its_own_when_asked_for() {
     }
     rig.srv.shutdown().await.unwrap();
 }
+
+/// Tokens that wait together go out together, at most 64 to a frame.
+#[tokio::test]
+async fn stream_puts_together_what_waits_and_at_most_sixty_four() {
+    let mut rig = Rig::new(WAYS[0], text_config()).await;
+    for (path, body) in [ROUTES[0], ROUTES[2]] {
+        let body = body.replace(r#""max_tokens":64"#, r#""max_tokens":200"#);
+        let body = body.replace(r#""max_new_tokens":64"#, r#""max_new_tokens":200"#);
+        let call = rig.call(path, &body);
+        let sub = rig.taken().await;
+        // Sent without yielding, so that all of them wait for the reader.
+        sub.events.try_send(Event::Admitted).unwrap();
+        for _ in 0..150 {
+            sub.events.try_send(Event::Token(97)).unwrap();
+        }
+        sub.events.try_send(done(FinishReason::Length)).unwrap();
+        let resp = within(call).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let all = within(resp.into_body().collect()).await.unwrap();
+        let all = String::from_utf8(all.to_bytes().to_vec()).unwrap();
+        let sizes: Vec<usize> = all
+            .split("\n\n")
+            .filter_map(|e| e.split_once("data: "))
+            .filter_map(|(_, d)| serde_json::from_str::<Value>(d).ok())
+            .filter_map(|v| {
+                let tokens = v["t"].as_array().map(Vec::len);
+                let words = v["choices"][0]["delta"]["content"].as_str().map(str::len);
+                tokens.or(words).filter(|&n| n > 0)
+            })
+            .collect();
+        assert_eq!(sizes, [64, 64, 22], "{path}: {all}");
+    }
+    rig.srv.shutdown().await.unwrap();
+}

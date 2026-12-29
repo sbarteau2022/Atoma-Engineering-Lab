@@ -296,6 +296,36 @@ impl TextEdge {
         })
     }
 
+    /// Refuses a scope store's byte `table` that is not this tokenizer's, read
+    /// from `dir`, naming the first id that differs: the scope key reads a
+    /// context's text through the table, so another tokenizer's table would
+    /// type the wrong text.
+    pub fn check_table(
+        &self,
+        table: Option<&om_torus::recall_store::Pieces>,
+        dir: &Path,
+    ) -> Result<(), String> {
+        let program = self.program();
+        let table = table.ok_or("--recall-rule scope: the store has no byte table")?;
+        if table.len() != program.id_count() {
+            return Err(format!(
+                "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
+                table.len(),
+                dir.display(),
+                program.id_count()
+            ));
+        }
+        for id in 0..table.len() as u32 {
+            if table.get(id) != program.bytes_of(id) {
+                return Err(format!(
+                    "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
+                    dir.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The ids that end a reply.
     pub fn stop_tokens(&self) -> &[TokenId] {
         &self.stop_tokens

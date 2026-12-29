@@ -619,4 +619,173 @@ mod tests {
             .unwrap()
             .starts_with("POST http://gateway:4000/v1/x HTTP/1.1\r\n"));
     }
+
+    #[test]
+    fn a_url_gives_its_host_and_port_or_is_refused() {
+        for (url, host, port) in [
+            ("http://[::1]/v1", "::1", 80),
+            ("https://[::1]:8443/v1", "::1", 8443),
+        ] {
+            let a = Address::parse(url).unwrap();
+            assert_eq!((a.host.as_str(), a.port), (host, port), "{url}");
+        }
+        for url in [
+            "http://:80/v1",
+            "http://a b/v1",
+            "http://a\u{7}/v1",
+            "http://host/a b",
+            "http://host:x/",
+            "http://",
+        ] {
+            assert!(Address::parse(url).is_err(), "{url:?}");
+        }
+    }
+
+    /// The request's head, as a listener saw it.
+    fn head_of(proxied: bool) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let (mut got, mut part) = (Vec::new(), [0; 1024]);
+            while !got.ends_with(b"{}") {
+                let n = s.read(&mut part).unwrap();
+                assert!(n > 0);
+                got.extend(&part[..n]);
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        let (url, proxies) = if proxied {
+            let proxies = Proxies {
+                http: Some(format!("http://u:p@127.0.0.1:{port}")),
+                ..Proxies::default()
+            };
+            ("http://models.example/v1".to_string(), proxies)
+        } else {
+            (format!("http://127.0.0.1:{port}/v1"), Proxies::default())
+        };
+        Egress::new(&url, "k", &proxies)
+            .unwrap()
+            .post(
+                b"{}",
+                Duration::from_secs(5),
+                &mut Arrivals::default(),
+                &|| false,
+            )
+            .unwrap();
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn only_a_proxy_is_asked_for_a_whole_url() {
+        assert!(head_of(false).starts_with("POST /v1 HTTP/1.1\r\n"));
+        let head = head_of(true);
+        assert!(head.starts_with("POST http://models.example:80/v1 HTTP/1.1\r\n"));
+        assert!(
+            head.contains("\r\nProxy-Authorization: Basic dTpw\r\n"),
+            "{head}"
+        );
+    }
+
+    #[test]
+    fn what_does_not_speak_tls_is_not_tried_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            let _ = s.read(&mut [0; 4096]);
+        });
+        let url = format!("https://127.0.0.1:{port}/v1");
+        let got = Egress::new(&url, "k", &Proxies::default()).unwrap().post(
+            b"{}",
+            Duration::from_secs(5),
+            &mut Arrivals::default(),
+            &|| false,
+        );
+        assert!(matches!(got, Err(HttpError::Url(_))), "{got:?}");
+    }
+
+    /// A wire whose every read fails in one way.
+    struct Fails(ErrorKind);
+    impl Read for Fails {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(1));
+            Err(self.0.into())
+        }
+    }
+    impl Write for Fails {
+        fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+            Ok(from.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Wire for Fails {
+        fn read_within(&mut self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn write_within(&mut self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_a_wait_longer_than_the_patience_counts_as_silence() {
+        // The wire's failure, the call's time and the patience in ms.
+        let cases = [
+            (ErrorKind::WouldBlock, 500, 20, true),
+            (ErrorKind::WouldBlock, 20, 500, false),
+            (ErrorKind::WouldBlock, 20, 20, false),
+            (ErrorKind::ConnectionReset, 500, 20, false),
+        ];
+        for (kind, within, patience, silent) in cases {
+            let mut wire = Fails(kind);
+            let mut watched = Watched {
+                wire: &mut wire,
+                within: Duration::from_secs(60),
+                patience: Duration::from_millis(patience),
+                silent: false,
+                over: &|| false,
+            };
+            watched.read_within(Duration::from_millis(within)).unwrap();
+            let started = Instant::now();
+            let e = watched.read(&mut [0; 4]).unwrap_err();
+            assert_eq!(watched.silent, silent, "{kind:?} {within} {patience}");
+            let expected = if silent { ErrorKind::Other } else { kind };
+            assert_eq!(e.kind(), expected, "{kind:?} {within} {patience}");
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+    }
+
+    /// The environment is read in a process of its own, which is given one.
+    #[test]
+    fn the_environment_names_the_proxies() {
+        if std::env::var_os("OM_PLE_PROXY_PROBE").is_some() {
+            let p = Proxies::from_env();
+            println!("got {:?} {:?} {:?}", p.https, p.http, p.none_for);
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "egress::tests::the_environment_names_the_proxies",
+            ])
+            .arg("--nocapture")
+            .env_clear()
+            .env("OM_PLE_PROXY_PROBE", "1")
+            .env("HTTPS_PROXY", " ")
+            .env("https_proxy", "lower")
+            .env("HTTP_PROXY", "upper")
+            .env("http_proxy", "second")
+            .output()
+            .unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        let want = r#"got Some("lower") Some("upper") None"#;
+        assert!(said.contains(want), "{said}");
+    }
 }

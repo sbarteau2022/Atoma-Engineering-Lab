@@ -13,11 +13,17 @@ A4  HOLDS. With swaps that change nothing refused, in a scratch build, 20 of 20 
     reads TREE-LIKE.
 List B is a forecast to the end of 2028 and stands open.
 
-TESTS: 101, none ignored. om-reuse, its one dependent: 82 pass.
-SIZE: src 5,004 lines before, 5,134 now.
+TESTS: 143, none ignored. om-reuse, its one dependent: 82 pass.
+SIZE: src 5,004 lines before, 5,546 now, 412 more than after the fixes: tests, less the code removed.
 MATH: f64 with the platform's acosh and exp, recorded for each machine; no certificate.
-PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
+PLANTED FAULTS: on GitHub, 511 of 2,265 went unnoticed and 121 more ran out of time (all ten machines in). Checked here on the 511,
+33 go unnoticed and 9 only make a test hang. Of the 33: 31 change nothing (11 loop or length bounds where the end takes the same
+path, 6 a comparison where both ways give the same value, 4 a reserved capacity, 4 in the walk over a component's edges and pairs, 3 loops
+that also visit quadruples with a repeated node, which add zero, 1 an index step the caller repeats, 1 extra empty rows, 1 an empty
+parent folder); 2 are the ceiling of 8,192 nodes on a component, which a test could meet only with all pairs of such a graph.
+Found so: three tests of the `dim` reader that could not fail (one graph is refused whatever its lines say), and code that did nothing,
+removed. A dynamic `import(...)` that stands alone is missed, though the module comment said it was read; the comment is put right.
 LIMITS of the recorded method, left as they are: a swap that gives the same graph back counts as accepted (94 of 3,000 on the recorded
 component); three forms of TypeScript are misread (corpus_code.rs names them).
 
-APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 101 tests pass.
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): all 143 tests pass.

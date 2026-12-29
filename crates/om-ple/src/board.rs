@@ -1057,6 +1057,8 @@ mod tests {
         board.put("roof", package(&["q"], &[])).unwrap();
         board.put("wall", package(&["w"], &[])).unwrap();
         board.put("total", package(&[], &["roof"])).unwrap();
+        // Named before all it rests on, so one look over them is not enough.
+        board.put("abut", package(&[], &["total"])).unwrap();
         for scope in ["roof", "wall", RESULT] {
             board.sign(scope, Seat::Qa, "a", Vec::new()).unwrap();
         }
@@ -1070,11 +1072,78 @@ mod tests {
         assert_eq!(givens[0].standing, Standing::Claimed);
         assert_eq!(givens[1].standing, Standing::Confirmed);
         assert_eq!(board.package("wall").unwrap().state.word(), "integrated");
-        assert_eq!(board.package("total").unwrap().state.word(), "returned");
+        for name in ["total", "abut"] {
+            assert_eq!(board.package(name).unwrap().state.word(), "returned");
+        }
         for (scope, signed) in [("roof", false), ("wall", true), (RESULT, false)] {
             let left = board.unsigned(scope, &[Seat::Qa], "a");
             assert_eq!(left.none(), signed, "{scope}");
         }
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    #[test]
+    fn what_the_board_counts_and_shows() {
+        let board = board("counts");
+        assert_eq!(board.render(), "There is no master report yet.");
+        assert!(board.surveyed().is_empty());
+        board.survey(Vec::new(), vec!["a.csv".to_string()]).unwrap();
+        assert_eq!(board.surveyed(), ["a.csv"]);
+        assert_eq!((board.next_reading(), board.next_reading()), (1, 2));
+        board.add_worked(2);
+        board.add_worked(3);
+        assert_eq!(board.worked(), 5);
+        let why = read(
+            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5","what":"w","document":"a.csv","place":"line 2","quote":"5"},{"name":"q","value":"6","what":"w","document":"a.csv","place":"line 3","quote":"6"}]}"#,
+        )
+        .unwrap_err();
+        assert!(why.contains("two givens are named \"q\""), "{why}");
+        let sitrep = read(
+            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"open":["none"]}"#,
+        )
+        .unwrap();
+        board.report(sitrep).unwrap();
+        assert!(!board.render().contains("Packages:"));
+        let package = Package {
+            role: "software_engineer".to_string(),
+            task: "t".to_string(),
+            owns: Vec::new(),
+            reads: Vec::new(),
+            givens: Vec::new(),
+            requirements: Vec::new(),
+            needs: Vec::new(),
+            gates: Vec::new(),
+            edges: Vec::new(),
+            check: "true".to_string(),
+            seats: vec![Seat::Qa],
+            excused: String::new(),
+            apps: false,
+            allocation: Allocation::default(),
+            round: 1,
+            state: State::Integrated("a".to_string()),
+        };
+        board.put("roof", package).unwrap();
+        assert!(board.render().contains("Packages:\n- roof "));
+        let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_report_is_read_back_with_every_part_it_has_and_no_other() {
+        let report = read(
+            r#"{"objective":"the aim","environment":"the site","requirements":[{"id":"R1","text":"stands","check":"by test"}],"conflicts":[{"about":"the span","governs":"a.csv","superseded":"b.csv","because":"newer"}],"decisions":["steel"],"open":["the soil"]}"#,
+        )
+        .unwrap();
+        let said = report.render();
+        for part in [
+            "the aim",
+            "the site",
+            "R1: stands (checked by: by test)",
+            "Sources that disagree:\n- the span: a.csv governs, not b.csv, because newer",
+            "Decisions:\n- steel",
+            "Open questions:\n- the soil",
+        ] {
+            assert!(said.contains(part), "{part:?} is not in {said}");
+        }
+        assert!(!said.contains("Approaches that failed"), "{said}");
     }
 }

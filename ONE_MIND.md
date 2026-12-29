@@ -1337,7 +1337,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: two folders on disk. For whom: this account. Held by: folder rights, then ids recomputed from bytes, then bucket sums. If a layer fails: a named refusal of one bucket or one folder; MEM-1 is the exception. Off by: both are off unless a run names a folder. Shown by: `crates/om-mind/tests/faults.rs`, `crates/om-memory/tests/memory.rs`, `crates/om-dag/tests/`.
 
-**26 to 28. `om-frontier`, `om-bench`, `om-freeze` (audited together on main `366dca2e`).** 3,724, 5,004 and 5,160 lines of source before, 3,958, 5,134 and 5,628 after; 1, 1 and 0 dependents. They judge other work: the loop that merges what an agent made, the measurements behind the geometry of an address, and the checks that block a merge here. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+**26 to 28. `om-frontier`, `om-bench`, `om-freeze` (audited together on main `366dca2e`).** 3,724, 5,004 and 5,160 lines of source before, 4,599, 5,546 and 6,769 after, the growth being tests; 1, 1 and 0 dependents. They judge other work: the loop that merges what an agent made, the measurements behind the geometry of an address, and the checks that block a merge here. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1356,9 +1356,11 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Predictions checked* (`evidence/crate-audit/om-{frontier,bench,freeze}/`, preregistered). The log of a run killed twice and resumed is the same to the byte before and after. The recorded readings of PR-MEM-3 and PR-DIM-1 print the same bytes. The whole tree passed the stricter gates with no file outside the crate changed, until the scan read files without an ending: two lacked a Provenance line and have it now. Two were wrong: the shared reader was to make `om-freeze` smaller and it grew, since what it refuses now has to be said; and `check prov syn` was slower at first.
 
+*Planted faults.* On GitHub 121 of 507, 511 of 2,265 and 328 of 1,514 went unnoticed. After new tests 2, 33 and 5 of those are left. All but four change nothing: two need a graph of 8,192 nodes with every pair, and two showed that a match arm under `cfg(test)` whose guard holds `<` hid the arms after it from `check wiring`, which is fixed.
+
 *What changes.* An order's copy holds no build output, so a gate that needs one makes it there. A snapshot of a file whose mode is not the common one has a new form (tag 2); old snapshots read as before.
 
-*Open.* The order runner of `om-frontier` is to be replaced by phase 4 of the loop; it was mended because it could lose an owner's file today. Two limits of a recorded method stay and are stated in `om-bench`: a swap that gives the same graph back is counted (94 of 3,000), and three forms of TypeScript are misread. One reason phrase still excuses every path of its Evidence cell (FZ-11).
+*Open.* The order runner of `om-frontier` is to be replaced by phase 4 of the loop; it was mended because it could lose an owner's file today. A copy keeps of a file's mode only whether it can be run. Two limits of a recorded method stay and are stated in `om-bench`: a swap that gives the same graph back is counted (94 of 3,000), and three forms of TypeScript are misread. One reason phrase still excuses every path of its Evidence cell (FZ-11).
 
 *Math certificate.* `om-freeze` computes with no float. The other two do, for statistics that decide nothing in a run, and are not certified.
 
@@ -1372,7 +1374,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: the owner against an agent's work. Held by: reading again before writing, and refusing what cannot be read. If a layer fails: a named refusal, and the target stands as it was. Off by: nothing. Shown by: `crates/om-frontier/tests/frontier.rs`, `crates/om-freeze/tests/planted.rs`, `crates/om-bench/tests/`.
 
-**29 to 31. `om-ple`, `om-server`, `om-drive` (audited together on main `366dca2e`).** 16,167, 26,142 and 19,150 lines of source before, 16,452, 27,134 and 19,431 after; 0, 3 and 3 dependents. They are what a request meets: the entry for the engineering competition, the inference server, and the loop that runs the engine and writes the record. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+**29 to 31. `om-ple`, `om-server`, `om-drive` (audited together on main `366dca2e`).** 16,167, 26,142 and 19,150 lines of source before, 20,468, 27,297 and 19,970 after, most of the growth being tests; 0, 3 and 3 dependents. They are what a request meets: the entry for the engineering competition, the inference server, and the loop that runs the engine and writes the record. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1389,6 +1391,8 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 | DRV-3 | medium, open | The width rule's cost leaves out the time between steps (`fcfs-lane+width` alone) | §8.7, a new policy version; the owner decides |
 
 *Predictions checked* (`evidence/crate-audit/om-{ple,server,drive}/`, preregistered). 200,000 changed request bodies to the server and 100,000 changed model replies to the entry: 0 panics, 0 answers of 500. 100,000 streamed chat replies cut at random: the same words, calls and counts as the whole reply. 3,315 packages written to escape their folder: none did. 39,333 cut and zero-filled journals and 20,496 flipped bytes: none read as a shorter run. One was wrong: `verify` took a relay log without its last newline; it refuses it now.
+
+*Planted faults.* On GitHub 561 of 2,442 (`om-ple`), 246 of 1,872 (`om-server`) and 247 of 2,000 (`om-drive`) went unnoticed. After new tests about 49 are left in `om-ple`, 4 of them in the finish gate and the second route; in `om-server` 16, with 25 more in code that only builds or runs on a device; in `om-drive` about 138, 9 of them in the files a run is verified by. Each is listed or counted with its reason in the crate's RESULTS.txt. They showed one fault: a request of one message was marked for the provider's cache twice, the same key written twice in one object.
 
 *What changes for a reader of old records.* Nothing recorded, no format and no policy text. All 15 committed relay records and the fixtures' runs verify with the same words. The last record of a run that died is dropped and counted where it was refused before when its damage was not at its end.
 

@@ -67,6 +67,15 @@ pub struct Second {
     broke: Option<String>,
 }
 
+#[cfg(test)]
+impl Second {
+    /// A second route that gave `json` for the file `path`.
+    pub(crate) fn of(path: &str, json: &str) -> Second {
+        let files = BTreeMap::from([(path.to_string(), leaves(json.as_bytes()).unwrap())]);
+        Second { files, broke: None }
+    }
+}
+
 /// The results of a JSON file by their place in it: numbers as written, texts
 /// of one word, a number with its unit; `None` for a text of another kind,
 /// which is not compared.
@@ -523,6 +532,8 @@ pub fn closing(desk: &Desk, session: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::McpServer;
+    use crate::stand;
 
     fn compared(a: &str, b: &str) -> Compared {
         compare(
@@ -621,5 +632,146 @@ mod tests {
         };
         let said = told(&packet, Ok(c), "", &[]);
         assert!(said.contains("second_only"), "{said}");
+    }
+
+    #[test]
+    fn a_text_is_compared_only_where_it_is_one_word_or_a_number_and_its_unit() {
+        let longest = "x".repeat(WORD_BYTES);
+        let longer = "x".repeat(WORD_BYTES + 1);
+        for (text, word_) in [
+            ("", Some("")),
+            ("S355", Some("S355")),
+            ("12.5 kN", Some("12.5 kN")),
+            ("twelve kN", None),
+            ("1 2 3", None),
+            (longest.as_str(), Some(longest.as_str())),
+            (longer.as_str(), None),
+        ] {
+            assert_eq!(word(text).as_deref(), word_, "{text:?}");
+        }
+        assert!(json("/app/a.JSON") && !json("/app/a.csv"));
+        // Where one gives a value and the other parts of it, nothing is lost
+        // and nothing is only the second's.
+        let c = compared(r#"{"a": 1}"#, r#"{"a": {"b": 1}}"#);
+        assert_eq!(
+            (c.unread.len(), c.alone.len(), c.only_second.len()),
+            (1, 0, 1)
+        );
+    }
+
+    #[test]
+    fn a_long_list_says_how_much_of_it_is_left_out() {
+        for (lines, more) in [(0, None), (LISTED, None), (LISTED + 1, Some(1))] {
+            let said = few((0..lines).map(|n| n.to_string()));
+            assert_eq!(
+                said.lines().count(),
+                lines.min(LISTED) + usize::from(more.is_some())
+            );
+            assert_eq!(said.contains("more"), more.is_some(), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_could_not_be_compared_is_said_only_where_there_is_some() {
+        let mut stand = stand::desk("t");
+        let mut packet = stand.packet(SECOND, Role::Second, &[], "");
+        let said = told(&packet, Ok(Compared::default()), "r", &[]);
+        assert!(said.contains("is JSON, so nothing was compared"), "{said}");
+        packet.owns = vec!["/app/a.json".to_string()];
+        let said = told(&packet, Ok(Compared::default()), "r", &[]);
+        assert!(!said.contains("It did not give"), "{said}");
+        let alone = Compared {
+            alone: vec!["kN".to_string()],
+            ..Compared::default()
+        };
+        assert!(told(&packet, Ok(alone), "r", &[]).contains("It did not give"));
+
+        let out = stand.file("out.json", br#"{"a": 1, "b": 2}"#);
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().settings.blind_check = true;
+        for (theirs, missing) in [(r#"{"a": 1, "b": 2}"#, false), (r#"{"a": 1}"#, true)] {
+            *stand.desk.second.lock().unwrap() = Some(Second::of(&out, theirs));
+            let said = closing(&stand.desk, &stand.desk.session);
+            assert_eq!(said.contains("no value for 1"), missing, "{said}");
+        }
+    }
+
+    /// The second is shown the project's files as they were and nothing that
+    /// this run wrote, and is told what it cannot see.
+    #[test]
+    fn the_second_sees_the_projects_files_and_none_of_the_firsts() {
+        let _one = stand::alone(SECOND);
+        let mut stand = stand::desk("t");
+        let basis = stand.file("basis.md", b"2 m\n");
+        let outside = stand.folder.join("norm.txt").display().to_string();
+        std::fs::write(&outside, "3 m\n").unwrap();
+        let notes = format!("{}/lead-notes.md", stand.app());
+        let out = format!("{}/out.json", stand.app());
+        let other = format!("{}/drawing.dxf", stand.app());
+        // Named by the task, and written by this run outside its folder.
+        let late = stand.folder.join("late.txt").display().to_string();
+        let opening = workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        let desk = stand.change();
+        desk.opening = opening;
+        desk.deliverables = vec![out.clone(), other.clone()];
+        desk.settings.blind_check = true;
+        desk.task.instruction =
+            format!("Use {outside}, {late} and {notes}. Write {out} and {other}.");
+        desk.task.mcp_servers = vec![McpServer {
+            name: "plant".to_string(),
+            url: "http://plant".to_string(),
+        }];
+        std::thread::sleep(Duration::from_millis(20));
+        stand.file("lead-notes.md", b"the first answer\n");
+        stand.file("out.json", br#"{"kN": 11}"#);
+        std::fs::write(&basis, "changed\n").unwrap();
+        std::fs::write(&late, "4 m\n").unwrap();
+
+        let path = out.clone();
+        let asked = stand::model(&mut stand, move |n, _| match n {
+            0 => (
+                "write_file",
+                format!(r#"{{"path": "{path}", "content": "{{\"kN\": 10}}"}}"#),
+            ),
+            _ => ("finish", stand::FINISH.to_string()),
+        });
+        let soon = Instant::now() + LEAST - Duration::from_secs(1);
+        assert!(work(&stand.desk, 5, soon).is_err());
+        assert!(asked.lock().unwrap().is_empty());
+
+        let said = work(&stand.desk, 5, Instant::now() + LEAST * 4);
+        let said = said.unwrap();
+        assert!(said.contains("yours 11, the second 10"), "{said}");
+        let brief = asked.lock().unwrap()[0].clone();
+        assert!(brief.contains(&format!("write only: {out}.")), "{brief}");
+        assert!(brief.contains("applications cannot be reached"), "{brief}");
+        assert!(brief.contains(&format!("{basis} was changed")), "{brief}");
+        assert!(!brief.contains(&format!("{notes} was changed")), "{brief}");
+        assert!(brief.contains(&format!("{late} was changed")), "{brief}");
+        let root = Packet::root_of(SECOND);
+        let there = |path: &str| std::path::Path::new(&format!("{root}{path}")).exists();
+        assert!(there(&outside));
+        assert!(!there(&notes) && !there(&basis));
+        assert!(work(&stand.desk, 5, Instant::now() + LEAST * 4).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An agent that could not answer leaves nothing to compare with.
+    #[test]
+    fn a_second_that_broke_off_with_nothing_is_no_second() {
+        let _one = stand::alone(SECOND);
+        let mut stand = stand::desk("Write the file.");
+        stand.change().opening =
+            workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let out = stand.file("out.json", br#"{"kN": 11}"#);
+        stand.change().deliverables = vec![out];
+        stand.change().settings.blind_check = true;
+        // It says done and writes nothing, until its replies are spent.
+        stand::model(&mut stand, |_, _| ("finish", stand::FINISH.to_string()));
+        let why = work(&stand.desk, 1, Instant::now() + LEAST * 2).unwrap_err();
+        assert!(why.contains("nothing to compare"), "{why}");
+        assert!(stand.desk.second.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(Packet::root_of(SECOND));
     }
 }

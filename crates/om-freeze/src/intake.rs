@@ -579,9 +579,7 @@ fn extract_path_tokens(text: &str, prefix: &str) -> Vec<String> {
     for word in text.split(|c: char| {
         c.is_whitespace() || c == '`' || c == ',' || c == ';' || c == '(' || c == ')'
     }) {
-        let trimmed = word.trim_matches(|c: char| {
-            c == '.' || c == ',' || c == ';' || c == ':' || c == ')' || c == '(' || c == '`'
-        });
+        let trimmed = word.trim_matches(['.', ':']);
         if trimmed.starts_with(prefix) {
             out.push(trimmed.to_string());
         }
@@ -686,9 +684,9 @@ fn verify_manifest(
     read: impl Fn(&Path) -> Result<Option<Vec<u8>>, String>,
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
-    let mut listed = 0;
+    let mut listed = false;
     for (line_no, entry) in entries(text) {
-        listed += 1;
+        listed = true;
         let Some((hash_part, path_part)) = entry else {
             out.push(Finding::MalformedManifestLine {
                 record: record.to_string(),
@@ -730,7 +728,7 @@ fn verify_manifest(
             });
         }
     }
-    if listed == 0 {
+    if !listed {
         out.push(Finding::EmptyManifest {
             record: record.to_string(),
             manifest: PathBuf::from(rel),
@@ -762,6 +760,112 @@ fn split_hash_and_path(line: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manifest_line_is_a_digest_and_a_path() {
+        assert_eq!(split_hash_and_path("ab  c d"), Some(("ab", "c d")));
+        assert_eq!(split_hash_and_path("ab *c"), Some(("ab", "c")));
+        for bad in ["", "ab", "ab ", "ab  *", " ab"] {
+            assert_eq!(split_hash_and_path(bad), None, "{bad:?}");
+        }
+        let h = "a".repeat(64);
+        let text = format!("# c\n\n{h}  p\nx  p\n{h}x  p\n  {h}  q\n");
+        let got: Vec<_> = entries(&text).map(|(n, e)| (n, e.map(|e| e.1))).collect();
+        assert_eq!(got, [(3, Some("p")), (4, None), (5, None), (6, Some("q"))]);
+    }
+
+    #[test]
+    fn paths_are_cut_from_prose_and_name_their_copy() {
+        for text in [
+            "a sandbox/x/y.",
+            "`sandbox/x`",
+            "a,sandbox/x;b",
+            "(sandbox/x)",
+            "sandbox/x: y",
+            "1\tsandbox/x\n",
+        ] {
+            assert_eq!(sandbox_dirs(text), ["sandbox/x"], "{text:?}");
+        }
+        let text = "sandbox/ sandbox/<n> sandbox/* sandbox/a> sandbox/a/b sandbox/a";
+        assert_eq!(sandbox_dirs(text), ["sandbox/a"]);
+        let m = |n: &str| format!("evidence/intake/{n}/MANIFEST.sha256");
+        let text = format!(
+            "{} {} {} {} evidence/intake/b/parity/x",
+            m("a"),
+            m("a"),
+            m(""),
+            m("a/b")
+        );
+        assert_eq!(removed_copies(&text), [(m("a"), "a".to_string())]);
+    }
+
+    #[test]
+    fn a_manifest_that_lists_nothing_or_cannot_be_read_is_told() {
+        let empty = hex_lower(&Sha256::digest(b""));
+        let run = |text: &str| {
+            let mut out = Vec::new();
+            let read = |_: &Path| Ok(Some(Vec::new()));
+            verify_manifest("r", "m", Path::new("c"), text, read, &mut out).unwrap();
+            out
+        };
+        assert!(run(&format!("{empty}  a\n{}  b", empty.to_uppercase())).is_empty());
+        assert!(run(&format!("\n# note\n{empty}  a\n")).is_empty());
+        for bad in ["abc", &"z".repeat(64)] {
+            assert!(matches!(
+                run(&format!("{bad}  a"))[..],
+                [Finding::MalformedManifestLine { .. }]
+            ));
+        }
+        assert!(matches!(
+            run("# none\n")[..],
+            [Finding::EmptyManifest { .. }]
+        ));
+        assert!(read_if_there(Path::new("/nonexistent/x"))
+            .unwrap()
+            .is_none());
+        assert!(read_if_there(Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn a_script_is_looked_for_in_the_source_folders_only() {
+        let dir = std::env::temp_dir().join(format!("om-freeze-script-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (folder, name) in [
+            ("scripts/a", "a.sh"),
+            ("scripts/target", "t.sh"),
+            ("crates/.git", "g.sh"),
+            ("docs", "d.sh"),
+        ] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+            fs::write(dir.join(folder).join(name), "").unwrap();
+        }
+        let got: Vec<bool> = ["a.sh", "t.sh", "g.sh", "d.sh", "a"]
+            .iter()
+            .map(|n| find_script(&dir, n))
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn findings_come_by_kind_record_path_and_line() {
+        let line = |record: &str, manifest: &str, line| Finding::MalformedManifestLine {
+            record: record.into(),
+            manifest: manifest.into(),
+            line,
+        };
+        let want = [
+            Finding::NoSandboxNamed { record: "z".into() },
+            line("a", "a", 1),
+            line("a", "a", 2),
+            line("a", "b", 1),
+            line("b", "a", 1),
+            Finding::OrphanManifest { path: "a".into() },
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn find_parity_references_pulls_the_parity_paths() {

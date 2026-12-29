@@ -501,10 +501,8 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
     // ---- harness
     if let Some(run) = inputs.harness_run {
         let _ = writeln!(out, "\nharness run {}", run.display());
-        let mut digests: BTreeMap<String, u64> = BTreeMap::new();
-        for e in &v.exchanges {
-            *digests.entry(hex(&Sha256::digest(&e.request))).or_default() += 1;
-        }
+        let request = |e: &crate::relay::Exchange| hex(&Sha256::digest(&e.request));
+        let digests: std::collections::BTreeSet<String> = v.exchanges.iter().map(request).collect();
         let dir = run.join("transcript");
         let mut names: Vec<_> = std::fs::read_dir(&dir)
             .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -518,7 +516,7 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
         for n in &names {
             let bytes =
                 read_regular(&dir.join(n), MAX_RECORD_BYTES).map_err(|e| format!("{n}: {e}"))?;
-            if digests.contains_key(&hex(&Sha256::digest(&bytes))) {
+            if digests.contains(&hex(&Sha256::digest(&bytes))) {
                 joined += 1;
             } else {
                 missing.push(n.clone());

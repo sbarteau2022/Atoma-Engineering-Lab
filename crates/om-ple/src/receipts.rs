@@ -691,8 +691,14 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{with_results, KEY_RESULTS};
+    use super::{
+        agents, close, compile, replay, signed, with_results, Fields, KEY_BYTES, KEY_RESULTS,
+        RESULT,
+    };
+    use crate::board::State;
+    use crate::stand;
     use om_calc::{Book, Entry};
+    use std::time::{Duration, Instant};
 
     fn book(lines: &str) -> Vec<(String, Book)> {
         let mut book = Book::new();
@@ -735,5 +741,127 @@ mod tests {
         let said = with_results("Done.", &book(&lines));
         assert_eq!(said.matches("\n- r").count(), KEY_RESULTS, "{said}");
         assert!(said.ends_with("5 more are in the workbook.\n"), "{said}");
+    }
+
+    #[test]
+    fn a_result_is_said_until_the_answer_would_grow_too_long() {
+        let worked = |why: usize| {
+            let why = "w".repeat(why);
+            book(&format!(
+                "{}\n{}\n{}",
+                r#"{"given":"a","value":"2","source":"brief"}"#,
+                format_args!(r#"{{"line":"b","formula":"a*2","why":"{why}"}}"#),
+                r#"{"recheck":"b","formula":"sqrt(2*a*2*a)"}"#
+            ))
+        };
+        let head = with_results("", &worked(1));
+        let line = head.split_once(":\n").unwrap().1.len();
+        let fits = KEY_BYTES - line + 1;
+        assert!(with_results("", &worked(fits)).contains("- b = "));
+        assert_eq!(with_results("", &worked(fits + 1)), "");
+    }
+
+    #[test]
+    fn a_seat_has_signed_only_its_last_word_on_these_files() {
+        let line = |seat: &str, sums: &str, word: &str| -> Fields {
+            [
+                ("event", "signoff"),
+                ("scope", RESULT),
+                ("seat", seat),
+                ("signed", word),
+                ("files", sums),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+        };
+        let board = [
+            line("qa", "new", "true"),
+            line("auditor", "old", "true"),
+            line("security", "new", "false"),
+        ];
+        let said = |handed: Result<&str, &str>| {
+            let handed = handed.map(str::to_string).map_err(str::to_string);
+            String::from_utf8(signed(&board, &handed).bytes()).unwrap()
+        };
+        assert_eq!(said(Ok("new")).trim(), r#"["qa"]"#);
+        assert!(said(Ok("")).contains("no file was asked"));
+        assert!(said(Err("no clock")).contains("no clock"));
+    }
+
+    #[test]
+    fn two_runs_under_one_name_are_told_apart() {
+        let line = |record: &str| -> Fields {
+            [("event", "run"), ("agent", "a"), ("record", record)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let board = [line("run-0"), line("run-1")];
+        let found = agents(std::path::Path::new("/nowhere"), &board);
+        let names: Vec<&str> = found.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["a", "a.run-1"]);
+    }
+
+    /// A record of real runs replays to what it says, and not to what was
+    /// changed after.
+    #[test]
+    fn a_record_replays_as_it_was_written_and_a_changed_one_does_not() {
+        let _one = stand::alone(crate::second::SECOND);
+        let mut stand = stand::desk("Write the file.");
+        stand.change().opening =
+            crate::workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let out = stand.file("out.json", br#"{"kN": 11}"#);
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().settings.blind_check = true;
+        let path = out.clone();
+        stand::model(&mut stand, move |n, _| match n {
+            0 => (
+                "write_file",
+                format!(r#"{{"path": "{path}", "content": "{{\"kN\": 10}}"}}"#),
+            ),
+            _ => ("finish", stand::FINISH.to_string()),
+        });
+        let ends = Instant::now() + crate::second::LEAST * 4;
+        crate::second::work(&stand.desk, 5, ends).unwrap();
+        stand.package("p", &[&out], &["R1"], State::Integrated("s".into()));
+        close(&stand.desk, &stand.desk.session, &Ok("done".to_string())).unwrap();
+        let all: Vec<u8> = compile(&stand.folder)
+            .unwrap()
+            .into_values()
+            .flatten()
+            .collect();
+        assert!(String::from_utf8_lossy(&all).contains("1 integrations by the lead"));
+
+        let app = std::path::PathBuf::from(stand.app());
+        let said = replay(&stand.folder, Some(&app)).unwrap();
+        let entries = |what: &str| -> Vec<usize> {
+            said.iter()
+                .filter(|l| l.starts_with("same") && l.contains(what))
+                .filter_map(|l| l.strip_suffix(" entries replayed"))
+                .filter_map(|l| l.rsplit(' ').next()?.parse().ok())
+                .collect()
+        };
+        for what in ["run ", "coord-"] {
+            let counts = entries(what);
+            assert!(
+                !counts.is_empty() && counts.iter().all(|n| *n > 1),
+                "{said:?}"
+            );
+        }
+        assert!(
+            said.iter().any(|l| l.contains("as it was handed in")),
+            "{said:?}"
+        );
+        assert!(
+            !said.iter().any(|l| l.contains("another build")),
+            "{said:?}"
+        );
+
+        std::fs::write(&out, "{}").unwrap();
+        let said = replay(&stand.folder, Some(&app)).unwrap_err();
+        assert!(said.iter().any(|l| l.contains("not the file")), "{said:?}");
+        let _ = std::fs::remove_dir_all(crate::packet::Packet::root_of(crate::second::SECOND));
     }
 }

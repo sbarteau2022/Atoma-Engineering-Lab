@@ -345,6 +345,156 @@ pub(crate) fn is_separator(cells: &[&str]) -> bool {
 mod tests {
     use super::*;
 
+    /// `~` marks a blanked byte.
+    #[test]
+    fn comments_and_literals_are_blanked_by_the_language() {
+        // (source, Rust, C)
+        let cases: &[(&str, &str, &str)] = &[
+            ("a // x\nb", "a ~~~~\nb", "a ~~~~\nb"),
+            ("a // x\\\ny\nz", "a ~~~~~\ny\nz", "a ~~~~~\n~\nz"),
+            (
+                "// x\\\r\ny\\\nz\nw",
+                "~~~~~~\ny\\\nz\nw",
+                "~~~~~~\n~~\n~\nw",
+            ),
+            ("// x\\", "~~~~~", "~~~~~"),
+            (
+                "a /* b /* c */ d */ e",
+                "a ~~~~~~~~~~~~~~~~~ e",
+                "a ~~~~~~~~~~~~ d */ e",
+            ),
+            ("a /* b\nc", "a ~~~~\n~", "a ~~~~\n~"),
+            ("f(\"a\\\"b\", x)", "f(\"~~~~\", x)", "f(\"~~~~\", x)"),
+            ("x = \"ab", "x = \"~~", "x = \"~~"),
+            ("'\"' y 'a z", "'~' y 'a z", "'~' y 'a z"),
+            ("'\\'' y", "'~~' y", "'~~' y"),
+            ("é r\"\\\" // c", "é r\"~\" ~~~~", "é r\"~~~~~~~"),
+            (
+                "x r#\"a\"b\"# // c",
+                "x r#\"~~~\"# ~~~~",
+                "x r#\"~\"b\"~~~~~~",
+            ),
+            ("br##\"a\"#\"## k", "br##\"~~~\"## k", "br##\"~\"#\"~~~~"),
+            ("cr\"\\\" k", "cr\"~\" k", "cr\"~~~~"),
+            ("R\"x(a)\" )x\" k", "R\"~~~~\" )x\"~~", "R\"x(~~~~)x\" k"),
+            ("u8R\"(a\"b)\" k", "u8R\"~~\"b)\"~~", "u8R\"(~~~)\" k"),
+            ("LR\"(\\)\" k", "LR\"~~~\" k", "LR\"(~)\" k"),
+        ];
+        for (src, rust, c) in cases {
+            for (is_rust, want) in [(true, rust), (false, c)] {
+                let want = want.replace('~', " ");
+                assert_eq!(blank(src, is_rust, true), want, "{src:?} rust {is_rust}");
+            }
+        }
+        assert_eq!(blank("a(\"b\") // c", true, false), "a(\"b\")     ");
+        assert_eq!(blank("r\"/*\" k", true, false), "r\"/*\" k");
+    }
+
+    #[test]
+    fn a_raw_string_is_not_the_end_of_a_name() {
+        let at = |s: &str, rust| opens_raw(s.as_bytes(), s.find(['r', 'R']).unwrap(), rust);
+        for s in ["r\"", " r\"", "(r\""] {
+            assert!(at(s, true), "{s}");
+        }
+        for s in ["ar\"", "_r\"", "1r\""] {
+            assert!(!at(s, true), "{s}");
+        }
+        for s in ["R\"", " R\"", "uR\"", "UR\"", "LR\"", "8R\""] {
+            assert!(at(s, false), "{s}");
+        }
+        for s in ["xR\"", "_R\""] {
+            assert!(!at(s, false), "{s}");
+        }
+        assert!(!at("r\"", false));
+        assert!(!at("R\"", true));
+    }
+
+    #[test]
+    fn a_fence_closes_on_its_own_mark_alone() {
+        // Each line, and whether it is inside a block.
+        let doc = [
+            ("a", false),
+            ("``x``", false),
+            ("``` a`b", false),
+            ("```", true),
+            ("x", true),
+            ("~~~", true),
+            ("``` x", true),
+            ("````", true),
+            ("b", false),
+            ("~~~~ a`b", true),
+            ("~~~", true),
+            ("  ~~~~  ", true),
+            ("c", false),
+        ];
+        let mut fence = Fence::default();
+        for (n, (line, inside)) in doc.iter().enumerate() {
+            assert_eq!(fence.holds(line), *inside, "line {n} {line:?}");
+        }
+    }
+
+    #[test]
+    fn a_section_is_under_the_heading_of_its_level() {
+        let got = |doc: &str| {
+            section(doc, "## 9")
+                .unwrap()
+                .map(|l| l.iter().map(|r| r.1).collect::<Vec<_>>().join(","))
+        };
+        assert_eq!(
+            got("## 9. T\na\n### 9.1\nb\n# c\nd"),
+            Some("a,### 9.1,b".into())
+        );
+        assert_eq!(got("##  9 T\na\n#x\n## 10\nd"), Some("a,#x".into()));
+        for other in [
+            "##9\na",
+            "### 9\na",
+            "# 9\na",
+            "## 9.1\na",
+            "## 90\na",
+            "## 9b\na",
+            "```\n## 9\n```",
+        ] {
+            assert_eq!(got(other), None, "{other}");
+        }
+        assert!(section("## 9\n## 9.\n", "## 9").is_err());
+    }
+
+    #[test]
+    fn a_row_of_one_cell_is_a_row() {
+        assert_eq!(cells("| a |"), Some(vec!["a"]));
+        assert_eq!(cells("||"), Some(vec![""]));
+        assert_eq!(cells("|"), None);
+        assert_eq!(cells("| a \\| b |"), Some(vec!["a \\| b"]));
+    }
+
+    #[test]
+    fn walk_reads_a_target_that_holds_sources_or_that_git_keeps() {
+        let dir = std::env::temp_dir().join(format!("om-freeze-walk2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let made = crate::freeze::git_command(&dir, &["init", "--quiet"]).output();
+        assert!(made.unwrap().status.success());
+        for sub in ["src/target", "examples/x/target", "target"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join("f.rs"), "").unwrap();
+        }
+        let seen = |exclude: &str| {
+            fs::write(dir.join(".git/info/exclude"), exclude).unwrap();
+            let mut seen = Vec::new();
+            walk_files(&dir, |p| {
+                seen.push(p.strip_prefix(&dir).unwrap().to_path_buf());
+                Ok(())
+            })
+            .unwrap();
+            seen.sort();
+            seen
+        };
+        let kept = ["examples/x/target/f.rs", "src/target/f.rs"].map(PathBuf::from);
+        assert_eq!(seen("target/\n"), kept);
+        assert_eq!(seen("").len(), 3);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn cells_need_both_pipes() {
         assert_eq!(cells("| a | b |"), Some(vec!["a", "b"]));

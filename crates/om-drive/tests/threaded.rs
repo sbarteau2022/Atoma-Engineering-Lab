@@ -767,3 +767,49 @@ fn the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read() {
         assert!(plain.iter().all(|r| r.0.len() == 6));
     });
 }
+
+/// A token stream read as an iterator and as a future gives the request's
+/// tokens, the ones a stream collected whole gives.
+#[test]
+fn a_stream_read_one_token_at_a_time_gives_what_collecting_it_gives() {
+    let f = Fixture::new(false);
+    let service = Service::spawn(
+        drive_config(&f, Shape::small(), Mode::Shadow),
+        f.spec.clone(),
+        f.identity.clone(),
+        4,
+    )
+    .unwrap();
+    let handle = service.handle();
+    let ask = || {
+        handle
+            .submit(om_drive::SubmitSpec {
+                prompt: prompt(1, 9),
+                max_new_tokens: 5,
+                sampling: om_sched::types::RequestSampling::Greedy,
+                stop_tokens: Vec::new(),
+                cache_salt: Vec::new(),
+                deadline: None,
+                spans: None,
+                lane: om_sched::types::Lane::interactive(),
+            })
+            .unwrap()
+    };
+    let (whole, _) = ask().collect();
+    assert_eq!(whole.len(), 5);
+    assert_eq!(Iterator::collect::<Vec<u32>>(ask()), whole);
+    let mut stream = ask();
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    let mut got = Vec::new();
+    loop {
+        let next = std::future::Future::poll(std::pin::pin!(stream.recv()), &mut cx);
+        match next {
+            std::task::Poll::Ready(Some(t)) => got.push(t),
+            std::task::Poll::Ready(None) => break,
+            std::task::Poll::Pending => std::thread::yield_now(),
+        }
+    }
+    assert_eq!(got, whole);
+    service.shutdown(ShutdownMode::Drain, None).unwrap();
+}

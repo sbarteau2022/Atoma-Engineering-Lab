@@ -147,7 +147,7 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 type Body = BoxBody<Bytes, Infallible>;
 
 /// Limits and timeouts of the listener, all enforced, and the machine record.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ServerConfig {
     /// Largest request body accepted, in bytes (413 above it).
     pub max_body_bytes: usize,

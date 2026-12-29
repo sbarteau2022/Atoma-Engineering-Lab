@@ -474,3 +474,16 @@ impl EngineHandle {
         Ok((id, rx, ticket))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Liveness;
+
+    #[test]
+    fn what_closes_the_record_is_read_back() {
+        let watch = Liveness::default();
+        assert_eq!(watch.record_closed(), None);
+        watch.record().set("full").unwrap();
+        assert_eq!(watch.record_closed(), Some("full"));
+    }
+}

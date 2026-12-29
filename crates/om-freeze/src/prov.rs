@@ -454,6 +454,106 @@ mod tests {
     use super::*;
 
     #[test]
+    fn code_is_what_is_left_of_a_line_without_its_comments() {
+        let sh = |t: &str| code_lines(t, Style::Hash, false).join("\n");
+        let py = |t: &str| code_lines(t, Style::Hash, true).join("\n");
+        for (src, want) in [
+            ("a $# ${y#z} b#c # d", "a $# ${y#z} b#c "),
+            ("a;#x\nb|#x\nc&#x\n(#x\n)#x\n#x", "a;\nb|\nc&\n(\n)\n"),
+            ("a '#' \"#\" b", "a '#' \"#\" b"),
+            ("\"a\\\" # b\" c # d", "\"a\\\" # b\" c "),
+            ("'a' #b", "'a' "),
+            ("\"\"\" #b", "\"\"\" #b"),
+        ] {
+            assert_eq!(sh(src), want, "{src:?}");
+        }
+        for (src, want) in [
+            ("a#b", "a"),
+            ("x \"\"\"d # e\"\"\" y # z", "x  y "),
+            ("x = '''\nd\n'' '\n''' + 1", "x = \n\n\n + 1"),
+            ("\"\"\"\"d\"\"\" z", " z"),
+            ("\"d\" \"\" 'e' '' #f", "\"d\" \"\" 'e' '' "),
+            ("\"a\"\"b\" c", "\"a\"\"b\" c"),
+            ("é = '#é\\'#' #é", "é = '#é\\'#' "),
+        ] {
+            assert_eq!(py(src), want, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_of_the_row_lose_their_marks() {
+        let doc = |s04: &str| {
+            format!(
+                "### 0.4 x\n{s04}\n| G-SYN | tagged `aa`, bb. cc; or dd and ee in a shipped path |\n"
+            )
+        };
+        let words = read_forbidden_words(&doc("unfaked")).unwrap();
+        assert_eq!(words, ["aa", "bb", "cc", "dd", "ee"]);
+        let words = read_forbidden_words(&doc("A Fake.")).unwrap();
+        assert_eq!(words.len(), 6);
+    }
+
+    #[test]
+    fn each_kind_of_file_is_read_as_its_own() {
+        let dir = std::env::temp_dir().join(format!("om-freeze-prov-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // (file, text, whether its head comment is missing)
+        let files = [
+            ("Dockerfile.x", "x", true),
+            ("Makefile", "x", true),
+            ("a.rs", "x", true),
+            ("b.md", "x", false),
+            ("notes", "x", false),
+            ("run", "#!/bin/sh\n\"\"\"Provenance: a.\"\"\"\n", true),
+            ("run2", "#!/bin/sh\n# Provenance: a.\n", false),
+            (
+                "tool",
+                "#!/usr/bin/env python3\n\"\"\"Provenance: a.\"\"\"\n",
+                false,
+            ),
+        ];
+        for (name, text, _) in files {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let found = check_prov_syn_with(&dir, &["."], &[]).unwrap();
+        let got: Vec<String> = found
+            .iter()
+            .map(|f| match f {
+                Finding::MissingProvenance { file } => file.display().to_string(),
+                other => panic!("{other}"),
+            })
+            .collect();
+        let want: Vec<String> = files
+            .iter()
+            .filter(|f| f.2)
+            .map(|f| f.0.to_string())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn findings_come_by_file_line_and_word() {
+        let word = |file: &str, line, word: &str| Finding::ForbiddenWord {
+            file: file.into(),
+            line,
+            word: word.into(),
+            ident: String::new(),
+        };
+        let want = [
+            Finding::MissingProvenance { file: "a".into() },
+            word("a", 1, "a"),
+            word("a", 1, "b"),
+            word("a", 2, "a"),
+            word("b", 1, "a"),
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
+
+    #[test]
     fn read_forbidden_words_pulls_from_the_g_syn_row_and_section_0_4() {
         let doc = "\
 ### 0.4 What it means

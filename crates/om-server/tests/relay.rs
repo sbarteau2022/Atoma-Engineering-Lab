@@ -754,7 +754,16 @@ fn an_answer_the_relay_does_not_pass_on_is_a_recorded_fault_of_its_own() {
     let (srv, addr) = live(&upstream, &run.0, &[]);
     let got = answers(addr);
     assert_eq!(srv.terminate().0, 0);
-    for ((status, body), (said, _)) in got.iter().zip(&want) {
+    for ((status, body), (said, why)) in got.iter().zip(&want) {
+        // The client is told why, in words of the kind.
+        let words = match why {
+            Interim => "below 200",
+            Redirect => "follows no redirect",
+            ProxyLogin => "about a proxy",
+            ContentCoding => "content coding",
+            TransferCoding => "transfer coding",
+        };
+        assert!(body.contains(words), "{said}: {body}");
         assert_eq!(status, "HTTP/1.1 502 Bad Gateway", "{said}: {body}");
         assert!(body.contains(r#""code":"upstream_not_passed""#), "{body}");
         assert!(
@@ -766,6 +775,14 @@ fn an_answer_the_relay_does_not_pass_on_is_a_recorded_fault_of_its_own() {
         assert_eq!(status[9..12], want.to_string());
     }
     let v = relay::verify(&run.0).unwrap();
+    // The record says where it asked.
+    assert!(
+        v.header
+            .iter()
+            .any(|(k, at)| k == "upstream" && at.starts_with("http://127.0.0.1:")),
+        "{:?}",
+        v.header
+    );
     let held: Vec<_> = v.exchanges.iter().filter_map(|e| e.not_passed).collect();
     assert_eq!(held, want);
     assert!(outcomes(&v)[..want.len()]
@@ -1971,6 +1988,9 @@ fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential()
     for words in ["relay record: exchanges=1 ", "auth: 4 decisions, head "] {
         assert!(lines.iter().any(|l| l.contains(words)), "{lines:#?}");
     }
+    // Nothing was refused too fast to record, so nothing is said of it.
+    let spared = "more requests with no right credential";
+    assert!(!lines.iter().any(|l| l.contains(spared)), "{lines:#?}");
     // Neither secret is in any file: the record, the log or its head.
     let mut files = Vec::new();
     every_file(&dir.0, &mut files);
@@ -2150,4 +2170,182 @@ fn a_crash_between_the_steps_of_an_exchange_is_read_or_named_by_verify() {
     // The new head in place.
     std::fs::write(at("relay.head"), &head).unwrap();
     assert_eq!(verified(), Ok(2));
+}
+
+/// One record, and what each reader of it prints: the report, the drafting
+/// walk and the load on an engine. Its exchanges are a reply, a longer reply
+/// to the same context, a call, a body that is no chat completion, a refusal
+/// of the upstream and a request this template cannot render.
+#[test]
+fn the_readers_of_one_record_print_these() {
+    use om_torus::recall_store::{Pieces, Rule, Store, CARD_PARAMS};
+    let ask = |messages: &str| {
+        format!(r#"{{"model":"up-model","messages":[{messages}],"temperature":0,"max_tokens":64}}"#)
+    };
+    let user = |c: &str| format!(r#"{{"role":"user","content":"{c}"}}"#);
+    let long = "xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzq";
+    let asks = [
+        ask(&user("abc")),
+        ask(&format!(
+            r#"{},{{"role":"assistant","content":"ab"}},{}"#,
+            user("abc"),
+            user("aa")
+        )),
+        ask(&user("b")),
+        ask(&user("bb")),
+        ask(&user("c")),
+        ask(&user("ab")).replace(
+            r#""temperature":0"#,
+            r#""tools":[{"type":"function","function":{"name":"f"}}],"temperature":0"#,
+        ),
+    ];
+    let usage = |text: &str| {
+        completion(text, 10, 2).replace(
+            r#""total_tokens":12"#,
+            r#""total_tokens":12,"prompt_tokens_details":{"cached_tokens":4}"#,
+        )
+    };
+    let upstream = Upstream::start(vec![
+        Reply::Json(200, usage(long)),
+        Reply::Json(200, usage("xyzxyzxyzxyzxyz")),
+        Reply::Json(200, tool_call("f", "{}")),
+        Reply::Json(200, "{}".into()),
+        Reply::Json(429, "{}".into()),
+        Reply::Json(200, completion("ab", 8, 1)),
+    ]);
+    let run = Dir::new("relay-readers");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for ask in &asks {
+        http(addr, "POST", "/v1/chat/completions", ask);
+    }
+    assert_eq!(srv.terminate().0, 0);
+
+    // A harness run of two requests, one of them in the record.
+    let harness = Dir::new("relay-readers-harness");
+    std::fs::create_dir(harness.file("transcript")).unwrap();
+    std::fs::write(harness.file("transcript/1-request.json"), &asks[0]).unwrap();
+    std::fs::write(harness.file("transcript/2-request.json"), "{}").unwrap();
+    std::fs::write(harness.file("run.txt"), "one\ntwo\n").unwrap();
+
+    let edge = om_server::TextEdge::new(
+        om_transduce::compile(&vocabulary()).unwrap(),
+        tool_template(),
+        vec![259],
+    )
+    // A served name: the report asks its own edge without the upstream's.
+    .named("served");
+    // A template that does not render the reply after its prompt says where.
+    let reply = serde_json::json!({"role": "assistant", "content": long});
+    let e = text_edge()
+        .forced_reply(asks[0].as_bytes(), &reply)
+        .unwrap_err();
+    assert!(e.to_string().contains("first_difference=6)"), "{e}");
+    let program = edge.program();
+    let ids = |s: &str| program.ingress(s.as_bytes()).unwrap().ids;
+    let session = ids(&format!("a:{long}"));
+    let pieces = Pieces::from_fn(program.id_count(), |id| program.bytes_of(id)).unwrap();
+    let store = Store::build_named(CARD_PARAMS, &[session], pieces, vec![[5; 32]]).unwrap();
+    let limits = om_server::ServerConfig::default();
+    let inputs = |rule, harness_run| Inputs {
+        text: Some(&edge),
+        recall: Some((&store, rule)),
+        harness_run,
+        max_prompt_tokens: limits.max_prompt_tokens,
+        max_new_tokens: limits.max_new_tokens,
+    };
+    // What names this run (its head, its folders, its times) is left out.
+    let steady = |text: String| -> String {
+        let lines = text.lines().filter(|l| {
+            ![
+                "relay record",
+                "  verified:",
+                "  mode=",
+                "  upstream_ms",
+                "record head",
+                "relay-load ",
+                "harness run",
+            ]
+            .iter()
+            .any(|p| l.starts_with(p))
+        });
+        lines.map(|l| format!("{l}\n")).collect()
+    };
+    let with_harness = steady(report(&run.0, &inputs(Rule::Freq, Some(&harness.0))).unwrap());
+    let scoped = steady(report(&run.0, &inputs(Rule::Scope, None)).unwrap());
+    let stores = [("a".to_string(), store.clone())];
+    let walked = steady(om_server::draft_walk::report(&run.0, &edge, &stores).unwrap());
+
+    // The load: an engine that commits what it is given, and one that does not.
+    let load = |wrong: bool| {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (engine, mut asked) = om_server::EngineHandle::channel(1);
+        let answer = async {
+            let mut n = 0;
+            while let Some(sub) = asked.recv().await {
+                n += 1;
+                let mut reply = sub.request.forced.clone().unwrap();
+                if wrong {
+                    reply[1] += 1;
+                }
+                sub.ticket.set(n).unwrap();
+                for t in reply {
+                    sub.events.send(om_server::Event::Token(t)).await.unwrap();
+                }
+                let done = om_server::Event::Done {
+                    reason: om_server::FinishReason::Stop,
+                    prefix_hit_tokens: n as u32,
+                };
+                sub.events.send(done).await.unwrap();
+            }
+        };
+        rt.block_on(async {
+            let drive = async {
+                let load = om_server::relay_load::drive(&run.0, &edge, &engine).await;
+                drop(engine);
+                load
+            };
+            tokio::join!(drive, answer).0
+        })
+    };
+    let refused = load(true).unwrap_err();
+    assert!(refused.contains("first_difference=1)"), "{refused}");
+    let loaded = steady(load(false).unwrap().render(&run.0));
+
+    let all = [with_harness, scoped, walked, loaded].join("----\n");
+    let want = include_str!("fixtures/relay-readers.txt");
+    assert_eq!(all, want, "{all}");
+}
+
+/// The report lists at most 32 requests that rewrite their context, says so
+/// only past 32, and has no such line for a single request.
+#[test]
+fn the_report_lists_thirty_two_rewrites_and_says_when_there_are_more() {
+    let edge = text_edge();
+    let limits = om_server::ServerConfig::default();
+    for (n, want) in [(1, None), (33, Some(false)), (34, Some(true))] {
+        let upstream = Upstream::start((0..n).map(|_| Reply::Json(429, "{}".into())).collect());
+        let run = Dir::new("relay-rewrites");
+        let (srv, addr) = live(&upstream, &run.0, &[]);
+        for i in 0..n {
+            let ask = format!(
+                r#"{{"messages":[{{"role":"user","content":"{i} other"}}],"temperature":0,"max_tokens":4}}"#
+            );
+            http(addr, "POST", "/v1/chat/completions", &ask);
+        }
+        assert_eq!(srv.terminate().0, 0);
+        let inputs = Inputs {
+            text: Some(&edge),
+            max_prompt_tokens: limits.max_prompt_tokens,
+            max_new_tokens: limits.max_new_tokens,
+            ..Inputs::default()
+        };
+        let text = report(&run.0, &inputs).unwrap();
+        // A refusal of the upstream is no reply of a wrong shape.
+        assert!(
+            text.contains("not in the chat-completion shape: 0\n"),
+            "{text}"
+        );
+        let line = text.lines().find(|l| l.contains("that rewrite earlier"));
+        assert_eq!(line.map(|l| l.contains("(first 32)")), want, "{n}: {text}");
+    }
 }

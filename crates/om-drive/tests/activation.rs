@@ -637,3 +637,32 @@ fn a_short_activation_is_refused_with_what_was_needed_and_what_is_there() {
         assert!(e.contains(part), "{part}: {e}");
     }
 }
+
+/// Two runs that start from other width seeds state it.
+#[test]
+fn an_activation_states_the_digest_of_its_width_seeds() {
+    let f = Fixture::new(false);
+    let sched = sched_config(&f, Shape::small());
+    let stated = |ns: u64| {
+        let seeds = WidthSeeds {
+            source: om_ir::digest::Digest32([1; 32]),
+            costs: [(1, ns)].into_iter().collect(),
+        };
+        om_drive::activation::logged_entries(
+            &sched,
+            om_regulator::ir::regulator::Mode::Shadow,
+            om_drive::SchedPolicy::FcfsLaneWidth,
+            Some(&seeds),
+        )
+        .into_iter()
+        .find(|(name, _)| *name == "width_seeds")
+        .and_then(|(_, value)| value)
+        .unwrap()
+    };
+    let (a, b) = (stated(10), stated(11));
+    assert_eq!(
+        (a.len(), a == stated(10), a == b),
+        (64, true, false),
+        "{a} {b}"
+    );
+}

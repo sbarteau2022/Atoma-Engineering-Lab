@@ -206,3 +206,89 @@ fn a_hold_a_cancel_and_a_finish_are_records_with_their_reasons() {
     assert_eq!(reasons[&1], FinishReason::Length);
     assert_eq!(reasons[&2], FinishReason::Cancelled);
 }
+
+/// Under teacher forcing the request's tokens are the forced ones, whatever
+/// the engine sampled, and the run verifies.
+#[test]
+fn a_forced_request_generates_its_forced_reply() {
+    let f = Fixture::new(false);
+    let mut d = open_serial(&f, Shape::small(), Mode::Shadow);
+    let reply = vec![3, 1, 4, 1, 5];
+    let mut r = request(1, prompt(1, 9), 5);
+    r.sampling = om_sched::types::RequestSampling::Forced(reply.clone());
+    d.submit(r).unwrap();
+    run_checked(&mut d).unwrap();
+    assert_eq!(tokens_of(&d.take_ended())[&1], reply);
+    let dir = Dir::new("rec-forced");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}
+
+/// A run that plans a step ahead digests no page the serial run does not, and
+/// reuses what it digested before.
+#[test]
+fn a_step_planned_ahead_reuses_the_digests_of_the_steps_before_it() {
+    let f = Fixture::new(false);
+    let counts = [1u32, 2].map(|depth| {
+        let s = Shape::small();
+        let mut d = om_drive::Driver::open(
+            config(
+                &f,
+                s,
+                Mode::Shadow,
+                om_drive::SchedPolicy::FcfsLazyLru,
+                depth,
+            ),
+            &f.spec,
+            f.identity.clone(),
+        )
+        .unwrap();
+        d.submit(request(1, prompt(1, 40), 20)).unwrap();
+        run_checked(&mut d).unwrap();
+        d.page_digest_counts()
+    });
+    for (hashed, reused) in counts {
+        assert!(reused > 0, "hashed={hashed}, reused={reused}");
+    }
+}
+
+#[test]
+fn a_policy_is_read_back_from_the_name_it_states() {
+    for policy in om_drive::SchedPolicy::ALL {
+        assert_eq!(
+            om_drive::SchedPolicy::from_name(policy.name()),
+            Some(policy)
+        );
+    }
+    assert_eq!(om_drive::SchedPolicy::from_name("fcfs"), None);
+}
+
+/// Ledger parameters are equal when every one of the five is.
+#[test]
+fn ledger_parameters_differ_when_any_one_of_them_does() {
+    use om_drive::ledger::LedgerParams;
+    let p = LedgerParams {
+        rho: 0.1,
+        drive: 0.02,
+        threshold: 5.0,
+        octave: 0.7,
+        amplitude: 1.0,
+    };
+    assert_eq!(p, p);
+    let others = [
+        LedgerParams { rho: 0.2, ..p },
+        LedgerParams { drive: 0.03, ..p },
+        LedgerParams {
+            threshold: 6.0,
+            ..p
+        },
+        LedgerParams { octave: 0.8, ..p },
+        LedgerParams {
+            amplitude: 2.0,
+            ..p
+        },
+    ];
+    for other in others {
+        assert_ne!(p, other);
+    }
+}

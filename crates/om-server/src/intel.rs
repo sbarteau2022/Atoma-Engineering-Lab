@@ -1478,6 +1478,7 @@ mod tests {
             working_reserve_bytes: Some(2 << 30),
             max_running: Some(3),
             checkpoint_stride: Some(4),
+            gpu_throughput: true,
             ..request
         };
         assert_eq!(
@@ -1488,6 +1489,7 @@ mod tests {
                 max_running: Some(3),
                 prefix: PrefixChoice::Dag,
                 checkpoint_stride: Some(4),
+                gpu_throughput: true,
                 ..served
             }
         );
@@ -1593,6 +1595,26 @@ mod tests {
         assert!(text.contains("not a hash of the weights"));
     }
 
+    /// What a hole asks of the operator is asked only while it is unstated,
+    /// and a decode pass needs a context of two.
+    #[test]
+    fn a_stated_budget_is_not_asked_for_again() {
+        for (hole, budget, reserve, asks) in [
+            (HoleId::Accel01, None, Some(1), "state --device-budget"),
+            (HoleId::Calib01, Some(1), None, "state --working-reserve"),
+        ] {
+            assert!(what_would_fill(hole, budget, reserve).contains(asks));
+            let given = what_would_fill(hole, Some(1), Some(1));
+            assert!(!given.contains(asks), "{given}");
+        }
+        assert_eq!(
+            (stated(Some(5)), stated(None)),
+            ("5".into(), "not stated".into())
+        );
+        assert!(bands_of(Phase::Decode, 1).is_empty());
+        assert!(!bands_of(Phase::Decode, 2).is_empty());
+    }
+
     #[test]
     fn the_weights_digest_is_reported_only_when_asked_and_refused_without_weights() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
@@ -1620,6 +1642,11 @@ mod tests {
 
         let silent = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         assert!(!silent.contains("weights_digest="), "{silent}");
+        // A weight file that cannot be described is not said to be missing.
+        assert!(
+            !silent.contains("there is no weight file to describe"),
+            "{silent}"
+        );
         let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &asked).unwrap();
         let line = text
             .lines()

@@ -279,3 +279,133 @@ pub fn restore(root: &Path, snap: &[u8]) -> Result<(), OmError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("om-frontier-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn file(mode: u32) -> File {
+        File {
+            bytes: b"x".to_vec(),
+            mode,
+        }
+    }
+
+    #[test]
+    fn a_scope_path_is_relative_specific_and_outside_the_loop() {
+        let check = |p: &str| check_scope_path(p.as_bytes()).err().unwrap_or_default();
+        for good in ["a", "a/b/", "src/.x", "a/.git", "targets"] {
+            assert_eq!(check(good), "", "{good}");
+        }
+        for (bad, why) in [
+            ("", "everything"),
+            ("/", "everything"),
+            (".", "everything"),
+            ("*", "everything"),
+            ("**/", "everything"),
+            ("/a", "not relative"),
+            ("a\\b", "not relative"),
+            ("a//b", "part"),
+            ("./a", "part"),
+            ("a/..", "part"),
+            (".git/x", "own folder"),
+            (LOOP_DIR, "own folder"),
+            ("a/target", "build output"),
+        ] {
+            assert!(check(bad).contains(why), "{bad:?}: {}", check(bad));
+        }
+        assert!(check_scope_path(b"a\xff").is_err());
+    }
+
+    #[test]
+    fn a_file_differs_by_its_bytes_or_by_who_may_run_it() {
+        for mode in [0o100, 0o010, 0o001, 0o755] {
+            assert_ne!(file(mode), file(0o644), "{mode:o}");
+            assert_eq!(file(mode), file(0o111), "{mode:o}");
+        }
+        assert_eq!(file(0o600), file(0o666));
+        assert!(build_output("a/node_modules/b"));
+        assert!(!build_output("a/targets"));
+    }
+
+    #[test]
+    fn a_write_keeps_the_mode_and_follows_the_executable_bit() {
+        let d = dir("modes");
+        let mode = |p: &str| fs::metadata(d.join(p)).unwrap().permissions().mode() & 0o777;
+        // (the mode there, the mode written, the mode after)
+        for (there, wanted, after) in [
+            (0o644, 0o755, 0o755),
+            (0o600, 0o755, 0o700),
+            (0o640, 0o700, 0o750),
+            (0o755, 0o644, 0o644),
+            (0o750, 0o600, 0o640),
+            (0o600, 0o666, 0o600),
+            (0o700, 0o755, 0o700),
+        ] {
+            fs::write(d.join("f"), "").unwrap();
+            fs::set_permissions(d.join("f"), fs::Permissions::from_mode(there)).unwrap();
+            write_file(&d, "f", &file(wanted)).unwrap();
+            assert_eq!(mode("f"), after, "{there:o} {wanted:o}");
+        }
+        write_file(&d, "new/f", &file(0o750)).unwrap();
+        assert_eq!(mode("new/f"), 0o750);
+        // What cannot be looked at is not taken for absent.
+        symlink("loop", d.join("loop")).unwrap();
+        assert!(write_file(&d, "loop", &file(0o644)).is_err());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_gives_way_only_when_it_holds_build_output_alone() {
+        let d = dir("folders");
+        fs::create_dir_all(d.join("a/target")).unwrap();
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(d.join("a/b/keep"), "").unwrap();
+        fs::write(d.join("a/target/o"), "").unwrap();
+        assert!(write_file(&d, "a", &file(0o644)).is_err());
+        assert!(d.join("a/b/keep").is_file());
+        fs::remove_file(d.join("a/b/keep")).unwrap();
+        fs::write(d.join("a/b/__pycache__"), "").unwrap();
+        write_file(&d, "a", &file(0o644)).unwrap();
+        assert!(d.join("a").is_file());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_snapshot_reads_back_and_nothing_may_follow_it() {
+        let tree: Tree = [("a", 0o644), ("b", 0o755), ("c", 0o600), ("d", 0o645)]
+            .map(|(p, m)| (p.to_string(), file(m)))
+            .into();
+        let paths: Vec<String> = ["a", "b", "c", "d", "gone"].map(String::from).into();
+        // The usual mode is tag 1 and carries no mode.
+        assert_eq!(
+            state(&tree, &paths[..1]),
+            [&[1, 0, 0, 0, 1, 0, 0, 0, b'a', 1][..], &{
+                let mut e = Enc::default();
+                e.bytes(&tree["a"].bytes);
+                e.0
+            }]
+            .concat()
+        );
+        let mut snap = state(&tree, &paths);
+        let back = read_state(&snap).unwrap();
+        let modes: Vec<Option<u32>> = back
+            .iter()
+            .map(|(_, f)| f.as_ref().map(|f| f.mode))
+            .collect();
+        assert_eq!(
+            modes,
+            [Some(0o644), Some(0o755), Some(0o600), Some(0o645), None]
+        );
+        snap.push(0);
+        assert!(read_state(&snap).is_err());
+    }
+}

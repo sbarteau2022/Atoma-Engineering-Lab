@@ -183,3 +183,62 @@ pub fn write_views(dir: &Path, log: &FrontierLog, blobs: &Blobs) -> Result<(), O
     write_replace(&dir.join("GOAL.md"), goal_page(log, blobs).as_bytes(), None)?;
     write_replace(&dir.join("LOG.md"), log_lines(log, blobs).as_bytes(), None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{EntryReason, GateEnd, Usage};
+    use om_ir::digest::Digest32;
+
+    #[test]
+    fn the_views_show_readings_verdicts_and_stages() {
+        let d = std::env::temp_dir().join(format!("om-frontier-views-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let open = Event::Open {
+            goal: Digest32::ZERO,
+            entry: EntryReason::Owner,
+            max_rounds: 1,
+            max_tokens: 0,
+            max_millis: 0,
+            skills: Vec::new(),
+        };
+        let mut log = FrontierLog::create(&d, open).unwrap();
+        let blobs = Blobs::open(&d).unwrap();
+        let reading = |name: &str, holdout, passed, value| GateReading {
+            name: name.into(),
+            holdout,
+            passed,
+            value,
+            noise: 0.0,
+            output: Digest32::ZERO,
+            ended: GateEnd::Exited(0),
+        };
+        let line = readings_line(&[
+            reading("a", false, true, Some(2.0)),
+            reading("b", true, false, None),
+        ]);
+        assert!(line.contains("a=PASS 2"), "{line}");
+        assert!(line.contains("b (holdout)=FAIL"), "{line}");
+        log.append(Event::OrderDone {
+            round: 1,
+            order: b"o1".to_vec(),
+            signature: Digest32::ZERO,
+            contract: Digest32::ZERO,
+            verdict: OrderVerdict::GateFailed(b"the-gate".to_vec()),
+            usage: Usage::default(),
+            readings: Vec::new(),
+        })
+        .unwrap();
+        assert!(log_lines(&log, &blobs).contains(": the-gate\n"));
+        let page = goal_page(&log, &blobs);
+        assert!(page.contains("Status: open"), "{page}");
+        assert!(page.contains("research: not started"), "{page}");
+        let why = blobs.put(b"the reason").unwrap();
+        log.append(Event::Close {
+            status: Status::Blocked(why),
+        })
+        .unwrap();
+        assert!(goal_page(&log, &blobs).contains("Status: BLOCKED: the reason"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

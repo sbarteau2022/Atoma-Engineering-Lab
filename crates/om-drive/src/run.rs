@@ -767,9 +767,9 @@ fn read(dir: &Path, file: &str) -> Result<Vec<u8>, OmError> {
     })
 }
 
+/// Whether two results of one plan answer alike.
 fn same_result(a: &StepResult, b: &StepResult) -> bool {
-    a.plan_id == b.plan_id
-        && a.status == b.status
+    a.status == b.status
         && a.seqs == b.seqs
         && a.tokens == b.tokens
         && a.receipt_sha256 == b.receipt_sha256
@@ -1477,18 +1477,13 @@ fn verify_run_inner(
     // regulator is asked in the same order. A plan the log says failed whole
     // is not given to the engine (the live failure may have been injected);
     // its forward decision is still made where the live run made it.
-    let outcome_of = |plan_id: u64, from: usize| -> Option<(usize, &InputEvent)> {
-        receipts[from..]
-            .iter()
-            .enumerate()
-            .find_map(|(k, r)| match &r.body().event {
-                e @ InputEvent::StepResult(res) if res.plan_id == plan_id => Some((from + k, e)),
-                e @ InputEvent::StepFailed { plan_id: p, .. } if *p == plan_id => {
-                    Some((from + k, e))
-                }
-                _ => None,
-            })
-    };
+    let failed_with: BTreeMap<u64, i32> = receipts
+        .iter()
+        .filter_map(|r| match &r.body().event {
+            InputEvent::StepFailed { plan_id, status } => Some((*plan_id, *status)),
+            _ => None,
+        })
+        .collect();
     while i < receipts.len() {
         let event = receipts[i].body().event.clone();
         match &event {
@@ -1503,28 +1498,14 @@ fn verify_run_inner(
                 let out = pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
                 check(&pipe, i)?;
                 if let Output::Plan { plan, .. } = out {
-                    match outcome_of(plan.plan_id(), i + 1) {
-                        // Packet WAL-1. The run stopped with this plan in
-                        // flight: it was handed over, as here, and never
-                        // finished.
-                        None if unclosed.is_some() => {
-                            pipe.submit(&plan).map_err(|e| named("engine", e))?
-                        }
-                        None => {
-                            return Err(refuse(
-                                "drive.verify",
-                                "the log ends with a plan whose result was never logged",
-                                format!(
-                                    "file={FILE_INPUTS}, receipt={i}, plan_id={}",
-                                    plan.plan_id()
-                                ),
-                            ));
-                        }
-                        Some((_, InputEvent::StepFailed { status, .. })) => {
-                            pipe.submit_as_failed(&plan, *status)
-                                .map_err(|e| named(FILE_CORE, e))?;
-                        }
-                        Some(_) => pipe.submit(&plan).map_err(|e| named("engine", e))?,
+                    // Packet WAL-1. A plan with no logged outcome was in
+                    // flight as the run stopped: handed over, as here, and
+                    // never finished. In a closed run it is refused below.
+                    match failed_with.get(&plan.plan_id()) {
+                        Some(&status) => pipe
+                            .submit_as_failed(&plan, status)
+                            .map_err(|e| named(FILE_CORE, e))?,
+                        None => pipe.submit(&plan).map_err(|e| named("engine", e))?,
                     }
                     in_flight.push_back(plan);
                 }
@@ -1810,5 +1791,16 @@ struct TempDir(std::path::PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_replay_s_store_is_removed_with_it() {
+        let dir = std::env::temp_dir().join(format!("om-temp-dir-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("points")).unwrap();
+        drop(super::TempDir(dir.clone()));
+        assert!(!dir.exists());
     }
 }

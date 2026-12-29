@@ -966,13 +966,7 @@ fn check_plan(
     let mut ids: Vec<&[u8]> = Vec::new();
     for o in orders {
         let id = String::from_utf8_lossy(&o.id);
-        if o.id.is_empty()
-            || o.id.len() > 64
-            || !o
-                .id
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-        {
+        if !crate::gates::plain_name(&o.id) {
             return Err(format!(
                 "order id `{id}` is not 1..=64 bytes of [A-Za-z0-9_-]"
             ));
@@ -1468,4 +1462,182 @@ fn merge(
     let _ = fs::remove_dir_all(&copy);
     let _ = fs::remove_file(&pointer);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{Approval, EntryReason};
+    use om_ir::digest::Digest32;
+
+    fn gate(name: &str) -> Gate {
+        Gate {
+            name: name.into(),
+            program: b"true".to_vec(),
+            args: Vec::new(),
+            metric: None,
+            min: None,
+            repeats: 1,
+            holdout: false,
+            timeout_millis: 1,
+        }
+    }
+
+    fn order(id: &str, allowed: &[&str]) -> Order {
+        Order {
+            id: id.into(),
+            objective: id.into(),
+            allowed_paths: allowed.iter().map(|p| p.as_bytes().to_vec()).collect(),
+            gates: vec![gate("g")],
+        }
+    }
+
+    fn prereg() -> Prereg {
+        Prereg {
+            scope: vec![b"src".to_vec()],
+            gates: vec![gate("g")],
+        }
+    }
+
+    #[test]
+    fn a_preregistration_names_a_scope_and_good_gates() {
+        let t = Path::new("/nonexistent");
+        assert_eq!(check_prereg(&prereg(), t), Ok(()));
+        let says = |f: fn(&mut Prereg), want: &str| {
+            let mut p = prereg();
+            f(&mut p);
+            let e = check_prereg(&p, t).unwrap_err();
+            assert!(e.contains(want), "{e}");
+        };
+        says(|p| p.scope.clear(), "names no path");
+        says(|p| p.scope.push(b"..".to_vec()), "part");
+        says(|p| p.gates.clear(), "visible");
+    }
+
+    #[test]
+    fn a_plan_is_checked_order_by_order() {
+        let t = Path::new("/nonexistent");
+        let check = |orders: &[Order], failed: &[Digest32]| {
+            check_plan(orders, &prereg(), failed, t)
+                .err()
+                .unwrap_or_default()
+        };
+        let one = |id: &str| check(&[order(id, &["src/a"])], &[]);
+        assert_eq!(one("A-b_1"), "");
+        assert_eq!(one(&"a".repeat(64)), "");
+        for bad in ["", "a b", "a.b", &"a".repeat(65)] {
+            assert!(one(bad).contains("is not 1..=64"), "{bad:?}");
+        }
+        let many = |n: usize| {
+            let orders: Vec<Order> = (0..n).map(|i| order(&format!("o{i}"), &["src/"])).collect();
+            check(&orders, &[])
+        };
+        assert!(many(0).contains("not 0"));
+        assert_eq!(many(MAX_ORDERS), "");
+        assert!(many(MAX_ORDERS + 1).contains("not 5"));
+        let a = order("a", &["src/a"]);
+        assert!(check(&[a.clone(), a.clone()], &[]).contains("twice"));
+        assert!(check(&[order("a", &[])], &[]).contains("allows no path"));
+        assert!(check(&[order("a", &["lib"])], &[]).contains("outside"));
+        assert!(check(&[order("a", &["src/.."])], &[]).contains("part"));
+        assert!(check(std::slice::from_ref(&a), &[a.signature()]).contains("failed before"));
+        let mut untimed = a;
+        untimed.gates[0].timeout_millis = 0;
+        assert!(check(&[untimed], &[]).contains("time limit"));
+    }
+
+    #[test]
+    fn progress_counts_failures_decisions_and_the_budget() {
+        let mut p = Progress::default();
+        let usage = Usage {
+            tokens: 1,
+            millis: 1,
+        };
+        let failed = |p: &mut Progress, check: StageCheck| {
+            p.apply_stage_attempt(Stage::Design, 1, Digest32::ZERO, None, &usage, &check);
+            p.stages[Stage::Design as usize].failed
+        };
+        assert_eq!(failed(&mut p, StageCheck::AttemptFailed(Digest32::ZERO)), 1);
+        assert_eq!(failed(&mut p, StageCheck::PreregInvalid(Digest32::ZERO)), 2);
+        assert_eq!(failed(&mut p, StageCheck::TargetChanged), 3);
+        assert_eq!(failed(&mut p, StageCheck::Passed), 3);
+        p.apply_decision(Stage::Design, &Approval::Rejected(Digest32::ZERO));
+        assert_eq!(p.stages[Stage::Design as usize].failed, 4);
+        p.apply_close(&Status::Capped);
+        assert_eq!(p.closed, Some(Status::Capped));
+
+        let over = |tokens: (u64, u64), millis: (u64, u64)| {
+            let p = Progress {
+                max_tokens: tokens.0,
+                max_millis: millis.0,
+                used: Usage {
+                    tokens: tokens.1,
+                    millis: millis.1,
+                },
+                ..Progress::default()
+            };
+            p.over_budget()
+        };
+        // A limit of 0 is none; a limit is reached when it is used up.
+        assert!(!over((0, 9), (0, 9)));
+        assert!(!over((9, 8), (9, 8)));
+        assert!(over((9, 9), (0, 0)));
+        assert!(over((9, 10), (0, 0)));
+        assert!(over((0, 0), (9, 9)));
+        assert!(over((0, 0), (9, 10)));
+    }
+
+    #[test]
+    fn a_stage_reads_the_earlier_documents_and_a_long_enough_one_passes() {
+        let dir = std::env::temp_dir().join(format!("om-frontier-ctx-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let open = Event::Open {
+            goal: Digest32::ZERO,
+            entry: EntryReason::Owner,
+            max_rounds: 1,
+            max_tokens: 0,
+            max_millis: 0,
+            skills: Vec::new(),
+        };
+        let skills = SkillSet::default();
+        let spec = GoalSpec {
+            goal: Vec::new(),
+            entry: EntryReason::Owner,
+            max_rounds: 1,
+            max_tokens: 0,
+            max_millis: 0,
+            skills: Vec::new(),
+            research_skill: None,
+            math_skill: None,
+        };
+        let mut cx = Ctx {
+            target: dir.clone(),
+            dir: dir.clone(),
+            log: FrontierLog::create(&dir, open).unwrap(),
+            blobs: Blobs::open(&dir).unwrap(),
+            skills: &skills,
+            spec: &spec,
+        };
+        let text = cx.blobs.put(b"research").unwrap();
+        assert_eq!(cx.text(&text).unwrap(), b"research");
+        let mut p = Progress::default();
+        p.stages[Stage::Research as usize].approved = Some(text);
+        p.stages[Stage::Design as usize].approved = Some(text);
+        let before = |stage| {
+            let docs = approved_stage_documents(&cx, &p, stage).unwrap();
+            docs.into_iter().map(|d| d.0).collect::<Vec<_>>()
+        };
+        assert_eq!(before(Stage::Research), []);
+        assert_eq!(before(Stage::Design), [Stage::Research]);
+        assert_eq!(
+            before(Stage::Preregistration),
+            [Stage::Research, Stage::Design]
+        );
+        for (len, passes) in [(MIN_DOCUMENT_BYTES - 1, false), (MIN_DOCUMENT_BYTES, true)] {
+            let doc = vec![b'a'; len];
+            let check = stage_check(&mut cx, Stage::Design, &doc, &[], &[], false, &None).unwrap();
+            assert_eq!(check == StageCheck::Passed, passes, "{len}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

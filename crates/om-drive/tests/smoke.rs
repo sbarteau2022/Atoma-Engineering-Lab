@@ -46,3 +46,15 @@ fn workload_runs_and_verifies() {
         println!("{v:?}");
     }
 }
+
+#[test]
+fn a_scheduler_of_another_vocabulary_than_the_engine_s_is_refused() {
+    let f = common::Fixture::new(false);
+    let mut cfg = common::drive_config(&f, common::Shape::small(), Mode::Shadow);
+    cfg.sched.vocab_size += 1;
+    let e = om_drive::Driver::open(cfg, &f.spec, f.identity.clone())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("different vocabulary sizes"), "{e}");
+}

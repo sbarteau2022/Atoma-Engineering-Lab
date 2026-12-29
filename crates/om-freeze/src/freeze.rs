@@ -320,7 +320,7 @@ pub fn utc_date() -> Result<String, String> {
 /// Gregorian date of a Unix timestamp, UTC. Howard Hinnant's `civil_from_days`.
 fn civil_from_unix(secs: u64) -> String {
     let z = (secs / 86_400) as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z / 146_097;
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
     let mut y = yoe as i64 + era * 400;
@@ -353,5 +353,18 @@ mod tests {
         assert_eq!(civil_from_unix(1_709_164_800), "2024-02-29");
         assert_eq!(civil_from_unix(1_709_251_200), "2024-03-01");
         assert_eq!(civil_from_unix(1_797_206_400), "2026-12-14");
+        assert_eq!(civil_from_unix(94608000), "1972-12-31");
+        assert_eq!(civil_from_unix(946598400), "1999-12-31");
+        assert_eq!(civil_from_unix(951782400), "2000-02-29");
+        assert_eq!(civil_from_unix(951868800), "2000-03-01");
+        assert_eq!(civil_from_unix(978220800), "2000-12-31");
+        assert_eq!(civil_from_unix(978307200), "2001-01-01");
+        assert_eq!(civil_from_unix(4007750400), "2096-12-31");
+        assert_eq!(civil_from_unix(4107456000), "2100-02-28");
+        assert_eq!(civil_from_unix(4107542400), "2100-03-01");
+        assert_eq!(civil_from_unix(13569379200), "2399-12-31");
+        assert_eq!(civil_from_unix(13574563200), "2400-02-29");
+        assert_eq!(civil_from_unix(13601001600), "2400-12-31");
+        assert_eq!(civil_from_unix(13601088000), "2401-01-01");
     }
 }
