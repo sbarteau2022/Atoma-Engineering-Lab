@@ -26,15 +26,16 @@ permissions:
 env:
   CRATES: om-fixed om-transduce om-memory om-mind om-dag
   FAULTS_IN: om-mind
-  # A store's engine is behind a feature of its crate. SurrealDB's core takes more memory than the other crates' faults may, and at
-  # the third level of optimisation more than the machine has: its faults are tried one at a time over dependencies built at the first.
+  # A store's engine is behind a feature of its crate. Compiling SurrealDB's core with any optimisation
+  # takes more than 11 GB (run 52566522947): its faults are tried one at a time over dependencies built without, and the memory limit
+  # holds for the test programs, not for the compiler.
   FEATURES: om-memory/edge om-mind/surreal
   JOBS: 1
-  MEMORY_KB: 11000000
-  OPT_LEVEL: 1
+  MEMORY_KB: unlimited
+  OPT_LEVEL: 0
   SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=11000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
 jobs:
   m1:
