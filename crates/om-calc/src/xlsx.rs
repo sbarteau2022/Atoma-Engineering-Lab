@@ -236,7 +236,13 @@ fn book_sheet(name: String, label: &str, book: &Book) -> Result<Sheet, Refused> 
             Some(why) => format!("{}, NOT TO BE USED: {why}", row.state.word()),
             None => row.state.word().to_string(),
         };
-        let same = format!("IF(ABS(C{at}-J{at})<={NEAR}*ABS(J{at}),\"yes\",\"NO\")");
+        // A value that is zero as far as the calculator knows comes out of
+        // binary floating point as a hair beside it: no part of zero.
+        let same = if own.is_zero() {
+            format!("IF(ABS(C{at})<={NEAR},\"yes\",\"NO\")")
+        } else {
+            format!("IF(ABS(C{at}-J{at})<={NEAR}*ABS(J{at}),\"yes\",\"NO\")")
+        };
         rows.push(vec![
             text(e.name.clone()),
             wrapped(state),
@@ -326,7 +332,8 @@ fn recheck_sheet(books: &[(String, Book)], names: &[String]) -> Result<Sheet, Re
                 let tree = expr::parse(&route)?;
                 let second = book.worked(&tree)?;
                 let first = &row.value.si;
-                let part = if first.is_zero() {
+                let zero = first.is_zero();
+                let part = if zero {
                     second.sub(first)?.abs()
                 } else {
                     second.sub(first)?.div(first)?.abs()
@@ -341,7 +348,11 @@ fn recheck_sheet(books: &[(String, Book)], names: &[String]) -> Result<Sheet, Re
                     live(formula(&tree, &cells)?, &second)?,
                     live(cells[row.entry.name.as_str()].clone(), first)?,
                     live(
-                        format!("IF(D{at}=0,ABS(C{at}),ABS((C{at}-D{at})/D{at}))"),
+                        if zero {
+                            format!("ABS(C{at}-D{at})")
+                        } else {
+                            format!("IF(D{at}=0,ABS(C{at}),ABS((C{at}-D{at})/D{at}))")
+                        },
                         &part,
                     )?,
                     typed(&allowed, Look::Plain)?,
@@ -375,7 +386,7 @@ pub fn xlsx(books: &[(String, Book)]) -> Result<Vec<u8>, Refused> {
         sheets.push(book_sheet(name.clone(), label, book)?);
     }
     sheets.push(recheck_sheet(books, &names)?);
-    Ok(zip(&parts(&sheets)))
+    zip(&parts(&sheets))
 }
 
 fn escaped(t: &str) -> String {
@@ -484,13 +495,24 @@ fn parts(sheets: &[Sheet]) -> Vec<(String, String)> {
     out
 }
 
+/// A size as a zip writes it; refused where its field cannot hold it.
+fn field<T: TryFrom<usize>>(size: usize) -> Result<T, Refused> {
+    T::try_from(size).map_err(|_| {
+        Refused(format!(
+            "the workbook is too large for a file: {size} does not fit a field of its archive"
+        ))
+    })
+}
+
 /// A zip of stored files, each dated 1980-01-01, the first day a zip knows.
-fn zip(files: &[(String, String)]) -> Vec<u8> {
+fn zip(files: &[(String, String)]) -> Result<Vec<u8>, Refused> {
     let (mut out, mut index) = (Vec::new(), Vec::new());
     let short = |to: &mut Vec<u8>, v: u16| to.extend(v.to_le_bytes());
-    let long = |to: &mut Vec<u8>, v: usize| to.extend((v as u32).to_le_bytes());
+    let long = |to: &mut Vec<u8>, v: u32| to.extend(v.to_le_bytes());
+    let count: u16 = field(files.len())?;
     for (name, body) in files {
-        let at = out.len();
+        let at: u32 = field(out.len())?;
+        let size: u32 = field(body.len())?;
         let mut same = Vec::new();
         short(&mut same, 20); // version 2.0 reads it
         short(&mut same, 0x0800); // names are UTF-8
@@ -498,9 +520,9 @@ fn zip(files: &[(String, String)]) -> Vec<u8> {
         short(&mut same, 0); // midnight
         short(&mut same, 0x0021); // 1980-01-01
         same.extend(crc32fast::hash(body.as_bytes()).to_le_bytes());
-        long(&mut same, body.len());
-        long(&mut same, body.len());
-        short(&mut same, name.len() as u16);
+        long(&mut same, size);
+        long(&mut same, size);
+        short(&mut same, field(name.len())?);
         short(&mut same, 0); // no extra field
         out.extend(b"PK\x03\x04");
         out.extend(&same);
@@ -516,15 +538,47 @@ fn zip(files: &[(String, String)]) -> Vec<u8> {
         long(&mut index, at);
         index.extend(name.as_bytes());
     }
-    let (start, size) = (out.len(), index.len());
+    let (start, size) = (field(out.len())?, field(index.len())?);
     out.extend(index);
     out.extend(b"PK\x05\x06");
     short(&mut out, 0);
     short(&mut out, 0);
-    short(&mut out, files.len() as u16);
-    short(&mut out, files.len() as u16);
+    short(&mut out, count);
+    short(&mut out, count);
     long(&mut out, size);
     long(&mut out, start);
     short(&mut out, 0);
-    out
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_past_its_field_is_refused_not_cut() {
+        assert_eq!(field::<u16>(65_535), Ok(65_535));
+        assert!(field::<u16>(65_536).unwrap_err().0.contains("too large"));
+        let long_name = [("x".repeat(65_536), String::new())];
+        assert!(zip(&long_name).is_err());
+        let many = vec![(String::new(), String::new()); 65_536];
+        assert!(zip(&many).is_err());
+        assert!(zip(&many[1..]).is_ok());
+    }
+
+    #[test]
+    fn columns_are_lettered_past_z() {
+        for (n, letters) in [
+            (0, "A"),
+            (25, "Z"),
+            (26, "AA"),
+            (27, "AB"),
+            (51, "AZ"),
+            (52, "BA"),
+            (701, "ZZ"),
+            (702, "AAA"),
+        ] {
+            assert_eq!(column(n), letters, "{n}");
+        }
+    }
 }

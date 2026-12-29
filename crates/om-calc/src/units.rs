@@ -1,15 +1,17 @@
 //! Units and quantities: a value in SI with the powers of its base units.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). The
-//! table is the one of `crates/om-ple/bench/calc.py` (PR 230), whose exact
-//! definitions are NIST SP 811 appendix B.8: the foot is 0.3048 m, the pound
-//! of mass 0.45359237 kg, standard gravity 9.80665 m/s^2, the US gallon 231
-//! cubic inches. `lb` is the pound-force, `lbm` the pound of mass.
+//! exact definitions are those of NIST SP 811 appendix B: the foot is
+//! 0.3048 m, the pound of mass 0.45359237 kg, standard gravity 9.80665
+//! m/s^2, the US gallon 231 cubic inches. `lb` is the pound-force, `lbm` the
+//! pound of mass. The degree alone has no exact scale: it is pi/180, and
+//! carries pi's bound.
 //!
 //! A power is held times [`PART`], so square and cube roots of a unit keep
 //! whole numbers. A unit name not in the table is a unit of its own kind,
 //! written `[name]`, which never cancels against another.
 
+use crate::ball::Ball;
 use crate::num::{refuse, Rat, Refused};
 use std::collections::BTreeMap;
 
@@ -19,15 +21,31 @@ pub const PART: i64 = 60;
 /// Powers of the base units, times [`PART`]; no zero powers.
 pub type Dims = BTreeMap<String, i64>;
 
-/// A value in SI, its units, and whether it is exact.
+/// A value in SI, its units, and how far the value may be from the truth.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quantity {
     /// The value in SI base units.
     pub si: Rat,
     /// Power of each base unit, scaled by [`PART`]; zero powers are absent.
     pub dims: Dims,
-    /// False once any step was not exact.
-    pub exact: bool,
+    /// The true value is within this of `si`; zero when `si` is exact. See
+    /// [`crate::ball`].
+    pub off: Rat,
+    /// Whether a function's working went into `si`, see [`Ball::worked`].
+    pub worked: bool,
+}
+
+fn past_holding() -> Refused {
+    Refused("the power of a unit is past what can be held".into())
+}
+
+/// Adds `power` of a base unit into `into`.
+fn gather(into: &mut Dims, unit: String, power: Option<i64>) -> Result<(), Refused> {
+    let held = into.entry(unit).or_insert(0);
+    *held = power
+        .and_then(|p| held.checked_add(p))
+        .ok_or_else(past_holding)?;
+    Ok(())
 }
 
 fn dims(pairs: &[(&str, i64)]) -> Dims {
@@ -56,11 +74,29 @@ pub fn dims_text(d: &Dims) -> String {
 impl Quantity {
     /// An exact value with no unit.
     pub fn plain(si: Rat) -> Quantity {
+        Quantity::of(Ball::exact(si), Dims::new())
+    }
+
+    pub fn of(value: Ball, dims: Dims) -> Quantity {
         Quantity {
-            si,
-            dims: Dims::new(),
-            exact: true,
+            si: value.at,
+            dims,
+            off: value.off,
+            worked: value.worked,
         }
+    }
+
+    /// The value without its unit.
+    pub fn ball(&self) -> Ball {
+        Ball {
+            at: self.si.clone(),
+            off: self.off.clone(),
+            worked: self.worked,
+        }
+    }
+
+    pub fn is_exact(&self) -> bool {
+        self.off.is_zero()
     }
 
     /// Refuses when the two units differ; `what` names the operation in the
@@ -80,26 +116,22 @@ impl Quantity {
     pub fn times(&self, o: &Quantity, sign: i64) -> Result<Quantity, Refused> {
         let mut d = self.dims.clone();
         for (u, p) in &o.dims {
-            *d.entry(u.clone()).or_insert(0) += sign * p;
+            gather(&mut d, u.clone(), p.checked_mul(sign))?;
         }
         d.retain(|_, p| *p != 0);
-        let si = if sign > 0 {
-            self.si.mul(&o.si)?
+        let value = if sign > 0 {
+            self.ball().mul(&o.ball())?
         } else {
-            self.si.div(&o.si)?
+            self.ball().div(&o.ball())?
         };
-        Ok(Quantity {
-            si,
-            dims: d,
-            exact: self.exact && o.exact,
-        })
+        Ok(Quantity::of(value, d))
     }
 
     /// The units raised to `num/den`; refused where a power stops being whole.
     pub fn dims_pow(&self, num: i64, den: i64) -> Result<Dims, Refused> {
         let mut out = Dims::new();
         for (u, p) in &self.dims {
-            let q = p * num;
+            let q = p.checked_mul(num).ok_or_else(past_holding)?;
             if q % den != 0 {
                 return refuse(format!(
                     "the unit {} cannot be raised to {num}/{den}",
@@ -114,7 +146,7 @@ impl Quantity {
 }
 
 /// The scale to SI and the powers of one unit name.
-fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
+fn unit(name: &str) -> Result<(Ball, Dims), Refused> {
     let ft = Rat::parse("0.3048")?;
     let inch = ft.div(&Rat::int(12))?;
     let lbm = Rat::parse("0.45359237")?;
@@ -128,7 +160,13 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
     let power = dims(&[("kg", 1), ("m", 2), ("s", -3)]);
     let energy = dims(&[("kg", 1), ("m", 2), ("s", -2)]);
     let flow = dims(&[("m", 3), ("s", -1)]);
-    Ok(match name {
+    let (scale, dims) = match name {
+        // The one scale that is not exact.
+        "deg" => {
+            let mut degree = Ball::pi()?.div(&Ball::int(180))?;
+            degree.worked = false;
+            return Ok((degree, Dims::new()));
+        }
         "" | "1" | "ratio" | "dimensionless" => (k(1), Dims::new()),
         "pct" | "%" => (Rat::ratio(1, 100), Dims::new()),
         "m" => (k(1), length),
@@ -168,7 +206,6 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
         "kg" => (k(1), dims(&[("kg", 1)])),
         "lbm" => (lbm, dims(&[("kg", 1)])),
         "rad" => (k(1), Dims::new()),
-        "deg" => (crate::num::pi()?.div(&k(180))?, Dims::new()),
         "N" => (k(1), force),
         "kN" => (k(1000), force),
         "lb" | "lbf" => (lbf, force),
@@ -231,12 +268,16 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
         other => match unsigned_power(other) {
             Some((base, power)) => {
                 let (scale, dims) = unit(base)?;
-                let dims = dims.into_iter().map(|(u, p)| (u, p * power)).collect();
-                (scale.powi(power)?, dims)
+                let mut out = Dims::new();
+                for (u, p) in dims {
+                    gather(&mut out, u, p.checked_mul(power))?;
+                }
+                return Ok((scale.powi(power)?, out));
             }
             None => (k(1), dims(&[(&format!("[{other}]"), 1)])),
         },
-    })
+    };
+    Ok((Ball::exact(scale), dims))
 }
 
 /// `m3` and `s2` as they are often written: a known unit and a power of 2 to
@@ -258,10 +299,17 @@ pub fn strange(text: &str) -> Result<Vec<String>, Refused> {
 }
 
 /// Reads `lb/ft`, `kip*ft`, `ft^2`, `units/day`: the scale to SI and the
-/// powers. As `calc.py` reads it, a `/` divides by the one name after it
-/// only: `kg/m*s` is kg s / m; write `kg/m/s` for kg / (m s).
+/// powers. A `/` divides by the one name after it only: `kg/m*s` is
+/// kg s / m; write `kg/m/s` for kg / (m s). The scale of the degree is given
+/// to [`crate::num::KEEP`] digits; [`scale_of`] gives its bound too.
 pub fn parse_unit(text: &str) -> Result<(Rat, Dims), Refused> {
-    let mut scale = Rat::int(1);
+    let (scale, dims) = scale_of(text)?;
+    Ok((scale.at, dims))
+}
+
+/// As [`parse_unit`], the scale with how far it may be off.
+pub fn scale_of(text: &str) -> Result<(Ball, Dims), Refused> {
+    let mut scale = Ball::int(1);
     let mut out = Dims::new();
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() {
@@ -286,9 +334,10 @@ pub fn parse_unit(text: &str) -> Result<(Rat, Dims), Refused> {
             return refuse(format!("the unit {text:?} cannot be read"));
         }
         let (k, d) = unit(name)?;
-        scale = scale.mul(&k.powi(sign * power)?)?;
+        let power = power.checked_mul(sign).ok_or_else(past_holding)?;
+        scale = scale.mul(&k.powi(power)?)?;
         for (u, p) in d {
-            *out.entry(u).or_insert(0) += sign * power * p;
+            gather(&mut out, u, p.checked_mul(power))?;
         }
         sign = if ch == '/' { -1 } else { 1 };
         token.clear();
@@ -345,18 +394,24 @@ mod tests {
 
     #[test]
     fn roots_of_units_stay_whole_or_are_refused() {
-        let q = Quantity {
-            si: Rat::int(4),
-            dims: parse_unit("m^2").unwrap().1,
-            exact: true,
-        };
+        let q = Quantity::of(Ball::int(4), parse_unit("m^2").unwrap().1);
         assert_eq!(dims_text(&q.dims_pow(1, 2).unwrap()), "m");
-        let m = Quantity {
-            si: Rat::int(1),
-            dims: parse_unit("m").unwrap().1,
-            exact: true,
-        };
+        let m = Quantity::of(Ball::int(1), parse_unit("m").unwrap().1);
         assert_eq!(dims_text(&m.dims_pow(1, 2).unwrap()), "m^(30/60)");
         assert!(m.dims_pow(1, 7).is_err());
+    }
+
+    #[test]
+    fn the_degree_alone_is_not_exact_and_says_how_far_it_may_be_off() {
+        let mut pi_over_180 = Ball::pi().unwrap().div(&Ball::int(180)).unwrap();
+        pi_over_180.worked = false;
+        for (unit, power) in [("deg", 1), ("deg^2", 2), ("deg2", 2), ("deg^-1", -1)] {
+            let (scale, _) = scale_of(unit).unwrap();
+            assert_eq!(scale, pi_over_180.powi(power).unwrap(), "{unit}");
+            assert!(!scale.is_exact(), "{unit}");
+        }
+        for unit in ["rad", "ft", "psi", "gal", "hp", "m3"] {
+            assert!(scale_of(unit).unwrap().0.is_exact(), "{unit}");
+        }
     }
 }

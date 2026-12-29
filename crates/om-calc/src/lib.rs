@@ -2,23 +2,31 @@
 //! of a task is worked here, none in the model's head.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). No
-//! source file is carried. It replaces the Python stand-in
-//! `crates/om-ple/bench/calc.py` of PR 230 and keeps its rules and its book
-//! format; the packet is ONE_MIND.md §8.4.63. That script, and the §8.4.59
-//! that states the requirement, are PR 230's and are not in this tree.
+//! source file is carried. The packet is ONE_MIND.md §8.4.63.
 //!
 //! Why not `om-fixed`: Q32.31 ends at about 4.29e9 with steps of 4.7e-10,
 //! so the stiffness of steel in pascals (about 2e11) does not fit, and it
 //! saturates where this must refuse. Here sums, products, quotients and whole
 //! powers are exact rationals on big integers, so nothing is rounded between
 //! steps; the functions with no exact value (`sqrt`, `exp`, `ln`, `log10`,
-//! `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, broken powers, `pi`) are worked in fixed point at 90 decimal
-//! places and kept to 80 significant digits. A value past 8192 bits is
-//! refused. The same input gives the same bytes on every machine: no float
-//! is used anywhere.
+//! `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, broken powers, `pi`) are
+//! worked in fixed point and kept to 80 significant digits. A value past 8192
+//! bits is refused. The same input gives the same bytes on every machine: no
+//! float is used anywhere.
+//!
+//! What is promised of a value that is not exact ([`ball`]):
+//!
+//! - it carries a bound it is within of the true value, through every step;
+//! - a function or root of an exact value is within 2 parts in 10^79 of the
+//!   true value;
+//! - a line is entered only when 12 significant digits of it are known, and
+//!   one that is zero as far as known only when it is so to 12 places;
+//! - a value within its bound of an edge (a whole number for `floor` and
+//!   `ceil`, the end of a table or of a domain, zero) is taken to be on it.
 
 #![forbid(unsafe_code)]
 
+pub mod ball;
 pub mod book;
 pub mod expr;
 pub mod num;
@@ -72,6 +80,7 @@ pub fn call(
             let (mut left_out, mut refused): (Vec<&str>, usize) = (Vec::new(), 0);
             for e in entries {
                 if book.holds(e) {
+                    left_out.retain(|name| *name != e.name);
                     report.push_str(&format!("{}: already entered, the same\n", e.name));
                     continue;
                 }
@@ -83,6 +92,8 @@ pub fn call(
                 };
                 match added {
                     Ok(shown) => {
+                        // Entered, whatever was refused under its name before.
+                        left_out.retain(|name| *name != e.name);
                         text.push_str(&e.to_json(&shown));
                         text.push('\n');
                         let unit = e.unit.as_deref().unwrap_or("");

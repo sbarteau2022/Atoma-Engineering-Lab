@@ -23,6 +23,8 @@ const LINES: &str = r#"
 {"line":"most","formula":"max(P, 2*P) - min(P, 2*P)","unit":"kN"}
 {"recheck":"P","formula":"max(q*s*s, q*s*s/2)"}
 {"recheck":"trig","formula":"1 + sin(k)/cos(k) + atan(k) + pi/2","within":"0.01","because":"an identity"}
+{"line":"nil","formula":"sqrt(k)*sqrt(k) - k"}
+{"recheck":"nil","formula":"sin(pi)"}
 "#;
 
 fn book() -> Book {
@@ -65,8 +67,6 @@ fn the_cells_are_inputs_with_sources_and_live_formulas() {
     assert!(!text.contains("<f>'1 lead'!C8</f>"));
 }
 
-/// Opens the file in LibreOffice, which works every formula again, and looks
-/// for a line whose value there is not the calculator's.
 #[test]
 fn a_printed_sheet_is_one_page_wide() {
     let text = String::from_utf8_lossy(&file()).into_owned();
@@ -79,6 +79,8 @@ fn a_printed_sheet_is_one_page_wide() {
     }
 }
 
+/// Opens the file in LibreOffice, which works every formula again, and looks
+/// for a line whose value there is not the calculator's.
 #[test]
 fn a_spreadsheet_program_works_every_line_to_the_same_value() {
     if std::process::Command::new("soffice")
@@ -113,12 +115,12 @@ fn a_spreadsheet_program_works_every_line_to_the_same_value() {
     };
     let lead = read("1 lead");
     let rows: Vec<&str> = lead.lines().skip(4).collect();
-    assert_eq!(rows.len(), 12, "{lead}");
+    assert_eq!(rows.len(), 13, "{lead}");
     for row in rows {
         assert!(row.ends_with(",yes"), "{row}");
     }
     let again = read("Rechecks");
-    assert_eq!(again.matches(",yes,").count(), 4, "{again}");
+    assert_eq!(again.matches(",yes").count(), 6, "{again}");
     let found = read("Results");
     assert!(
         found.contains("most,") && !found.contains("Err:"),

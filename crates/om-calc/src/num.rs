@@ -2,15 +2,14 @@
 //! the functions that have no exact value.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). No
-//! source file is carried. The semantics follow `crates/om-ple/bench/calc.py`
-//! of PR 230 (exact fractions, functions worked to many digits), which this
-//! crate replaces.
+//! source file is carried.
 //!
 //! Sums, differences, products, quotients and whole powers are exact: no
-//! rounding happens between steps. `sqrt`, `exp`, `ln`, `sin`, `cos` and
-//! broken powers are worked in fixed point with [`WORK`] decimal places, then
-//! kept to [`KEEP`] significant digits. A number whose numerator or
-//! denominator passes [`MAX_BITS`] is refused, never clamped.
+//! rounding happens between steps. The functions with no exact value are
+//! worked here in fixed point, each to within [`slip`] of its true value;
+//! [`crate::ball`] carries that and what was already not known. A number
+//! whose numerator or denominator passes [`MAX_BITS`] is refused, never
+//! clamped.
 
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
@@ -20,8 +19,9 @@ use std::fmt;
 
 /// The largest numerator or denominator, in bits (about 2,466 digits).
 pub const MAX_BITS: u64 = 8192;
-/// Decimal places of the fixed-point working of the functions.
-pub const WORK: u32 = 90;
+/// Decimal places of the fixed-point working of the functions: enough for an
+/// angle of a million radians; more are taken for a large broken power.
+pub const WORK: u32 = 100;
 /// Significant digits a value that is not exact keeps between steps.
 pub const KEEP: u32 = 80;
 /// The largest exponent of ten a decimal input may have.
@@ -267,17 +267,12 @@ impl Rat {
         let n = self.n.abs();
         let digits = |x: &BigInt| x.to_string().len() as i64;
         let mut e = digits(&n) - digits(&self.d);
-        // Settle e by comparing integers: 10^e * d <= n < 10^(e+1) * d.
-        loop {
-            let (lo, hi) = (scaled(&self.d, e), scaled(&self.d, e + 1));
-            if lo.0 * &n < lo.1 {
-                e -= 1;
-            } else if hi.0 * &n >= hi.1 {
-                e += 1;
-            } else {
-                return Some(e);
-            }
+        // n/d is between 10^(e-1) and 10^(e+1): one comparison settles it.
+        let (a, b) = scaled(&self.d, e);
+        if a * &n < b {
+            e -= 1;
         }
+        Some(e)
     }
 
     /// Kept to `digits` significant digits, rounded half to even.
@@ -294,16 +289,21 @@ impl Rat {
         }
     }
 
-    /// Whether the decimal expansion ends.
-    pub fn terminates(&self) -> bool {
+    /// How many places after the point write the value in full; `None` when
+    /// its decimal expansion does not end.
+    pub fn places(&self) -> Option<u32> {
         let mut d = self.d.clone();
+        let mut places = 0;
         for p in [2u32, 5] {
             let p = BigInt::from(p);
+            let mut times = 0;
             while (&d % &p).is_zero() {
                 d /= &p;
+                times += 1;
             }
+            places = places.max(times);
         }
-        d.is_one()
+        d.is_one().then_some(places)
     }
 }
 
@@ -344,20 +344,16 @@ impl Ord for Rat {
     }
 }
 
-/// Fixed-point working at [`WORK`] places: integers m standing for m / S.
+/// Fixed-point working: integers m standing for m / s, s a power of ten.
 mod fx {
     use super::*;
-
-    pub fn s() -> BigInt {
-        ten(WORK)
-    }
+    use std::sync::OnceLock;
 
     /// exp of |x| <= 1/2 by its series.
-    pub fn exp_small(x: &BigInt) -> BigInt {
-        let s = s();
+    pub fn exp_small(x: &BigInt, s: &BigInt) -> BigInt {
         let (mut sum, mut term, mut k) = (s.clone(), s.clone(), 1u32);
         loop {
-            term = round_div(&(&term * x), &(&s * BigInt::from(k)));
+            term = round_div(&(&term * x), &(s * BigInt::from(k)));
             if term.is_zero() {
                 return sum;
             }
@@ -367,12 +363,11 @@ mod fx {
     }
 
     /// atanh(z) for |z| <= 1/3: z + z^3/3 + z^5/5 + ...
-    pub fn atanh(z: &BigInt) -> BigInt {
-        let s = s();
-        let z2 = round_div(&(z * z), &s);
+    pub fn atanh(z: &BigInt, s: &BigInt) -> BigInt {
+        let z2 = round_div(&(z * z), s);
         let (mut sum, mut power, mut k) = (z.clone(), z.clone(), 3u32);
         loop {
-            power = round_div(&(&power * &z2), &s);
+            power = round_div(&(&power * &z2), s);
             let term = round_div(&power, &BigInt::from(k));
             if term.is_zero() {
                 return sum;
@@ -383,14 +378,10 @@ mod fx {
     }
 
     /// atan(1/k) for a whole k > 1: 1/k - 1/(3k^3) + 1/(5k^5) - ...
-    pub fn atan_inv(k: u32) -> BigInt {
+    pub fn atan_inv(k: u32, s: &BigInt) -> BigInt {
         let k2 = BigInt::from(k) * BigInt::from(k);
-        let (mut power, mut sum, mut i, mut sign) = (
-            round_div(&s(), &BigInt::from(k)),
-            BigInt::zero(),
-            1u32,
-            1i32,
-        );
+        let (mut power, mut sum, mut i, mut sign) =
+            (round_div(s, &BigInt::from(k)), BigInt::zero(), 1u32, 1i32);
         loop {
             let term = round_div(&power, &BigInt::from(i));
             if term.is_zero() {
@@ -407,28 +398,54 @@ mod fx {
         }
     }
 
-    /// pi by Machin's formula, 16 atan(1/5) - 4 atan(1/239); worked once.
-    pub fn pi() -> BigInt {
-        static PI: std::sync::OnceLock<BigInt> = std::sync::OnceLock::new();
-        PI.get_or_init(|| BigInt::from(16) * atan_inv(5) - BigInt::from(4) * atan_inv(239))
-            .clone()
+    /// Spare places a constant is worked with, so that what is given back is
+    /// within one in the last place.
+    const SPARE: u32 = 10;
+
+    /// A constant at `places` places; the usual [`WORK`] ones are worked once.
+    fn constant(
+        places: u32,
+        once: &'static OnceLock<BigInt>,
+        work: fn(&BigInt) -> BigInt,
+    ) -> BigInt {
+        let at = |p: u32| round_div(&work(&ten(p + SPARE)), &ten(SPARE));
+        if places == WORK {
+            once.get_or_init(|| at(WORK)).clone()
+        } else {
+            at(places)
+        }
+    }
+
+    /// pi by Machin's formula, 16 atan(1/5) - 4 atan(1/239).
+    pub fn pi(places: u32) -> BigInt {
+        static PI: OnceLock<BigInt> = OnceLock::new();
+        constant(places, &PI, |s| {
+            BigInt::from(16) * atan_inv(5, s) - BigInt::from(4) * atan_inv(239, s)
+        })
+    }
+
+    /// ln 2 = 2 atanh(1/3).
+    pub fn ln2(places: u32) -> BigInt {
+        static LN2: OnceLock<BigInt> = OnceLock::new();
+        constant(places, &LN2, |s| {
+            BigInt::from(2) * atanh(&round_div(s, &BigInt::from(3)), s)
+        })
     }
 
     /// atan(t) for 0 <= t <= 1: halved until at most 1/8, then its series.
-    pub fn atan(t: &BigInt) -> BigInt {
-        let s = s();
-        let eighth = round_div(&s, &BigInt::from(8));
+    pub fn atan(t: &BigInt, s: &BigInt) -> BigInt {
+        let eighth = round_div(s, &BigInt::from(8));
         let (mut t, mut halvings) = (t.clone(), 0u32);
         while t > eighth {
             // atan t = 2 atan(t / (1 + sqrt(1 + t^2)))
-            let root = (&s * &s + &t * &t).sqrt();
-            t = round_div(&(&t * &s), &(&s + root));
+            let root = (s * s + &t * &t).sqrt();
+            t = round_div(&(&t * s), &(s + root));
             halvings += 1;
         }
-        let t2 = round_div(&(&t * &t), &s);
+        let t2 = round_div(&(&t * &t), s);
         let (mut sum, mut power, mut k) = (t.clone(), t, 3u32);
         loop {
-            power = -round_div(&(&power * &t2), &s);
+            power = -round_div(&(&power * &t2), s);
             let term = round_div(&power, &BigInt::from(k));
             if term.is_zero() {
                 return sum << halvings as usize;
@@ -438,17 +455,9 @@ mod fx {
         }
     }
 
-    /// ln 2 = 2 atanh(1/3); worked once.
-    pub fn ln2() -> BigInt {
-        static LN2: std::sync::OnceLock<BigInt> = std::sync::OnceLock::new();
-        LN2.get_or_init(|| BigInt::from(2) * atanh(&round_div(&s(), &BigInt::from(3))))
-            .clone()
-    }
-
     /// sin (odd) or cos of |x| <= 2 pi by its series.
-    pub fn wave(x: &BigInt, odd: bool) -> BigInt {
-        let s = s();
-        let x2 = round_div(&(x * x), &s);
+    pub fn wave(x: &BigInt, odd: bool, s: &BigInt) -> BigInt {
+        let x2 = round_div(&(x * x), s);
         let mut term = if odd { x.clone() } else { s.clone() };
         let mut sum = BigInt::zero();
         let mut n: u32 = if odd { 1 } else { 0 };
@@ -457,175 +466,94 @@ mod fx {
                 return sum;
             }
             sum += &term;
-            term = -round_div(&(&term * &x2), &(&s * BigInt::from((n + 1) * (n + 2))));
+            term = -round_div(&(&term * &x2), &(s * BigInt::from((n + 1) * (n + 2))));
             n += 2;
         }
     }
 }
 
-/// Digits past [`KEEP`] that a fixed-point result must still hold, so the
-/// last kept digit is not one the working's own rounding touched.
-const GUARD: usize = 3;
+/// The places past which a result of this working is not counted on: each
+/// function here is within 10^-(places - SPENT) of the true value (of a
+/// root or an exponential, that part of it), the rounding of its steps and
+/// the doubling of an argument's halvings counted.
+const SPENT: u32 = 6;
 
-/// A value that is not exact, kept to [`KEEP`] significant digits. The
-/// working has [`WORK`] places after the point, so a result close to zero
-/// holds fewer significant digits: one that holds fewer than KEEP + GUARD is
-/// refused, never passed on with digits it does not have.
-fn kept(m: BigInt) -> Result<Rat, Refused> {
-    let held = if m.is_zero() {
-        0
-    } else {
-        m.abs().to_string().len()
-    };
-    if held < KEEP as usize + GUARD {
-        return refuse(format!(
-            "the result is too close to zero to keep {KEEP} significant digits \
-             (it holds {held}); rewrite the formula so this is not worked near zero"
-        ));
-    }
-    Rat::from_fixed(m, WORK)?.round_sig(KEEP)
+/// How far a function worked at `places` places may be from the truth.
+pub fn slip(places: u32) -> Rat {
+    Rat::new(BigInt::one(), ten(places - SPENT)).expect("a fixed ratio")
 }
 
-/// pi to [`KEEP`] significant digits.
-pub fn pi() -> Result<Rat, Refused> {
-    kept(fx::pi())
+/// pi.
+pub fn pi_at(places: u32) -> Result<Rat, Refused> {
+    Rat::from_fixed(fx::pi(places), places)
 }
 
-/// The square root; exact when both terms are squares.
-pub fn sqrt(x: &Rat) -> Result<(Rat, bool), Refused> {
-    if x.is_negative() {
-        return refuse("the square root of a number below zero");
-    }
+/// The square root of x >= 0, rounded down: exact when both terms are
+/// squares, else `false` and within a part 10^-places of it.
+pub fn sqrt_at(x: &Rat, places: u32) -> Result<(Rat, bool), Refused> {
     let (rn, rd) = (x.n.sqrt(), x.d.sqrt());
     if &rn * &rn == x.n && &rd * &rd == x.d {
         return Ok((Rat::new(rn, rd)?, true));
     }
-    // sqrt(n/d) = sqrt(n d) / d, worked with WORK more places.
-    let m = (&x.n * &x.d * ten(2 * WORK)).sqrt();
-    Ok((Rat::new(m, &x.d * ten(WORK))?.round_sig(KEEP)?, false))
+    // sqrt(n/d) = sqrt(n d) / d, worked with `places` more places.
+    let m = (&x.n * &x.d * ten(2 * places)).sqrt();
+    Ok((Rat::new(m, &x.d * ten(places))?, false))
 }
 
-/// exp(x), for |x| up to 2000.
-pub fn exp(x: &Rat) -> Result<Rat, Refused> {
-    if x.abs() > Rat::int(2000) {
-        return refuse("exp of a number past 2000 in size is outside the working range");
-    }
-    if x.is_negative() {
-        return Rat::int(1).div(&exp(&x.neg())?)?.round_sig(KEEP);
-    }
-    let (mut y, mut halvings) = (x.clone(), 0u32);
-    let half = Rat::ratio(1, 2);
-    while y > half {
-        y = y.mul(&half)?;
+/// exp(x), for x from 0 to 2000, to a part of itself.
+pub fn exp_at(x: &Rat, places: u32) -> Result<Rat, Refused> {
+    let (mut halved, mut halvings) = (x.n.clone(), 0u32);
+    while halved > (&x.d << halvings as usize) >> 1usize {
         halvings += 1;
     }
-    let s = fx::s();
-    let mut m = fx::exp_small(&y.to_fixed(WORK));
+    halved = round_div(&(halved * ten(places)), &(&x.d << halvings as usize));
+    let s = ten(places);
+    let mut m = fx::exp_small(&halved, &s);
     for _ in 0..halvings {
         m = round_div(&(&m * &m), &s);
     }
-    kept(m)
+    Rat::new(m, s)
 }
 
 /// The natural logarithm of x > 0.
-pub fn ln(x: &Rat) -> Result<Rat, Refused> {
-    if x.is_negative() || x.is_zero() {
-        return refuse("ln of a number that is not above zero");
-    }
-    if x == &Rat::int(1) {
-        return Ok(Rat::int(0));
-    }
+pub fn ln_at(x: &Rat, places: u32) -> Result<Rat, Refused> {
     // x = y 2^k with y in [1/2, 2); ln x = k ln 2 + 2 atanh((y-1)/(y+1)).
     let k = x.n.bits() as i64 - x.d.bits() as i64;
-    let y = if k >= 0 {
-        Rat::new(x.n.clone(), &x.d << k as usize)?
+    let (n, d) = if k >= 0 {
+        (x.n.clone(), &x.d << k as usize)
     } else {
-        Rat::new(&x.n << (-k) as usize, x.d.clone())?
+        (&x.n << (-k) as usize, x.d.clone())
     };
-    let z = y.sub(&Rat::int(1))?.div(&y.add(&Rat::int(1))?)?;
-    let m = BigInt::from(2) * fx::atanh(&z.to_fixed(WORK)) + BigInt::from(k) * fx::ln2();
-    kept(m)
+    let s = ten(places);
+    let z = round_div(&((&n - &d) * &s), &(n + d));
+    let m = BigInt::from(2) * fx::atanh(&z, &s) + BigInt::from(k) * fx::ln2(places);
+    Rat::from_fixed(m, places)
 }
 
-/// sin (odd) or cos of x radians.
-pub fn wave(x: &Rat, odd: bool) -> Result<Rat, Refused> {
-    if x.abs() > Rat::int(1_000_000) {
-        return refuse("an angle past a million radians is outside the working range");
-    }
-    if x.is_zero() {
-        return Ok(Rat::int(if odd { 0 } else { 1 }));
-    }
-    let two_pi = BigInt::from(2) * fx::pi();
-    let xf = x.to_fixed(WORK);
-    let r = xf.mod_floor(&two_pi);
-    kept(fx::wave(&r, odd))
+/// sin (odd) or cos of x radians, |x| at most a million.
+pub fn wave_at(x: &Rat, odd: bool, places: u32) -> Result<Rat, Refused> {
+    let two_pi = BigInt::from(2) * fx::pi(places);
+    let r = x.to_fixed(places).mod_floor(&two_pi);
+    Rat::from_fixed(fx::wave(&r, odd, &ten(places)), places)
 }
 
 /// The angle in radians, between -pi/2 and pi/2, whose tangent is x.
-pub fn atan(x: &Rat) -> Result<Rat, Refused> {
-    if x.is_zero() {
-        return Ok(Rat::int(0));
-    }
-    if x.is_negative() {
-        return Ok(atan(&x.neg())?.neg());
-    }
-    if x <= &Rat::int(1) {
-        return kept(fx::atan(&x.to_fixed(WORK)));
-    }
-    let rest = fx::atan(&Rat::int(1).div(x)?.to_fixed(WORK));
-    kept(round_div(&fx::pi(), &BigInt::from(2)) - rest)
-}
-
-/// The angle in radians, between -pi/2 and pi/2, whose sine is x.
-pub fn asin(x: &Rat) -> Result<Rat, Refused> {
-    let one = Rat::int(1);
-    if x.abs() > one {
-        return refuse("asin of a number not between -1 and 1");
-    }
-    if x.abs() == one {
-        return pi()?.mul(&x.mul(&Rat::ratio(1, 2))?);
-    }
-    let (other, _) = sqrt(&one.sub(&x.mul(x)?)?)?;
-    atan(&x.div(&other)?.round_sig(KEEP)?)
-}
-
-/// The angle in radians, between 0 and pi, whose cosine is x.
-pub fn acos(x: &Rat) -> Result<Rat, Refused> {
-    let one = Rat::int(1);
-    if x.abs() > one {
-        return refuse("acos of a number not between -1 and 1");
-    }
-    if x == &one.neg() {
-        return pi();
-    }
-    // acos x = 2 atan(sqrt((1 - x) / (1 + x))): no digits lost near 1.
-    let (root, _) = sqrt(&one.sub(x)?.div(&one.add(x)?)?)?;
-    atan(&root)?.mul(&Rat::int(2))
-}
-
-/// x^b for a broken power b: exp(b ln x); x must not be below zero.
-pub fn pow_broken(x: &Rat, b: &Rat) -> Result<Rat, Refused> {
-    if x.is_negative() {
-        return refuse("a broken power of a number below zero");
-    }
-    if x.is_zero() {
-        return if b.is_negative() {
-            refuse("division by zero")
-        } else {
-            Ok(Rat::int(0))
-        };
-    }
-    exp(&b.mul(&ln(x)?)?)
+pub fn atan_at(x: &Rat, places: u32) -> Result<Rat, Refused> {
+    let s = ten(places);
+    let (n, d) = (x.n.abs(), x.d.clone());
+    let m = if n <= d {
+        fx::atan(&round_div(&(n * &s), &d), &s)
+    } else {
+        round_div(&fx::pi(places), &BigInt::from(2)) - fx::atan(&round_div(&(d * &s), &n), &s)
+    };
+    Rat::from_fixed(if x.is_negative() { -m } else { m }, places)
 }
 
 /// The decimal text of x: exact if it ends within 40 characters, else
 /// `digits` significant figures, rounded half to even.
 pub fn written(x: &Rat, digits: u32) -> String {
-    if x.terminates() {
-        let mut places = 0u32;
-        while !(&x.n * ten(places) % &x.d).is_zero() {
-            places += 1;
-        }
+    // Forty places are forty characters at least.
+    if let Some(places) = x.places().filter(|p| *p < 40) {
         let text = fixed_text(&x.to_fixed(places), places);
         if text.len() < 40 {
             return text;
@@ -740,73 +668,6 @@ mod tests {
         assert_eq!(Rat::ratio(1, 3).exponent(), Some(-1));
     }
 
-    /// |a - b| <= 10^-places * max(1, |b|)
-    fn near(a: &Rat, b: &Rat, places: u32) -> bool {
-        let tol = Rat::new(BigInt::one(), ten(places)).unwrap();
-        let scale = if b.abs() > Rat::int(1) {
-            b.abs()
-        } else {
-            Rat::int(1)
-        };
-        a.sub(b).unwrap().abs() <= tol.mul(&scale).unwrap()
-    }
-
-    #[test]
-    fn functions_agree_with_their_inverses_and_identities() {
-        for t in ["2", "0.5", "1e-9", "123456.789", "2e11"] {
-            let x = r(t);
-            assert!(near(&exp(&ln(&x).unwrap()).unwrap(), &x, 70), "{t}");
-            let (s, exact) = sqrt(&x).unwrap();
-            assert!(!exact || x.is_integer());
-            assert!(near(&s.mul(&s).unwrap(), &x, 70), "{t}");
-        }
-        assert_eq!(sqrt(&r("2.25")).unwrap(), (r("1.5"), true));
-        for t in ["0", "0.3", "1", "-2.5", "100", "1000.25"] {
-            let x = r(t);
-            let (s, c) = (wave(&x, true).unwrap(), wave(&x, false).unwrap());
-            let one = s.mul(&s).unwrap().add(&c.mul(&c).unwrap()).unwrap();
-            assert!(near(&one, &Rat::int(1), 70), "{t}");
-        }
-        let p = pi().unwrap();
-        // sin(pi) is about 1e-80 at pi's kept precision: too close to zero
-        // to keep 80 digits, so it is refused rather than given as a guess.
-        assert!(wave(&p, true).is_err());
-        assert!(near(&wave(&p, false).unwrap(), &Rat::int(-1), 70));
-        // e^(i pi) aside: ln(e) = 1 and exp(-x) exp(x) = 1.
-        assert!(near(
-            &ln(&exp(&Rat::int(1)).unwrap()).unwrap(),
-            &Rat::int(1),
-            70
-        ));
-        let x = r("37.5");
-        assert!(near(
-            &exp(&x.neg()).unwrap().mul(&exp(&x).unwrap()).unwrap(),
-            &Rat::int(1),
-            70
-        ));
-        // Broken powers: 8^(1/3) = 2, 2^0.5 = sqrt 2.
-        assert!(near(
-            &pow_broken(&Rat::int(8), &Rat::ratio(1, 3)).unwrap(),
-            &Rat::int(2),
-            70
-        ));
-        assert!(near(
-            &pow_broken(&Rat::int(2), &r("0.5")).unwrap(),
-            &sqrt(&Rat::int(2)).unwrap().0,
-            70
-        ));
-    }
-
-    #[test]
-    fn functions_refuse_outside_their_domain() {
-        assert!(ln(&Rat::int(0)).is_err());
-        assert!(ln(&Rat::int(-1)).is_err());
-        assert!(sqrt(&Rat::int(-4)).is_err());
-        assert!(exp(&Rat::int(2001)).is_err());
-        assert!(pow_broken(&Rat::int(-8), &Rat::ratio(1, 3)).is_err());
-        assert!(pow_broken(&Rat::int(0), &Rat::ratio(-1, 2)).is_err());
-    }
-
     #[test]
     fn commas_are_thousands_separators_only() {
         assert_eq!(r("1,234,567.5"), Rat::ratio(2_469_135, 2));
@@ -836,19 +697,24 @@ mod tests {
     }
 
     #[test]
-    fn results_near_zero_are_refused_not_flattened() {
-        let tiny = r("1e-100");
-        assert!(ln(&Rat::int(1).add(&tiny).unwrap()).is_err());
-        assert!(wave(&tiny, true).is_err());
-        assert_eq!(ln(&Rat::int(1)).unwrap(), Rat::int(0));
-        assert_eq!(wave(&Rat::int(0), true).unwrap(), Rat::int(0));
-        assert_eq!(wave(&Rat::int(0), false).unwrap(), Rat::int(1));
-        // Small but well inside the working: still kept to 80 digits.
-        let s = wave(&r("1e-5"), true).unwrap();
-        assert!(near(
-            &s,
-            &r("9.99999999983333333333416666666666468253968254243827160493827e-6"),
-            55
-        ));
+    fn a_sign_is_read_once() {
+        for text in ["+-5", "--5", "-+5", "++5"] {
+            assert!(Rat::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_working_is_good_to_six_places_short_of_its_own() {
+        assert_eq!(slip(100), r("1e-94"));
+        assert_eq!(slip(20), r("1e-14"));
+    }
+
+    #[test]
+    fn a_number_is_exact_up_to_39_characters() {
+        // 1 + 2^-37 ends in 37 places (39 characters), 1 + 2^-38 in 38.
+        for (k, exact) in [(37, true), (38, false)] {
+            let x = Rat::int(1).add(&Rat::int(2).powi(-k).unwrap()).unwrap();
+            assert_eq!(written(&x, 12).len(), if exact { 39 } else { 13 }, "{k}");
+        }
     }
 }
