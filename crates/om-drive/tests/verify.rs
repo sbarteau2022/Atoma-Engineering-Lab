@@ -532,11 +532,8 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step_and_end() {
     for at in 0..steps.len() {
         let edit = |n, d: &mut om_core::StepDraft| {
             if n == at {
-                by_row += u32::from(
-                    d.input_tokens.len() == 1
-                        && d.position_start % 4 > 0
-                        && d.position_start % 4 < 3,
-                );
+                let row = d.position_start % 4;
+                by_row += u32::from(d.input_tokens.len() == 1 && (1..3).contains(&row));
                 d.pages_appended.last_mut().unwrap().digest.0[0] ^= 1;
             }
         };
