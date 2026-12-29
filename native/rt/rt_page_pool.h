@@ -71,6 +71,8 @@ public:
     // Native-dtype copies (no conversion); `bytes` == page_floats() * element size.
     void read_raw(rt_page_ref page, void* out, uint64_t bytes) const;
     void write_raw(rt_page_ref page, const void* in, uint64_t bytes);
+    // The page's own bytes, for a read under the engine mutex; checked as read_raw checks.
+    const uint8_t* bytes_of(rt_page_ref page) const;
 
     // Packet SV-7, ONE_MIND.md §8.4.9. Refresh the digest of every slot this
     // step wrote through a raw pointer. Checking stays off unless the caller

@@ -686,8 +686,11 @@ pub struct MlxConfig {
     /// may hold the restore points of an earlier run. The start makes it
     /// this account's own closed folder (mode 0700) and refuses it unless
     /// every entry in it is this account's own file or directory (packet
-    /// HARDEN-1). Off (`None`) by default.
+    /// HARDEN-1). `None` here is off; the command line gives a run with
+    /// reuse a folder of its own (packet SSD-ON).
     pub restore_points: Option<PathBuf>,
+    /// Packet SSD-ON: the folder is the server's own, removed with the run.
+    pub restore_points_by_default: bool,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
     pub checkpoint_every: u32,
@@ -732,6 +735,7 @@ impl Default for MlxConfig {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
             restore_points: None,
+            restore_points_by_default: false,
             checkpoint_every: 1,
             piece: None,
         }
@@ -2144,6 +2148,7 @@ fn backend_config(planned: Planned, cfg: &MlxConfig) -> BackendConfig {
         attached: Vec::new(),
         planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
+        restore_points_by_default: cfg.restore_points_by_default,
         checkpoint_every: cfg.checkpoint_every,
     }
 }

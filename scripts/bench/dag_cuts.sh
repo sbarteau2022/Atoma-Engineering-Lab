@@ -46,7 +46,7 @@ names=$(cd "$reqs" && ls ./*.json | sed 's#^\./##; s#\.json$##')
     echo "before_server $(shasum -a 256 "$old" | cut -d' ' -f1)"
     for r in $names; do echo "request $r $(shasum -a 256 "$reqs/$r.json" | cut -d' ' -f1)"; done
 } >"$w/out"
-dag="--prefix dag --checkpoint-stride 1"
+dag="--prefix dag --checkpoint-stride 1 --restore-points off"
 for bits in 8bit 4bit; do
     name=Qwen3.5-0.8B-$bits m=$models/Qwen3.5-0.8B-$bits
     for arm in off reuse; do

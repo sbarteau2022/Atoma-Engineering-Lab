@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -86,6 +87,33 @@ void rt_copy_flat_f32_as(const mx::array& a, float* dst) {
             if (++idx[size_t(k)] < sh[size_t(k)]) break;
             idx[size_t(k)] = 0;
         }
+    }
+}
+
+// Appends the bytes of an evaluated array (any shape/strides, any type) at the first indices `lead`, row-major and in
+// the array's own type (packet STATE-ADD).
+inline void rt_append_bytes_at(const mx::array& a, std::initializer_list<int> lead, std::vector<uint8_t>& out) {
+    const int64_t esz = int64_t(a.itemsize());
+    const int first = int(lead.size());
+    const uint8_t* p = a.data<uint8_t>();
+    int axis = 0;
+    for (int at : lead) p += int64_t(at) * a.strides(axis++) * esz;
+    // The last axes that lie end to end are copied together.
+    int outer = int(a.ndim());
+    int64_t run = 1;
+    while (outer > first && (a.shape(outer - 1) == 1 || a.strides(outer - 1) == run)) run *= a.shape(--outer);
+    std::vector<int> idx(size_t(outer), 0);
+    for (;;) {
+        int64_t off = 0;
+        for (int k = first; k < outer; ++k) off += int64_t(idx[size_t(k)]) * a.strides(k);
+        const uint8_t* from = p + off * esz;
+        out.insert(out.end(), from, from + run * esz);
+        int k = outer - 1;
+        for (; k >= first; --k) {
+            if (++idx[size_t(k)] < a.shape(k)) break;
+            idx[size_t(k)] = 0;
+        }
+        if (k < first) return;
     }
 }
 

@@ -28,8 +28,8 @@
 //! refused (`core.identity: ... hole=H-DISCOVER-01`).
 
 use crate::digest::{
-    geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
-    state_digest, StateScheme,
+    geometry_digest, identity_digest, page_content_digest, page_digest, page_row_digest,
+    state_content_digest, state_digest, state_update_digest, StateScheme,
 };
 use crate::ir::{
     AdapterDigest, Component, ElementTypes, Geometry, GeometryField, IdentityParts, IdentityRecord,
@@ -400,9 +400,21 @@ impl Identity {
         page_digest(self.digest, page_content_digest(bytes))
     }
 
+    /// The digest of a page whose digest was `before` once a step added row
+    /// `row` to it: `bytes` are the row's, slot by slot in the page's order.
+    pub fn tag_page_row(&self, before: Digest32, row: u32, bytes: &[u8]) -> Digest32 {
+        page_row_digest(self.digest, before, row, page_content_digest(bytes))
+    }
+
     /// The same for a recurrent-state snapshot given as consecutive pieces, its
     /// bytes digested by `scheme` (`om-core-state-v1` over the identity and that digest).
     pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
         state_digest(self.digest, state_content_digest(scheme, parts))
+    }
+
+    /// The same for what one step added to a recurrent state, given as
+    /// consecutive pieces.
+    pub fn tag_state_update(&self, parts: &[&[u8]]) -> Digest32 {
+        state_digest(self.digest, state_update_digest(parts))
     }
 }

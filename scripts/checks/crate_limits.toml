@@ -22,8 +22,10 @@ dependents = ["om-ares", "om-harness-model", "om-ple", "om-report", "om-task"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
 # nothing shipped depends on it).
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 7800 -> 7900 for the digests of what a step added and of what a
+# request ended with, in log version 3 beside the two versions still read. 7,839 lines.
 [om-core]
-src_lines = 7800
+src_lines = 7900
 dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
@@ -43,8 +45,10 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
 # Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
 # engine's C interface, which is this crate. 6,448 lines.
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 6500 -> 6700 for reading what a step added to a state and a page's
+# row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
-src_lines = 6500
+src_lines = 6700
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -208,7 +212,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 19200 -> 19700, packet MEM-9 (ONE_MIND.md 3.5.6), 2026-12-29: the restore folder's writer thread and what a write that failed
 # does to every later call and to the end of a run, half of it tests. The count is 19,565.
 # 19700 -> 20000 where the two met, 2026-12-29. The count is 19,931.
-src_lines = 20000
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 20000 -> 20500 for the recorder and the writer proving a step by
+# what it added and a request by the whole. The count is 20,214.
+src_lines = 20500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -268,7 +274,9 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # synced names (record_file.rs), and about 350 lines for tests. The count is 27,134.
 # 27200 -> 27300 the same day: unit tests of six private planning rules in mlx.rs whose planted faults passed unnoticed.
 [om-server]
-src_lines = 27300
+# 27300 -> 27500 with packet SSD-ON (ONE_MIND.md §3.4.5.6), 2026-12-29: the default folder of restore points, how it is turned
+# off and its end with the run, half of it a test. The count is 27,385.
+src_lines = 27500
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

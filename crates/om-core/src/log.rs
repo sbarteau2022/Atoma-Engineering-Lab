@@ -21,10 +21,10 @@
 //!   does not cover it; and it orders frames of different requests, which
 //!   the per-request chains do not.
 //!
-//! # The log file, `om-core-log` versions 1 and 2
+//! # The log file, `om-core-log` versions 1 to 3
 //!
 //! ```text
-//! log   = "om-core-log" (11 bytes)  version:u16 (1 | 2)
+//! log   = "om-core-log" (11 bytes)  version:u16 (1 | 2 | 3)
 //!         identity_len:u32  identity record  frame*
 //! frame = kind:u8 (0x01 step | 0x02 request)
 //!         body_len:u32 (<= 67108864)  body  digest:32
@@ -36,9 +36,18 @@
 //!
 //! The version says how the states named in the steps were digested
 //! ([`StateScheme`]): one hash over the whole snapshot in version 1, a hash
-//! over the digests of its leaves in version 2. Nothing else differs. The
-//! first link is another one in version 2, so the held head binds the version.
-//! This build writes version 2 and reads both.
+//! over the digests of its leaves in versions 2 and 3. In version 3 a step may
+//! state the digest of what it added to the state instead
+//! ([`StateProof::Added`]), and the request receipt states the digest of the
+//! whole state after the last step ([`RequestDeterministic::state_at_end`]);
+//! and a page's digest may be one of a row added to it
+//! ([`Identity::tag_page_row`]), the whole page's then following when it is full
+//! or its request ends ([`RequestDeterministic::page_at_end`]).
+//! Nothing else differs. The first link is another one in each version, so the
+//! held head binds the version. This build writes version 3 and reads all.
+//!
+//! A version 3 log cut where a run stopped has requests with no receipt: their
+//! last states are proven only by what their steps added.
 //!
 //! # What is verified at read
 //!
@@ -50,7 +59,8 @@
 //! link to the step before (the first to the request's opening digest, which
 //! the request receipt must then state); positions are contiguous; every
 //! request receipt equals what its steps derive (step count, first and last
-//! step, outputs, totals, refusals) and links to the request before it; no
+//! step, outputs, totals, refusals; in version 3 the state at the end, which is
+//! the last step's where that step states a whole one) and links to the request before it; no
 //! request is left open at the end; and the last link is `expected_head`.
 //! It also refuses a log that mixes steps that name their kernels with
 //! steps that do not. [`CoreLog::decode_verified_unclosed`] allows open
@@ -65,8 +75,8 @@ use crate::identity::Identity;
 use crate::ids::IdSet;
 use crate::ir::{
     KernelChoice, Launch, NotReportedReason, PageRef, Reported, RequestDeterministic, RequestField,
-    RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal,
-    StopReason,
+    RequestMeasured, RowOutput, SamplingRule, StateProof, StepDeterministic, StepMeasured,
+    StepRefusal, StopReason,
 };
 use crate::receipt::{Entry, RequestReceipt, StepReceipt};
 use om_engine_ir::ids::{BandId, Phase};
@@ -80,7 +90,9 @@ use std::path::Path;
 /// First bytes of a log file.
 pub const LOG_MAGIC: &[u8; 11] = b"om-core-log";
 /// The log file version this build writes.
-pub const LOG_VERSION: u16 = 2;
+pub const LOG_VERSION: u16 = 3;
+/// The version whose every step states its whole state; still read.
+pub const LOG_VERSION_2: u16 = 2;
 /// The version before states were digested by leaves; still read.
 pub const LOG_VERSION_1: u16 = 1;
 /// The longest body or measured part a frame may hold, in bytes.
@@ -184,7 +196,7 @@ pub struct StepDraft {
     pub weight_bytes_read: Reported<u64>,
     pub pages_read: Vec<PageRef>,
     pub pages_appended: Vec<PageRef>,
-    pub state_after: Reported<Option<Digest32>>,
+    pub state_after: Reported<Option<StateProof>>,
     pub logits: Reported<Digest32>,
     pub store_calls: Reported<u32>,
     pub compiles: Reported<u32>,
@@ -202,6 +214,13 @@ pub struct RequestClose {
     pub pages_published: Vec<PageRef>,
     pub snapshots_published: Vec<Digest32>,
     pub kv_bytes_read: Reported<u64>,
+    /// The digest of the whole state after the last step, when that step
+    /// states only what it added. A last step that states the whole state
+    /// gives the receipt its digest, and this is `None`.
+    pub state_at_end: Option<Digest32>,
+    /// The digest of the whole last page, when the last step's receipt states
+    /// one of a row added to it.
+    pub page_at_end: Option<Digest32>,
 }
 
 /// What a request was opened with, as far as its receipt keeps it.
@@ -266,6 +285,8 @@ struct RequestState {
     compiles: Reported<u32>,
     graph_builds: Reported<u32>,
     refusals: Vec<StepRefusal>,
+    /// What the last step stated of the state after it.
+    last_state: Option<StateProof>,
 }
 
 impl RequestState {
@@ -284,6 +305,7 @@ impl RequestState {
             compiles: Reported::Value(0),
             graph_builds: Reported::Value(0),
             refusals: Vec::new(),
+            last_state: None,
         }
     }
 
@@ -315,7 +337,22 @@ impl RequestState {
 
     /// Checks `det` against this request and, if it passes, takes it in.
     /// Nothing changes on a refusal.
-    fn admit(&mut self, det: &StepDeterministic, digest: Digest32) -> Result<(), Fault> {
+    fn admit(
+        &mut self,
+        det: &StepDeterministic,
+        digest: Digest32,
+        states: StateScheme,
+    ) -> Result<(), Fault> {
+        let last_state = match det.state_after {
+            Reported::Value(proof) => proof,
+            Reported::NotReported(_) => None,
+        };
+        if matches!(last_state, Some(StateProof::Added(_))) && states != StateScheme::Added {
+            return Err(fault(
+                "a step states what it added to a state in a log of whole states",
+                format!("states={states:?}"),
+            ));
+        }
         if det.step_index != self.step_count {
             return Err(fault(
                 "a step's index is not the count of steps before it",
@@ -381,6 +418,7 @@ impl RequestState {
             return Err(overflow("output_tokens"));
         }
 
+        self.last_state = last_state;
         if adopt_prev {
             self.open = Some(det.prev);
         }
@@ -404,6 +442,45 @@ impl RequestState {
         self.last = digest;
         self.step_count += 1;
         Ok(())
+    }
+
+    /// The digest of the whole state after the last step, for the receipt of a
+    /// log of `states`: the last step's own where it states one, else
+    /// `stated`, which is refused where it has no place or is missing.
+    fn state_at_end(
+        &self,
+        states: StateScheme,
+        stated: Option<Digest32>,
+    ) -> Result<Option<Digest32>, Fault> {
+        let last = self.last_state.filter(|_| states == StateScheme::Added);
+        match (last, stated) {
+            (Some(StateProof::Added(_)), None) => Err(fault(
+                "a request whose last step states only what it added states no state at its end",
+                format!("steps={}", self.step_count),
+            )),
+            (Some(StateProof::Added(_)), stated) => Ok(stated),
+            (Some(StateProof::Whole(d)), None) => Ok(Some(d)),
+            (Some(StateProof::Whole(d)), Some(end)) if d == end => Ok(stated),
+            (None, None) => Ok(None),
+            (_, Some(end)) => Err(fault(
+                "a request's state at its end is not its last step's",
+                format!("state_at_end={end}, last_step={last:?}"),
+            )),
+        }
+    }
+
+    /// Refuses a last page stated by a request of a log that proves every page
+    /// whole at its step, or of a request whose steps wrote none. Whether one
+    /// is missing only a replay can tell: the log does not hold which page
+    /// digests are of rows.
+    fn page_at_end(&self, states: StateScheme, stated: Option<Digest32>) -> Result<(), Fault> {
+        match stated {
+            Some(end) if states != StateScheme::Added || self.step_count == 0 => Err(fault(
+                "a request states a page at its end that no step added a row to",
+                format!("page_at_end={end}, steps={}", self.step_count),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The request body these steps and `supplied` make, but for the link to
@@ -443,6 +520,8 @@ impl RequestState {
             compiles: self.compiles.clone(),
             graph_builds: self.graph_builds.clone(),
             refusals: self.refusals.clone(),
+            state_at_end: supplied.close.state_at_end,
+            page_at_end: supplied.close.page_at_end,
             previous_request,
         }
     }
@@ -706,7 +785,7 @@ impl CoreLog {
         let digest = step_digest(&det);
         let measured_bytes = measured.encode();
         let link = log_link(self.head, KIND_STEP, digest, &measured_bytes);
-        state.admit(&det, digest).map_err(|f| {
+        state.admit(&det, digest, self.states).map_err(|f| {
             refuse(
                 f.what,
                 format!(
@@ -734,7 +813,7 @@ impl CoreLog {
     pub fn finish(
         &mut self,
         request_id: u64,
-        close: RequestClose,
+        mut close: RequestClose,
         measured: RequestMeasured,
     ) -> Result<&RequestReceipt, OmError> {
         self.recording("finish")?;
@@ -777,6 +856,10 @@ impl CoreLog {
                 format!("request_id={request_id}"),
             )
         })?;
+        close.state_at_end = state
+            .page_at_end(self.states, close.page_at_end)
+            .and_then(|()| state.state_at_end(self.states, close.state_at_end))
+            .map_err(|f| refuse(f.what, format!("request_id={request_id}, {}", f.detail)))?;
         let det = state.complete(
             self.identity.digest(),
             request_id,
@@ -830,7 +913,8 @@ impl CoreLog {
         out.extend_from_slice(LOG_MAGIC);
         let version = match self.states {
             StateScheme::Whole => LOG_VERSION_1,
-            StateScheme::Leaves => LOG_VERSION,
+            StateScheme::Leaves => LOG_VERSION_2,
+            StateScheme::Added => LOG_VERSION,
         };
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&(identity.len() as u32).to_le_bytes());
@@ -909,13 +993,14 @@ impl CoreLog {
         let version = at.u16("header version")?;
         let states = match version {
             LOG_VERSION_1 => StateScheme::Whole,
-            LOG_VERSION => StateScheme::Leaves,
+            LOG_VERSION_2 => StateScheme::Leaves,
+            LOG_VERSION => StateScheme::Added,
             _ => {
                 return Err(refuse(
                     "unknown log version",
                     format!(
                         "offset={version_at}, version={version}, \
-                         supported={LOG_VERSION_1} and {LOG_VERSION}"
+                         supported={LOG_VERSION_1} to {LOG_VERSION}"
                     ),
                 ))
             }
@@ -1004,7 +1089,7 @@ impl CoreLog {
                         .open
                         .entry(det.request_id)
                         .or_insert_with(RequestState::new);
-                    state.admit(&det, stored).map_err(|f| {
+                    state.admit(&det, stored, states).map_err(|f| {
                         refuse(
                             f.what,
                             format!(
@@ -1106,6 +1191,15 @@ impl CoreLog {
                 ),
             ));
         }
+        let state_at_end = state
+            .page_at_end(self.states, det.page_at_end)
+            .and_then(|()| state.state_at_end(self.states, det.state_at_end))
+            .map_err(|f| {
+                refuse(
+                    f.what,
+                    format!("frame={frame}, request_id={id}, {}", f.detail),
+                )
+            })?;
         let expected = state.complete(
             self.identity.digest(),
             id,
@@ -1124,6 +1218,8 @@ impl CoreLog {
                     pages_published: det.pages_published.clone(),
                     snapshots_published: det.snapshots_published.clone(),
                     kv_bytes_read: det.kv_bytes_read.clone(),
+                    state_at_end,
+                    page_at_end: det.page_at_end,
                 },
             },
             self.last_request,

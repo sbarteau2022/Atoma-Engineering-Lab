@@ -11,8 +11,8 @@ mod common;
 use common::*;
 use om_core::digest::{outputs_digest, request_open_digest};
 use om_core::ir::{
-    NotReportedReason, Reported, RequestField, RequestMeasured, RowOutput, SamplingRule, StepField,
-    StopReason,
+    NotReportedReason, Reported, RequestField, RequestMeasured, RowOutput, SamplingRule,
+    StateProof, StepField, StopReason,
 };
 use om_core::replay::{compare, Difference};
 use om_core::{CoreLog, Entry, EntryKind, RequestOpen};
@@ -571,7 +571,7 @@ fn forged_frame_structure_is_refused() {
         "{m}"
     );
     let mut v = bytes.clone();
-    v[11] = 3;
+    v[11] = 4;
     let m = CoreLog::decode_verified(&v, l.head())
         .unwrap_err()
         .to_string();
@@ -840,18 +840,197 @@ fn a_frame_part_is_held_to_the_limit_and_not_below_it() {
     }
 }
 
-/// The first version's logs, whose states are digested whole, are still read
-/// and are not compared with this version's.
+/// The logs of versions 1 and 2, whose steps state whole states, are still
+/// written and read, state no state at the end of a request, take no step that
+/// states what it added, and are not compared with this version's.
 #[test]
-fn a_log_of_the_first_version_reads_back_as_one() {
+fn a_log_of_an_earlier_version_reads_back_as_one() {
     use om_core::StateScheme;
-    let dir = Dir::new("log-v1");
+    let dir = Dir::new("log-earlier");
     let identity = Inputs::new(&dir).attach().unwrap();
-    let old = CoreLog::with_states(&identity, StateScheme::Whole);
-    let back = CoreLog::decode_verified(&old.encode().unwrap(), old.head()).unwrap();
-    assert_eq!(back.states(), StateScheme::Whole);
-    let m = refused(compare(&back, &CoreLog::new(&identity)));
-    assert!(m.contains("digest their states differently"), "{m}");
+    for (version, states) in [(1, StateScheme::Whole), (2, StateScheme::Leaves)] {
+        let mut old = CoreLog::with_states(&identity, states);
+        old.begin(open(1, 10)).unwrap();
+        old.record_step(1, draft(0, 3, 4), measured(1)).unwrap();
+        let head = old.head();
+        let m = refused(old.record_step(1, added(1, 7), measured(1)));
+        assert!(m.contains("in a log of whole states"), "{m}");
+        let mut stated = close(StopReason::Budget);
+        stated.state_at_end = Some(Digest32([9; 32]));
+        let m = refused(old.finish(1, stated, END));
+        assert!(m.contains("is not its last step's"), "{m}");
+        let mut stated = close(StopReason::Budget);
+        stated.page_at_end = Some(Digest32([9; 32]));
+        let m = refused(old.finish(1, stated, END));
+        assert!(m.contains("no step added a row to"), "{m}");
+        assert_eq!(old.head(), head, "a refusal changes nothing");
+        let end = old.finish(1, close(StopReason::Budget), END).unwrap();
+        assert_eq!(end.body().state_at_end, None);
+
+        let bytes = old.encode().unwrap();
+        assert_eq!(bytes[11], version);
+        let back = CoreLog::decode_verified(&bytes, old.head()).unwrap();
+        assert_eq!(back.states(), states);
+        let m = refused(compare(&back, &CoreLog::new(&identity)));
+        assert!(m.contains("digest their states differently"), "{m}");
+        for (what, edit) in [
+            ("in a log of whole states", 0),
+            ("is not its last step's", 1),
+            ("no step added a row to", 2),
+        ] {
+            let m = forge_and_read(&old, |frames| forge_state(frames, edit)).unwrap_err();
+            assert!(m.contains(what), "{m}");
+        }
+    }
+}
+
+const END: RequestMeasured = RequestMeasured { total_wall_ns: 1 };
+
+/// A step that states only what it added to the state.
+fn added(position: u32, d: u8) -> om_core::StepDraft {
+    let mut s = draft(position, 3 + position, 4 + position);
+    s.state_after = Reported::Value(Some(StateProof::Added(Digest32([d; 32]))));
+    s
+}
+
+/// Frame 0, a step, states what it added; or frame 1, its request, a state
+/// (1) or a page (2) at its end. The links between the frames are made again.
+fn forge_state(frames: &mut [Frame], which: usize) {
+    use om_core::ir::{RequestDeterministic, StepDeterministic};
+    if which == 0 {
+        let mut step = StepDeterministic::decode(&frames[0].body, 0).unwrap();
+        step.state_after = Reported::Value(Some(StateProof::Added(Digest32([1; 32]))));
+        frames[0] = frame(0x01, step.encode(), frames[0].measured.clone());
+    } else {
+        let mut end = RequestDeterministic::decode(&frames[1].body, 0).unwrap();
+        let forged = Some(Digest32([1; 32]));
+        if which == 1 {
+            end.state_at_end = forged;
+        } else {
+            end.page_at_end = forged;
+        }
+        frames[1] = frame(0x02, end.encode(), frames[1].measured.clone());
+    }
+}
+
+/// A step may state what it added to the state; the receipt of its request then
+/// states the whole state after the last step, on writing and on reading.
+#[test]
+fn a_request_ends_with_the_whole_state_its_steps_added_to() {
+    let whole = Digest32([20; 32]);
+    let ends = |last: om_core::StepDraft, stated: Option<Digest32>| {
+        let mut l = log();
+        l.begin(open(1, 10)).unwrap();
+        l.record_step(1, draft(0, 3, 4), measured(1)).unwrap();
+        l.record_step(1, last, measured(1)).unwrap();
+        let mut c = close(StopReason::Budget);
+        c.state_at_end = stated;
+        l.finish(1, c, END).map(drop)?;
+        Ok::<_, om_ir::OmError>(l)
+    };
+    let end = |l: &CoreLog| request(l, 1).body().state_at_end;
+
+    let l = ends(added(1, 7), Some(whole)).unwrap();
+    assert_eq!(end(&l), Some(whole));
+    let bytes = l.encode().unwrap();
+    assert_eq!(bytes[11], 3);
+    let back = CoreLog::decode_verified(&bytes, l.head()).unwrap();
+    assert_eq!(back.entries(), l.entries());
+    // A replay that added the same and ended in another state is told apart at
+    // the end, one that added something else at its step.
+    let other = ends(added(1, 7), Some(Digest32([21; 32]))).unwrap();
+    match compare(&l, &other).unwrap().first_difference {
+        Some(Difference::Request {
+            entry: 2, fields, ..
+        }) => {
+            assert_eq!(fields, [RequestField::StateAtEnd])
+        }
+        d => panic!("{d:?}"),
+    }
+    let other = ends(added(1, 8), Some(whole)).unwrap();
+    match compare(&l, &other).unwrap().first_difference {
+        Some(Difference::Step {
+            entry: 1, fields, ..
+        }) => {
+            assert_eq!(fields, [StepField::StateAfter])
+        }
+        d => panic!("{d:?}"),
+    }
+
+    let m = refused(ends(added(1, 7), None));
+    assert!(m.contains("states no state at its end"), "{m}");
+    let forged = |edit: fn(&mut om_core::ir::RequestDeterministic)| {
+        forge_and_read(&l, |frames| {
+            let mut body = om_core::ir::RequestDeterministic::decode(&frames[2].body, 0).unwrap();
+            edit(&mut body);
+            frames[2] = frame(0x02, body.encode(), frames[2].measured.clone());
+        })
+    };
+    let m = forged(|b| b.state_at_end = None).unwrap_err();
+    assert!(m.contains("states no state at its end"), "{m}");
+
+    // A last step that states the whole state is the state at the end.
+    let l = ends(draft(1, 4, 5), None).unwrap();
+    assert_eq!(end(&l), Some(Digest32([9; 32])));
+    assert!(ends(draft(1, 4, 5), Some(Digest32([9; 32]))).is_ok());
+    let m = refused(ends(draft(1, 4, 5), Some(whole)));
+    assert!(m.contains("is not its last step's"), "{m}");
+    for (stated, what) in [
+        (None, "field=state_at_end"),
+        (Some(whole), "is not its last step's"),
+    ] {
+        let m = forge_and_read(&l, |frames| {
+            let mut body = om_core::ir::RequestDeterministic::decode(&frames[2].body, 0).unwrap();
+            body.state_at_end = stated;
+            frames[2] = frame(0x02, body.encode(), frames[2].measured.clone());
+        })
+        .unwrap_err();
+        assert!(m.contains(what), "{m}");
+    }
+
+    // A last step with no state has none at the end, whatever came before.
+    let mut none = draft(1, 4, 5);
+    none.state_after = Reported::Value(None);
+    assert_eq!(end(&ends(none.clone(), None).unwrap()), None);
+    let m = refused(ends(none, Some(whole)));
+    assert!(m.contains("is not its last step's"), "{m}");
+}
+
+/// The page at a request's end is a field of its own, with the state or
+/// without, and of a request that has steps.
+#[test]
+fn a_request_states_the_page_it_ends_in() {
+    let page = Some(Digest32([30; 32]));
+    let ends = |stated: Option<Digest32>, state: Option<StateProof>| {
+        let mut l = log();
+        l.begin(open(1, 10)).unwrap();
+        let mut step = draft(0, 3, 4);
+        step.state_after = Reported::Value(state);
+        l.record_step(1, step, measured(1)).unwrap();
+        let mut c = close(StopReason::Budget);
+        c.page_at_end = stated;
+        l.finish(1, c, END).unwrap();
+        l
+    };
+    for state in [None, Some(StateProof::Whole(Digest32([9; 32])))] {
+        let l = ends(page, state);
+        let bytes = l.encode().unwrap();
+        let back = CoreLog::decode_verified(&bytes, l.head()).unwrap();
+        assert_eq!(back.entries(), l.entries());
+        assert_eq!(request(&back, 1).body().page_at_end, page);
+        match compare(&l, &ends(None, state)).unwrap().first_difference {
+            Some(Difference::Request { fields, .. }) => {
+                assert_eq!(fields, [RequestField::PageAtEnd])
+            }
+            d => panic!("{d:?}"),
+        }
+    }
+    let mut l = log();
+    l.begin(open(1, 10)).unwrap();
+    let mut c = close(StopReason::Cancelled);
+    c.page_at_end = page;
+    let m = refused(l.finish(1, c, END));
+    assert!(m.contains("no step added a row to"), "{m}");
 }
 
 // ------------------------------------------------- kernels bound per band (K-R3)

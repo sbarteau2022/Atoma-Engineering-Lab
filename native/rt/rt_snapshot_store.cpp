@@ -111,7 +111,7 @@ std::vector<rt_snapshot_ref> SnapshotStore::alloc(uint32_t count) {
         if (s.allocated || s.retired) continue;
         ++s.generation;  // never wraps: free() retires at kGenMax
         s.allocated = true;
-        let_go(s);
+        replaced(s);
 #ifdef RT_HAVE_MLX_EXECUTOR
         if (floats_ > 0) {
             if (use_bf16_) {
@@ -169,7 +169,7 @@ void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
         s.write_open = false;
         s.immutable = false;
         s.has_page_id = false;
-        let_go(s);
+        replaced(s);
         if (s.generation == kGenMax) {
             s.retired = true;
         } else if (++s.generation == kGenMax) {
@@ -231,6 +231,7 @@ float* SnapshotStore::data(rt_snapshot_ref snap) {
     check_digest(s, snap.index, snap.generation);
     s.write_open = true;
     settle(snap.index);
+    s.update.reset();
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
@@ -277,7 +278,7 @@ void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
-    let_go(s);
+    replaced(s);
     if (floats == 0) {
         record_digest(s, snap.index);
         return;
@@ -319,7 +320,7 @@ void SnapshotStore::write_raw(rt_snapshot_ref snap, const void* in, uint64_t byt
     check_write_raw(in, bytes);
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
-    let_go(s);
+    replaced(s);
     if (bytes == 0) {
         record_digest(s, snap.index);
         return;
@@ -409,7 +410,7 @@ void SnapshotStore::copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint3
     refuse_immutable(*dp, dst);
     check_digest(*sp, src.index, src.generation);
     settle(src.index);
-    let_go(*dp);
+    replaced(*dp);
     const uint64_t n = slot_bytes_len();
     if (n > 0) std::memcpy(slot_bytes_mut(dst.index), slot_bytes(src.index), static_cast<size_t>(n));
     record_digest(*dp, dst.index);
@@ -459,6 +460,18 @@ void SnapshotStore::let_go(Slot& slot) {
 #endif
 }
 
+void SnapshotStore::replaced(Slot& slot) {
+    let_go(slot);
+    slot.update.reset();
+}
+
+void SnapshotStore::set_update(uint32_t index, StateUpdate update) {
+    if (index >= slots_.size() || !slots_[index].allocated)
+        fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::set_update: snapshot slot must exist and be allocated").kv("index", index));
+    if (update.empty()) fail(RT_INTERNAL, Diag("SnapshotStore::set_update: an update of no bytes").kv("index", index));
+    slots_[index].update = std::make_shared<const StateUpdate>(std::move(update));
+}
+
 void SnapshotStore::settle_row(rt_snapshot_ref snap) {
     checked(snap);
     settle(snap.index);
@@ -495,6 +508,7 @@ void SnapshotStore::debug_corrupt_byte(uint32_t index, uint64_t offset) {
     const uint64_t n = slot_bytes_len();
     if (offset >= n) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: no such byte in the slot");
     settle(index);
+    slots_[index].update.reset();
     slot_bytes_mut(index)[offset] ^= 0x01u;
 }
 #endif
@@ -560,7 +574,7 @@ void* SnapshotStore::host_row(uint32_t index) {
     if (slots_[index].allocated) {
         refuse_immutable(slots_[index], rt_snapshot_ref{index, slots_[index].generation});
         slots_[index].write_open = true;
-        let_go(slots_[index]);
+        replaced(slots_[index]);
     }
     if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
     return device_pool_.data<float>() + uint64_t(index) * floats_;

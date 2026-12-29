@@ -466,6 +466,11 @@ fn a_relayed_step_is_the_step_with_the_token_and_each_capture_is_its_own() {
     assert_eq!(ca.page(pages[0]), Some(&e.read_page(pages[0]).unwrap()[..]));
     assert_eq!(cb.snapshot(s1), Some(&e.read_snapshot(s1).unwrap()[..]));
     assert_eq!(ca.snapshot(s0), Some(&e.read_snapshot(s0).unwrap()[..]));
+    // Packet STATE-ADD: a prompt does not say what it added, one token does.
+    assert_eq!((ca.update(s0), cb.update(s0)), (None, None));
+    assert!(e.lease_update(s0).unwrap().is_none());
+    let mut added = e.lease_update(s1).unwrap().unwrap();
+    assert_eq!(cb.update(s1), Some(&added.parts().unwrap().concat()[..]));
 
     // The same two steps, the token carried by the caller.
     let mut solo = engine(true);
@@ -607,6 +612,35 @@ fn ranks_and_the_step_ahead_are_changed_between_steps_only() {
     }
 }
 
+/// Packet STATE-ADD. A step of one token changes one row of its page, and the
+/// engine hands out that row, live or out of a copy.
+#[test]
+fn a_step_of_one_token_changes_the_row_the_engine_hands_out_and_no_other() {
+    let mut e = engine(true);
+    let (mut first, pages) = prefill(&mut e, Sample::Greedy);
+    first.seqs[0].tokens.pop();
+    first.seqs[0].tokens.pop();
+    first.seqs[0].pages.pop();
+    let held = first.seqs[0].tokens.len() as u32;
+    e.run(&first).unwrap();
+    let before = e.read_page(pages[0]).unwrap();
+    let second = decode(&mut e, &first, held, 9, &pages[..1]);
+    e.run(&second).unwrap();
+    let after = e.read_page(pages[0]).unwrap();
+    assert_ne!(before, after);
+    let per_page = e.caps().page_tokens;
+    for row in 0..per_page {
+        let new = e.page_row(pages[0], None, row).unwrap();
+        assert_eq!(new.len() as u64, e.page_row_bytes());
+        assert_eq!(new, e.page_row(pages[0], Some(&after), row).unwrap());
+        let old = e.page_row(pages[0], Some(&before), row).unwrap();
+        assert_eq!(old != new, row == held, "row {row}");
+    }
+    e.page_row(pages[0], None, per_page).unwrap_err();
+    let short = e.page_row(pages[0], Some(&after[1..]), 0).unwrap_err();
+    assert!(short.to_string().contains("not one page"), "{short}");
+}
+
 /// A cached digest of a page holds while its stamp does, so every call that
 /// may write a page moves that page's stamp, and a step moves no other's.
 #[test]
@@ -661,10 +695,12 @@ fn a_snapshot_is_written_whole_read_back_and_gone_once_freed() {
     let m = e.write_snapshot(snap, &bytes[1..]).unwrap_err().to_string();
     assert!(m.contains("INVALID_ARGUMENT"), "{m}");
     assert!(e.lease_snapshot(snap).unwrap().is_none(), "a pool row");
+    assert!(e.lease_update(snap).unwrap().is_none(), "no step wrote it");
     e.free_snapshots(&[snap]).unwrap();
     for m in [
         e.read_snapshot(snap).map(drop),
         e.lease_snapshot(snap).map(drop),
+        e.lease_update(snap).map(drop),
         e.free_snapshots(&[snap]),
     ] {
         let m = m.unwrap_err().to_string();

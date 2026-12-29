@@ -943,6 +943,15 @@ impl Driver {
         self.pipe.core_log()
     }
 
+    /// Proves states in the record by `states`, from the first request on.
+    /// `Leaves` digests the whole state after every step: the replay of a run
+    /// whose machine went wrong then names the step, for a digest of some
+    /// 20 MB a step. The default proves what each step added and the whole
+    /// state at a request's end. Refused once a request has begun.
+    pub fn record_states_as(&mut self, states: om_core::StateScheme) -> Result<(), OmError> {
+        self.pipe.record_states_as(states)
+    }
+
     /// The text of the last whole-step failure, if any.
     pub fn last_failure(&self) -> Option<&str> {
         self.pipe.failures.back().map(|f| f.text.as_str())
