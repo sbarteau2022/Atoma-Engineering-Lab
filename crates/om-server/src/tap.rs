@@ -298,7 +298,7 @@ mod live {
             let text = String::from_utf8(bytes).map_err(|e| named(e.to_string()))?;
             let request = ChatRequest::new(vec![ChatMessage::text(Role::User, text)], true);
             let ids = program
-                .render_chat(&chat, &request, b"")
+                .render_chat(&chat, &request)
                 .map_err(|e| named(e.to_string()))?
                 .ids;
             prompts.push((digest, ids));

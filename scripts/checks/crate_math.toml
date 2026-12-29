@@ -29,6 +29,8 @@
 "top_p: r.f32(\"\")?," = "kept as bits, never computed with"
 
 # No float at all in these.
+[om-transduce]
+
 [om-private]
 
 [om-edge]

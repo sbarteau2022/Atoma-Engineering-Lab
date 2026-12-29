@@ -82,6 +82,19 @@ pub fn compile(v: &Vocabulary) -> Result<TransducerProgram, OmError> {
         ModelKind::BytePairOverBytes => {}
     }
 
+    // Text is cut at the first and last byte of an added token.
+    if let Some(a) = v
+        .added()
+        .iter()
+        .find(|a| std::str::from_utf8(&a.content).is_err())
+    {
+        return Err(crate::refuse(
+            "compile",
+            "an added token's content is not UTF-8",
+            format!("id={}", a.id),
+        ));
+    }
+
     let pieces = v.piece_count();
     let mut byte_id = [NO_ID; 256];
     for id in 0..pieces {
@@ -109,6 +122,24 @@ pub fn compile(v: &Vocabulary) -> Result<TransducerProgram, OmError> {
                 format!(
                     "ranks={} and {}, first={}, second={}",
                     pair[0], pair[1], a.first, a.second
+                ),
+            ));
+        }
+    }
+    // The text of an id is its own bytes, so a merge into another spelling
+    // would change the text on the way back.
+    for (rank, m) in v.merges().iter().enumerate() {
+        let spelled = match (v.piece(m.first), v.piece(m.second), v.piece(m.merged)) {
+            (Some(a), Some(b), Some(whole)) => whole.strip_prefix(a) == Some(b),
+            _ => false,
+        };
+        if !spelled {
+            return Err(crate::refuse(
+                "compile",
+                "a merge does not spell its pair",
+                format!(
+                    "rank={rank}, first={}, second={}, merged={}",
+                    m.first, m.second, m.merged
                 ),
             ));
         }
@@ -219,7 +250,7 @@ impl TransducerProgram {
     }
 
     /// Whether `id` is an added token the checkpoint marks as special.
-    pub fn is_special(&self, id: TokenId) -> bool {
+    pub(crate) fn is_special(&self, id: TokenId) -> bool {
         id.checked_sub(self.piece_count)
             .and_then(|i| self.added_special.get(i as usize))
             .copied()

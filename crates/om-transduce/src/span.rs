@@ -24,7 +24,7 @@ use om_ir::text::{Span, SpanId, SpanKind, TokenId};
 use sha2::{Digest, Sha256};
 
 /// The tag that is hashed between the parent and the kind.
-pub const SPAN_IDENTITY_TAG: &[u8; 10] = b"rt-node-v1";
+const SPAN_IDENTITY_TAG: &[u8; 10] = b"rt-node-v1";
 
 /// The identity of one span of `ids` under `parent`.
 pub fn span_identity(

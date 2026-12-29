@@ -14,9 +14,14 @@ use om_ir::text::{
     TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_ir::OmError;
-use om_transduce::{compile, render_text, span_identity, TransducerProgram};
+use om_transduce::{compile, render_text, span_identities, span_identity, TransducerProgram};
 
 fn program() -> TransducerProgram {
+    program_with(&[])
+}
+
+/// The same vocabulary, with further added tokens from id 260.
+fn program_with(more: &[&str]) -> TransducerProgram {
     let mut piece_bytes: Vec<u8> = (0..=255u8).collect();
     let mut piece_ends: Vec<u32> = (1..=256).collect();
     for piece in [&b"ab"[..], b"abc", b"aa"] {
@@ -29,7 +34,7 @@ fn program() -> TransducerProgram {
         second,
         merged,
     };
-    let parts = VocabularyParts {
+    let mut parts = VocabularyParts {
         piece_bytes,
         piece_ends,
         merges: vec![merge(a, b, 256), merge(256, c, 257), merge(a, a, 258)],
@@ -48,6 +53,13 @@ fn program() -> TransducerProgram {
         eos: Some(259),
         pad: None,
     };
+    for (i, content) in more.iter().enumerate() {
+        parts.added.push(AddedToken {
+            id: 260 + i as u32,
+            content: content.as_bytes().to_vec(),
+            special: false,
+        });
+    }
     compile(&Vocabulary::new(parts, [9; 32]).unwrap()).unwrap()
 }
 
@@ -108,9 +120,7 @@ fn a_system_user_and_generation_prompt_give_these_ids_and_these_spans() {
         vec![msg(Role::System, " ab "), msg(Role::User, "abc")],
         true,
     );
-    let got = program()
-        .render_chat(&template(false), &request, b"")
-        .unwrap();
+    let got = program().render_chat(&template(false), &request).unwrap();
     // "<x>s:ab;" "<x>u:abc;" "<x>a:" : the added token, then the words "s", ":ab", ";".
     let x = 259;
     assert_eq!(
@@ -145,7 +155,7 @@ fn a_system_user_and_generation_prompt_give_these_ids_and_these_spans() {
     let a = span_identity(None, SpanKind::System, b"", &got.ids[0..5]);
     let b = span_identity(Some(&a), SpanKind::UserTurn, b"", &got.ids[5..10]);
     let c = span_identity(Some(&b), SpanKind::AssistantTurn, b"", &got.ids[10..13]);
-    assert_eq!(got.identities, [a, b, c]);
+    assert_eq!(span_identities(&got.spans, &got.ids, b""), [a, b, c]);
     assert_eq!(got.receipt.bytes_in, "<x>s:ab;<x>u:abc;<x>a:".len());
     assert_eq!(got.receipt.ids_out, 13);
 }
@@ -154,9 +164,7 @@ fn a_system_user_and_generation_prompt_give_these_ids_and_these_spans() {
 fn an_added_token_inside_the_content_stays_text_and_is_counted() {
     // Packet GUARD-1: only the template's literals give added tokens.
     let request = ChatRequest::new(vec![msg(Role::User, "a<x>b<x><x")], false);
-    let got = program()
-        .render_chat(&template(false), &request, b"")
-        .unwrap();
+    let got = program().render_chat(&template(false), &request).unwrap();
     // The marker's three bytes are three pieces of ordinary text.
     let marker = [60, 120, 62];
     let want: Vec<u32> = [259, 117, 58, 97]
@@ -189,7 +197,7 @@ fn a_marker_made_of_content_and_a_literal_is_held_from_either_side() {
     let t = Template::new(parts).unwrap();
     for (content, held) in [("x", 1), ("x><", 1), ("x><x", 2), ("ab", 0)] {
         let request = ChatRequest::new(vec![msg(Role::User, content)], false);
-        let got = program().render_chat(&t, &request, b"").unwrap();
+        let got = program().render_chat(&t, &request).unwrap();
         assert_eq!(got.receipt.added.len(), 1, "{content}");
         assert_eq!(got.receipt.held, held, "{content}");
         assert_eq!(got.ids.iter().filter(|&&i| i == 259).count(), 1);
@@ -263,7 +271,7 @@ fn a_marker_in_any_slot_of_a_request_with_tools_is_held() {
         assert_eq!(slot, SLOTS);
         let bytes = render_text(&t, &request).unwrap().text;
         assert_eq!(bytes.matches(MARKED).count(), usize::from(marked < SLOTS));
-        program().render_chat(&t, &request, b"").unwrap()
+        program().render_chat(&t, &request).unwrap()
     };
     let plain = render(SLOTS);
     assert!(!plain.receipt.added.is_empty());
@@ -283,7 +291,7 @@ fn a_marker_that_two_literals_meet_in_around_empty_content_is_the_templates() {
     parts.user.pieces = vec![lit("<x>u:<"), TurnPiece::Content, lit("x>;")];
     let t = Template::new(parts).unwrap();
     let request = ChatRequest::new(vec![msg(Role::User, "  ")], false);
-    let got = program().render_chat(&t, &request, b"").unwrap();
+    let got = program().render_chat(&t, &request).unwrap();
     assert_eq!((got.receipt.added.len(), got.receipt.held), (2, 0));
     assert_eq!(render_text(&t, &request).unwrap().content, []);
 }
@@ -292,7 +300,7 @@ fn a_marker_that_two_literals_meet_in_around_empty_content_is_the_templates() {
 fn a_turn_that_does_not_start_at_an_added_token_is_refused_with_its_kind_and_offset() {
     let request = ChatRequest::new(vec![msg(Role::System, "ab"), msg(Role::User, "abc")], false);
     let err = program()
-        .render_chat(&template(true), &request, b"")
+        .render_chat(&template(true), &request)
         .unwrap_err();
     assert_eq!(
         err,
@@ -312,7 +320,7 @@ fn a_request_the_renderer_refuses_is_refused_before_any_ids_are_made() {
     let mut request = ChatRequest::new(vec![msg(Role::User, "ab")], false);
     request.tools = vec!["{}".into(), "{}".into()];
     assert_eq!(
-        program().render_chat(&template(false), &request, b"").unwrap_err(),
+        program().render_chat(&template(false), &request).unwrap_err(),
         OmError::Refused(
             "transduce.chat: the chat template build does not implement a tool list (hole=H-TOKENIZER-01, feature=tools, tools=2)"
                 .into()
@@ -351,7 +359,7 @@ fn the_reasoning_slot_is_filled_only_for_a_turn_after_the_last_user_query() {
 #[test]
 fn plain_text_is_one_untyped_span_and_empty_text_has_none() {
     let p = program();
-    let got = p.render_plain(b"abab", b"k").unwrap();
+    let got = p.render_plain(b"abab").unwrap();
     assert_eq!(got.ids, [256, 256]);
     assert_eq!(
         got.spans,
@@ -362,16 +370,13 @@ fn plain_text_is_one_untyped_span_and_empty_text_has_none() {
         }]
     );
     assert_eq!(
-        got.identities,
+        span_identities(&got.spans, &got.ids, b"k"),
         [span_identity(None, SpanKind::Span, b"k", &[256, 256])]
     );
-    let empty = p.render_plain(b"", b"k").unwrap();
+    let empty = p.render_plain(b"").unwrap();
+    assert_eq!((empty.ids.len(), empty.spans.len()), (0, 0));
     assert_eq!(
-        (empty.ids.len(), empty.spans.len(), empty.identities.len()),
-        (0, 0, 0)
-    );
-    assert_eq!(
-        p.render_plain(&[0xff, 0xfe], b"").unwrap_err(),
+        p.render_plain(&[0xff, 0xfe]).unwrap_err(),
         OmError::Refused("transduce.ingress: the input is not UTF-8 (offset=0, bytes=2)".into())
     );
 }
@@ -386,23 +391,28 @@ fn identities_of_a_rendering_are_equal_across_two_runs_and_follow_the_chain() {
             false,
         )
     };
-    let one = p.render_chat(&t, &request("abc"), b"k").unwrap();
-    let two = p.render_chat(&t, &request("abc"), b"k").unwrap();
-    assert_eq!(one.identities, two.identities, "two runs");
+    let named = |first: &str, salt: &[u8]| {
+        let got = p.render_chat(&t, &request(first)).unwrap();
+        let names = span_identities(&got.spans, &got.ids, salt);
+        (got, names)
+    };
+    let (one, one_names) = named("abc", b"k");
+    let (_, two_names) = named("abc", b"k");
+    assert_eq!(one_names, two_names, "two runs");
     // Change only the first message: its own identity changes, and so does the second span's,
     // although the second span's ids are the same, because the parent differs.
-    let other = p.render_chat(&t, &request("ab"), b"k").unwrap();
+    let (other, other_names) = named("ab", b"k");
     assert_eq!(
         one.ids[one.spans[1].start as usize..],
         other.ids[other.spans[1].start as usize..],
         "the second span has the same ids"
     );
-    assert_ne!(one.identities[0], other.identities[0]);
-    assert_ne!(one.identities[1], other.identities[1]);
+    assert_ne!(one_names[0], other_names[0]);
+    assert_ne!(one_names[1], other_names[1]);
     // Another salt changes every identity.
-    let salted = p.render_chat(&t, &request("abc"), b"j").unwrap();
-    assert_ne!(one.identities[0], salted.identities[0]);
-    assert_ne!(one.identities[1], salted.identities[1]);
+    let (_, salted_names) = named("abc", b"j");
+    assert_ne!(one_names[0], salted_names[0]);
+    assert_ne!(one_names[1], salted_names[1]);
     // The same ids and parent under another kind is another identity.
     let as_system = span_identity(
         None,
@@ -410,7 +420,7 @@ fn identities_of_a_rendering_are_equal_across_two_runs_and_follow_the_chain() {
         b"k",
         &one.ids[one.spans[0].start as usize..one.spans[0].end as usize],
     );
-    assert_ne!(one.identities[0], as_system);
+    assert_ne!(one_names[0], as_system);
 }
 
 fn reasoned(text: &str, reasoning: &str) -> ChatMessage {
@@ -482,5 +492,52 @@ fn a_reasoning_content_field_on_a_message_that_is_not_the_assistants_is_invalid(
                 "a message that is not the assistant's carries a reasoning_content field (message=0, role={name})"
             ))
         );
+    }
+}
+
+#[test]
+fn a_marker_inside_a_held_marker_is_not_counted_again() {
+    let request = ChatRequest::new(vec![msg(Role::User, "<x>")], false);
+    let got = program_with(&["x>"])
+        .render_chat(&template(false), &request)
+        .unwrap();
+    assert_eq!(got.receipt.held, 1);
+}
+
+#[test]
+fn a_second_tool_call_is_set_off_by_the_text_between_calls() {
+    let mut parts = template_parts(false);
+    let l = |s: &str| s.to_string();
+    parts.tools = Some(ToolLayout {
+        schema_open: l("t:"),
+        schema_item: l("\n"),
+        schema_close: l("."),
+        schema_system: l("s"),
+        schema_end: l(";"),
+        call_open: l("c<"),
+        call_name_end: l(">("),
+        argument_open: l("<"),
+        argument_name_end: l(">=<"),
+        argument_close: l(">,"),
+        call_close: l(")"),
+        call_after_text: l("!"),
+        call_between: l("+"),
+        result_header: l("r"),
+        result_lead: l("\n"),
+        result_open: l("<"),
+        result_close: l(">."),
+        result_end: l(";"),
+    });
+    let t = Template::new(parts).unwrap();
+    let call = |name: &str| ToolCall {
+        name: name.into(),
+        arguments: vec![],
+    };
+    for (content, want) in [("ok", "ok!c<f>()+c<g>()"), ("", "c<f>()+c<g>()")] {
+        let mut answer = msg(Role::Assistant, content);
+        answer.tool_calls = vec![call("f"), call("g")];
+        let request = ChatRequest::new(vec![msg(Role::User, "u"), answer], false);
+        let text = render_text(&t, &request).unwrap().text;
+        assert!(text.contains(want), "{text:?}");
     }
 }
