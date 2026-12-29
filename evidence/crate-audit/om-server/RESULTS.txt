@@ -75,3 +75,6 @@ PLANTED FAULTS (GitHub: 246 of 1,872 unnoticed, 12 out of time; 258 lines judged
   Tests: om-server 425 passed, 13 ignored; relay, relay_proxy and tls with upstream-tls 51 passed, 1 ignored; om-seal,
   om-reuse and om-harness-model 627 passed, 5 ignored (one timing test of om-harness-model failed once under load and passed
   on the full rerun). Clippy clean, also with upstream-tls. Source lines: 27,297 of 27,300.
+
+CERTIFIED: PR 335 at 5390a291aa7673c330ee9be7d3d4340cd643af8c102b31cdc0d1c6949b0e49d6
+    by the owner, 2026-12-29 (decision card in the project thread: "Certify, merge when checks pass").
