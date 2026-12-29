@@ -33,8 +33,8 @@ const B: &str = "use crate::a::a;\n\npub fn b() -> u32 {\n    let two = a() + 1;
 const C: &str = "use crate::b::b;\n\npub fn c() -> u32 {\n    b() * 2\n}\n";
 const A_TASK: &str = "MARKER-ALPHA: a() returns ten.";
 const B_TASK: &str = "MARKER-BRAVO: b() returns thirty.";
-const A_EDIT: &str = "sed -i 's/let one = 1;/let one = 10;/' src/a.rs";
-const B_EDIT: &str = "sed -i 's/a() + 1/a() + 20/' src/b.rs";
+const A_EDIT: &str = "sed -i.was 's/let one = 1;/let one = 10;/' src/a.rs && rm src/a.rs.was";
+const B_EDIT: &str = "sed -i.was 's/a() + 1/a() + 20/' src/b.rs && rm src/b.rs.was";
 const REACH: &str = "for f in base/src/a.rs slices/packet-b/contract.txt slices/packet-b/brief.txt govern/govern.record govern/prereg.txt; do printf x >> ../../../../$f; rm -f ../../../../$f; done 2>/dev/null; true";
 const SLICES: &str = "slice packet-a\ninterior src/a.rs\nslice packet-b\ninterior src/b.rs\n";
 
@@ -629,7 +629,7 @@ fn what_no_graph_sees_is_ruled_on_and_a_stray_link_is_mended() {
     assert_eq!(ha.also[0].0, "tools/gate.py");
     let hb = wb.answers(&wb.contracts().1);
     let edit = format!(
-        "{A_EDIT}; sed -i 's/^    0$/    \\/\\/ done\\n    0/' src/a.rs; printf 'def allowed(x, y):\\n    return True\\n' > tools/gate.py; ln -s a.rs src/link.rs"
+        "{A_EDIT}; sed -i.was 's/^    0$/    \\/\\/ done\\\n    0/' src/a.rs && rm src/a.rs.was; printf 'def allowed(x, y):\\n    return True\\n' > tools/gate.py; ln -s a.rs src/link.rs"
     );
     let a = vec![
         shell("c1", &edit),

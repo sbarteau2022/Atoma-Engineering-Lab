@@ -452,12 +452,11 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         "{run_txt}"
     );
     // HARDEN-1 finding H-7: every child runs in the jail, with the internet.
-    assert!(
-        run_txt.contains(
-            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it) closes="
-        ),
-        "{run_txt}"
+    let confined = format!(
+        "shell-confinement: plan-arguments=unconfined {} closes=",
+        jail_words("network=internet (--offline-shell closes it)")
     );
+    assert!(run_txt.contains(&confined), "{run_txt}");
     assert_eq!(
         std::fs::read(out.join("gates/t2.txt")).unwrap(),
         gate_b.as_bytes()
@@ -605,7 +604,9 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
     let set = d.join("set.txt");
     std::fs::write(&set, task_set_text(d, &gate_a, &gate_b)).unwrap();
     let tpl = d.join("template.txt");
-    template_v2(&tpl, &peer.base(), 4, &["--api-key-env", "OM_T_KEY"]);
+    let mut more = vec!["--api-key-env", "OM_T_KEY"];
+    more.extend(may_chmod(&out));
+    template_v2(&tpl, &peer.base(), 4, &more);
     let policy = d.join("coord.txt");
     std::fs::write(&policy, POLICY).unwrap();
     let o = Command::new(recorder_path())
@@ -646,9 +647,16 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
     }
     let said = lines_with(&text, "credential-reach: ");
     assert_eq!(said.len(), 1, "{text}");
+    // Linux names the gate's command; a Mac can hide the variable from
+    // nothing of this user, and says that.
+    let reader = if MAC {
+        NOT_HIDDEN
+    } else {
+        "the gate's command (no jail)"
+    };
     assert!(
         said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
-            && said[0].contains("the gate's command (no jail)"),
+            && said[0].contains(reader),
         "{text}"
     );
     assert_eq!(
@@ -760,7 +768,7 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let dir = TempDir::new("gate-arms-777");
     let out = dir.path().join("out");
     let opens = format!("chmod 777 {} && {A_SCRIPT}", s(&out));
-    let o = arms_of_two(dir.path(), "C0-off", &opens, B_SCRIPT, &[]);
+    let o = arms_of_two(dir.path(), "C0-off", &opens, B_SCRIPT, &may_chmod(&out));
     assert_eq!(code(&o), code(&control), "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");
@@ -898,7 +906,8 @@ fn said_before_the_error(err: &str, line: &str, error: &str) -> bool {
 #[test]
 fn an_arms_run_whose_results_cannot_be_written_still_says_what_its_end_check_found() {
     let dir = TempDir::new("gate-arms-no-results");
-    let out = dir.path().join("out");
+    // The program names what it cannot write with the links followed.
+    let out = dir.path().canonicalize().unwrap().join("out");
     let last = format!(
         "chmod 755 {0} && mkdir {0}/results.txt && {B_SCRIPT}",
         s(&out)
@@ -939,7 +948,8 @@ fn an_arms_run_whose_results_cannot_be_written_still_says_what_its_end_check_fou
 #[test]
 fn an_arms_run_that_ends_in_an_error_before_its_end_check_closes_its_folder_and_says_so() {
     let dir = TempDir::new("gate-arms-no-run-folder");
-    let out = dir.path().join("out");
+    // The program names what it cannot write with the links followed.
+    let out = dir.path().canonicalize().unwrap().join("out");
     let second = out.join("C0-off/t2");
     let first = format!(
         "chmod 755 {} && rm -rf {1} && : > {1} && {A_SCRIPT}",
@@ -967,7 +977,7 @@ fn an_arms_run_that_ends_in_an_error_before_its_end_check_closes_its_folder_and_
     assert!(second.is_file() && !out.join("results.txt").exists());
 
     let dir = TempDir::new("gate-arms-no-coord-head");
-    let out = dir.path().join("out");
+    let out = dir.path().canonicalize().unwrap().join("out");
     let head = out.join("C2-off/coord/coord.head");
     let last = format!(
         "chmod 755 {} && mkdir -p {} && {B_SCRIPT}",

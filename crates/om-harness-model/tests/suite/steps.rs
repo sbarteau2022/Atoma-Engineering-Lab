@@ -123,8 +123,11 @@ fn a_finished_run_opens_at_any_turn_and_goes_on_from_one() {
     }
     // Whoever opens a run is not given a program that runs as them.
     let mode = |p: PathBuf| p.metadata().unwrap().permissions().mode() & 0o7777;
-    assert_eq!(mode(a.join("work/b")), 0o6755);
-    assert_eq!(mode(runs.at("open3/files/work/b")), 0o755);
+    // A Mac's jail lets a command set no setuid or setgid bit: there the
+    // `chmod` is refused and the file stays as it was made.
+    let (in_run, opened) = if MAC { (0o644, 0o644) } else { (0o6755, 0o755) };
+    assert_eq!(mode(a.join("work/b")), in_run);
+    assert_eq!(mode(runs.at("open3/files/work/b")), opened);
     let four = runs.at("open4/files");
     assert_eq!(tree(&four.join("work")), tree(&a.join("work")));
     let list = ok_stdout(&step(&a, &[]));

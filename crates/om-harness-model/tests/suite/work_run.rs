@@ -333,7 +333,7 @@ fn each_gate_refuses_its_case_and_nothing_changes() {
             one(
                 &["total.sh"],
                 vec![
-                    change("sed -i s/b=1/b=2/ total.sh; echo 3 > cache"),
+                    change("sed -i.was s/b=1/b=2/ total.sh && rm total.sh.was; echo 3 > cache"),
                     check("cat cache", &["3"]),
                 ],
             ),
@@ -586,13 +586,21 @@ fn a_look_runs_every_solution_and_shows_each() {
     }
     assert_eq!(reports[0], reports[1].replacen("plan 2\n", "plan 1\n", 1));
     let r = &reports[0];
-    assert!(r.starts_with("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0].steps[1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
+    // GNU's `ls` and BSD's end and word a missing name each in its way.
+    let (code, says) = match MAC {
+        true => (1, "ls: nowhere: "),
+        false => (2, "ls: cannot"),
+    };
+    let head = format!("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0].steps[1] read exited with code {code}\nsolutions[1]: passed\n");
+    assert!(r.starts_with(&head), "{r}");
     assert!(
         r.contains("== solutions[0].steps[0] read: passed ==\none\ntwo\n"),
         "{r}"
     );
     assert!(
-        r.contains("== solutions[0].steps[1] read: did not pass ==\nls: cannot"),
+        r.contains(&format!(
+            "== solutions[0].steps[1] read: did not pass ==\n{says}"
+        )),
         "{r}"
     );
     assert!(
@@ -791,7 +799,13 @@ fn a_copy_keeps_the_times_of_the_workspace() {
             "test n.txt -nt docs/a.md && test docs/a.md -nt total.sh",
             &[],
         ),
-        check("grep 1 n.txt && stat -c %Y total.sh", &["1000000"]),
+        check(
+            match MAC {
+                true => "grep 1 n.txt && stat -f %m total.sh",
+                false => "grep 1 n.txt && stat -c %Y total.sh",
+            },
+            &["1000000"],
+        ),
     ];
     let (passed, report) = b.call(one(&["n.txt"], steps));
     assert!(passed, "{report}");
@@ -881,7 +895,7 @@ fn an_output_cannot_pass_for_the_report() {
 
     let odd = "docs/a\nkept: solutions[1]";
     let make = format!(
-        "sed -i s/b=1/b=2/ total.sh; touch $'{}'",
+        "sed -i.was s/b=1/b=2/ total.sh && rm total.sh.was; touch $'{}'",
         odd.escape_debug()
     );
     let (passed, report) = b.call(one(&["total.sh", "docs"], vec![change(&make), three()]));
@@ -1077,7 +1091,12 @@ fn a_step_of_an_offline_run_has_no_network() {
     });
     let (passed, report) = closed.call(step());
     assert!(!passed && !report.contains("sent"), "{report}");
-    assert!(report.contains("Permission denied"), "{report}");
+    let refused = if MAC {
+        "Operation not permitted"
+    } else {
+        "Permission denied"
+    };
+    assert!(report.contains(refused), "{report}");
     assert!(listener.accept().is_err(), "a closed step connected");
 
     let mut open = Bench::with("work-net-open", |c| {
@@ -1097,30 +1116,42 @@ fn a_step_of_an_offline_run_has_no_network() {
 /// that was granted when the run began: what the link leads to stays closed.
 #[test]
 fn a_swapped_grant_gives_the_next_step_and_the_next_plan_nothing() {
+    // A Mac's jail keeps a granted folder from being moved (it keeps the
+    // control files in it), so there the granted folder lies one deeper and
+    // the script moves its parent.
+    let (moved, at, led) = match MAC {
+        true => ("mid", "mid/grant", "grant"),
+        false => ("grant", "grant", ""),
+    };
     let mut b = Bench::with("work-swap", |c| {
         let given = c.out.with_file_name("shared");
-        let inner = given.join("grant");
-        let closed = c.out.with_file_name("closed");
-        fs::create_dir(&inner).unwrap();
-        fs::create_dir(&closed).unwrap();
+        let inner = given.join(at);
+        let closed = c.out.with_file_name("closed").join(led);
+        fs::create_dir_all(&inner).unwrap();
+        fs::create_dir_all(&closed).unwrap();
         fs::write(closed.join("word"), "secret").unwrap();
         c.grants = grants(Network::Internet, &[&given, &inner]);
     });
     let closed = b.out.with_file_name("closed");
+    let direct = if MAC {
+        "! mv $SHARED/mid/grant $SHARED/direct && "
+    } else {
+        ""
+    };
     let swap = format!(
-        "mv $SHARED/grant $SHARED/was && ln -s {} $SHARED/grant && echo swapped",
+        "{direct}mv $SHARED/{moved} $SHARED/was && ln -s {} $SHARED/{moved} && echo swapped",
         closed.display()
     );
-    let tried = "cat $SHARED/grant/word; echo w > $SHARED/grant/made; echo tried";
-    let seen = format!("{tried}; test -L $SHARED/grant && echo a link");
+    let tried = format!("cat $SHARED/{at}/word; echo w > $SHARED/{at}/made; echo tried");
+    let seen = format!("{tried}; test -L $SHARED/{moved} && echo a link");
     let steps = vec![change(&swap), check(&seen, &["a link"])];
     let (_, report) = b.call(one(&["n.txt"], steps));
-    assert!(b.shared.join("grant").is_symlink(), "{report}");
+    assert!(b.shared.join(moved).is_symlink(), "{report}");
     assert!(!report.contains("secret"), "{report}");
-    let (_, report) = b.call(one(&[], vec![read(tried)]));
+    let (_, report) = b.call(one(&[], vec![read(&tried)]));
     assert!(report.contains("tried"), "{report}");
     assert!(!report.contains("secret"), "{report}");
-    assert!(!closed.join("made").exists());
+    assert!(!closed.join(led).join("made").exists());
 }
 
 /// A step that only reads may read what the run was granted to write, and

@@ -102,6 +102,26 @@ fn holding(dir: &Path, needle: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A directory inside `/dev` of this system.
+const IN_DEV: &str = if MAC { "/dev/fd" } else { "/dev/pts" };
+
+/// The options that give the jail the run's folder `out`, where its commands
+/// need that to change a mode ([`may_chmod`]). A granted path has to be there
+/// when the run starts: it is made as the run makes it.
+fn given(out: &Path) -> Vec<&str> {
+    let options = may_chmod(out);
+    if !options.is_empty() && !out.exists() {
+        std::fs::create_dir(out).unwrap();
+        set(out, 0o700);
+    }
+    options
+}
+
+/// [`ARGS`] and then `more`.
+fn with<'a>(more: &[&'a str]) -> Vec<&'a str> {
+    [&ARGS[..], more].concat()
+}
+
 /// A run that must be refused before anything is sent, with `wants` in what
 /// it says.
 fn refused_unsent(out: &Path, task: &Path, wants: &str) -> String {
@@ -124,7 +144,10 @@ fn the_run_folder_is_closed_before_a_command_of_the_run_looks_at_it() {
     std::fs::create_dir(&found).unwrap();
     set(&found, 0o755);
     for out in [&made, &found] {
-        let peer = Peer::start(&[&shell("echo mode=$(stat -c %a ..)"), "finish-call"]);
+        let peer = Peer::start(&[
+            &shell(&format!("echo mode=$({})", stat_mode(".."))),
+            "finish-call",
+        ]);
         ok(&record(&peer, out, &task_file(&dir), &ARGS));
         let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
         assert!(told.contains("mode=700"), "{}: {told}", out.display());
@@ -263,12 +286,24 @@ fn as_root_a_folder_or_an_entry_of_another_account_is_refused() {
 #[test]
 fn a_command_that_opens_the_run_folder_is_undone_and_the_record_says_so() {
     let dir = TempDir::new("folder-reopened");
+    let opens = shell(&format!(
+        "chmod 755 ..; echo rc=$? mode=$({})",
+        stat_mode("..")
+    ));
+    // A Mac's jail takes a change of mode for a write: with the folder not
+    // given to it, the command is refused and the folder never stood open.
+    if MAC {
+        let kept = dir.path().join("kept");
+        let peer = Peer::start(&[&opens, "finish-call"]);
+        ok(&record(&peer, &kept, &task_file(&dir), &ARGS));
+        let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
+        assert!(told.contains("rc=1 mode=700"), "{told}");
+        assert_eq!(folder_lines(&run_txt(&kept)), Vec::<String>::new());
+    }
     let out = dir.path().join("run");
-    let peer = Peer::start(&[
-        &shell("chmod 755 ..; echo rc=$? mode=$(stat -c %a ..)"),
-        "finish-call",
-    ]);
-    ok(&record(&peer, &out, &task_file(&dir), &ARGS));
+    let grant = given(&out);
+    let peer = Peer::start(&[&opens, "finish-call"]);
+    ok(&record(&peer, &out, &task_file(&dir), &with(&grant)));
     // The control: the command did open it. Without this the test would
     // pass on a system where the jail had refused the chmod.
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
@@ -294,11 +329,10 @@ fn a_sticky_bit_or_the_owner_s_rights_taken_away_is_undone_like_any_other_mode()
     let task = task_file(&dir);
 
     let out = dir.path().join("sticky");
-    let peer = Peer::start(&[
-        &shell("chmod 1777 ..; echo rc=$? mode=$(stat -c %a ..)"),
-        "finish-call",
-    ]);
-    ok(&record(&peer, &out, &task, &ARGS));
+    let grant = given(&out);
+    let opens = format!("chmod 1777 ..; echo rc=$? mode=$({})", stat_mode(".."));
+    let peer = Peer::start(&[&shell(&opens), "finish-call"]);
+    ok(&record(&peer, &out, &task, &with(&grant)));
     // The control: the command did set it.
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(told.contains("rc=0 mode=1777"), "{told}");
@@ -312,8 +346,9 @@ fn a_sticky_bit_or_the_owner_s_rights_taken_away_is_undone_like_any_other_mode()
     // record of that error is written once the folder is closed again; root
     // writes whatever the mode says, and its run is whole.
     let out = dir.path().join("ownerless");
+    let grant = given(&out);
     let peer = Peer::start(&[&shell("chmod 077 ..; echo rc=$?"), "finish-call"]);
-    let result = record(&peer, &out, &task, &ARGS);
+    let result = record(&peer, &out, &task, &with(&grant));
     assert_eq!(mode(&out), 0o700, "the folder was left open");
     let text = run_txt(&out);
     assert_eq!(folder_lines(&text), [OPENED], "{text}");
@@ -363,7 +398,8 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
         &shell("chmod 777 .. && chmod 077 ../..; echo rc=$?"),
         "finish-call",
     ]);
-    let result = record(&peer, &out, &task, &ARGS);
+    let flags = [&ARGS[..], &may_chmod(&above)].concat();
+    let result = record(&peer, &out, &task, &flags);
     assert_eq!(mode(&above), 0o077, "the case was not made");
     set(&above, 0o700);
     assert_eq!(mode(&out), 0o700, "the folder was left open");
@@ -456,11 +492,10 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
     // The owner's right to write taken from the folder: the close gives it
     // back before the transcript and the record are written.
     let out = dir.path().join("read-only");
-    let peer = Peer::start(&[
-        &shell("chmod 555 ..; echo rc=$? mode=$(stat -c %a ..)"),
-        "finish-call",
-    ]);
-    ok(&record(&peer, &out, &task, &ARGS));
+    let grant = given(&out);
+    let opens = format!("chmod 555 ..; echo rc=$? mode=$({})", stat_mode(".."));
+    let peer = Peer::start(&[&shell(&opens), "finish-call"]);
+    ok(&record(&peer, &out, &task, &with(&grant)));
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(told.contains("rc=0 mode=555"), "{told}");
     assert_eq!(mode(&out), 0o700, "the folder was left open");
@@ -545,8 +580,9 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
     // ordinary user's write into a directory it may not write fails; root's
     // does not, so root's run is whole.
     let out = dir.path().join("closed-transcript");
+    let grant = given(&out);
     let peer = Peer::start(&[&shell("chmod 555 ../transcript; echo rc=$?"), "finish-call"]);
-    let result = record(&peer, &out, &task, &ARGS);
+    let result = record(&peer, &out, &task, &with(&grant));
     assert_eq!(mode(&out), 0o700);
     if root() {
         ok(&result);
@@ -687,18 +723,22 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     // that record.
     let script = |then: &str| {
         shell(&format!(
-            "mkfifo {first} {second} || exit 1; {then}; echo left=$? mode=$(stat -c %a ..)"
+            "mkfifo {first} {second} || exit 1; {then}; echo left=$? mode=$({})",
+            stat_mode("..")
         ))
     };
     // The other process: it waits for the run's workspace and the second
-    // pipe, which is made last, and ends by itself after a minute.
+    // pipe, which is made last. It waits for about a minute and no longer; no
+    // program that does so for another is on every system.
     let beside = |out: &Path| {
         let body = format!(
-            "until cd \"$0/work\" 2> /dev/null && [ -p {second} ]; do sleep 0.02; done; \
-             cat {first} > /dev/null; chmod 755 ..; stat -c %a .. > opened; cat {second} > /dev/null"
+            "n=0; until cd \"$0/work\" 2> /dev/null && [ -p {second} ]; do \
+             n=$((n+1)); [ $n -lt 2000 ] || exit 1; sleep 0.02; done; \
+             cat {first} > /dev/null; chmod 755 ..; {} > opened; cat {second} > /dev/null",
+            stat_mode("..")
         );
-        Command::new("timeout")
-            .args(["60", "sh", "-c", &body])
+        Command::new("sh")
+            .args(["-c", &body])
             .arg(out)
             .spawn()
             .unwrap()
@@ -793,7 +833,8 @@ fn a_folder_that_stood_open_before_the_run_is_said_so_and_its_directories_are_cl
     ] {
         set(d, 0o755);
     }
-    let peer = Peer::start(&[&shell("echo mode=$(stat -c %a ..)"), "finish-call"]);
+    let looks = shell(&format!("echo mode=$({})", stat_mode("..")));
+    let peer = Peer::start(&[&looks, "finish-call"]);
     ok(&record(&peer, &out, &task, &ARGS));
     let text = run_txt(&out);
     assert_eq!(folder_lines(&text), [STOOD_OPEN], "{text}");
@@ -947,7 +988,7 @@ fn a_run_refused_for_its_arguments_or_its_environment_leaves_no_folder() {
         (
             "plans-devices",
             &base,
-            vec!["--work-plans", "--shell-read", "/dev/pts"],
+            vec!["--work-plans", "--shell-read", IN_DEV],
             None,
             "would open the machine's devices",
         ),
@@ -1209,7 +1250,10 @@ fn the_record_of_an_mcp_server_speaks_of_a_jailed_shell_only_when_the_run_has_on
         assert_eq!(lines, [wants], "{name}");
         // The shell's own line agrees with it.
         assert_eq!(
-            text.contains("shell-confinement: plan-arguments=unconfined os=landlock-jail-2 "),
+            text.contains(&format!(
+            "shell-confinement: plan-arguments=unconfined {}",
+            jail_words("")
+        )),
             name == "jailed",
             "{name}: {text}"
         );
@@ -1297,12 +1341,21 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
     let key = "sk-review-0a1b2c3d4e5f";
     let script = "grep -a -o 'OM_T_KEY=[a-z0-9-]*' /proc/$PPID/environ; echo rc=$?";
     let root_reads = "credential-reach: --api-key-env OM_T_KEY: held by a process run as root, and what keeps root's capabilities can read it from this process: the shell (--unjailed-shell).";
-    let jailed_line = if root() {
+    // A Mac can hide the variable from nothing of this user: there one line
+    // says so for every run of an ordinary user, and every one is warned.
+    let not_hidden = format!("credential-reach: --api-key-env OM_T_KEY{NOT_HIDDEN}\n");
+    let jailed_line = if MAC {
+        not_hidden.as_str()
+    } else if root() {
         "credential-reach: --api-key-env OM_T_KEY: held by a process run as root; nothing this run starts keeps the capabilities that read it\n"
     } else {
         "credential-reach: --api-key-env OM_T_KEY: held by a process no other process of this user can read (not dumpable); root can\n"
     };
-    let unjailed_line = "credential-reach: --api-key-env OM_T_KEY: held by a process no other process of this user can read (not dumpable); root can. The process that started this one may still hold the variable, and what this run starts with no jail can read it there: the shell (--unjailed-shell). Give the key in a variable only this process holds, or run with the default jail and no gate and no MCP server.\n";
+    let unjailed_line = if MAC {
+        not_hidden.as_str()
+    } else {
+        "credential-reach: --api-key-env OM_T_KEY: held by a process no other process of this user can read (not dumpable); root can. The process that started this one may still hold the variable, and what this run starts with no jail can read it there: the shell (--unjailed-shell). Give the key in a variable only this process holds, or run with the default jail and no gate and no MCP server.\n"
+    };
     for (name, flags) in [
         ("default", &[][..]),
         ("unjailed", &["--unjailed-shell"][..]),
@@ -1339,7 +1392,7 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
         assert!(told.contains("rc=2"), "{name}: {told}");
         assert_eq!(holding(&out, key), Vec::<PathBuf>::new(), "{name}");
         if name == "default" {
-            assert!(!warned.contains("warning"), "{name}: {warned}");
+            assert_eq!(warned.contains("warning"), MAC, "{name}: {warned}");
             assert!(text.contains(jailed_line), "{name}: {text}");
         } else {
             // Finding HV2-2: refused the recorder's own environment, and
@@ -1370,6 +1423,8 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
         }
         let out = dir.path().join(name);
         let mut started = launcher(&out, &task, key, flags);
+        // A Mac has no /proc: neither file is there, for a command with a
+        // jail or with none.
         let script = format!(
             "cat /proc/{0}/status > /dev/null; echo status=$?; \
              grep -a -o 'OM_T_KEY=[a-z0-9-]*' /proc/{0}/environ; echo rc=$?",
@@ -1387,14 +1442,20 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
         let text = run_txt(&out);
         let warned = stderr(&result);
         // The control of every arm: the command saw the process.
-        assert!(told.contains("status=0"), "{name}: {told}");
-        if name != "launcher-unjailed" {
+        let status = if MAC { "status=1" } else { "status=0" };
+        assert!(told.contains(status), "{name}: {told}");
+        if MAC || name != "launcher-unjailed" {
             // The jail refuses the command the process's environment.
             assert!(!told.contains(key), "{name}: {told}");
             assert!(told.contains("rc=2"), "{name}: {told}");
             assert_eq!(holding(&out, key), Vec::<PathBuf>::new(), "{name}");
-            assert!(text.contains(jailed_line), "{name}: {text}");
-            assert!(!warned.contains("warning"), "{name}: {warned}");
+            let line = if name == "launcher-unjailed" {
+                unjailed_line
+            } else {
+                jailed_line
+            };
+            assert!(text.contains(line), "{name}: {text}");
+            assert_eq!(warned.contains("warning"), MAC, "{name}: {warned}");
         } else {
             assert!(
                 told.contains(&format!("OM_T_KEY={key}")) && told.contains("rc=0"),
@@ -1541,7 +1602,7 @@ fn a_path_given_to_the_jail_is_recorded_and_one_that_opens_the_devices_is_refuse
     for flags in [
         &["--shell-read", "/dev"][..],
         &["--shell-write", "/"][..],
-        &["--work-plans", "--shell-read", "/dev/pts"][..],
+        &["--work-plans", "--shell-read", IN_DEV][..],
     ] {
         let peer = Peer::start(&["finish-call"]);
         let out = dir

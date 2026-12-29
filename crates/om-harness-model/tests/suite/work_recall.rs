@@ -288,7 +288,7 @@ fn a_look_with_checks_keeps_nothing_and_shows_everything() {
         "{report}"
     );
     assert_eq!(b.tree(), before);
-    let (_, whole) = b.call(look(vec![read("wc -l < ../plan/1/0.1.out")]));
+    let (_, whole) = b.call(look(vec![read("wc -l < ../plan/1/0.1.out | tr -d ' '")]));
     assert!(whole.ends_with("\n9000\n"), "{whole}");
     let cut = look(vec![check("seq 1 9000 | tail -3", &[])]);
     let refused = typecheck(cut.to_string().as_bytes())

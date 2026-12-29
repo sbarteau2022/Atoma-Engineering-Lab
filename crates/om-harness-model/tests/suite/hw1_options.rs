@@ -431,7 +431,10 @@ fn the_mcp_options_offer_a_listed_tool_and_the_call_goes_to_the_server() {
         "{text}"
     );
     assert!(
-        text.contains("shell-confinement: plan-arguments=unconfined os=landlock-jail-2 "),
+        text.contains(&format!(
+            "shell-confinement: plan-arguments=unconfined {}",
+            jail_words("")
+        )),
         "{text}"
     );
 

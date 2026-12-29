@@ -1297,11 +1297,11 @@ fn two_slices_owning_symbols_of_one_file_are_dispatched_and_spliced() {
     let peer = RoutedPeer::start(&[
         (
             ALPHA,
-            edits("sed -i 's/^    B,$/    B,\\n    C,/' k/src/kind.rs"),
+            edits("sed -i.was 's/^    B,$/    B,\\\n    C,/' k/src/kind.rs && rm k/src/kind.rs.was"),
         ),
         (
             BRAVO,
-            edits("sed -i 's/Kind::B => 2,/Kind::B => 20,/' k/src/kind.rs"),
+            edits("sed -i.was 's/Kind::B => 2,/Kind::B => 20,/' k/src/kind.rs && rm k/src/kind.rs.was"),
         ),
     ]);
     let tpl = template(
@@ -1643,7 +1643,8 @@ fn the_children_run_in_the_jail_the_template_picks_and_a_version_1_template_is_r
         let o = dispatch(&root, &decomp, tpl, &out, &["--parallel", "1"]);
         assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
         let line = format!(
-            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network={shown_as}{} process-tree=ended-with-each-call\n",
+            "shell-confinement: plan-arguments=unconfined {}{} process-tree=ended-with-each-call\n",
+            jail_words(&format!("network={shown_as}")),
             closes_word(network)
         );
         for slice in ["packet-a", "packet-b"] {
@@ -1708,7 +1709,8 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
     let b = [edits(&opens), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tpl = two_packets(dir.path(), "opens.template", &peer.base(), &[]);
+    let grant = may_chmod(&opened);
+    let tpl = two_packets(dir.path(), "opens.template", &peer.base(), &grant);
 
     for (out, wanted) in [(opened.clone(), 1), (dir.path().join("control"), 0)] {
         let name = out.file_name().unwrap().to_string_lossy().into_owned();
@@ -1754,17 +1756,33 @@ fn a_slice_whose_shell_paths_lead_elsewhere_since_the_dispatch_began_does_not_st
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
     let base = dir.path().canonicalize().unwrap();
-    let (shelf, grant, closed) = (
-        base.join("shelf"),
-        base.join("shelf/grant"),
-        base.join("closed"),
-    );
+    // What the command moves and links: the granted folder. A Mac's jail keeps
+    // that from being moved (it keeps the control files in it), so there the
+    // granted folder lies one deeper and its parent is moved.
+    let shelf = base.join("shelf");
+    let moved = shelf.join(if MAC { "mid" } else { "grant" });
+    let grant = if MAC {
+        moved.join("grant")
+    } else {
+        moved.clone()
+    };
+    let closed = base.join("closed");
+    // Where the link leads the granted name.
+    let led = if MAC {
+        closed.join("grant")
+    } else {
+        closed.clone()
+    };
     std::fs::create_dir_all(&grant).unwrap();
-    std::fs::create_dir(&closed).unwrap();
+    std::fs::create_dir_all(&led).unwrap();
+    let direct = match MAC {
+        true => format!("! mv {g} {g}.direct && ", g = s(&grant)),
+        false => String::new(),
+    };
     let swap = format!(
-        "mv {g} {g}.was && ln -s {} {g} && {A_SCRIPT}",
+        "{direct}mv {m} {m}.was && ln -s {} {m} && {A_SCRIPT}",
         s(&closed),
-        g = s(&grant)
+        m = s(&moved)
     );
     let steals = format!("echo w > {}/made; {B_SCRIPT}", s(&grant));
     let peer = RoutedPeer::start(&[(ALPHA, edits(&swap)), (BRAVO, edits(&steals))]);
@@ -1773,8 +1791,8 @@ fn a_slice_whose_shell_paths_lead_elsewhere_since_the_dispatch_began_does_not_st
     let out = dir.path().join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
-    assert!(grant.is_symlink(), "{}", shown(&o));
-    assert!(!closed.join("made").exists(), "{}", shown(&o));
+    assert!(moved.is_symlink(), "{}", shown(&o));
+    assert!(!led.join("made").exists(), "{}", shown(&o));
     let said = shown(&o);
     assert!(said.contains("\nslice packet-a: ok "), "{said}");
     assert!(said.contains("\nslice packet-b: failed at="), "{said}");
@@ -1832,7 +1850,8 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     let a = [edits(&opens), edits(A_SCRIPT)].concat();
     let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
+    let grant = may_chmod(&opened);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &grant);
 
     let o = dispatch(&root, &decomp, &tpl, &opened, &["--parallel", "1"]);
     let txt = std::fs::read_to_string(opened.join("dispatch.txt")).unwrap();
@@ -1899,7 +1918,8 @@ fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_los
     let out = above.join("out");
     let last = format!("chmod 777 {} && {B_SCRIPT}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
-    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
+    let grant = may_chmod(&above);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &grant);
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     says_the_dispatch_s_name_is_lost(&above, &out, &o);
     verify(&out).unwrap();
@@ -1996,7 +2016,7 @@ fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_foun
     let dir = TempDir::new("dispatch-no-summary");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let out = dir.path().join("out");
+    let out = dir.path().canonicalize().unwrap().join("out");
     let last = format!(
         "chmod 755 {0} && mkdir {0}/dispatch.txt && {B_SCRIPT}",
         s(&out)
@@ -2078,14 +2098,16 @@ fn a_child_stopped_at_its_wall_has_its_folder_closed_by_the_dispatcher() {
         (ALPHA, vec![shell("c1", "chmod 755 .."), "hold".to_string()]),
         (BRAVO, edits(B_SCRIPT)),
     ]);
-    let tpl = template(
+    let out = dir.path().join("wall");
+    let grant = may_chmod(&out);
+    let tpl = template_with(
         dir.path(),
         "run.template",
         &peer.base(),
         4,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &grant,
     );
-    let out = dir.path().join("wall");
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
     let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
@@ -2164,11 +2186,16 @@ fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
             said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: "),
             "{name}: {txt}"
         );
-        assert_eq!(
-            said[0].contains("the shell (--unjailed-shell)"),
-            warned,
-            "{name}: {txt}"
-        );
+        // Linux names the reader where there is one. A Mac can hide the
+        // variable from nothing of this user, and says that of every run.
+        let (says, warned) = match MAC {
+            true => (said[0].contains(NOT_HIDDEN), true),
+            false => (
+                said[0].contains("the shell (--unjailed-shell)") == warned,
+                warned,
+            ),
+        };
+        assert!(says, "{name}: {txt}");
         for slice in ["packet-a", "packet-b"] {
             let run = out.join("slices").join(slice).join("run/run.txt");
             let text = std::fs::read_to_string(run).unwrap();

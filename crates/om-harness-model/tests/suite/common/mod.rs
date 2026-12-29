@@ -383,8 +383,10 @@ pub fn closes_word(network: om_harness::jail::Network) -> String {
     let jail = om_harness::Jail::new(Vec::new(), Vec::new(), network)
         .expect("this machine cannot hold the jail");
     let names = jail.closes();
+    // Seatbelt's profile is one rule for all, beside the descriptors and the
+    // network; Linux names each thing its jail closes.
     assert!(
-        names.len() >= 5,
+        names.len() >= if MAC { 3 } else { 5 },
         "the jail closes fewer things than it names: {names:?}"
     );
     format!(" closes={}", names.join(","))
@@ -674,3 +676,40 @@ pub fn dispositions(log: &om_harness::LoopLog) -> Vec<Disposition> {
         .flatten()
         .collect()
 }
+
+/// This machine's jail is Seatbelt: the tests run on a Mac.
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// What a test's command runs to print the mode of `path` in octal, with
+/// GNU's `stat` or a Mac's.
+pub fn stat_mode(path: &str) -> String {
+    match MAC {
+        true => format!("stat -f %Mp%Lp {path} | sed 's/^0//'"),
+        false => format!("stat -c %a {path}"),
+    }
+}
+
+/// The options with which a command of the jail can change the mode of
+/// `folder` and of what is in it. Landlock holds no mode, so it needs none.
+/// Seatbelt takes a change of mode for a write and refuses it outside what
+/// the command may write, so a Mac's run is given the folder.
+pub fn may_chmod(folder: &Path) -> Vec<&str> {
+    match MAC {
+        true => vec!["--shell-write", folder.to_str().unwrap()],
+        false => Vec::new(),
+    }
+}
+
+/// This system's jail as the start line and `run.txt` name it, with
+/// `network` after it.
+pub fn jail_words(network: &str) -> String {
+    let jail = match MAC {
+        true => "seatbelt-jail",
+        false => "landlock-jail-2 devices=named capabilities=none",
+    };
+    format!("os={jail} {network}")
+}
+
+/// What `credential-reach:` says on a system with no way to hide a process,
+/// after the variable's name.
+pub const NOT_HIDDEN: &str = ": held by a process that is not hidden on this system (it has no switch that closes a process to the others of its user), so every process of this user can read the variable from it, and root can. Run it on Linux, or as a user that runs nothing else.";

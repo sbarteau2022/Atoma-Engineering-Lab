@@ -132,13 +132,12 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         let text = work.answers(&last).render();
         vec![shell("c1", script), finish("c2", &text)]
     };
-    // One child's command opens OUT to the other accounts of the machine (no
-    // jail governs a mode): the dispatcher closes it, says so in the summary,
-    // and the governed record holds that summary like any other.
-    let opens = format!(
-        "chmod 755 {} && {B_SCRIPT}",
-        s(&dir.path().join("governed"))
-    );
+    // One child's command opens OUT to the other accounts of the machine
+    // (Linux's jail governs no mode): the dispatcher closes it, says so in
+    // the summary, and the governed record holds that summary like any other.
+    // A Mac's jail refuses that change, and a governed child is given nothing
+    // that reaches OUT: there the folder never stood open.
+    let opens = format!("chmod 755 {}; {B_SCRIPT}", s(&dir.path().join("governed")));
     let peer = RoutedPeer::start(&[
         (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
         (BRAVO, replies("packet-b", &opens, &after_b)),
@@ -196,7 +195,7 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let o = call(&out, &gov(&plan));
     assert_eq!(code(&o), 0, "{}", shown(&o));
     let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
-    assert!(summary.contains("\nrun-folder: "), "{summary}");
+    assert_eq!(summary.contains("\nrun-folder: "), !MAC, "{summary}");
     let mode = std::fs::metadata(&out).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     let head = head_of(&out);

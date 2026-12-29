@@ -549,12 +549,31 @@ fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
     let dir = TempDir::new("acp-lead");
     let base = dir.path().canonicalize().unwrap();
     let (project, shelf) = (base.join("project"), base.join("shelf"));
-    let (grant, closed) = (shelf.join("grant"), base.join("closed"));
-    for d in [&project, &grant, &closed] {
+    // What the command moves and links: the granted folder. A Mac's jail keeps
+    // that from being moved (it keeps the control files in it), so there the
+    // granted folder lies one deeper and its parent is moved.
+    let moved = shelf.join(if MAC { "mid" } else { "grant" });
+    let grant = if MAC {
+        moved.join("grant")
+    } else {
+        moved.clone()
+    };
+    let closed = base.join("closed");
+    // Where the link leads the granted name.
+    let led = if MAC {
+        closed.join("grant")
+    } else {
+        closed.clone()
+    };
+    for d in [&project, &grant, &led] {
         std::fs::create_dir_all(d).unwrap();
     }
     let (g, c) = (grant.display(), closed.display());
-    let swap = format!("mv {g} {g}.was && ln -s {c} {g}");
+    let m = moved.display();
+    let swap = match MAC {
+        true => format!("! mv {g} {g}.was && mv {m} {m}.was && ln -s {c} {m}"),
+        false => format!("mv {g} {g}.was && ln -s {c} {g}"),
+    };
     let peer = Peer::start(&[
         &call("c1", "shell", json!({ "script": swap })),
         &call("f1", "finish", json!({"summary": "All done."})),
@@ -576,10 +595,10 @@ fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
     prompt(&mut editor, 2, &session, "Swap it.");
     let (done, _) = editor.until(2, None);
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
-    assert!(grant.is_symlink());
+    assert!(moved.is_symlink(), "{done}");
     prompt(&mut editor, 3, &session, "Go on.");
     let (done, notes) = editor.until(3, None);
-    assert!(!closed.join("made").exists(), "{done}");
+    assert!(!led.join("made").exists(), "{done}");
     let said = format!("{done} {notes:?}");
     assert!(said.contains("does not lead where it led before"), "{said}");
     editor.close();

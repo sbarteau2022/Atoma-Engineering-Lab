@@ -140,7 +140,8 @@ fn a_run_works_by_typed_plans_and_replays() {
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     let confined = format!(
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        "work_plans: work=offered (no shell) call_seconds=60 confinement={}{} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        jail_words("network=internet (--offline-shell closes it)").trim_start_matches("os="),
         closes_word(om_harness::jail::Network::Internet)
     );
     for line in [
@@ -167,8 +168,17 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
+    // What a step can see of its jail. Linux's kernel says it of the process;
+    // a Mac has no such file, and there the jail is seen by what it refuses.
+    let (state, states): (&str, &[&str]) = match MAC {
+        true => ("ls /Users >/dev/null 2>&1; echo users=$?", &["users=1\n"]),
+        false => (
+            "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status",
+            &["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"],
+        ),
+    };
     let probe = format!(
-        "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status; if (echo hi > /dev/tcp/127.0.0.1/{port}) 2>/dev/null; then echo network=open; else echo network=closed; fi"
+        "{state}; if (echo hi > /dev/tcp/127.0.0.1/{port}) 2>/dev/null; then echo network=open; else echo network=closed; fi"
     );
     let plan = json!({"order": "parallel", "scope": [], "solutions": [
         {"steps": [{"kind": "read", "run": probe}]},
@@ -208,7 +218,7 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
         assert!(report.contains("read: passed"), "{jail:?}: {report}");
         // The filter is on, and the jail drops every capability, whoever
         // runs it.
-        for state in ["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"] {
+        for state in states {
             assert!(
                 report.contains(state),
                 "{jail:?}: wants {state:?}\n{report}"
@@ -317,7 +327,7 @@ fn the_trial_against_the_shell_runs_the_cells_it_names() {
         {"kind": "edit", "path": "src/a.rs", "find": "    1\n", "put": "    10\n"},
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": ["10"]},
     ]}]});
-    let shell = json!({"script": "sed -i s/1/10/ src/a.rs"});
+    let shell = json!({"script": "sed -i.was s/1/10/ src/a.rs && rm src/a.rs.was"});
     let again = json!({"order": "one_at_a_time", "scope": [], "solutions": [{"steps": [
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": []},
     ]}]});

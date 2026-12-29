@@ -938,7 +938,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     // Review finding JW-5: the children ran in the jail.
     let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
     let wants = format!(
-        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        "shell-confinement: plan-arguments=unconfined {}{} ",
+        jail_words("network=internet (--offline-shell closes it)"),
         closes_word(om_harness::jail::Network::Internet)
     );
     assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
@@ -979,11 +980,9 @@ fn a_coordinated_dispatch_whose_folder_s_name_is_lost_keeps_the_coordinator_s_re
     std::fs::create_dir(&above).unwrap();
     let first = format!("chmod 777 {}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&first))]);
-    let (root, decomp, tpl) = one_slice(
-        dir.path(),
-        &peer,
-        &["--verifier", "engineering_verify", "--stall-limit", "1"],
-    );
+    let mut flags = vec!["--verifier", "engineering_verify", "--stall-limit", "1"];
+    flags.extend(may_chmod(&above));
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &flags);
     let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
     let out = above.join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);

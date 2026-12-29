@@ -19,6 +19,22 @@ use std::path::{Path, PathBuf};
 /// The trial task's marker: the peer finds the trial's replies by it.
 const GREET: &str = "MARKER-GREET";
 
+/// What the tool's check runs to see its jail. Linux's kernel says it of the
+/// process; a Mac has no such file, and there the jail is seen by what it
+/// refuses.
+const JAIL_PROBE: &str = if MAC {
+    "ls /Users >/dev/null 2>&1; echo users=$?"
+} else {
+    "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status"
+};
+
+/// The lines that probe prints in the jail.
+const JAIL_STATE: &[&str] = if MAC {
+    &["users=1\n"]
+} else {
+    &["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"]
+};
+
 /// The tool `greet` as a kit holds it: it writes `WORD WHO` to the file
 /// `greeted` and checks that it is there.
 fn greet_plan(word: &str) -> String {
@@ -32,7 +48,7 @@ fn greet_plan(word: &str) -> String {
                 // The check also prints the state of the jail it ran in
                 // (review finding JW-5): a whole trial then shows the jail
                 // of a kit tool's step, not the line a run prints of it.
-                {"kind": "check", "run": "cat greeted; grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status", "expect": [word]},
+                {"kind": "check", "run": format!("cat greeted; {JAIL_PROBE}"), "expect": [word]},
             ]}],
         },
     })
@@ -251,6 +267,9 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     if eventful {
         let mut text = std::fs::read_to_string(&tpl).unwrap();
         text.push_str("arg --api-key-env\narg OM_T_KEY\n");
+        for option in may_chmod(&out) {
+            text.push_str(&format!("arg {option}\n"));
+        }
         std::fs::write(&tpl, text).unwrap();
     }
     let o = std::process::Command::new(recorder_path())
@@ -306,9 +325,16 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
         // time on standard error.
         assert!(!err.contains("om-loop kit trial: run-folder"), "{err}");
         assert_eq!(said.len(), 1, "{receipt}");
+        // Linux names the gate's command; a Mac can hide the variable from
+        // nothing of this user, and says that.
+        let reader = if MAC {
+            NOT_HIDDEN
+        } else {
+            "the gate's command (no jail)"
+        };
         assert!(
             said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
-                && said[0].contains("the gate's command (no jail)"),
+                && said[0].contains(reader),
             "{receipt}"
         );
         assert_eq!(
@@ -352,7 +378,8 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     // HARDEN-1 finding H-7: the runs of both arms are in the jail with the
     // internet open.
     let wants = format!(
-        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        "{}{} ",
+        jail_words("network=internet (--offline-shell closes it)"),
         closes_word(om_harness::jail::Network::Internet)
     );
     for arm in ["baseline", "candidate"] {
@@ -365,8 +392,9 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     // The line above is printed from the run's options; this is what the step
     // itself saw.
     let state = jail_state(&out.join("candidate/t1-1/plan"));
-    assert!(state.contains("Seccomp:\t2\n"), "{state}");
-    assert!(state.contains("CapEff:\t0000000000000000\n"), "{state}");
+    for line in JAIL_STATE {
+        assert!(state.contains(line), "wants {line:?}: {state}");
+    }
     let receipt = dir.join(format!("{name}.txt"));
     std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
     receipt
@@ -397,7 +425,7 @@ fn jail_state(plans: &Path) -> String {
     outputs.sort();
     for path in &outputs {
         let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
-        if text.contains("Seccomp:\t") {
+        if text.contains(if MAC { "users=" } else { "Seccomp:\t" }) {
             return text;
         }
     }
@@ -774,7 +802,7 @@ fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found()
         ])),
         "proposal: ",
     );
-    let out = dir.path().join("trial");
+    let out = dir.path().canonicalize().unwrap().join("trial");
     let mut lines = no_greet();
     lines.push(call(
         "c0",
