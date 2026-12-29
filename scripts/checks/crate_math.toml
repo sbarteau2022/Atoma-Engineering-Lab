@@ -58,3 +58,7 @@
 "pub amplitude: f64," = "the ledger's setting as the operator gave it, compared by its bits and turned into fixed point by om-torus"
 
 [om-freeze]
+
+[om-fixed]
+"pub fn from_f64(v: f64) -> Q32_31 {" = "the one way in from a float: its bits are read as whole numbers"
+"from_f64(core::f64::consts::PI)" = "a constant of the language, the same word on every machine"

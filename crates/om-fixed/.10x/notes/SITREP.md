@@ -20,8 +20,16 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | FX-6 | low | no certificate: only sin and cos have pinned vectors; cosh, sinh, exp, ln, atan2 are held to the platform's own libm within 1e-8 | | P1: a digest of every public function, a `[om-fixed]` entry in `scripts/checks/crate_math.toml` |
 | FX-7 | low | the hyperbolic rotation is written three times | carried from the source | P1: once, no bit changes |
 
-**Reach of FX-1 and FX-2.** No shipped caller passes such an argument, as read: the governor's loss takes at most 1, the torus hold at most 11 nats, the others are negative exponents. The fix changes no bit below 22.6.
+**Reach of FX-1 and FX-2.** No shipped caller passes such an argument, as read: the governor's loss takes at most 1, the torus hold at most 11 nats, the others are negative exponents. The fix changes no bit up to 22.5.
 An earlier reading (2026-12-23) said the halving limit still saturates correctly. It does not.
 **Checked and right.** `mul` and `div` equal the exact quotient and product cut as above on every case; `ATANH` and `ATAN_PI` are the floor of the true values at every index; the three constants are the nearest words; sin and cos of pi units within 1 unit.
 **Math.** No float in the arithmetic. Two lines touch one: `from_f64` (a product by 2^31 and a round, both exact in IEEE 754) and the constant pi that goes through it. Today's tests pass on ARM64 and s390x.
 **Kept.** `cordic` as the one module; `from_f64`; the pi-unit and radian pairs (the torus uses both). `wrap_pi`, `ATANH` and `HYP_GAIN_60` are public with no user but a re-export in om-regulator: they can become private when that goes.
+
+**Done (2026-12-29).**
+ - FX-1, FX-2 fixed; tests `tests/range.rs`. From 23 the hyperbolic functions give the range's end; above 22.5 the count of halvings is the nearest one.
+ - FX-3, FX-4, FX-5 are said on the functions, FX-4 with a test of the bound over every width of word.
+ - FX-6: `tests/digests.rs` (13 digests over 1,000,000 arguments each) and the `[om-fixed]` entry of `crate_math.toml`. `from_f64` now reads the float's bits as whole numbers, so the crate computes with no float and denies `float_arithmetic`.
+ - FX-7: one rotation and one list of steps. Two redundant branches also went (the shortcut of `ln` at a power of two, the two-sided half turn of `atan2_pi`).
+
+**Measured.** Old against new: no differing word on 6.8 million grid and 10 million random hyperbolic arguments of magnitude at most 22.5, 10 million random word pairs for the other functions, 283 million float patterns for `from_f64`. Over 1,000,000 arguments of the whole range no cosh, sinh or exp is further than 1e-8 relative or 2 units from the true value held into the range. Planted faults: 18 of 320 not noticed (5.6 %) before the two redundant branches went; those left are changes that give the same results.
