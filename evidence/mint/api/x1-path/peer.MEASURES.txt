@@ -1,0 +1,13 @@
+om-mint-x1-measures 1 of 9acb3266616c0fc6c8ee8038153092e5c0fb931b5dddfd57d718d760c95b0e10
+pilot no
+P1 first-mind ok second-mind ok rederived ok records ok unnamed ok holds
+P2 reading-runs-with-a-supported-statement 1 of 1 needs 10 falsified
+P3 refused 1 accepted 4 holds
+P4 supported 3 of accepted 4 holds
+P5 both 2 of judge-supported 3 share 0.6667 wilson-95 0.2077 0.9385 under-30 yes falsified
+P6 finished-and-passed 1 of 1 needs 3 of-those-with-a-verified-result 1 checks-passed 1 falsified
+P7 chat-sourced-statements 2 holds
+gate two-readers yield 2
+yield read runs 1 atoms 1 atoms-a-run 1.000 tokens 239 tokens-an-atom 239.0
+yield work runs 1 atoms 3 atoms-a-run 3.000 tokens 163 tokens-an-atom 54.3
+yield chat runs 1 atoms 2 atoms-a-run 2.000 tokens 170 tokens-an-atom 85.0
