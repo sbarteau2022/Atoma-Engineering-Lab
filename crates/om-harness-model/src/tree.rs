@@ -29,8 +29,10 @@
 //! COORD-4), moved here and given times on 2026-12-24 (packet KIT-3). No
 //! source file is carried.
 
+use crate::work_run::MAX_COPY;
 use om_harness::sha256;
 use om_ir::digest::Digest32;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
@@ -214,31 +216,65 @@ impl Place {
     }
 }
 
-/// The contents of the regular file at `path`.
+/// The contents of the regular file at `path`, which is no longer than a copy
+/// of a workspace may be.
 pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
     open(path)?
+        .take(MAX_COPY + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| fault("read", path, e))?;
+    if bytes.len() as u64 > MAX_COPY {
+        let what = format!("{} is longer than {MAX_COPY} bytes", path.display());
+        return Err(Fault::Io(what));
+    }
     Ok(bytes)
+}
+
+/// Reads `from` in pieces into `to`: how many bytes there were, and their
+/// SHA-256.
+fn hashed(mut from: File, to: &mut dyn Write) -> io::Result<(u64, Digest32)> {
+    let mut hash = Sha256::new();
+    let mut piece = vec![0; 1 << 16];
+    let mut len = 0;
+    loop {
+        match from.read(&mut piece) {
+            Ok(0) => return Ok((len, Digest32(hash.finalize().into()))),
+            Ok(n) => {
+                hash.update(&piece[..n]);
+                to.write_all(&piece[..n])?;
+                len += n as u64;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Puts a file of `bytes` with permissions `mode` at `path`, in place of a
 /// file or link there: written beside it, then renamed. Its time is now.
 pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
+    put_by(path, mode, |file| {
+        file.write_all(bytes).map_err(|e| fault("write", path, e))
+    })
+}
+
+/// [`put`] with the bytes written by `write`; on its fault nothing is put.
+fn put_by(
+    path: &Path,
+    mode: u32,
+    write: impl FnOnce(&mut File) -> Result<(), Fault>,
+) -> Result<(), Fault> {
     let place = Place::of(path)?;
     let beside = beside(&place.path);
     let mut file = File::create_new(&beside).map_err(|e| fault("write", path, e))?;
-    let mut write = || {
-        file.write_all(bytes)?;
-        file.set_permissions(Permissions::from_mode(mode))?;
-        fs::rename(&beside, &place.path)
-    };
-    write().map_err(|e| {
-        // Its own error is the one to report.
-        let _ = fs::remove_file(&beside);
-        fault("write", path, e)
-    })
+    let done = write(&mut file).and_then(|()| {
+        file.set_permissions(Permissions::from_mode(mode))
+            .and_then(|()| fs::rename(&beside, &place.path))
+            .map_err(|e| fault("write", path, e))
+    });
+    // Its own error is the one to report.
+    done.inspect_err(|_| drop(fs::remove_file(&beside)))
 }
 
 /// The path a new file is written at before it is renamed to `path`: its name
@@ -273,10 +309,16 @@ pub fn make_dir(path: &Path) -> Result<(), Fault> {
     fs::create_dir(&place.path).map_err(|e| fault("create", path, e))
 }
 
-/// The bytes of the files under `dir`, by their lengths alone.
+/// The bytes of the files under `dir`, by their lengths alone. What is in a
+/// directory that cannot be listed is not read by a tree either, and counts
+/// nothing.
 pub fn size(dir: &Path) -> Result<u64, Fault> {
     let mut sum = 0;
-    for e in fs::read_dir(dir).map_err(|e| fault("list", dir, e))? {
+    let listed = match fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(0),
+        listed => listed.map_err(|e| fault("list", dir, e))?,
+    };
+    for e in listed {
         let e = e.map_err(|e| fault("list", dir, e))?;
         let meta = e.metadata().map_err(|x| fault("read", &e.path(), x))?;
         sum += match meta.is_dir() {
@@ -633,12 +675,12 @@ fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, F
     if readable.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) {
         return Ok(Node::Odd("a file that cannot be read".to_string()));
     }
-    let bytes = contents(full)?;
+    let (len, sha256) = hashed(open(full)?, &mut io::sink()).map_err(|e| fault("read", full, e))?;
     Ok(Node::File {
         mode,
         mtime,
-        len: bytes.len() as u64,
-        sha256: sha256(&bytes),
+        len,
+        sha256,
     })
 }
 
@@ -709,12 +751,17 @@ pub fn copy_file(from: &Path, to: &Path, node: &Node) -> Result<(), Fault> {
         let what = format!("{} is not a file to copy", from.display());
         return Err(Fault::Io(what));
     };
-    let bytes = contents(from)?;
-    if sha256(&bytes) != *want {
-        let what = format!("{} changed while it was copied", from.display());
-        return Err(Fault::Moved(what));
-    }
-    put(to, &bytes, *mode)
+    let source = open(from)?;
+    put_by(to, *mode, |file| {
+        let (_, found) = hashed(source, file).map_err(|e| fault("copy", from, e))?;
+        match found == *want {
+            true => Ok(()),
+            false => {
+                let what = format!("{} changed while it was copied", from.display());
+                Err(Fault::Moved(what))
+            }
+        }
+    })
 }
 
 fn set_mode(path: &Path, mode: u32) -> Result<(), Fault> {

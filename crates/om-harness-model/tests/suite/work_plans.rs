@@ -388,3 +388,35 @@ fn the_trial_against_the_shell_runs_the_cells_it_names() {
     }
     assert!(!out.join("C1-off").exists());
 }
+
+/// A step's script can leave a file of any length, sparse and at no cost. The
+/// harness, which has no jail, must not read it whole: the step fails by the
+/// limit a copy of the workspace has.
+#[test]
+fn a_step_that_grows_the_copy_past_its_limit_fails_by_that_limit() {
+    let grow = json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [{"steps": [
+        {"kind": "change", "run": "truncate -s 600M n.txt"},
+        {"kind": "check", "run": "stat -c %s n.txt", "expect": ["629145600"]},
+    ]}]});
+    let peer = Peer::start(&[&work("c1", grow), "finish-call"]);
+    let dir = TempDir::new("work-grown");
+    let out = dir.path().join("run");
+    let tree = out.join("work");
+    write(&tree, "n.txt", "one\n");
+    let flags = [
+        "--work-plans",
+        "--work-seconds",
+        "60",
+        "--workspace",
+        d::s(&tree),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &flags));
+    let sent = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
+    assert!(
+        sent.contains("holds 629145600 bytes; the most is 536870912"),
+        "{sent}"
+    );
+    assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"one\n");
+}

@@ -1072,7 +1072,18 @@ impl Call<'_> {
         let draft = self.on.kit.then(|| part.dir.join("kit-draft"));
         let draft = draft.into_iter().collect();
         let jail = also(self.jails.copy.clone(), Vec::new(), draft);
-        self.script(&part.dir, &part.work(), jail, run, lane)
+        let did = self.script(&part.dir, &part.work(), jail, run, lane)?;
+        // Before anything of the copy is read: the harness has no jail.
+        let mut bytes = tree::size(&part.work()).map_err(underneath)?;
+        if self.on.kit {
+            bytes += tree::size(&part.dir.join("kit-draft")).map_err(underneath)?;
+        }
+        Ok(match bytes > MAX_COPY {
+            true => Did::not(format!(
+                "its copy then holds {bytes} bytes; the most is {MAX_COPY}"
+            )),
+            false => did,
+        })
     }
 
     /// Runs a script with `dir/work` as its working directory and `dir/tmp`
