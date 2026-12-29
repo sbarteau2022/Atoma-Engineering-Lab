@@ -27,3 +27,11 @@ Each finding below was run unless it says otherwise.
 **Kept.** `h` is two divisions of whole numbers, the same on every machine. The fits use `f64` with `acosh` and `exp` from the platform and are recorded per machine.
 
 **For the owner.** BE-1 to BE-5 can be fixed with every recorded output unchanged (predicted, not yet checked). BE-6 and BE-7 change what a new run would build from the same input, so they change a recorded method: proposed to leave the code, and record both as known limits of the frozen blocks.
+
+## After the fix
+
+BE-1 to BE-5 and BE-8 are fixed, each with a test that failed before. BE-6 and BE-7 are stated in the module docs as limits. `dim read` now needs three graphs with different `edge_file_sha256` lines; an edge file declares at most 1,048,576 nodes. `prediction_block` moved into its test.
+
+Predictions: A1 held and A2 held. Old and new give the same bytes for `mem3 read` of both recorded runs, `dim read` (equal to `evidence/mem/dim1/read.txt`), `sig read`, `mem3 extract-code` of this repository at `f031097f`, `mem3 measure` of the ten recorded graphs and `mem3 controls` of one (A3). A4 held: with the no-op swaps refused in a scratch build, 20 of 20 random controls of `code-elle-worker` differ and it still reads TREE-LIKE.
+
+**Math.** The crate computes with `f64` and the platform's `acosh` and `exp`. It cannot state the float lint that `crate_math.toml` asks of a listed crate, so it is not certified and not listed.

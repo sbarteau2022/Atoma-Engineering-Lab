@@ -22,6 +22,13 @@
 //!
 //! Two runs on the same bytes give the same bytes. Nothing here measures a
 //! graph or trains anything.
+//!
+//! Limits of the TypeScript scanner, kept because a change would build other
+//! edges from the same input than the recorded ones: a string that follows
+//! `export` with no `;` between counts as an import (`export const API =
+//! "./b"`); an apostrophe in JSX text, or a quote in a regular expression,
+//! opens a string and hides the next import; a path with a letter outside
+//! ASCII does not resolve.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -141,7 +148,13 @@ pub fn extract_checkout(root: &Path, commit: &str) -> Result<Extraction, Checkou
         if path.is_empty() || !is_source_path(path) {
             continue;
         }
-        let bytes = fs::read(root.join(path)).map_err(CheckoutFail::Io)?;
+        // Git stores a link as the name it points at; following it would read
+        // another file than the commit holds.
+        let full = root.join(path);
+        let bytes = match fs::read_link(&full) {
+            Ok(target) => target.into_os_string().into_encoded_bytes(),
+            Err(_) => fs::read(&full).map_err(CheckoutFail::Io)?,
+        };
         files.insert(
             path.to_string(),
             String::from_utf8_lossy(&bytes).into_owned(),
@@ -552,9 +565,30 @@ fn rust_use_paths(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
     out
 }
 
-fn parse_use_tree(text: &str, mut i: usize) -> (usize, Vec<Vec<String>>) {
+/// The paths of one `use` tree. Open groups are kept in a list of their
+/// prefix lengths, not on the stack, so no nesting overflows it.
+fn parse_use_tree(text: &str, i: usize) -> (usize, Vec<Vec<String>>) {
     let mut paths = Vec::new();
-    i = parse_use_node(text, i, &[], &mut paths);
+    let mut path = Vec::new();
+    let mut groups = Vec::new();
+    let mut i = parse_use_node(text, i, &mut path, &mut groups, &mut paths);
+    while let Some(&prefix) = groups.last() {
+        i = skip_trivia(text, i);
+        if i >= text.len() {
+            break;
+        }
+        if text[i..].starts_with('}') {
+            groups.pop();
+            i += 1;
+        } else if text[i..].starts_with(',') {
+            i += 1;
+        } else {
+            path.truncate(prefix);
+            let next = parse_use_node(text, i, &mut path, &mut groups, &mut paths);
+            // Do not spin on a token this parser does not own.
+            i = if next == i { i + 1 } else { next };
+        }
+    }
     i = skip_trivia(text, i);
     if text[i..].starts_with(';') {
         i += 1;
@@ -562,53 +596,13 @@ fn parse_use_tree(text: &str, mut i: usize) -> (usize, Vec<Vec<String>>) {
     (i, paths)
 }
 
-fn parse_use_node(text: &str, i: usize, prefix: &[String], out: &mut Vec<Vec<String>>) -> usize {
-    let i = skip_trivia(text, i);
-    if i >= text.len() {
-        return i;
-    }
-    if text[i..].starts_with('{') {
-        return parse_use_group(text, i + 1, prefix, out);
-    }
-    if text[i..].starts_with('*') {
-        if !prefix.is_empty() {
-            out.push(prefix.to_vec());
-        }
-        return i + 1;
-    }
-    if text[i..].starts_with("::") {
-        return parse_use_node(text, i + 2, prefix, out);
-    }
-    let Some((j, seg)) = read_ident(text, i) else {
-        return i;
-    };
-    // Inside `use path::{self, ...}`, `self` is the prefix, not a segment.
-    if seg == "self" && !prefix.is_empty() {
-        let j = skip_trivia(text, j);
-        if text[j..].starts_with("::") {
-            return parse_use_node(text, j + 2, prefix, out);
-        }
-        out.push(prefix.to_vec());
-        return skip_rename(text, j);
-    }
-    let mut pref = prefix.to_vec();
-    pref.push(seg);
-    let j = skip_trivia(text, j);
-    if text[j..].starts_with("::") {
-        let j = skip_trivia(text, j + 2);
-        if text[j..].starts_with('{') {
-            return parse_use_group(text, j + 1, &pref, out);
-        }
-        return parse_use_node(text, j, &pref, out);
-    }
-    out.push(pref);
-    skip_rename(text, j)
-}
-
-fn parse_use_group(
+/// One path of a `use` tree from `i`, after the prefix in `path`. A `{` opens
+/// a group: its prefix length is pushed to `groups` and the caller reads on.
+fn parse_use_node(
     text: &str,
     mut i: usize,
-    prefix: &[String],
+    path: &mut Vec<String>,
+    groups: &mut Vec<usize>,
     out: &mut Vec<Vec<String>>,
 ) -> usize {
     loop {
@@ -616,20 +610,34 @@ fn parse_use_group(
         if i >= text.len() {
             return i;
         }
-        if text[i..].starts_with('}') {
+        if text[i..].starts_with('{') {
+            groups.push(path.len());
             return i + 1;
         }
-        if text[i..].starts_with(',') {
-            i += 1;
+        if text[i..].starts_with('*') {
+            if !path.is_empty() {
+                out.push(path.clone());
+            }
+            return i + 1;
+        }
+        if text[i..].starts_with("::") {
+            i += 2;
             continue;
         }
-        let next = parse_use_node(text, i, prefix, out);
-        if next == i {
-            // Do not spin on a token this parser does not own.
-            i += 1;
-        } else {
-            i = next;
+        let Some((j, seg)) = read_ident(text, i) else {
+            return i;
+        };
+        let next = skip_trivia(text, j);
+        let more = text[next..].starts_with("::");
+        // Inside `use path::{self, ...}`, `self` is the prefix, not a segment.
+        if !(seg == "self" && !path.is_empty()) {
+            path.push(seg);
         }
+        if !more {
+            out.push(path.clone());
+            return skip_rename(text, next);
+        }
+        i = next + 2;
     }
 }
 

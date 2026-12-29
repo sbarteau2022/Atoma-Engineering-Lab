@@ -594,6 +594,9 @@ fn parse_raw(stem: &str, text: &str) -> Result<Parsed, ReadFail> {
         i += 1;
         let (body, next) = take_body(&lines, i).map_err(malformed)?;
         i = next;
+        if (header == "corpus" && corpus.is_some()) || (header == "tree" && tree.is_some()) {
+            return Err(malformed(format!("section `{header}` appears twice")));
+        }
         if header == "corpus" {
             corpus = Some(match body {
                 SectionBody::Refused(s) => Corpus::Refused(s),
@@ -695,6 +698,10 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
             let h: f64 = h_txt
                 .parse()
                 .map_err(|_| format!("bad batch line `{line}`"))?;
+            // `min` and `max` skip a NaN, which would empty the random band.
+            if !h.is_finite() {
+                return Err(format!("batch line `{line}` has an h that is not finite"));
+            }
             if !(1..=20).contains(&n) {
                 found += 1;
                 continue;
@@ -801,9 +808,4 @@ fn k_mind_line(graphs: &[GraphRead]) -> String {
         }
         Class::Refused | Class::Excluded | Class::Reported => "K-MIND undetermined\n".to_string(),
     }
-}
-
-/// The lines the reader prints after the decisions. Not a reading and not a decision.
-pub fn prediction_block() -> &'static str {
-    PREDICTION
 }

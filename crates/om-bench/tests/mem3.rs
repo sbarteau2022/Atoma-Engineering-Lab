@@ -5,7 +5,7 @@
 //! Readings are constructed raw lines, not the corpus. One test runs the
 //! command on a 6-cycle, which the 64-node rule excludes.
 
-use om_bench::mem3::{prediction_block, read_dir, run_dir, K_CODE_REPOS};
+use om_bench::mem3::{read_dir, run_dir, K_CODE_REPOS};
 use om_bench::sha256_hex;
 use std::path::{Path, PathBuf};
 
@@ -90,9 +90,20 @@ fn read(dir: &Path) -> String {
     read_dir(dir).unwrap_or_else(|e| panic!("reader refused: {e}"))
 }
 
+/// The lines the reader prints after the decisions. Not a reading and not a
+/// decision.
+const PREDICTION: &str = "\
+prediction mixed_curvature
+statement hyperbolic-with-euclidean-inner beats hyperbolic-alone
+owner 2026-12-15
+status NOT-MEASURED
+reason this run measures graph hyperbolicity; it trains nothing and measures no quality
+pr-mem-3s NOT-RUN k-mind export is packet P8-04
+";
+
 fn ends_with_prediction(text: &str) {
     assert!(
-        text.ends_with(prediction_block()),
+        text.ends_with(PREDICTION),
         "prediction block missing or altered:\n{text}"
     );
     assert_eq!(text.matches("prediction mixed_curvature").count(), 1);
@@ -372,4 +383,36 @@ fn run_replaces_the_output_whole_and_leaves_no_staging() {
     assert!(!dir.join(".raw-staging").exists());
     assert!(!dir.join(".raw-previous").exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_value_that_is_not_finite_is_refused() {
+    for h in ["NaN", "inf", "-inf"] {
+        let dir = scratch(&format!("not-finite-{h}"));
+        write_graph(&dir, "code-atoma-engineering-lab", 80, "999", &twenty(h));
+        let e = read_dir(&dir).expect_err("read a value that is not finite");
+        assert!(e.to_string().contains("finite"), "{e}");
+    }
+}
+
+#[test]
+fn a_second_corpus_or_tree_section_is_refused() {
+    for name in ["corpus", "tree"] {
+        let dir = scratch(&format!("twice-{name}"));
+        write_graph(
+            &dir,
+            "code-atoma-engineering-lab",
+            80,
+            "0.1",
+            &twenty("0.5"),
+        );
+        let raw = dir.join("code-atoma-engineering-lab.raw");
+        let mut text = std::fs::read_to_string(&raw).unwrap();
+        let bytes = std::fs::read(dir.join("code-atoma-engineering-lab.edges")).unwrap();
+        text.push_str(&format!("{name}\n"));
+        text.push_str(&measure_block(&bytes, 80, &batches("999", 20)));
+        std::fs::write(&raw, text).unwrap();
+        let e = read_dir(&dir).expect_err("read the second section");
+        assert!(e.to_string().contains("twice"), "{e}");
+    }
 }

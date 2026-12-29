@@ -686,3 +686,12 @@ fn a_node_count_past_u32_is_refused_before_allocation() {
     let text = Refuse::NodeCountTooLarge(4_294_967_296).to_string();
     assert!(text.contains("4294967295"), "{text}");
 }
+
+#[test]
+fn a_node_count_that_no_graph_of_this_tool_has_is_refused_before_it_is_held() {
+    for nodes in [1u64 << 24, 4_294_967_295] {
+        let file = format!("om-edges 1\nnodes {nodes}\n");
+        let e = parse_edge_file(file.as_bytes()).expect_err("held a list for every node");
+        assert!(e.to_string().contains("above the ceiling"), "{e}");
+    }
+}

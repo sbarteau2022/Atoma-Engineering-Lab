@@ -22,9 +22,15 @@ fn raw(ap: [f64; 5], settled: bool) -> String {
 }
 
 fn decide(graphs: &[String]) -> String {
+    // Each graph is its own edge file.
     let named: Vec<_> = graphs
         .iter()
-        .map(|g| ("g".to_string(), g.clone()))
+        .enumerate()
+        .map(|(i, g)| {
+            let first = "om-bench dim raw 1\n";
+            let of = format!("{first}edge_file_sha256 {i}\n");
+            ("g".to_string(), g.replace(first, &of))
+        })
         .collect();
     let text = read(&named).unwrap();
     text.lines().last().unwrap().to_string()
@@ -34,10 +40,16 @@ fn decide(graphs: &[String]) -> String {
 fn a_wider_address_needs_the_gain_on_every_graph() {
     let good = raw([0.40, 0.30, 0.42, 0.50, 0.45], true);
     let small = raw([0.40, 0.30, 0.42, 0.44, 0.43], true);
-    assert_eq!(decide(&[good.clone(), good.clone()]), "decision WIDEN H4E4");
-    assert_eq!(decide(&[good.clone(), small]), "decision KEEP H3");
+    assert_eq!(
+        decide(&[good.clone(), good.clone(), good.clone()]),
+        "decision WIDEN H4E4"
+    );
+    assert_eq!(
+        decide(&[good.clone(), good.clone(), small]),
+        "decision KEEP H3"
+    );
     let ceiling = raw([0.40, 0.30, 0.42, 0.50, 0.45], false);
-    assert!(decide(&[good, ceiling]).starts_with("decision KEEP H3 (the gain"));
+    assert!(decide(&[good.clone(), good, ceiling]).starts_with("decision KEEP H3 (the gain"));
 }
 
 #[test]
@@ -76,4 +88,32 @@ fn the_stored_grid_folds_the_scale_and_refuses_overflow() {
 fn a_run_is_the_same_on_one_thread_and_on_four() {
     let edges = b"om-edges 1\nnodes 7\n0 1\n0 2\n1 3\n1 4\n2 5\n2 6\n";
     assert_eq!(run(edges, 1).unwrap(), run(edges, 4).unwrap());
+}
+
+#[test]
+fn a_reading_needs_three_different_graphs() {
+    let good = raw([0.40, 0.30, 0.42, 0.50, 0.45], true);
+    let of = |d: &str| {
+        good.replace(
+            "om-bench dim raw 1\n",
+            &format!("om-bench dim raw 1\nedge_file_sha256 {d}\n"),
+        )
+    };
+    let named = |g: &[String]| -> Vec<(String, String)> {
+        g.iter().map(|t| ("g".to_string(), t.clone())).collect()
+    };
+    for graphs in [
+        vec![of("a")],
+        vec![of("a"), of("b")],
+        vec![of("a"), of("a"), of("a")],
+        vec![of("a"), of("b"), of("a")],
+        vec![good.clone(), good.clone(), good.clone()],
+    ] {
+        assert!(
+            read(&named(&graphs)).is_err(),
+            "{} graphs were read",
+            graphs.len()
+        );
+    }
+    assert!(read(&named(&[of("a"), of("b"), of("c")])).is_ok());
 }

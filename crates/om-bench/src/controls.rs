@@ -9,6 +9,12 @@
 //! comes first. The flat control decides nothing. Nothing here trains or
 //! measures quality.
 //!
+//! Limit, kept because a change would build other controls than the recorded
+//! ones: a swap of two edges that share a node can give the same graph back and
+//! is counted as accepted, 94 of 3,000 accepted swaps on the recorded
+//! `code-elle-worker` component (392 nodes, 933 edges). A matched realisation
+//! is mixed that much less than its count says.
+//!
 //! Graphs are rebuilt by walking [`Graph::neighbours`]. Edge-file bytes are
 //! emitted and parsed back with [`parse_edge_file`]. `Graph` fields stay private.
 
