@@ -1,0 +1,37 @@
+{
+  "state_bytes": 912,
+  "bank_size": 10,
+  "policy": "ordinary",
+  "learn": {
+    "exclusions_and_passes": {
+      "no trace": 5,
+      "qualified": 10,
+      "challenge": 3
+    },
+    "runs": 39,
+    "seconds": 0.861,
+    "timeouts": 0
+  },
+  "gate": {
+    "exclusions_and_passes": {
+      "qualified": 7,
+      "no trace": 2,
+      "baseline": 1,
+      "challenge": 1
+    },
+    "runs": 83,
+    "seconds": 9.966,
+    "timeouts": 0
+  },
+  "test": {
+    "exclusions_and_passes": {
+      "baseline": 9,
+      "qualified": 4,
+      "challenge": 2,
+      "no trace": 9
+    },
+    "runs": 62,
+    "seconds": 58.338,
+    "timeouts": 0
+  }
+}

@@ -41,12 +41,17 @@ def challenge_bank(root):
     return rows
 
 
-def sampling(rows):
+def sampler():
     spec = importlib.util.spec_from_file_location(
         "tit_role", ROOT / "scripts/verify/tit_role.py"
     )
     role = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(role)
+    return role
+
+
+def sampling(rows):
+    role = sampler()
     stream = [r for r in rows if not r["exact"]]
     result = {}
     for rate in (4, 8, 16):

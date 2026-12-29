@@ -168,3 +168,7 @@ See [executable replay](REPLAY.md) for pinned Rust refactor trials and [tiled re
 The [crate-disjoint repair study](repair_study/README.md) compares eight
 policies on 100 demonstrations and 100 held-out Rust predicates, including
 a source removal audit and a learning-only promotion decision.
+
+The [two-edit shadow experiment](shadow/README.md) keeps awake recall
+fixed, compares two uses of the same extra budget and uses P-10 to sample
+counterexamples. Its exhaustive audit led to four Rust regression checks.
