@@ -1,0 +1,12 @@
+8bit ('added', 1) n 4 gap/record/journal ms, median of run means: 21.4 0.21 0.02 record max 0.22
+8bit ('added', 8) n 4 gap/record/journal ms, median of run means: 51.18 1.06 0.04 record max 1.25
+8bit ('leaves', 1) n 4 gap/record/journal ms, median of run means: 22.7 0.83 0.02 record max 0.9
+8bit ('leaves', 8) n 4 gap/record/journal ms, median of run means: 59.85 21.72 8.14 record max 24.67
+8bit ('main', 1) n 4 gap/record/journal ms, median of run means: 22.34 0.79 0.01 record max 0.92
+8bit ('main', 8) n 4 gap/record/journal ms, median of run means: 58.55 21.61 8.07 record max 21.99
+4bit ('added', 1) n 4 gap/record/journal ms, median of run means: 13.84 0.24 0.02 record max 0.25
+4bit ('added', 8) n 4 gap/record/journal ms, median of run means: 52.0 1.11 0.04 record max 1.17
+4bit ('leaves', 1) n 4 gap/record/journal ms, median of run means: 14.12 0.83 0.02 record max 0.87
+4bit ('leaves', 8) n 4 gap/record/journal ms, median of run means: 65.04 25.03 7.91 record max 26.59
+4bit ('main', 1) n 4 gap/record/journal ms, median of run means: 14.0 0.82 0.02 record max 0.87
+4bit ('main', 8) n 4 gap/record/journal ms, median of run means: 67.0 26.87 8.0 record max 31.42

@@ -216,6 +216,10 @@ fn a_page_belongs_to_the_identity_it_was_written_under() {
     // States are separate from pages: the same bytes as a snapshot do not
     // give a page digest.
     assert_ne!(state(&id), id.tag_page(&bytes));
+    // Nor do they as what a step added to one.
+    let added = |id: &om_core::Identity| id.tag_state_update(&[&bytes]);
+    assert_ne!(added(&other), added(&id));
+    assert!(added(&id) != state(&id) && added(&id) != id.tag_page(&bytes));
 }
 
 /// The inputs of an attach for the MLX executor: the model states every

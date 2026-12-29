@@ -14,13 +14,14 @@
 //! state content H(tag("om-core-state-content-v1") + lp(bytes))
 //!               v2: H(tag("om-core-state-content-v2") + u64(len) + H(leaf)...),
 //!               a leaf every 4096 bytes, the last one of what is left
+//! state update H(tag("om-core-state-update-v1") + lp(bytes))
 //! page         H(tag("om-core-page-v1") + identity + content)
 //! state        H(tag("om-core-state-v1") + identity + content)
 //! request open H(tag("om-core-request-open-v1") + identity + u64(id) + sampling
 //!                + u32(token budget) + u32(time budget)
 //!                + u32(n prompt) + u32 each + u32(n pages) + (u64(id) + digest) each
 //!                + u32(n snapshots) + digest each)
-//! log start    H(tag("om-core-log-start-v1", "-v2" in a log of version 2) + identity)
+//! log start    H(tag("om-core-log-start-v1", "-v2" and "-v3" in logs of versions 2 and 3) + identity)
 //! log link     H(tag("om-core-log-link-v1") + prev + kind + digest + u32(len) + measured)
 //! geometry     H(tag("om-core-geometry-digest-v1") + geometry bytes)
 //! identity     H(tag("om-core-identity-digest-v1") + lp(weights) + lp(vocabulary)
@@ -41,7 +42,7 @@ mod common;
 use common::*;
 use om_core::digest::{
     geometry_digest, identity_digest, outputs_digest, page_content_digest, state_content_digest,
-    StateScheme,
+    state_update_digest, StateScheme,
 };
 use om_core::ir::{
     AdapterDigest, Geometry, IdentityParts, IdentityRecord, PageRef, SamplingRule, TieRule,
@@ -152,15 +153,20 @@ fn state_v1(bytes: &[u8]) -> Digest32 {
     state_content_digest(StateScheme::Whole, &[bytes])
 }
 
+fn state_update(bytes: &[u8]) -> Digest32 {
+    state_update_digest(&[bytes])
+}
+
 fn state_v2(bytes: &[u8]) -> Digest32 {
     state_content_digest(StateScheme::Leaves, &[bytes])
 }
 
-fn content_digests() -> [ContentDigest; 3] {
+fn content_digests() -> [ContentDigest; 4] {
     [
         ("page content", page_content_digest),
         ("state content, version 1", state_v1),
         ("state content, version 2", state_v2),
+        ("state update", state_update),
     ]
 }
 
@@ -208,6 +214,18 @@ fn the_page_and_state_digests_are_different_kinds_of_digest() {
     assert_ne!(page_content_digest(&bytes), state_v1(&bytes));
     assert_ne!(page_content_digest(&bytes), state_v2(&bytes));
     assert_ne!(state_v1(&bytes), state_v2(&bytes));
+    for other in [
+        page_content_digest(&bytes),
+        state_v1(&bytes),
+        state_v2(&bytes),
+    ] {
+        assert_ne!(state_update(&bytes), other);
+    }
+    // A log of version 3 digests a whole state as version 2 does.
+    assert_eq!(
+        state_content_digest(StateScheme::Added, &[&bytes]),
+        state_v2(&bytes)
+    );
     // and neither is the bare hash of the bytes
     assert_ne!(page_content_digest(&bytes), sha256(&bytes).into_digest());
     assert_ne!(state_v1(&bytes), sha256(&bytes).into_digest());
@@ -233,6 +251,12 @@ fn content_digests_match_an_independent_statement_of_the_layout() {
         hex(state_v1(STATE_BYTES)),
         "a653c56b36f0828a66be3affe68f67bd5637bc6403a60a162d19976680cecdd1"
     );
+    assert_eq!(
+        hex(state_update(STATE_BYTES)),
+        "5d7c724a17552a7245f586f61f6de7b14381a4d84110680770e2335df5d4226a"
+    );
+    let (a, b) = STATE_BYTES.split_at(3);
+    assert_eq!(state_update_digest(&[a, &[], b]), state_update(STATE_BYTES));
     // Version 2: nothing, less than a leaf, one leaf, and enough leaves for
     // two groups of the widest lanes, some left over and a short last one.
     let long: Vec<u8> = (0..35 * 4096 + 9u32).map(|i| (i % 251) as u8).collect();

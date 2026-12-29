@@ -781,6 +781,14 @@ impl Pipeline {
         if let Some(fault) = self.shared.borrow_mut().fault.take() {
             return Err(fault);
         }
+        // Before the pages of an attempt that ends are moved or given away.
+        for d in &applied.decisions {
+            if let Decision::Preempted { victim: id, .. } | Decision::Finished { request: id, .. } =
+                &d.body().decision
+            {
+                self.rec.ending(&mut self.engine, *id)?;
+            }
+        }
         if !applied.io.is_empty() {
             self.do_io(&applied.io)?;
         }
@@ -1657,6 +1665,7 @@ impl Pipeline {
                 }
                 self.keep_failure(plan.plan_id(), status, text);
                 for s in plan.seqs() {
+                    self.rec.failed(s.seq_id);
                     self.shared
                         .borrow_mut()
                         .reg

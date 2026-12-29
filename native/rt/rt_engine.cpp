@@ -82,6 +82,7 @@ struct Captured {
     uint32_t index = 0;
     uint32_t generation = 0;
     std::vector<uint8_t> bytes;
+    std::shared_ptr<const rt::StateUpdate> update;  // a snapshot's, when the store has one (packet STATE-ADD)
 };
 
 struct Ticket {
@@ -713,6 +714,7 @@ struct rt_engine {
                 c.generation = s.snapshot_out.generation;
                 c.bytes.resize(snap_bytes);
                 snapshots.read_raw(s.snapshot_out, c.bytes.data(), snap_bytes);
+                c.update = snapshots.update(s.snapshot_out);
                 t.captured.push_back(std::move(c));
             }
         }
@@ -960,14 +962,42 @@ void sort_unique(std::vector<Ref>& v) {
 
 }  // namespace
 
-// Defined outside the extern "C" block: a build without the MLX executor leaves it empty, and an empty struct
-// inside that block is an error to clang (-Wextern-c-compat).
 struct rt_state_lease {
+    std::shared_ptr<const rt::StateUpdate> update;  // not null: the lease is of an update, one part
 #ifdef RT_HAVE_MLX_EXECUTOR
     std::shared_ptr<const rt::HeldState> state;
     std::vector<std::vector<float>> widened;  // the parts not lying in the row's own form
 #endif
 };
+
+namespace {
+
+// A lease of `update` in *out, which stays NULL when there is none.
+void give_update(std::shared_ptr<const rt::StateUpdate> update, rt_state_lease** out, uint32_t* parts) {
+    if (!update) return;
+    auto lease = std::make_unique<rt_state_lease>();
+    lease->update = std::move(update);
+    *parts = 1;
+    *out = lease.release();
+}
+
+// What a collected ticket captured of one ref. The caller holds engine->mu.
+const Captured& captured(const rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index, uint32_t generation) {
+    const auto it = engine->captures.find(ticket);
+    if (it == engine->captures.end())
+        rt::fail(RT_UNKNOWN_TICKET, Diag("no capture for this ticket; not collected, released, or capture off")
+                                        .kv("ticket", ticket)
+                                        .kv("capture", engine->capture ? "on" : "off"));
+    for (const Captured& c : it->second)
+        if (c.kind == kind && c.index == index && c.generation == generation) return c;
+    rt::fail(RT_INVALID_ARGUMENT, Diag("the step did not capture this ref (it did not write it)")
+                                      .kv("ticket", ticket)
+                                      .kv("kind", kind)
+                                      .kv("index", index)
+                                      .kv("generation", generation));
+}
+
+}  // namespace
 
 extern "C" {
 
@@ -1345,6 +1375,14 @@ int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* 
     if (!lease) return null_arg(err, kSite, "lease");
     if (!data || !bytes) return null_arg(err, kSite, "data or bytes");
     return guarded(err, kSite, [&] {
+        if (lease->update) {
+            if (count != 1)
+                rt::fail(RT_INVALID_ARGUMENT,
+                         Diag("count is not the lease's number of parts").kv("got", count).kv("parts", 1));
+            data[0] = lease->update->data();
+            bytes[0] = lease->update->size();
+            return;
+        }
 #ifdef RT_HAVE_MLX_EXECUTOR
         const auto& parts = lease->state->parts;
         if (count != parts.size())
@@ -1374,6 +1412,20 @@ int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* 
 }
 
 void rt_state_lease_free(rt_state_lease* lease) { delete lease; }
+
+int32_t rt_snapshot_update_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
+                                 rt_error* err) {
+    static const char kSite[] = "rt_snapshot_update_lease";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out || !parts) return null_arg(err, kSite, "out or parts");
+    *out = nullptr;
+    *parts = 0;
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+        give_update(engine->snapshots.update(snap), out, parts);
+    });
+}
 
 int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err) {
     static const char kSite[] = "rt_engine_end_sequence";
@@ -1497,25 +1549,25 @@ int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint3
         if (kind != RT_CAPTURE_PAGE && kind != RT_CAPTURE_SNAPSHOT)
             rt::fail(RT_INVALID_ARGUMENT, Diag("kind: unknown").kv("got", kind).kv("known", "1=page,2=snapshot"));
         std::lock_guard<std::mutex> lk(engine->mu);
-        const auto it = engine->captures.find(ticket);
-        if (it == engine->captures.end())
-            rt::fail(RT_UNKNOWN_TICKET, Diag("no capture for this ticket; not collected, released, or capture off")
-                                            .kv("ticket", ticket)
-                                            .kv("capture", engine->capture ? "on" : "off"));
-        for (const Captured& c : it->second) {
-            if (c.kind != kind || c.index != index || c.generation != generation) continue;
-            if (bytes != c.bytes.size())
-                rt::fail(RT_INVALID_ARGUMENT, Diag("bytes: not the captured size")
-                                                  .kv("got", bytes)
-                                                  .kv("expected", c.bytes.size()));
-            if (bytes != 0) std::memcpy(out, c.bytes.data(), bytes);
-            return;
-        }
-        rt::fail(RT_INVALID_ARGUMENT, Diag("the step did not capture this ref (it did not write it)")
-                                          .kv("ticket", ticket)
-                                          .kv("kind", kind)
-                                          .kv("index", index)
-                                          .kv("generation", generation));
+        const Captured& c = captured(engine, ticket, kind, index, generation);
+        if (bytes != c.bytes.size())
+            rt::fail(RT_INVALID_ARGUMENT, Diag("bytes: not the captured size")
+                                              .kv("got", bytes)
+                                              .kv("expected", c.bytes.size()));
+        if (bytes != 0) std::memcpy(out, c.bytes.data(), bytes);
+    });
+}
+
+int32_t rt_capture_update_lease(rt_engine* engine, uint64_t ticket, rt_snapshot_ref snap, rt_state_lease** out,
+                                uint32_t* parts, rt_error* err) {
+    static const char kSite[] = "rt_capture_update_lease";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out || !parts) return null_arg(err, kSite, "out or parts");
+    *out = nullptr;
+    *parts = 0;
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        give_update(captured(engine, ticket, RT_CAPTURE_SNAPSHOT, snap.index, snap.generation).update, out, parts);
     });
 }
 
@@ -2144,6 +2196,47 @@ int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_
         std::lock_guard<std::mutex> lk(engine->mu);
         engine->pages.check_unpinned(page);
         engine->pages.read_raw(page, out, bytes);
+    });
+}
+
+namespace {
+uint64_t row_bytes_locked(const rt_engine* engine) {
+    if (engine->math == RT_MATH_FIXED) return 0;
+    uint64_t floats = 0;
+    for (const rt::KvSlot& s : engine->layout.slots) floats += 2 * uint64_t(s.kv_heads) * s.head_dim;
+    return floats * (engine->pages.is_bf16() ? 2 : 4);
+}
+}  // namespace
+
+uint64_t rt_page_row_bytes(const rt_engine* engine) {
+    if (!engine) return 0;
+    std::lock_guard<std::mutex> lk(engine->mu);
+    return row_bytes_locked(engine);
+}
+
+int32_t rt_page_row(rt_engine* engine, rt_page_ref page, const void* copy, uint32_t row, void* out, uint64_t bytes,
+                    rt_error* err) {
+    static const char kSite[] = "rt_page_row";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const uint64_t want = row_bytes_locked(engine);
+        if (want == 0 || bytes != want)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("rt_page_row: byte count does not match a token's row in a page")
+                                              .kv("got", bytes).kv("expected", want));
+        const uint64_t pt = engine->layout.page_tokens;
+        if (row >= pt)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("rt_page_row: no such token slot in a page").kv("row", row).kv("page_tokens", pt));
+        if (!copy) engine->pages.check_unpinned(page);
+        const auto* from = copy ? static_cast<const uint8_t*>(copy) : engine->pages.bytes_of(page);
+        const uint64_t esz = engine->pages.is_bf16() ? 2 : 4;
+        auto* to = static_cast<uint8_t*>(out);
+        for (const rt::KvSlot& s : engine->layout.slots) {
+            const uint64_t width = uint64_t(s.kv_heads) * s.head_dim;
+            for (uint64_t kv = 0; kv < 2; ++kv, to += width * esz)
+                std::memcpy(to, from + (s.base + (kv * pt + row) * width) * esz, width * esz);
+        }
     });
 }
 

@@ -378,15 +378,18 @@ pub struct MathStats {
 }
 
 /// A snapshot's bytes, kept by the arrays they were computed into
-/// ([`Engine::lease_snapshot`]). Does not depend on the engine and may be read
+/// ([`Engine::lease_snapshot`]), or what a step added to one
+/// ([`Engine::lease_update`]). Does not depend on the engine and may be read
 /// on another thread.
 pub struct StateLease {
     lease: sys::Lease,
-    bytes: usize,
+    /// A snapshot's length; `None` for an update, whose length is the
+    /// executor's.
+    bytes: Option<usize>,
 }
 
 impl StateLease {
-    /// The bytes as pieces: end to end they are the snapshot.
+    /// The bytes as pieces: end to end they are the snapshot or the update.
     pub fn parts(&mut self) -> Result<Vec<&[u8]>, OmError> {
         let (mut out, mut err) = (Vec::new(), blank());
         let status = sys::lease_read(&mut self.lease, &mut out, &mut err);
@@ -394,11 +397,11 @@ impl StateLease {
             return Err(engine_error("state_lease_read", status, &err));
         }
         let got: usize = out.iter().map(|p| p.len()).sum();
-        if got != self.bytes {
+        if let Some(bytes) = self.bytes.filter(|b| *b != got) {
             return Err(refuse(
                 "state_lease_read",
                 "the parts of a lease are not one snapshot long",
-                format!("got={got}, snapshot_bytes={}", self.bytes),
+                format!("got={got}, snapshot_bytes={bytes}"),
             ));
         }
         Ok(out)
@@ -588,6 +591,9 @@ pub const TOP_LAST: usize = abi::RT_TOP_LAST;
 pub struct StepCapture {
     pub pages: Vec<(PageId, Vec<u8>)>,
     pub snapshots: Vec<(SnapshotId, Vec<u8>)>,
+    /// What the step added to those of the snapshots that it can say it of
+    /// ([`Engine::lease_update`]).
+    pub updates: Vec<(SnapshotId, Vec<u8>)>,
 }
 
 impl StepCapture {
@@ -602,6 +608,14 @@ impl StepCapture {
     /// The captured bytes of `snap`, when it was a `snapshot_out` of the step.
     pub fn snapshot(&self, snap: SnapshotId) -> Option<&[u8]> {
         self.snapshots
+            .iter()
+            .find(|(s, _)| *s == snap)
+            .map(|(_, b)| b.as_slice())
+    }
+
+    /// What the step added to `snap`, when the engine says it.
+    pub fn update(&self, snap: SnapshotId) -> Option<&[u8]> {
+        self.updates
             .iter()
             .find(|(s, _)| *s == snap)
             .map(|(_, b)| b.as_slice())
@@ -913,6 +927,16 @@ mod sys {
             bytes: u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_page_row_bytes(engine: *const RtEngine) -> u64;
+        fn rt_page_row(
+            engine: *mut RtEngine,
+            page: abi::rt_page_ref,
+            copy: *const c_void,
+            row: u32,
+            out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_page_write_raw(
             engine: *mut RtEngine,
             page: abi::rt_page_ref,
@@ -974,6 +998,21 @@ mod sys {
             err: *mut abi::rt_error,
         ) -> i32;
         fn rt_state_lease_free(lease: *mut RtStateLease);
+        fn rt_snapshot_update_lease(
+            engine: *mut RtEngine,
+            snap: abi::rt_snapshot_ref,
+            out: *mut *mut RtStateLease,
+            parts: *mut u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_capture_update_lease(
+            engine: *mut RtEngine,
+            ticket: u64,
+            snap: abi::rt_snapshot_ref,
+            out: *mut *mut RtStateLease,
+            parts: *mut u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_end_sequence(
             engine: *mut RtEngine,
             seq_id: u64,
@@ -1142,8 +1181,9 @@ mod sys {
         }
     }
 
-    /// A live lease and how many parts it has. Only [`snapshot_lease`] makes
-    /// one and only `Drop` ends it.
+    /// A live lease and how many parts it has. Only [`snapshot_lease`],
+    /// [`update_lease`] and [`capture_update_lease`] make one and only `Drop`
+    /// ends it.
     pub struct Lease(NonNull<RtStateLease>, u32);
 
     // SAFETY: rt_abi.h says any thread may read or free a lease, one at a
@@ -1153,7 +1193,7 @@ mod sys {
 
     impl Drop for Lease {
         fn drop(&mut self) {
-            // SAFETY: the pointer came from a successful `rt_snapshot_lease`
+            // SAFETY: the pointer came from a successful call that makes one
             // and this is the only place that frees it. The slices
             // [`lease_read`] gave borrow the lease, so none outlives it.
             unsafe { rt_state_lease_free(self.0.as_ptr()) }
@@ -1170,6 +1210,36 @@ mod sys {
         // SAFETY: `h` is live; the other three are exclusive references.
         let status =
             unsafe { rt_snapshot_lease(h.engine.as_ptr(), snap, &mut out, &mut parts, err) };
+        *lease = NonNull::new(out).map(|p| Lease(p, parts));
+        status
+    }
+
+    pub fn update_lease(
+        h: &Handle,
+        snap: abi::rt_snapshot_ref,
+        lease: &mut Option<Lease>,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        let (mut out, mut parts) = (std::ptr::null_mut(), 0);
+        // SAFETY: as `snapshot_lease`.
+        let status =
+            unsafe { rt_snapshot_update_lease(h.engine.as_ptr(), snap, &mut out, &mut parts, err) };
+        *lease = NonNull::new(out).map(|p| Lease(p, parts));
+        status
+    }
+
+    pub fn capture_update_lease(
+        h: &Handle,
+        ticket: u64,
+        snap: abi::rt_snapshot_ref,
+        lease: &mut Option<Lease>,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        let (mut out, mut parts) = (std::ptr::null_mut(), 0);
+        // SAFETY: as `snapshot_lease`.
+        let status = unsafe {
+            rt_capture_update_lease(h.engine.as_ptr(), ticket, snap, &mut out, &mut parts, err)
+        };
         *lease = NonNull::new(out).map(|p| Lease(p, parts));
         status
     }
@@ -1337,6 +1407,36 @@ mod sys {
             rt_page_read_raw(
                 h.engine.as_ptr(),
                 page,
+                out.as_mut_ptr().cast(),
+                out.len() as u64,
+                err,
+            )
+        }
+    }
+
+    pub fn page_row_bytes(h: &Handle) -> u64 {
+        // SAFETY: `h` is live.
+        unsafe { rt_page_row_bytes(h.engine.as_ptr()) }
+    }
+
+    /// `copy`, when given, must be exactly one page long.
+    pub fn page_row(
+        h: &Handle,
+        page: abi::rt_page_ref,
+        copy: Option<&[u8]>,
+        row: u32,
+        out: &mut [u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the engine reads inside one page of `copy` (null
+        // for the live page) and writes at most `bytes` bytes, as
+        // `page_read_raw`.
+        unsafe {
+            rt_page_row(
+                h.engine.as_ptr(),
+                page,
+                copy.map_or(std::ptr::null(), |c| c.as_ptr().cast()),
+                row,
                 out.as_mut_ptr().cast(),
                 out.len() as u64,
                 err,
@@ -2196,6 +2296,37 @@ impl Engine {
         Ok(out)
     }
 
+    /// The bytes one token adds to a page, its K and V of every slot, and 0
+    /// when the engine does not say (packet STATE-ADD).
+    pub fn page_row_bytes(&self) -> u64 {
+        if self.handle.late {
+            return 0;
+        }
+        sys::page_row_bytes(&self.handle)
+    }
+
+    /// Those of token slot `row` of `page`: as the page is now, or out of
+    /// `copy`, a whole page's bytes taken from it before.
+    pub fn page_row(
+        &mut self,
+        page: PageId,
+        copy: Option<&[u8]>,
+        row: u32,
+    ) -> Result<Vec<u8>, OmError> {
+        if let Some(copy) = copy.filter(|c| c.len() as u64 != self.caps.page_bytes) {
+            return Err(refuse(
+                "page_row",
+                "the copy is not one page",
+                format!("bytes={}, page_bytes={}", copy.len(), self.caps.page_bytes),
+            ));
+        }
+        let mut out = vec![0u8; self.sized("page_row", "page row", self.page_row_bytes())?];
+        self.call("page_row", |h, err| {
+            sys::page_row(h, page.raw(), copy, row, &mut out, err)
+        })?;
+        Ok(out)
+    }
+
     /// Overwrites a page's bytes. `bytes` must be exactly one page.
     pub fn write_page(&mut self, page: PageId, bytes: &[u8]) -> Result<(), OmError> {
         // Before the call: a refused write may still have changed bytes.
@@ -2239,7 +2370,22 @@ impl Engine {
         self.call("snapshot_lease", |h, err| {
             sys::snapshot_lease(h, snap.raw(), &mut lease, err)
         })?;
-        Ok(lease.map(|lease| StateLease { lease, bytes }))
+        Ok(lease.map(|lease| StateLease {
+            lease,
+            bytes: Some(bytes),
+        }))
+    }
+
+    /// What the step that wrote `snap` added to the state: the bytes the
+    /// executor computed it from, besides the state before the step (packet
+    /// STATE-ADD). `None` when that is not known: the last write was not a
+    /// step of one query token and no drafts, or the executor does not say.
+    pub fn lease_update(&mut self, snap: SnapshotId) -> Result<Option<StateLease>, OmError> {
+        let mut lease = None;
+        self.call("update_lease", |h, err| {
+            sys::update_lease(h, snap.raw(), &mut lease, err)
+        })?;
+        Ok(lease.map(|lease| StateLease { lease, bytes: None }))
     }
 
     /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.
@@ -2721,6 +2867,14 @@ impl Engine {
                 let r = (sn.index, sn.generation);
                 let bytes = read(abi::RT_CAPTURE_SNAPSHOT, r, self.caps.snapshot_bytes)?;
                 cap.snapshots.push((*sn, bytes));
+                let mut lease = None;
+                self.call("capture_update", |h, err| {
+                    sys::capture_update_lease(h, pending.ticket, sn.raw(), &mut lease, err)
+                })?;
+                if let Some(lease) = lease {
+                    let update = StateLease { lease, bytes: None }.parts()?.concat();
+                    cap.updates.push((*sn, update));
+                }
             }
         }
         self.call("capture_release", |h, err| {
@@ -3002,6 +3156,7 @@ mod wait_tests {
             ("passes_joined", e.passes_joined().map(drop)),
             ("end_sequence", e.end_sequence(1)),
             ("snapshot_lease", e.lease_snapshot(snap).map(drop)),
+            ("update_lease", e.lease_update(snap).map(drop)),
         ] {
             assert_eq!(r.unwrap_err().to_string(), late(site));
         }

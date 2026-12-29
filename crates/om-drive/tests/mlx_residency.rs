@@ -14,8 +14,8 @@
 mod mlx_fixture;
 use mlx_fixture::{attach, held};
 
-use om_core::ir::Reported;
-use om_core::{CoreLog, Entry, Identity, StepReceipt};
+use om_core::ir::{Reported, StateProof};
+use om_core::{CoreLog, Entry, Identity, StateScheme, StepReceipt};
 use om_drive::activation::logged_entries;
 use om_drive::width::WidthSeeds;
 use om_drive::{
@@ -48,8 +48,8 @@ fn steps_of(log: &CoreLog, request_id: u64) -> impl Iterator<Item = &StepReceipt
     })
 }
 
-/// Each step's two digests.
-type Receipts = Vec<(Digest32, Digest32)>;
+/// Each step's digest and its proof of the state.
+type Receipts = Vec<(Digest32, StateProof)>;
 
 struct Record {
     /// By request: its tokens, and every step's receipt and state digest.
@@ -534,6 +534,12 @@ fn step_stream() {
         let pages = n * (longest + new).div_ceil(page);
         let sched = sched(&spec, page, pages, 6 * n, n);
         let mut driver = Driver::open(config(sched), &spec, identity.clone()).unwrap();
+        // Packet STATE-ADD: `OM_STEP_STATES=leaves` proves the whole state and
+        // the whole page at every step, as before it.
+        if std::env::var("OM_STEP_STATES").is_ok_and(|v| v == "leaves") {
+            driver.record_states_as(StateScheme::Leaves).unwrap();
+        }
+        eprintln!("OM_STEP states={:?}", driver.core_log().unwrap().states());
         let run = std::env::var_os("OM_STEP_RUN_DIR")
             .map(|d| PathBuf::from(d).join(format!("streams-{streams}")));
         if let Some(run) = &run {
@@ -770,6 +776,8 @@ fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
         let clock = std::time::Instant::now();
         let (spec, config) = drafting(&spec, sched(&spec, PAGE, 6, 6, 1), lane);
         let mut driver = Driver::open(config, &spec, identity.clone()).unwrap();
+        // A step with drafts and a plain one add different things to one state.
+        driver.record_states_as(StateScheme::Leaves).unwrap();
         let mut tokens = Vec::new();
         for i in 0..2 {
             driver.submit(request(i, said.clone(), 16)).unwrap();
@@ -778,7 +786,7 @@ fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
         }
         let log = driver.core_log().unwrap();
         // By where the next step of the request begins.
-        let mut states: BTreeMap<(u64, u32), Digest32> = BTreeMap::new();
+        let mut states: BTreeMap<(u64, u32), StateProof> = BTreeMap::new();
         for id in 1..=2 {
             let steps: Vec<_> = steps_of(&log, id).map(StepReceipt::body).collect();
             for pair in steps.windows(2) {
