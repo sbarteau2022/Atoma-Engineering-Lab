@@ -41,3 +41,6 @@ content digests modulo 2^256, rewritten and synced after the engine is flushed a
 refuse a shard that holds less. It adds a flush and two syncs to each commit, and is an owner decision.
 
 Seen in the sweep and not a fault of the answers: a damaged file can also make `commit`, `recall` or `verify` refuse later.
+
+MEM-5, found after the report above: the memory folder was made under the umask (0755 here). `open` now takes it through
+`om_private::keep`, as om-mind does: for this account only, and refused where a folder above it is writable by others.

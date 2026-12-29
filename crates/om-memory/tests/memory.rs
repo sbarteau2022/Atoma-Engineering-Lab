@@ -787,3 +787,13 @@ fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
         assert!(open(dir.path()).is_err());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_memory_folder_is_for_this_account_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("closed");
+    drop(open(dir.path()).unwrap());
+    let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "{mode:o}");
+}

@@ -156,13 +156,8 @@ fn unpanicked<T>(site: &str, dir: &Path, call: impl FnOnce() -> T) -> Result<T, 
 /// modifier).
 pub fn open(dir: &Path) -> Result<Memory, OmError> {
     let expected = Identity::current();
-    std::fs::create_dir_all(dir).map_err(|e| {
-        refused(
-            "open",
-            format!("the directory cannot be created: {e}"),
-            format!("dir={}", dir.display()),
-        )
-    })?;
+    // The memory holds what past runs said: only this account may enter it.
+    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
     let shard_path = dir.join(SHARD_DIR);
     match Identity::read(dir, "om-memory open")? {
         Some(found) if found != expected => {
