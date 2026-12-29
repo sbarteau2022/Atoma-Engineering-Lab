@@ -10490,6 +10490,49 @@ It found a fault in `baseline.py` too. This grader leaves its score in `reward.j
 
 **Not done.** **Measured** (`evidence/energy/nvml-t4.txt`): on a Kaggle T4 pair, idle, the recorder read 104.518 J and 104.264 J over 10.009 s, a mean of 10.44 W and 10.42 W, beside nvidia-smi's instantaneous 10.15 W and 10.55 W. No RAPL zone is exposed in that image. No RAPL number is measured yet: neither the cloud container nor the Kaggle image exposes a package zone. `om-ple` writes neither the energy log nor the name file yet; a dispatch-level energy log, and export of cost and energy through `om-hosted`, are owed.
 
+#### 8.4.84 Packet PATH-1: lookup across sessions by path word (`crates/om-reuse`, 2026-12-29; a labelled reading on corpora already read, it closes nothing)
+
+**Why.** The owner asked on 2026-12-29 whether the address form proposed for the mind (an exact word that says where a point is, with a small local point beside it) can also serve an agent's lookup on the code graph and on the typed context DAG. For a file of a repository the word exists already and costs nothing to make: the components of its path. R-050 and R-051 ranked candidates by fitted addresses, by graph distance, by a walk and by three baselines; no arm ranked by the path itself. This packet adds that arm and reads it on the same lookups.
+
+**What it is not.** Corpora c2 and c3 were read under PR-MEM-2C and PR-MEM-2D. A rule written after other arms' results on the same sessions is not a preregistration: no independent reader froze this text, and it takes no ledger row. The rule below was committed before the tool that computes it was run on either corpus; that is all the protection it has. A word either way licenses a frozen block on a new corpus and nothing else.
+
+**Arms** (`om-reuse mem2p`, same sessions, lookups, positives, budget and tie rule as `om-reuse mem2d`).
+
+- `PW`: a candidate's score is minus its tree distance to the nearest file the session has touched by the request. The word of a file is its path cut at `/`; the tree distance of two words is the sum of their lengths less twice the length of their common prefix. With no touched file every score is 0. Ties go to the later latest read, then the path's bytes, as in every arm.
+- `PWS`, the control: the same rule after the candidates' words are dealt out again among the candidates of the lookup in the order of SHA-256 of `om-path-word 1` and the candidate's path. The lookup keeps its set of words and its tie order; only which candidate holds which word changes.
+- `W`, `MRU`, `BM25`, `POP`: computed again by the code of PR-MEM-2B, unchanged.
+- `TH`, `SP`: not computed again (a fit per session). Read from the recorded `lookup.txt` of the same corpus with `--recorded FILE`. The tool refuses the file unless, for every session, its recorded `W`, `MRU`, `BM25` and `POP` counts equal the ones just computed: that is the proof the two runs scored the same lookups.
+
+**Score.** As PR-MEM-2D: per held session, positives kept within the budget over positives, in basis points; a gap is the mean over held sessions of the difference, with the bootstrap of `stats::boot_mean` (`RESAMPLES`, `BOOT_SEED`) and the words of `mem2d::verdict2`.
+
+**Readings.**
+
+- `path_word_lookup`: gaps `PW-MRU`, `PW-POP`, `PW-BM25`, `PW-PWS`. All above 0: `HELPS`. Any at or below 0: `NEGATIVE`, naming the gap. Else `UNDETERMINED`.
+- `path_word_against_walk`: gap `PW-W`. Above 0: `AHEAD`. At or below 0: `BEHIND`. Else `LEVEL`.
+- Printed and claimed by nothing: `PW-TH`, `PW-SP` (with `--recorded`), and per lookup the mean number of word pairs `PW` compared beside the nodes and edge ends the recorded run says `W` read. `PW` reads no node and no edge of the graph; that is so by construction and is not a finding.
+- Shut as in PR-MEM-2D: no reading where more than half of the held positives cost more than the budget; `UNDETERMINED (the budget does not bind)` where every candidate fits in more than half of the held lookups.
+
+**What would end the idea for code lookup.** `path_word_against_walk BEHIND` on both corpora, or `path_word_lookup NEGATIVE` by `PW-PWS` on either: the word would then carry nothing the tie order did not.
+
+**Limits, known before the run.** Files only: the corpora record no lookup of a symbol or of a DAG node, so the word below the file (module, item) and the word of a context node (session, turn, node) are not tested. One repository. The positives of c3 lean on a few test files read by many sessions. A path word says where a file is, not what calls it: links between branches are the walk's, and no arm here joins the two.
+
+**Result (2026-12-29, cloud, Linux x86_64; a labelled reading, no ledger row).** Tool at this packet's commit; both runs passed the `--recorded` proof (every session's `W`, `MRU`, `BM25`, `POP` counts equal the recorded ones).
+
+| corpus | budget | held sessions, lookups, positives | `PW` | `PWS` | `W` | `MRU` | `BM25` | `POP` | `TH` (recorded) | `SP` (recorded) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c2 (question sessions) | 8,192 | 69, 576, 955 | 3,076 | 561 | 4,093 | 948 | 1,592 | 1,578 | 3,631 | 3,799 |
+| c3 (refactoring sessions) | 32,768 | 73, 958, 2,588 | 2,194 | 802 | 2,591 | 662 | 2,592 | 1,619 | 1,965 | 2,234 |
+
+Mean recall over held sessions in basis points. Gaps (mean, 95% interval):
+
+- c2: `PW-MRU` 2,128 [1,205, 3,070], `PW-POP` 1,498 [384, 2,584], `PW-BM25` 1,484 [483, 2,455], `PW-PWS` 2,514 [1,630, 3,419], all above 0: **`path_word_lookup HELPS`**. `PW-W` −1,017 [−1,850, −189]: **`path_word_against_walk BEHIND`**. Printed only: `PW-TH` −556 [−1,526, 430], `PW-SP` −723 [−1,613, 148]; 142.0 word pairs per lookup.
+- c3: `PW-MRU` 1,533 [992, 2,103] and `PW-PWS` 1,392 [928, 1,917] above 0; `PW-POP` 576 [−123, 1,287] and `PW-BM25` −398 [−1,203, 383] contain 0: **`path_word_lookup UNDETERMINED`**. `PW-W` −397 [−915, 97]: **`path_word_against_walk LEVEL`**. Printed only: `PW-TH` 229 [−420, 886], `PW-SP` −39 [−517, 410]; 519.7 word pairs per lookup beside the walk's recorded 126.3 nodes and 25,024 edge ends per lookup (mean of 73 session means).
+
+**Reading.** Neither ending rule fired: the walk is ahead on one corpus, not both, and the dealt-out control falls to 561 and 802 bp on the two corpora, so the word carries what the tie order does not. The path word, which needs no fit, no graph and no stored position, is not separated from the fitted hyperbolic address `TH` or from exact graph distance `SP` on either corpus, and on the work corpus it is not separated from the walk while reading no edge. It has the same weakness on real work that R-051 recorded for every arm of this family: it does not beat text (`BM25`) or popularity there. On the question corpus the walk is clearly better, which is the stated limit showing: questions follow links between branches, and a path says nothing of them. What this licenses: a frozen block on a new corpus for a lookup that takes the word first and the walk second (the word to pick the neighbourhood, the links to leave it), with symbol-level words and context-DAG node words in it, since neither was tested here. It does not license building an agent tool on the word alone.
+
+**Raw files and rerun.** `evidence/mem/mem2p/lookup-c2.txt`, `evidence/mem/mem2p/lookup-c3.txt`. `om-reuse mem2p --sessions DIR --tokenizer TOK --code-repo . --split evidence/mem/corpus-c2/split.txt --excluded evidence/mem/corpus-c2/excluded.txt --recorded evidence/mem/mem2c/lookup.txt` (about 1 minute); `om-reuse mem2p --sessions DIR --tokenizer TOK --code-repo . --code-commit 9d176893 --split evidence/mem/corpus-c3/split.txt --excluded evidence/mem/corpus-c3/excluded.txt --shell-root /c3/repo --pin-tree WORKSPACE --recorded evidence/mem/mem2d/lookup.txt` (about 4 minutes), each on the extracted archive of its corpus.
+
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
@@ -11379,6 +11422,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-29 | Crates 17 to 19 of the audit, `om-contract`, `om-calc` and `om-json`, are done at once (§3.3.2). The calculator carries with every value how far it may be off, and decides at an edge by that; a line whose digits are not known is refused and no longer shown. | Owner: "You can run 3 at once". `floor(sqrt(8)*sqrt(2))` gave 3, and the noise left when two roots cancel was shown as a result; one cure held six of the eleven findings. |
 | 2026-12-28 | A task's report states its cost, energy and outcome (ENERGY-1, §8.4.83): new base crate `om-energy` keeps the machine's own energy counters beside every `om-loop` run, the model's name is kept beside the run, `om-report compile --prices` prices tokens from a dated list in exact integers (a list of the models used is in `evidence/prices/om-prices.txt`), and `task.json` has a summary of time, calls, tokens, cost, energy and verdict. | Owner, 2026-12-28 20:52Z: track model cost, energy, time in task, tool calls and pass or fail in telemetry, wired in. What cannot be measured is absent with its reason. |
 | 2026-12-28 | Packet MEM-9 (§3.5.6): a restore point given up is hashed and written by a thread of its own, not on the step; a write that failed is refused by name at every later call and at the end of the run. `--restore-points` stays off by default. | On the hosted M1 a prompt taken back from the disk had its first token in 0.32 to 0.46 of the earlier time (PR-SPILL-STEP), same tokens, records replay; still no faster than reading it again in pieces of 512. |
+| 2026-12-29 | `om-reuse mem2p` (packet PATH-1, §8.4.84): a lookup arm that ranks files by distance in the tree of paths, read on corpora c2 and c3 beside the recorded arms; `path_word_lookup` HELPS on c2 and UNDETERMINED on c3, against the walk BEHIND on c2 and LEVEL on c3 | The owner asked whether an exact word address can serve an agent lookup on the code graph; the corpora were already read, so it is a labelled reading with its rule committed before the run and takes no ledger row |
 
 ---
 
