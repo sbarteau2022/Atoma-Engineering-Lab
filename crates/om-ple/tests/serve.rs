@@ -526,7 +526,11 @@ fn a_cancel_ends_the_task_with_what_the_model_last_said() {
                 json!({"type": "result", "id": frame["id"], "ok": true, "exit_code": 0,
                     "output": "", "truncated": false, "timed_out": false}),
             );
-            answered = true;
+            // The first exec of a run is the harness reading the clock
+            // (workspace::Opening::read); the cancel waits for the model's own
+            // call, or under load it lands before the model has said anything
+            // (night review 2026-12-29, as diagnosed on PR 326).
+            answered = frame["command"] == "ls";
         }
     }
     std::thread::sleep(Duration::from_millis(300));
