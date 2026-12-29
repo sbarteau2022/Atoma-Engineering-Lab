@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-edge om-hosted om-harness-mcp
+  CRATES: om-contract om-calc om-json
   SLOW: ""
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
       - run: |
           bad=0
-          for c in $CRATES; do cargo test --locked -p "$c" $([ "$c" != om-hosted ] || echo --features tls) || bad=1; done
+          for c in $CRATES; do cargo test --locked -p "$c" || bad=1; done
           exit $bad
 
   faults:
@@ -45,12 +45,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [om-edge, om-hosted, om-harness-mcp]
+        crate: [om-contract, om-calc, om-json]
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      FEATURES: ${{ matrix.crate == 'om-hosted' && 'tls' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
