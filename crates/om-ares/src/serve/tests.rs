@@ -384,8 +384,8 @@ fn a_program_that_does_not_run_or_leaves_no_record_failed() {
     let cannot = std::env::temp_dir().join(format!("om-ares-program-{}", std::process::id()));
     std::fs::write(&cannot, "no program").unwrap();
     for (tag, program, want) in [
-        ("false", Path::new("/bin/false"), "not_closed"),
-        ("true", Path::new("/bin/true"), "not_closed"),
+        ("false", Path::new("/usr/bin/false"), "not_closed"),
+        ("true", Path::new("/usr/bin/true"), "not_closed"),
         ("cannot", &cannot, "not_started"),
     ] {
         let (library, ask) = library(program, false);
@@ -405,7 +405,7 @@ fn a_program_that_does_not_run_or_leaves_no_record_failed() {
 
 #[test]
 fn nothing_is_started_that_could_not_be_written_down_or_ended() {
-    let (library, ask) = library(Path::new("/bin/true"), false);
+    let (library, ask) = library(Path::new("/usr/bin/true"), false);
     let (edge, dir) = edge_with("unstarted", Some(library));
     // All of the edge's places are taken, by others.
     let taken: Vec<_> = (0..16)

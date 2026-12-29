@@ -250,7 +250,7 @@ mod tests {
             om_private::keep(&root.join(at)).unwrap();
             om_private::keep(&there).unwrap();
             std::fs::write(there.join("loop.log"), b"x").unwrap();
-            let program = Path::new("/bin/true");
+            let program = Path::new("/usr/bin/true");
             let (how, why) = attend(&root, (program, &[]), &plan(), &run, "x", || false);
             assert_eq!(how, How::NotStarted);
             assert!(why.unwrap().contains(&run.folder()));
