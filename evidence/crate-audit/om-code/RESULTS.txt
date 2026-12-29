@@ -1,0 +1,49 @@
+om-code: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: not reviewed by a second party. No planted faults here (the crate is over 3,000 lines); they are left to GitHub.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The tree at e5ce33f2 links to the same graph bytes before and after, with and without c-family, and indexes to the same facts.
+    So do 99b69a3, 16de2c2, 5827e91 and 3c874dc, which hold recorded measurements.
+A2  HOLDS. The repository's own files are inside the bounds: the deepest delimiter nesting is 16 of 128, the longest chain 1,999 of 4,096.
+    18 chain shapes at 1,000,000 levels, and again at the most levels that fit the 4 MiB of a unit (release and debug builds): every run
+    ended with exit 0, parsed or refused, none aborted.
+A3  HOLDS. 1 MiB C files of 81,513 functions in one declaration (0.8 s, file level), 144,959 variables in one declaration (0.5 s), 88,307
+    flat declarations (0.7 s), one enum (0.6 s), one struct (0.8 s), one parameter list (1.1 s).
+A4  HOLDS. 200,000 mutated files in 50,000 linked workspaces (cuts, splices, repeats of the 1,254 tracked .rs files and manifests; fixed
+    seed): 38,380 linked, 11,620 refused, no abort, no panic, the slowest link 1.3 s. The driver was a temporary test, not committed.
+A5  HOLDS. 4,000 globs and 4,000 unknown names (205 KB): 0.3 s and 32 MB.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+CD-1    closures, assignments and operators after a block, with no    refused past 4,096
+        delimiters, got past the bound: abort on the parse thread
+CD-2    abort on a chain of 16,000 renames                            64,000 in 0.8 s; followed at most 128 deep
+CD-3    abort on a manifest value of 100,000 nested arrays            refused past 128
+CD-4    920 bytes, 11 s and 1.5 GB of placements                      refused in 0.1 s
+CD-5    11 modules that glob each other: 20 s                         0.02 s
+CD-6    4,000 globs and 4,000 unknown names: 31 s, 3.6 GB             0.3 s, 32 MB
+CD-7    2,000 functions in one declaration: 9 s; 8,000: over 60 s     at most 1,024 symbols of one declaration, else file level; 0.1 s
+CD-8    a module declared under two cfgs failed the whole link        one module
+CD-9    a dependency was looked up by its package's name              by its library's name
+CD-10   60 nested modules over 20,000 functions: 6.5 s                0.6 s (flat: 0.4 s)
+CD-11   five items public and named by nothing outside                private or gone
+CD-12   25 names importing each other two ways: 10 s; 30: over 30 s   1,000 in 0.04 s, same digests where the old one ended
+CD-13   a listed file that is a link was followed                     refused; in `check` it is a difference
+CD-14   `seen` panicked on bytes shorter than the indexed ones        the file is compared whole
+CD-15   a parent chain of 200,000 not checked in 10 s                 0.2 s (debug)
+
+BYTES: no encoding, digest or printed line changes. Newly refused or changed: a chain past 4,096 that got past the old count; imports or
+globs followed past 128; a manifest value past 128; files placed past the bound; more than 1,024 declarators in one C declaration (file
+level); a tree with a listed link. Trees shaped as CD-8 or CD-9 get another graph; none recorded is.
+SIZE: src 15,450 lines before, 15,800 after; tests/ 8,442 and 8,910.
+TIME: cargo test -p om-code --features c-family: the suite runs 90 to 110 s, most of it the tests of this audit at full size.
+
+MATH CERTIFICATE: one float, the percentage `link` prints (main.rs, pct). It decides nothing and is not encoded.
+
+LIMITS, stated: names bound somewhere and globbed in many places still cost names times globs. CD-7 is a bound, not a linear reading, since
+the recorded surface digest of each name holds the commas of all the others. CD-10 is linear for nested modules only; a module inside a
+function body is rendered once for each module around it, within the depth bound.
