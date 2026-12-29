@@ -1,5 +1,5 @@
 # The long checks of the crates being certified, on GitHub's machines (ONE_MIND.md §3.3.2): their whole suites on an Apple M1
-# (one job: GitHub has few of them, and cancels a job that waits too long; run it again then), and planted faults split over
+# (one job, on macos-latest: the label xcode-27 had no machine in three tries on 2026-12-29), and planted faults split over
 # Linux machines (scripts/verify/crate_faults.sh, about 20 minutes for 1,600 faults on 16). By hand, or when this file changes
 # on the sweep's branch: name the crates in CRATES and in the matrix, and their slow tests in SLOW below. Not a merge check: a
 # fault nobody notices is a test to write, so a run is red only when a machine's run broke.
@@ -42,7 +42,7 @@ jobs:
   m1:
     name: Whole suite (M1)
     if: ${{ !github.event.repository.private && !inputs.part }}
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
