@@ -40,7 +40,7 @@ BYTES: no encoding, digest or printed line changes. Newly refused or changed: a 
 globs followed past 128; a manifest value past 128; files placed past the bound; more than 1,024 declarators in one C declaration (file
 level); a tree with a listed link. Trees shaped as CD-8 or CD-9 get another graph; none recorded is.
 SIZE: src 15,450 lines before, 15,800 after; tests/ 8,442 and 8,910.
-TIME: cargo test -p om-code --features c-family: the suite runs 90 to 110 s, most of it the tests of this audit at full size.
+TIME: cargo test -p om-code --features c-family: the suite ran 80 to 113 s.
 
 MATH CERTIFICATE: one float, the percentage `link` prints (main.rs, pct). It decides nothing and is not encoded.
 
