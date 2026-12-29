@@ -433,3 +433,30 @@ fn a_timed_socket_keeps_the_latest_limit() {
     timed.read_within(Duration::from_secs(5)).unwrap();
     timed.read_exact(&mut got).unwrap();
 }
+
+/// A server that says no and hangs up on a request it has not read: its
+/// reply was sent and is read, by a plain socket and by the one under TLS.
+#[test]
+fn the_reply_of_a_server_that_hung_up_is_read() {
+    for under_tls in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut sock = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        sock.write_all(b"POST / HTTP/1.1\r\n").unwrap();
+        // The first bytes are there, unread, so closing resets the connection.
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert!(peer.peek(&mut [0; 1]).unwrap() > 0);
+        peer.write_all(b"HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\n\r\nno")
+            .unwrap();
+        drop(peer);
+        std::thread::sleep(Duration::from_millis(100));
+        let deadline = Deadline::after(Duration::from_secs(5));
+        let reply = if under_tls {
+            read_response(&mut Timed::new(sock, &deadline), &deadline, 100, true)
+        } else {
+            read_response(&mut sock, &deadline, 100, true)
+        };
+        let reply = reply.unwrap();
+        assert_eq!((reply.status, &reply.body[..]), (413, &b"no"[..]));
+    }
+}

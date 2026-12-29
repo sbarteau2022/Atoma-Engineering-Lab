@@ -10,7 +10,7 @@ A1  HOLDS. 1,000,000 changed answers in pieces of every size: 0 panics, and the 
     the 22nd.
 A2  HOLDS. No single changed bit of a queue file is accepted with the same head.
 A3  WRONG. The key stood in an error where a server had quoted it, cut it or escaped it (HOS-16, HOS-21). Now it is in none.
-A4  HOLDS. The pinned digests are the same on ARM64 and on big-endian s390x. 100 tests pass on each.
+A4  HOLDS. The pinned digests are the same on ARM64 and on big-endian s390x. 102 tests pass on each.
 A5  WRONG. On the code of main 30 % of a sample of 131 faults were not noticed, above 10 to 25 %.
 List B is a forecast to the end of 2028 and stands open.
 
@@ -39,16 +39,18 @@ HOS-19  connecting and exchanging had a limit each (found by the        one dead
 HOS-20  zeros at the end of a queue or cursor (found by the review)     an unfinished write, cut; a text with a zero byte is refused
 HOS-21  three keepers of one record at once; an escaped key (found      all succeed; found and scrubbed
         by the review)
+HOS-22  on macOS a server's reply was lost when it had hung up already  read; a connection that has ended takes no time limit there
+        (found by the run on an Apple M1)
 
 BYTES: queue file, pull record, entry, cursor, request bodies and identities are as on main; main reads a queue written by the new code.
 NEW REFUSALS, so that nobody is surprised: a text that holds a zero byte, also in a queue
 written before; `library query --record DIR` with DIR a link or a folder
 others may write (an existing one of the account's own becomes 0700); an IPv6 address without brackets; a second writer of one queue.
-SIZE: src 5,762 lines on main, 5,783 now.
+SIZE: src 5,762 lines on main, 5,800 now.
 
 MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none).
 
-TESTS: 100 pass with TLS; 7 more need a live server and were not run.
+TESTS: 102 pass with TLS; 7 more need a live server and were not run.
 
 PLANTED FAULTS (GitHub)
 First run: 639 faults, 147 not noticed (23 %), 5 out of time. Then tests were written. Second run: 655,

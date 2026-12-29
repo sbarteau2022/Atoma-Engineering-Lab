@@ -1200,7 +1200,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: prompts and answers against other accounts, and a record against passing for another run's. Held by: rights, then the gate, then the seal. If a layer fails: a named refusal, never a guess. Off by: nothing. Shown by: `crates/om-private/tests/private.rs`, `crates/om-gate/src/gate/tests.rs`, `crates/om-seal/tests/`.
 
-**14 to 16. `om-edge`, `om-hosted`, `om-harness-mcp` (audited together on main `022af912`).** 730, 5,762 and 4,618 lines before, 627, 5,783 and 5,006 after, tests inside them included; 2, 3 and 2 dependents. They are the ways in and out: what every listener does before a route is asked, everything of the harness that leaves the machine, and the client that talks to tool servers. The other side of each is not trusted. Each was fixed by an agent of its own; one independent review and one round of fixes covered the three. All findings are in the three `RESULTS.txt`; the ones that decide something:
+**14 to 16. `om-edge`, `om-hosted`, `om-harness-mcp` (audited together on main `022af912`).** 730, 5,762 and 4,618 lines before, 627, 5,800 and 5,006 after, tests inside them included; 2, 3 and 2 dependents. They are the ways in and out: what every listener does before a route is asked, everything of the harness that leaves the machine, and the client that talks to tool servers. The other side of each is not trusted. Each was fixed by an agent of its own; one independent review and one round of fixes covered the three. All findings are in the three `RESULTS.txt`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1212,6 +1212,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 | HOS-6 | medium | A batch the telemetry endpoint had taken was sent again if its answer could not be read | taken is written down first |
 | HOS-2, HOS-7 | medium | An answer could hold far more memory than its bound, and a list of pages without end was followed | read bytes are dropped; pages are bounded |
 | MCP-11 | medium | On macOS an ended tool server or shell command stayed in the process table until the harness exited (found by the run on an Apple M1) | reaped before its end is reported, in `om-jail` |
+| HOS-22 | medium | On macOS the reply of a server that said no and hung up at once was lost, reported as "Invalid argument" (found by the run on an Apple M1) | read: a connection that has ended needs no time limit |
 | EDG-1 | medium | A failed accept ended the listener when nobody read its standard error | said without a panic, once for each fault |
 | EDG-2 | medium | A caller who had shown nothing got the text of the gate's log fault, with its path | the fact goes to the caller, the text to the operator |
 

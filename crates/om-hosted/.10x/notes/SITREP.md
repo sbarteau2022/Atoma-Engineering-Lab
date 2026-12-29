@@ -35,5 +35,6 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 - HOS-19 (medium, by the review), connecting had one time limit and all after it a second one, so a call could take twice its limit.
 - HOS-20 (low, by the review), a queue or cursor whose new size was on the disk and whose last bytes were not was refused for ever, or read with zeros in an entry's text; it is cut like any unfinished write, and an entry with a zero byte is refused.
 - HOS-21 (low, by the review), three processes keeping the same pull record at once could fail; a key was not found where a server had escaped it.
+- HOS-22 (medium, by the run on an Apple M1), macOS refuses a time limit on a connection that has ended both ways, so the reply of a server that said no and hung up was lost behind "Invalid argument".
 
 **Stated, not changed:** HOS-14; `Arrivals` keeps 24 bytes a read, so a server that sends its body a byte at a time costs up to 24 times the body's bound in memory; a queue entry cannot be submitted while a send holds the queue; a `sent` record whose last bytes were lost to a power cut cannot be told from a whole one, since a record's digest stands only in the next; `library query --record DIR` now makes DIR the account's own (0700) and refuses a link or a folder others may write.

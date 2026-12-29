@@ -53,11 +53,21 @@ pub trait Wire: Read + Write {
 
 impl Wire for TcpStream {
     fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(limit))
+        or_ended(self.set_read_timeout(Some(limit)))
     }
 
     fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.set_write_timeout(Some(limit))
+        or_ended(self.set_write_timeout(Some(limit)))
+    }
+}
+
+/// macOS refuses a time limit (EINVAL) on a connection that has ended both
+/// ways: a server replied and hung up on a request still coming. No call on
+/// it waits, so it needs none. std's refusal of a zero limit has no code.
+fn or_ended(set: std::io::Result<()>) -> std::io::Result<()> {
+    match set {
+        Err(e) if e.raw_os_error() == Some(22) => Ok(()),
+        other => other,
     }
 }
 
@@ -86,14 +96,14 @@ impl Timed {
 
 impl Read for Timed {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-        self.sock.set_read_timeout(Some(self.left()?))?;
+        self.sock.read_within(self.left()?)?;
         self.sock.read(into)
     }
 }
 
 impl Write for Timed {
     fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
-        self.sock.set_write_timeout(Some(self.left()?))?;
+        self.sock.write_within(self.left()?)?;
         self.sock.write(from)
     }
 
@@ -668,6 +678,13 @@ mod tests {
     fn run(answer: &[u8], max: usize) -> Result<Response, HttpError> {
         let mut w = Pieces(std::io::Cursor::new(answer.to_vec()), 1);
         read_response(&mut w, &Deadline::after(Duration::from_secs(5)), max, true)
+    }
+
+    #[test]
+    fn only_an_ended_connection_goes_without_a_limit() {
+        let set = |code| or_ended(Err(std::io::Error::from_raw_os_error(code)));
+        assert!(or_ended(Ok(())).is_ok() && set(22).is_ok() && set(9).is_err());
+        assert!(or_ended(Err(ErrorKind::InvalidInput.into())).is_err());
     }
 
     #[test]
