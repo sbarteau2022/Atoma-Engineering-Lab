@@ -510,8 +510,8 @@ fn a_record_of_another_machine_is_refused_as_that() {
     let f = Fixture::new(false);
     let mut there = ForwardEnv::shipped().unwrap();
     there.accelerator = match om_engine_sys::describe_accelerator() {
-        Ok(None) => Err(OmError::hole(HoleId::Accel01)),
-        _ => Ok(None),
+        Ok(_) => Err(OmError::hole(HoleId::Accel01)),
+        Err(_) => Ok(None),
     };
     let dir = Dir::new("verify-other-machine");
     let run = om_drive::run::run_with_env(

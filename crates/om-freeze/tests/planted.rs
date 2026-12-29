@@ -239,12 +239,16 @@ fn fz5_a_linked_or_unreadably_named_crate_is_seen() {
     refused(check_boundary_with_doc(&t.0, doc));
     fs::remove_file(t.0.join("crates/om-a/x.JSON")).unwrap();
     assert_eq!(check_boundary_with_doc(&t.0, doc).unwrap(), []);
-    fs::create_dir(
+    // Apple's file system refuses to make such a name.
+    match fs::create_dir(
         t.0.join("crates")
             .join(std::ffi::OsStr::from_bytes(b"om-\xff")),
-    )
-    .unwrap();
-    refused(check_boundary_with_doc(&t.0, doc));
+    ) {
+        Ok(()) => {
+            refused(check_boundary_with_doc(&t.0, doc));
+        }
+        Err(e) => assert_eq!(std::env::consts::OS, "macos", "{e}"),
+    }
 }
 
 /// A repository with one frozen block, entered and committed.

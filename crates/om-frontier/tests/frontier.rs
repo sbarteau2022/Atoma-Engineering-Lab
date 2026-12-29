@@ -1114,7 +1114,11 @@ fn a_name_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt;
     let (_r, target, _skills) = world("not-utf8");
     for (name, text) in [(&b"src/n\xff"[..], "one"), (b"src/n\xfe", "two")] {
-        fs::write(target.join(std::ffi::OsStr::from_bytes(name)), text).unwrap();
+        if let Err(e) = fs::write(target.join(std::ffi::OsStr::from_bytes(name)), text) {
+            // Apple's file system refuses to make such a name.
+            assert_eq!(std::env::consts::OS, "macos", "{e}");
+            return;
+        }
     }
     let e = om_frontier::tree::read_tree(&target).unwrap_err();
     assert!(e.to_string().contains("not UTF-8"), "{e}");
