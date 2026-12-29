@@ -321,8 +321,6 @@ struct GraphRead {
 }
 
 enum Class {
-    /// Not a K-CODE or K-MIND input to the gate (semantic, other).
-    Reported,
     Refused,
     Excluded,
     /// Admitted: has a reading. `tree_like` / `flatter` are the gate's inputs.
@@ -465,10 +463,6 @@ fn determine_reading(
     }
 }
 
-fn is_semantic_graph(stem: &str) -> bool {
-    stem == "mind-semantic" || kind_of(stem) == "OTHER"
-}
-
 fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
     let (stem, parsed) = parse_raw_file(raw_path)?;
     if let Corpus::Refused(reason) = &parsed.corpus {
@@ -506,15 +500,12 @@ fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
         });
     }
     let (reading, tree_like, flatter) = determine_reading(undetermined, &hs, corpus);
-    let semantic = is_semantic_graph(&stem);
     Ok(GraphRead {
         name: stem.clone(),
         line: format!("graph {stem} component_nodes {n} reading {reading}"),
-        class: if semantic {
-            Class::Reported
-        } else {
-            Class::Admitted { tree_like, flatter }
-        },
+        // The decisions look graphs up by name, so a graph of another kind
+        // is printed and decides nothing.
+        class: Class::Admitted { tree_like, flatter },
     })
 }
 
@@ -701,7 +692,6 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
     let mut nodes = None;
     let mut largest = None;
     let mut batches = vec![None; 20];
-    let mut found = 0usize;
     for line in block.lines() {
         let key = line.split(' ').next().unwrap_or_default();
         let repeated = match key {
@@ -748,38 +738,24 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
                 return Err(format!("batch line `{line}` has an h that is not finite"));
             }
             if !(1..=20).contains(&n) {
-                found += 1;
                 continue;
             }
             if batches[n - 1].is_some() {
                 return Err(format!("batch {n} repeated"));
             }
             batches[n - 1] = Some(h);
-            found += 1;
         }
     }
     let sha = sha.ok_or_else(|| "measure block has no edge_file_sha256".to_string())?;
     let component_nodes =
         nodes.ok_or_else(|| "measure block has no component_nodes".to_string())?;
-    if found != 20 || batches.iter().any(|b| b.is_none()) {
-        // Keep the found count so the caller can name "other than twenty batches".
-        // A short block still parses; the check lives with the caller, which
-        // needs the count. Stash a short vector when the twenty are not all there.
-        let present: Vec<f64> = batches.iter().filter_map(|b| *b).collect();
-        if present.len() != 20 || found != 20 {
-            return Ok(Measure {
-                sha,
-                component_nodes,
-                largest_four_point: largest,
-                batches: present,
-            });
-        }
-    }
+    // A short block still parses: the caller refuses other than twenty and
+    // names the count.
     Ok(Measure {
         sha,
         component_nodes,
         largest_four_point: largest,
-        batches: batches.into_iter().map(|b| b.unwrap_or(0.0)).collect(),
+        batches: batches.into_iter().flatten().collect(),
     })
 }
 
@@ -853,6 +829,6 @@ fn k_mind_line(graphs: &[GraphRead]) -> String {
                 "K-MIND closed\n".to_string()
             }
         }
-        Class::Refused | Class::Excluded | Class::Reported => "K-MIND undetermined\n".to_string(),
+        Class::Refused | Class::Excluded => "K-MIND undetermined\n".to_string(),
     }
 }

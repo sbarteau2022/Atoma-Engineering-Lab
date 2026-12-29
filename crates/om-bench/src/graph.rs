@@ -445,9 +445,6 @@ fn parse_edge(line: &[u8]) -> Option<(u32, u32)> {
     let mut split = line.splitn(2, |&b| b == b' ');
     let left = split.next()?;
     let right = split.next()?;
-    if left.is_empty() || right.is_empty() {
-        return None;
-    }
     if right.contains(&b' ') {
         return None;
     }

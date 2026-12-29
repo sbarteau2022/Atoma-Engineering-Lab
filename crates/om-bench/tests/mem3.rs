@@ -470,3 +470,86 @@ fn a_component_count_is_stated_once_and_is_the_edge_files() {
         assert!(read.is_err(), "{name}: {read:?}");
     }
 }
+
+#[test]
+fn a_graph_of_each_kind_is_marked_with_it() {
+    let dir = scratch("kinds");
+    let graphs = dir.join("graphs");
+    std::fs::create_dir_all(&graphs).unwrap();
+    let of = [
+        ("code-elle", "K-CODE"),
+        ("mind-content", "K-MIND"),
+        ("mind-semantic", "K-MIND-SEMANTIC"),
+        ("something", "OTHER"),
+    ];
+    for (name, _) in of {
+        std::fs::write(
+            graphs.join(format!("{name}.edges")),
+            b"om-edges 1\nnodes 4\n0 1\n1 2\n2 3\n",
+        )
+        .unwrap();
+    }
+    let raw = dir.join("raw");
+    run_dir(&graphs, &raw).expect("run");
+    for (name, kind) in of {
+        let text = std::fs::read_to_string(raw.join(format!("{name}.raw"))).unwrap();
+        assert!(text.contains(&format!("kind {kind}\n")), "{name}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_component_of_64_is_admitted() {
+    let dir = scratch("sixty-four");
+    write_graph(&dir, "mind-content", 64, "0.1", &twenty("0.5"));
+    let out = read(&dir);
+    assert!(
+        out.contains("component_nodes 64 reading TREE-LIKE"),
+        "{out}"
+    );
+    assert!(out.contains("K-MIND open"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ten_graphs_with_none_admitted_leave_k_code_closed() {
+    let dir = ten("none-admitted", &[]);
+    let out = read(&dir);
+    assert!(out.contains("K-CODE closed"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_flat_control_is_checked_like_the_others_and_a_digest_is_stated_once() {
+    let dir = scratch("flat-section");
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    let flat = edges(80, "flat-code-elle");
+    std::fs::write(dir.join("code-elle.flat-01.edges"), &flat).unwrap();
+    let raw = dir.join("code-elle.raw");
+    let without = std::fs::read_to_string(&raw).unwrap();
+    let with = |n: usize| {
+        format!(
+            "{without}flat 1\n{}",
+            measure_block(&flat, 80, &batches("0.5", n))
+        )
+    };
+    std::fs::write(&raw, with(20)).unwrap();
+    read(&dir);
+    std::fs::write(&raw, with(19)).unwrap();
+    let said = read_dir(&dir).expect_err("19 batches").to_string();
+    assert!(said.contains("other than twenty batches"), "{said}");
+    let sha = format!("edge_file_sha256 {}\n", sha256_hex(&flat));
+    std::fs::write(&raw, with(20).replace(&sha, &format!("{sha}{sha}"))).unwrap();
+    let said = read_dir(&dir).expect_err("digest twice").to_string();
+    assert!(said.contains("edge_file_sha256 repeated"), "{said}");
+    let once = with(20);
+    let line = once
+        .lines()
+        .rfind(|l| l.starts_with("largest_four_point "))
+        .expect("a largest value");
+    let twice = once.replace(&format!("{line}\n"), &format!("{line}\n{line}\n"));
+    std::fs::write(&raw, twice).unwrap();
+    let said = read_dir(&dir).expect_err("largest twice").to_string();
+    assert!(said.contains("largest_four_point repeated"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
