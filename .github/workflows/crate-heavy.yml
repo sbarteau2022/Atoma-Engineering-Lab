@@ -27,7 +27,7 @@ env:
   CRATES: om-torus om-regulator om-harness-model
   FAULTS_IN: om-torus om-regulator
   # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
-  # MEMORY_KB unlimited, OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
+  # MEMORY_KB unlimited (and prlimit below at 11000000000), OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
   FEATURES: ""
   JOBS: 3
   MEMORY_KB: 5000000
@@ -35,7 +35,7 @@ env:
   TIMEOUT: 120
   SLOW: "hundred_thousand_pushes|allocate_nothing_after_admit|lazy_and_eager_agree|does_not_scan_the_live|agrees_on_every_triple|settings_that_were_refused_are_read|identical_to_live_over_random|any_one_bit_flipped|keys_of_weight_zero_change|for_every_history|hover_width_matches"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=11000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=5000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
 jobs:
   m1:
@@ -55,6 +55,7 @@ jobs:
           ONLY: ${{ inputs.only_m1 }}
         run: |
           bad=0
+          cargo fetch --locked # some tests build a program of another crate with --offline
           for c in ${ONLY:-$CRATES}; do
             f=$(printf '%s\n' $FEATURES | grep "^$c/" || true)
             cargo test --locked --no-fail-fast -p "$c" ${f:+--features "$f"} || bad=1
