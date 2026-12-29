@@ -7,8 +7,8 @@
 //! `:19`, [`status_q`] `:31`. Bodies unchanged; the arithmetic they call is in
 //! `om_fixed::cordic`, re-exported by [`crate::cordic`].
 
-use crate::cordic::{div, exp_neg, from_f64, saturating_add};
 use crate::law::Status;
+use om_fixed::cordic::{div, exp_neg, from_f64, saturating_add};
 use om_ir::q32::Q32_31;
 
 /// `round(-1.5 * 2^31)` with the repo's `Q32_31::from_f64`.

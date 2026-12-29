@@ -5,8 +5,8 @@
 
 use om_ir::digest::Digest32;
 use om_ir::surprise::{NoSurprise, Surprise};
-use om_regulator::ir::regulator::{EventBody, ReceiptBody, SeqId, RECEIPT_VERSION_V1};
-use om_regulator::{body_digest, replay, Regulator, RegulatorLog, LOG_MAGIC, LOG_VERSION};
+use om_regulator::ir::regulator::{EventBody, ReceiptBody, SeqId};
+use om_regulator::{body_digest, Regulator, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 use om_torus::ledger::LedgerQ;
 use sha2::{Digest, Sha256};
 
@@ -192,19 +192,20 @@ fn the_receipt_digest_binds_the_field() {
     assert_ne!(body_digest(&body), body_digest(&changed));
 }
 
+/// Version 1, whose observe body had no surprise field, is not read. It was
+/// accepted once, but writing such a log again gave one that was refused, and
+/// replay refused it (crate audit REG-1).
 #[test]
-fn an_old_log_decodes_and_replay_refuses_the_missing_field_by_name() {
+fn an_old_log_is_refused_by_its_version() {
     let (_reg, log) = run();
     let (bytes, head) = version_one(&log);
-    let decoded = RegulatorLog::decode_verified(&bytes, head).unwrap();
-    assert!(matches!(observes(&decoded)[0], Surprise::Absent));
-    let err = replay(&decoded).unwrap_err();
-    let text = err.to_string();
+    let text = RegulatorLog::decode_verified(&bytes, head)
+        .unwrap_err()
+        .to_string();
     assert!(
-        text.contains("the receipt has no surprise field") && text.contains("receipt="),
+        text.contains("version=1") && text.contains("supported=[2, 3, 4]"),
         "{text}"
     );
-    assert!(!text.contains("read as zero"));
 }
 
 fn version_one(log: &RegulatorLog) -> (Vec<u8>, Digest32) {
@@ -227,7 +228,7 @@ fn version_one(log: &RegulatorLog) -> (Vec<u8>, Digest32) {
         // Only an observe body loses the field. Other events stay version 2,
         // which is what a replay mints for them.
         if observe {
-            encoded[20..22].copy_from_slice(&RECEIPT_VERSION_V1.to_le_bytes());
+            encoded[20..22].copy_from_slice(&1u16.to_le_bytes());
         }
         let digest = Digest32(Sha256::digest(&encoded).into());
         out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());

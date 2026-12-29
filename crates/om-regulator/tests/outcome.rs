@@ -131,7 +131,7 @@ fn a_bucket_above_64_or_a_point_other_than_pages_is_refused_on_decode() {
 }
 
 #[test]
-fn a_version_one_body_refuses_the_outcome_kind_and_the_evict_action() {
+fn a_version_one_body_is_refused_whatever_it_holds() {
     let mut r = reg(Mode::Shadow);
     let receipt = r
         .outcome(dig(1), (1, 1), q(1, 2), Happened::AskedAgain)
@@ -139,7 +139,7 @@ fn a_version_one_body_refuses_the_outcome_kind_and_the_evict_action() {
     let mut bytes = receipt.body().encode();
     bytes[20..22].copy_from_slice(&1u16.to_le_bytes());
     let e = ReceiptBody::decode(&bytes, 0).unwrap_err().to_string();
-    assert!(e.contains("event kind"), "{e}");
+    assert!(e.contains("version=1"), "{e}");
 
     let options = [
         PlanOption::new(
@@ -168,7 +168,7 @@ fn a_version_one_body_refuses_the_outcome_kind_and_the_evict_action() {
     let mut v1 = bytes.clone();
     v1[20..22].copy_from_slice(&1u16.to_le_bytes());
     let e = ReceiptBody::decode(&v1, 0).unwrap_err().to_string();
-    assert!(e.contains("action"), "{e}");
+    assert!(e.contains("version=1"), "{e}");
 }
 
 #[test]
@@ -372,5 +372,5 @@ fn a_scored_outcome_breaking_a_rule_is_refused_by_name() {
     let mut v1 = bytes.clone();
     v1[20..22].copy_from_slice(&1u16.to_le_bytes());
     let e = ReceiptBody::decode(&v1, 0).unwrap_err().to_string();
-    assert!(e.contains("event kind"), "{e}");
+    assert!(e.contains("version=1"), "{e}");
 }

@@ -23,4 +23,8 @@ Suspected, not proved, not counted: hold::trigger copies every emitted token at 
 
 **Questions for the owner.** REG-1: keep reading version 1 (then a receipt must remember its version, no stored byte changes) or drop it (then a format that was promised to be read is no longer read)? REG-3: which of these modules stay?
 
-**Not read.** tests/*.rs (about 8,800 lines; test names only) and most inline test modules.
+**The tests, looked at in stage 2** (by a script over every test body and by reading what it pointed at, not line by line): no two tests have one body; one asserts nothing that runs, `an_emitting_state_cannot_be_cloned` in tests/hold.rs, a compile time check. The removed items were held by the inline tests of cordic.rs and epistemic.rs (gone with them) and by two tests that plant states (cost.rs, operator_tests.rs; set_state is now under `test-seam`).
+
+**Stage 2.** REG-1: version 1 is refused by its number. ONE_MIND promises version 1 logs of om-gate and om-core, not of this regulator; its lines on the regulator already refuse an observe event without a surprise. With it went replay's check for a missing surprise, which nothing decoded can now reach. REG-2 done. REG-3: hold, select, retired, DriftEstimator, Widening, estimate_rho and RhoPersistence stay by the owner's table; epistemic is removed; score_drafts, with_learning and new_on stay because ONE_MIND names them; set_state is under `test-seam`. REG-4 done. The two suspected: hold::trigger made 2 allocations for each step, each as long as what was emitted, now none; replay of a log that gave frames away is refused as not whole. Results: `evidence/crate-audit/om-regulator/RESULTS.txt`.
+
+**Not read.** tests/*.rs and the inline test modules line by line.

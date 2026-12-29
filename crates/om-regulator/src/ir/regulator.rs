@@ -49,14 +49,13 @@
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
-//! surprise = (version 1: the field is absent, and is not a zero)
-//!          | 0x01 why:u8 (0x01 first observation | 0x02 scale was zero)
+//! surprise = 0x01 why:u8 (0x01 first observation | 0x02 scale was zero)
 //!          | 0x02 p:i64  p_prime:i64                         (Q32.31)
 //! skip     = seq:u64  key:digest  why:u8  drafted:u32  accepted:u32  state
 //!            l_cap:u8  lanes_cap:u8
 //! release  = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! propose  = seq:u64  key:digest
-//!            pkind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall)
+//!            pkind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall | 0x04 counted)
 //!            model:digest  prefix:digest  prefix_len:u32  ppolicy:digest
 //!            made_at_step:u64  expires_after_steps:u64  len:u8 (1..=16)
 //!            proposal:digest
@@ -126,8 +125,7 @@
 //!          | 0x06 reset:u8 (0x01 no | 0x02 yes) | 0x07 count:u16
 //!          | 0x08 nudge:u8 (0x01 no | 0x02 yes) | 0x09 permille:u16
 //!            (0x05 is packet SC-1b, 0x06 to 0x08 packet GOV, 0x09 packet
-//!            GOV-ACT: read in versions 2, 3 and 4, refused in a version-1
-//!            body; a reader before a tag refuses it by name)
+//!            GOV-ACT; a reader before a tag refuses it by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
 //!            (version 3 and 4) info_gain: 0x01 absent | 0x02 raw:i64
 //!            (version 4 only) expected_accepted: 0x01 absent | 0x02 raw:i64
@@ -161,9 +159,10 @@ use std::fmt;
 
 /// First bytes of a receipt body encoding.
 pub const RECEIPT_MAGIC: &[u8] = b"om-regulator-receipt";
-/// The receipt body encoding version this build writes for a version-1
-/// decision. Version 1 is still read: its observe payload has no surprise
-/// field. A version-2 decision (the signed objective) is receipt version 3.
+/// The receipt body encoding version this build writes for every event but a
+/// version-2 decision (the signed objective), which is receipt version 3 or 4.
+/// Version 1, whose observe payload had no surprise field, is refused by its
+/// number.
 pub const RECEIPT_VERSION: u16 = 2;
 /// Receipt version of a DecideBody v2: cost and information gain are signed
 /// fields, and `g` is the rational in the body.
@@ -172,8 +171,6 @@ pub const RECEIPT_VERSION_V3: u16 = 3;
 /// expected accepted count (packet J-10f). Version 3 is still written when
 /// no option carries it, so its bytes do not change.
 pub const RECEIPT_VERSION_V4: u16 = 4;
-/// The receipt body encoding that predates the surprise field.
-pub const RECEIPT_VERSION_V1: u16 = 1;
 /// First bytes of a policy encoding.
 pub const POLICY_MAGIC: &[u8] = b"om-regulator-policy";
 /// The policy encoding version this build writes and reads.
@@ -992,7 +989,6 @@ impl Policy {
         let rule = r.tagged::<ThrottleRule>("throttle rule")?;
         let at = r.at();
         let max_entries = r.u32("max_entries")?;
-        let rho_at = r.at();
         r.expect_tag(0x01, "rho calibration")?;
         let rho = Calibration::Uncalibrated {
             value: Q32_31(r.i64("rho")?),
@@ -1009,7 +1005,6 @@ impl Policy {
         .map_err(|e| r.wrap(wat, e))?;
         debug_assert_eq!(wv, weights.version);
         r.finish("policy")?;
-        let _ = rho_at;
         Policy::new(
             version,
             bases,
@@ -1618,8 +1613,8 @@ pub struct ObserveBody {
     /// The law step taken; `None` on the first observation.
     pub law: Option<LawStep>,
     pub reading: Reading,
-    /// Surprise retired by this observation. [`Surprise::Absent`] is what a
-    /// version-1 body decodes to. It is not a retired value of zero.
+    /// Surprise retired by this observation. A body with [`Surprise::Absent`]
+    /// is not one this build writes, and its bytes are refused.
     pub surprise: Surprise,
 }
 
@@ -2207,16 +2202,7 @@ impl ReceiptBody {
                 p8(s, b.age_bucket);
                 pi64(s, b.predicted.0);
                 p8(s, b.happened.tag());
-                match b.surprise {
-                    OutcomeSurprise::OutOfRange => {
-                        p8(s, 0x01);
-                        p8(s, 0x03);
-                    }
-                    OutcomeSurprise::Nats(n) => {
-                        p8(s, 0x02);
-                        pi64(s, n.0);
-                    }
-                }
+                put_outcome_surprise(s, b.surprise);
             }
             EventBody::Decide(b) => {
                 p8(s, b.verdict.mode().tag());
@@ -2362,12 +2348,7 @@ impl ReceiptBody {
         let version_at = r.at() + RECEIPT_MAGIC.len();
         let version = r.header_one_of(
             RECEIPT_MAGIC,
-            &[
-                RECEIPT_VERSION_V1,
-                RECEIPT_VERSION,
-                RECEIPT_VERSION_V3,
-                RECEIPT_VERSION_V4,
-            ],
+            &[RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4],
             "receipt",
         )?;
         let kind_at = r.at();
@@ -2412,25 +2393,19 @@ impl ReceiptBody {
                     tag => return Err(r.unknown_tag("law step flag", at, tag)),
                 };
                 let reading = r.reading()?;
-                let surprise = if version == RECEIPT_VERSION_V1 {
-                    Surprise::Absent
-                } else {
-                    let at = r.at();
-                    match r.u8("surprise tag")? {
-                        0x01 => match r.u8("no-surprise reason")? {
-                            0x01 => Surprise::None(NoSurprise::First),
-                            0x02 => Surprise::None(NoSurprise::ScaleZero),
-                            0x03 => Surprise::None(NoSurprise::OutOfRange),
-                            tag => {
-                                return Err(r.unknown_tag("no-surprise reason", r.at() - 1, tag))
-                            }
-                        },
-                        0x02 => Surprise::Ratio {
-                            before: Q32_31(r.i64("p")?),
-                            after: Q32_31(r.i64("p prime")?),
-                        },
-                        tag => return Err(r.unknown_tag("surprise tag", at, tag)),
-                    }
+                let at = r.at();
+                let surprise = match r.u8("surprise tag")? {
+                    0x01 => match r.u8("no-surprise reason")? {
+                        0x01 => Surprise::None(NoSurprise::First),
+                        0x02 => Surprise::None(NoSurprise::ScaleZero),
+                        0x03 => Surprise::None(NoSurprise::OutOfRange),
+                        tag => return Err(r.unknown_tag("no-surprise reason", r.at() - 1, tag)),
+                    },
+                    0x02 => Surprise::Ratio {
+                        before: Q32_31(r.i64("p")?),
+                        after: Q32_31(r.i64("p prime")?),
+                    },
+                    tag => return Err(r.unknown_tag("surprise tag", at, tag)),
                 };
                 EventBody::Observe(ObserveBody {
                     seq,
@@ -2471,7 +2446,7 @@ impl ReceiptBody {
                 EventBody::Release(ReleaseBody { seq, keys })
             }
             5 => EventBody::Decide(r.decide(version)?),
-            6 if version != RECEIPT_VERSION_V1 => {
+            6 => {
                 let seq = SeqId(r.u64("sequence")?);
                 let key = ProposerKey(r.digest("key")?.0);
                 let at = r.at();
@@ -2517,7 +2492,7 @@ impl ReceiptBody {
                     verdict,
                 })
             }
-            8 if version != RECEIPT_VERSION_V1 => {
+            8 => {
                 let at = r.at();
                 let point = r.tagged::<DecisionPoint>("scored point")?;
                 let block = r.digest("scored block")?;
@@ -2549,7 +2524,7 @@ impl ReceiptBody {
                         .map_err(|e| r.wrap(at, e))?,
                 )
             }
-            9 if version != RECEIPT_VERSION_V1 => {
+            9 => {
                 let at = r.at();
                 let seq = SeqId(r.u64("sequence")?);
                 let key = ProposerKey(r.digest("key")?.0);
@@ -2603,7 +2578,7 @@ impl ReceiptBody {
                 }
                 EventBody::Chance(body)
             }
-            10 if version != RECEIPT_VERSION_V1 => {
+            10 => {
                 let at = r.at();
                 let seq = SeqId(r.u64("sequence")?);
                 let key = ProposerKey(r.digest("key")?.0);
@@ -2616,7 +2591,7 @@ impl ReceiptBody {
                         .map_err(|e| r.wrap(at, e))?,
                 )
             }
-            7 if version != RECEIPT_VERSION_V1 => {
+            7 => {
                 let at = r.at();
                 let point = r.tagged::<DecisionPoint>("outcome point")?;
                 let block = r.digest("outcome block")?;
@@ -2624,18 +2599,7 @@ impl ReceiptBody {
                 let age_bucket = r.u8("age bucket")?;
                 let predicted = Q32_31(r.i64("predicted probability")?);
                 let happened = r.tagged::<Happened>("what happened")?;
-                let sat = r.at();
-                let surprise = match r.u8("outcome surprise tag")? {
-                    0x01 => {
-                        let wat = r.at();
-                        match r.u8("why no surprise")? {
-                            0x03 => OutcomeSurprise::OutOfRange,
-                            tag => return Err(r.unknown_tag("why no surprise", wat, tag)),
-                        }
-                    }
-                    0x02 => OutcomeSurprise::Nats(Q32_31(r.i64("surprise")?)),
-                    tag => return Err(r.unknown_tag("outcome surprise tag", sat, tag)),
-                };
+                let surprise = r.outcome_surprise()?;
                 EventBody::Outcome(
                     OutcomeBody::new(
                         point,
@@ -3677,23 +3641,23 @@ impl<'a> Reader<'a> {
                     draft_len: self.u8("draft_len")?,
                     lanes: self.u8("lanes")?,
                 },
-                0x05 if version != RECEIPT_VERSION_V1 => PlanAction::Evict {
+                0x05 => PlanAction::Evict {
                     rule: self.tagged::<VictimRule>("victim rule")?,
                     count: self.u32("count")?,
                 },
                 // Packet GOV: the loop actions. New tags, so no receipt
                 // written before them changes meaning.
-                0x06 if version != RECEIPT_VERSION_V1 => PlanAction::Reset {
+                0x06 => PlanAction::Reset {
                     reset: self.flag("reset")?,
                 },
-                0x07 if version != RECEIPT_VERSION_V1 => PlanAction::Recall {
+                0x07 => PlanAction::Recall {
                     count: self.u16("count")?,
                 },
-                0x08 if version != RECEIPT_VERSION_V1 => PlanAction::Nudge {
+                0x08 => PlanAction::Nudge {
                     nudge: self.flag("nudge")?,
                 },
                 // Packet GOV-ACT.
-                0x09 if version != RECEIPT_VERSION_V1 => PlanAction::Trigger {
+                0x09 => PlanAction::Trigger {
                     permille: self.u16("trigger permille")?,
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
@@ -4111,31 +4075,12 @@ mod tests {
             let text = message(ReceiptBody::decode(&bad, 0).unwrap_err());
             assert!(text.contains("not the ones the rule takes"), "{text}");
         }
-        // The two kinds are version 2's: a version-1 reader does not know them.
-        let mut old = bytes;
-        old[20] = 1;
-        assert!(message(ReceiptBody::decode(&old, 0).unwrap_err()).contains("offset=22"));
     }
 
     fn message(e: OmError) -> String {
         match e {
             OmError::Refused(t) => t,
             other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_version_1_observe_decodes_with_the_field_absent() {
-        let mut body = all_bodies()[1];
-        if let EventBody::Observe(b) = &mut body.event {
-            b.surprise = Surprise::Absent;
-        }
-        let mut bytes = body.encode();
-        bytes[20..22].copy_from_slice(&RECEIPT_VERSION_V1.to_le_bytes());
-        let back = ReceiptBody::decode(&bytes, 0).unwrap();
-        match back.event {
-            EventBody::Observe(b) => assert_eq!(b.surprise, Surprise::Absent),
-            other => panic!("observe, got {other:?}"),
         }
     }
 

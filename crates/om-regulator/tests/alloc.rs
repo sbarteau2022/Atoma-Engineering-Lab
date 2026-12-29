@@ -242,3 +242,21 @@ fn observe_skip_and_decide_allocate_nothing_after_admit_in_every_mode() {
         }
     }
 }
+
+/// The cycle check of a hold reads the last tokens where they are: it once
+/// copied everything emitted at every step (crate audit).
+#[test]
+fn a_hold_trigger_copies_nothing_emitted() {
+    use om_regulator::hold::{trigger, HoldParams, StepInput};
+    let params = HoldParams::new(4, 4, 3, Q32_31(1 << 20), Q32_31(1 << 31), 2).unwrap();
+    let emitted: Vec<u32> = (0..10_000).collect();
+    let input = StepInput {
+        verified: 7,
+        stored: Some(1),
+        options: Vec::new(),
+    };
+    let before = allocations();
+    let found = trigger(&params, &emitted, &input);
+    assert_eq!(allocations() - before, 0);
+    assert_eq!(found, None);
+}

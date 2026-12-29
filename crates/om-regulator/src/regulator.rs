@@ -1093,7 +1093,7 @@ impl Regulator {
             .state_of(seq, key)
             .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
         let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
-        let acceptance = crate::cordic::from_f64(mu);
+        let acceptance = om_fixed::cordic::from_f64(mu);
         let caps = self
             .throttle_record(seq, key, state)
             .map_err(BenefitRefusal::Refused)?
@@ -1293,17 +1293,9 @@ pub fn replay_with(
     learning: Learning,
     seed: &BTreeMap<ProposerKey, KeyLearning>,
 ) -> Result<Regulator, OmError> {
+    let log = log.whole()?;
     let mut regulator = Regulator::with_learning(*log.policy(), learning, seed)?;
     for (index, logged) in log.receipts().iter().enumerate() {
-        if let crate::ir::regulator::EventBody::Observe(b) = &logged.body().event {
-            if b.surprise == om_ir::surprise::Surprise::Absent {
-                return Err(refuse(
-                    "regulator.replay",
-                    "the receipt has no surprise field",
-                    format!("receipt={index}"),
-                ));
-            }
-        }
         let minted = regulator.apply(&logged.body().event).map_err(|cause| {
             refuse(
                 "regulator.replay",

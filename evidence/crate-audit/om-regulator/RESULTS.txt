@@ -1,0 +1,15 @@
+om-regulator: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs.
+
+STATUS: no independent review yet.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The six regulator.log files under evidence/m1/ (4,442 receipts each) decode and replay on the fixed code, no differing
+    receipt.
+A2  HOLDS. 200,000 changed logs, each digest and link computed again (up to 60 frames of a recorded log): 35,035 accepted by
+    decode_verified, 10,815 of those replayed, the rest refused; no panic.
+A3  NOT MEASURED. Faults were not planted here; GitHub does the full run.
+A4  HOLDS. 10,000,000 steps of the conviction law on random returns: one digest of every state, the same on x86_64 and on aarch64
+    (under qemu).
+
+NOT RUN: the planted faults.

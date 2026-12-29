@@ -7,7 +7,7 @@
 //! The data and its canonical encoding are in `crate::ir::regulator`. This crate
 //! computes and hashes:
 //!
-//! - [`law`], [`fixed`], [`observe`], [`cordic`]: the law, its Q32.31
+//! - [`law`], [`fixed`], [`observe`]: the law, its Q32.31
 //!   control projection and the decode adapter, with the source's arithmetic
 //!   (per-function provenance in each file);
 //! - [`operator`]: per-(sequence, key) state and the caps;
@@ -31,8 +31,6 @@
 //!   B1-LANE), whose verdict the Propose event records;
 //! - [`selection`]: the in-motion selection controller (SV-8), with its own
 //!   receipt chain, separate from the regulator's;
-//! - [`epistemic`]: the information gain `I_L` of a draft (packet J-10b),
-//!   `½·ln(1 + P⁻·J_L(a))`, refused when `a` or ρ̂ is null;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
 //!   in [`free_energy::argmin_bounded`];
 //! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
@@ -90,18 +88,16 @@
 //!   f64 kappa is report-only. `tests/operator_tests.rs` (`p_c5_l9_*`) and
 //!   `tests/pins.rs` check the caps and the status at points where the two
 //!   paths round differently.
-//! - **The Q32.31 arithmetic lives in `om-fixed`** and is re-exported from
-//!   [`cordic`]. The bodies are the same subset of the source's `cordic.rs`.
+//! - **The Q32.31 arithmetic lives in `om-fixed`.** The bodies are the same
+//!   subset of the source's `cordic.rs`.
 
 #![forbid(unsafe_code)]
 
 pub mod balance;
 pub mod belief;
 pub mod benefit;
-pub mod cordic;
 pub mod counted;
 pub mod drift;
-pub mod epistemic;
 pub mod fixed;
 pub mod free_energy;
 pub mod hold;

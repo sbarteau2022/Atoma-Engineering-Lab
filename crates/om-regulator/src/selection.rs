@@ -124,7 +124,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-/// First bytes of a selection-ledger file.
+/// First bytes of what the digests of a selection ledger are taken over. No
+/// ledger is written to a file.
 pub const SELECTION_MAGIC: &[u8] = b"om-regulator-selection";
 /// The selection-ledger version this build writes. It stands for the rule in
 /// the module text; every number the rule reads is in [`Tuning`].
