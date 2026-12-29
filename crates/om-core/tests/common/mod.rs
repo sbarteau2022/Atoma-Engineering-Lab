@@ -93,6 +93,7 @@ pub fn close(stop: om_core::ir::StopReason) -> RequestClose {
         snapshots_published: vec![Digest32([9; 32])],
         kv_bytes_read: Reported::NotReported(NotReportedReason::NoKvByteCounter),
         state_at_end: None,
+        page_at_end: None,
     }
 }
 

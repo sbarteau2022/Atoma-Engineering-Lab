@@ -859,6 +859,10 @@ fn a_log_of_an_earlier_version_reads_back_as_one() {
         stated.state_at_end = Some(Digest32([9; 32]));
         let m = refused(old.finish(1, stated, END));
         assert!(m.contains("is not its last step's"), "{m}");
+        let mut stated = close(StopReason::Budget);
+        stated.page_at_end = Some(Digest32([9; 32]));
+        let m = refused(old.finish(1, stated, END));
+        assert!(m.contains("no step added a row to"), "{m}");
         assert_eq!(old.head(), head, "a refusal changes nothing");
         let end = old.finish(1, close(StopReason::Budget), END).unwrap();
         assert_eq!(end.body().state_at_end, None);
@@ -872,6 +876,7 @@ fn a_log_of_an_earlier_version_reads_back_as_one() {
         for (what, edit) in [
             ("in a log of whole states", 0),
             ("is not its last step's", 1),
+            ("no step added a row to", 2),
         ] {
             let m = forge_and_read(&old, |frames| forge_state(frames, edit)).unwrap_err();
             assert!(m.contains(what), "{m}");
@@ -888,8 +893,8 @@ fn added(position: u32, d: u8) -> om_core::StepDraft {
     s
 }
 
-/// Frame 0, a step, states what it added; or frame 1, its request, a state at
-/// its end. The links between the frames are made again.
+/// Frame 0, a step, states what it added; or frame 1, its request, a state
+/// (1) or a page (2) at its end. The links between the frames are made again.
 fn forge_state(frames: &mut [Frame], which: usize) {
     use om_core::ir::{RequestDeterministic, StepDeterministic};
     if which == 0 {
@@ -898,7 +903,12 @@ fn forge_state(frames: &mut [Frame], which: usize) {
         frames[0] = frame(0x01, step.encode(), frames[0].measured.clone());
     } else {
         let mut end = RequestDeterministic::decode(&frames[1].body, 0).unwrap();
-        end.state_at_end = Some(Digest32([1; 32]));
+        let forged = Some(Digest32([1; 32]));
+        if which == 1 {
+            end.state_at_end = forged;
+        } else {
+            end.page_at_end = forged;
+        }
         frames[1] = frame(0x02, end.encode(), frames[1].measured.clone());
     }
 }
@@ -984,6 +994,43 @@ fn a_request_ends_with_the_whole_state_its_steps_added_to() {
     assert_eq!(end(&ends(none.clone(), None).unwrap()), None);
     let m = refused(ends(none, Some(whole)));
     assert!(m.contains("is not its last step's"), "{m}");
+}
+
+/// The page at a request's end is a field of its own, with the state or
+/// without, and of a request that has steps.
+#[test]
+fn a_request_states_the_page_it_ends_in() {
+    let page = Some(Digest32([30; 32]));
+    let ends = |stated: Option<Digest32>, state: Option<StateProof>| {
+        let mut l = log();
+        l.begin(open(1, 10)).unwrap();
+        let mut step = draft(0, 3, 4);
+        step.state_after = Reported::Value(state);
+        l.record_step(1, step, measured(1)).unwrap();
+        let mut c = close(StopReason::Budget);
+        c.page_at_end = stated;
+        l.finish(1, c, END).unwrap();
+        l
+    };
+    for state in [None, Some(StateProof::Whole(Digest32([9; 32])))] {
+        let l = ends(page, state);
+        let bytes = l.encode().unwrap();
+        let back = CoreLog::decode_verified(&bytes, l.head()).unwrap();
+        assert_eq!(back.entries(), l.entries());
+        assert_eq!(request(&back, 1).body().page_at_end, page);
+        match compare(&l, &ends(None, state)).unwrap().first_difference {
+            Some(Difference::Request { fields, .. }) => {
+                assert_eq!(fields, [RequestField::PageAtEnd])
+            }
+            d => panic!("{d:?}"),
+        }
+    }
+    let mut l = log();
+    l.begin(open(1, 10)).unwrap();
+    let mut c = close(StopReason::Cancelled);
+    c.page_at_end = page;
+    let m = refused(l.finish(1, c, END));
+    assert!(m.contains("no step added a row to"), "{m}");
 }
 
 // ------------------------------------------------- kernels bound per band (K-R3)

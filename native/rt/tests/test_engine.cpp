@@ -967,6 +967,8 @@ RT_TEST(not_ready_and_pinned_pages_busy) {
         CHECK(rt_engine_describe(e, &c, nullptr) == RT_OK);
         std::vector<float> pg(c.page_bytes / 4), sn(c.snapshot_bytes / 4);
         CHECK(rt_page_read(e, p.b.pages[0], pg.data(), pg.size(), &err) == RT_BUSY);
+        std::vector<uint8_t> row(rt_page_row_bytes(e));
+        CHECK(rt_page_row(e, p.b.pages[0], nullptr, 0, row.data(), row.size(), &err) == RT_BUSY);
         CHECK(rt_page_write(e, p.b.pages[0], pg.data(), pg.size(), &err) == RT_BUSY);
         CHECK(rt_snapshot_read(e, p.b.snap_out, sn.data(), sn.size(), &err) == RT_BUSY);
         CHECK(rt_snapshot_write(e, p.b.snap_out, sn.data(), sn.size(), &err) == RT_BUSY);
@@ -1412,6 +1414,49 @@ RT_TEST(step_capture_holds_what_a_live_read_gives) {
     CHECK(rt_capture_release(e, t, &err) == RT_UNKNOWN_TICKET);
     CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, p.a.pages[0].index, p.a.pages[0].generation, cap.data(),
                           cap.size(), &err) == RT_UNKNOWN_TICKET);
+    rt_engine_destroy(e);
+}
+
+// Packet STATE-ADD. A page's rows are its bytes and no others: every row, each slot's K and V at the floats the page
+// layout states, out of the live page and out of a copy of it.
+RT_TEST(a_page_s_rows_are_the_page) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_error err{};
+    rt_engine_caps c{};
+    CHECK(rt_engine_describe(e, &c, &err) == RT_OK);
+    const uint64_t esz = 4;
+    std::vector<uint8_t> page(c.page_bytes);
+    for (size_t i = 0; i < page.size(); ++i) page[i] = uint8_t(i * 7 + i / 251);
+    const rt_page_ref pg = alloc_pages(e, 1)[0];
+    CHECK(rt_page_write_raw(e, pg, page.data(), page.size(), &err) == RT_OK);
+    const uint64_t bytes = rt_page_row_bytes(e);
+    CHECK(bytes * c.page_tokens == c.page_bytes);
+    std::vector<uint8_t> again(page.size()), live(bytes), copied(bytes);
+    for (uint32_t row = 0; row < c.page_tokens; ++row) {
+        CHECK(rt_page_row(e, pg, nullptr, row, live.data(), bytes, &err) == RT_OK);
+        CHECK(rt_page_row(e, rt_page_ref{}, page.data(), row, copied.data(), bytes, &err) == RT_OK);
+        CHECK(live == copied);
+        uint64_t at = 0;
+        for (uint32_t i = 0; i < rt_kv_slot_count(e); ++i) {
+            rt_kv_slot_desc s{};
+            CHECK(rt_kv_slot_get(e, i, &s, &err) == RT_OK);
+            const uint64_t width = uint64_t(s.kv_heads) * s.head_dim;
+            for (uint64_t kv = 0; kv < 2; ++kv, at += width * esz)
+                std::copy_n(live.data() + at, width * esz,
+                            again.data() + (s.base_float + (kv * c.page_tokens + row) * width) * esz);
+        }
+        CHECK(at == bytes);
+    }
+    CHECK(again == page);
+    CHECK(rt_page_row_bytes(nullptr) == 0);
+    CHECK(rt_page_row(e, pg, nullptr, c.page_tokens, live.data(), bytes, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_page_row(e, pg, nullptr, 0, live.data(), bytes - 4, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_page_row(e, pg, nullptr, 0, nullptr, bytes, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_page_free(e, &pg, 1, &err) == RT_OK);
+    CHECK(rt_page_row(e, pg, nullptr, 0, live.data(), bytes, &err) == RT_STALE_REF);
     rt_engine_destroy(e);
 }
 

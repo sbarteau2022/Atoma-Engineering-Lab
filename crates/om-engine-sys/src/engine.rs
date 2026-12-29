@@ -927,6 +927,16 @@ mod sys {
             bytes: u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_page_row_bytes(engine: *const RtEngine) -> u64;
+        fn rt_page_row(
+            engine: *mut RtEngine,
+            page: abi::rt_page_ref,
+            copy: *const c_void,
+            row: u32,
+            out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_page_write_raw(
             engine: *mut RtEngine,
             page: abi::rt_page_ref,
@@ -1397,6 +1407,36 @@ mod sys {
             rt_page_read_raw(
                 h.engine.as_ptr(),
                 page,
+                out.as_mut_ptr().cast(),
+                out.len() as u64,
+                err,
+            )
+        }
+    }
+
+    pub fn page_row_bytes(h: &Handle) -> u64 {
+        // SAFETY: `h` is live.
+        unsafe { rt_page_row_bytes(h.engine.as_ptr()) }
+    }
+
+    /// `copy`, when given, must be exactly one page long.
+    pub fn page_row(
+        h: &Handle,
+        page: abi::rt_page_ref,
+        copy: Option<&[u8]>,
+        row: u32,
+        out: &mut [u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the engine reads inside one page of `copy` (null
+        // for the live page) and writes at most `bytes` bytes, as
+        // `page_read_raw`.
+        unsafe {
+            rt_page_row(
+                h.engine.as_ptr(),
+                page,
+                copy.map_or(std::ptr::null(), |c| c.as_ptr().cast()),
+                row,
                 out.as_mut_ptr().cast(),
                 out.len() as u64,
                 err,
@@ -2252,6 +2292,37 @@ impl Engine {
         let mut out = vec![0u8; self.sized("page_read", "page", self.caps.page_bytes)?];
         self.call("page_read", |h, err| {
             sys::page_read_raw(h, page.raw(), &mut out, err)
+        })?;
+        Ok(out)
+    }
+
+    /// The bytes one token adds to a page, its K and V of every slot, and 0
+    /// when the engine does not say (packet STATE-ADD).
+    pub fn page_row_bytes(&self) -> u64 {
+        if self.handle.late {
+            return 0;
+        }
+        sys::page_row_bytes(&self.handle)
+    }
+
+    /// Those of token slot `row` of `page`: as the page is now, or out of
+    /// `copy`, a whole page's bytes taken from it before.
+    pub fn page_row(
+        &mut self,
+        page: PageId,
+        copy: Option<&[u8]>,
+        row: u32,
+    ) -> Result<Vec<u8>, OmError> {
+        if let Some(copy) = copy.filter(|c| c.len() as u64 != self.caps.page_bytes) {
+            return Err(refuse(
+                "page_row",
+                "the copy is not one page",
+                format!("bytes={}, page_bytes={}", copy.len(), self.caps.page_bytes),
+            ));
+        }
+        let mut out = vec![0u8; self.sized("page_row", "page row", self.page_row_bytes())?];
+        self.call("page_row", |h, err| {
+            sys::page_row(h, page.raw(), copy, row, &mut out, err)
         })?;
         Ok(out)
     }

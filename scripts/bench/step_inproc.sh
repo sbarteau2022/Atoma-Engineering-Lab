@@ -13,7 +13,8 @@
 #   gdn    that pass with a recurrence kernel for one token, and with matrices grouped (evidence/metal4/gdn-m1/PREREG.txt)
 #   gdn1   the same at 1 stream alone, served against packed, in nine rounds (evidence/metal4/gdn-m1/PREREG-1.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record|pass|parts|gdn|gdn1 <out dir>
+#   states a step that proves the whole state and page, against one that proves what it added (evidence/metal4/state-add/PREREG.txt)
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record|pass|parts|gdn|gdn1|states <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
@@ -221,6 +222,33 @@ elif [ "$1" = gdn ] || [ "$1" = gdn1 ]; then
     { grep -h "OM_GDN check" "$OUT/packed-r1.stderr"
       python3 -I scripts/bench/rows_tile_read.py "$OUT" "${ARMS[@]}"
       [ "$1" = gdn ] || python3 -I scripts/bench/rows_pairs_read.py "$OUT" served packed; } | tee "$OUT/summary.txt"
+elif [ "$1" = states ]; then
+    # PR-STATE-ADD. No patch. `main` is the commit before the packet, in a tree of its own; `leaves` is this tree
+    # recording as before it, `added` as it does now; each with no journal and with one at every step.
+    git worktree add -q --detach "$W/tree" "${BASE:?BASE names the commit before the packet}"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    ARMS=(main-plain leaves-plain added-plain main-journal leaves-journal added-journal)
+    run() { # arm run
+        cd "$TREE"; [ "${1%-*}" != main ] || cd "$W/tree"
+        unset OM_STEP_RUN_DIR; [ "${1#*-}" = plain ] || export OM_STEP_RUN_DIR="$OUT/runs/${1%-*}-r$2"
+        OM_STEP_STATES=${1%-*} one "$1-r$2" ours "$W/ids-${BYTES:-4000}" none "$STREAMS" 64 "${NEW:-160}"
+        case $1 in main-*) said= ;; leaves-*) said=Leaves ;; *) said=Added ;; esac
+        [ -z "$said" ] || grep -q "OM_STEP states=$said\$" "$OUT/$1-r$2.stderr" || { echo "$1 did not say its arm" >&2; exit 1; }
+    }
+    # The first round is the slowest: one more is run before it, which is not read.
+    for a in "${ARMS[@]}"; do run "$a" 0; rm "$OUT/$a-r0".*; done; rm -rf "$OUT/runs"
+    for r in 1 2 3 4; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
+        [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    done; done
+    unset OM_STEP_RUN_DIR; cd "$TREE"
+    { for a in main leaves added; do for r in 1 2 3 4; do for n in $STREAMS; do
+        echo "== $a, run $r, $n streams"
+        cargo run --release --offline --quiet -p om-report -- times "$OUT/runs/$a-r$r/streams-$n"
+      done; done; done; } > "$OUT/ledger.txt"
+    for d in "$OUT"/runs/*/streams-*; do find "$d" -type f ! -name times.log -delete; done
+    { cat "$OUT/ledger.txt"
+      python3 -I scripts/bench/rows_tile_read.py "$OUT" main-plain leaves-plain added-plain
+      python3 -I scripts/bench/rows_tile_read.py "$OUT" main-journal leaves-journal added-journal; } | tee "$OUT/summary.txt"
 elif [ "$1" = ledger ]; then
     # No patch: the tree as it is. A journaled run and a run with no run directory by turns, three of each.
     ids "${BYTES:-4000}" "${STREAMS##* }"

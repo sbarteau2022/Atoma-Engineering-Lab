@@ -2199,6 +2199,47 @@ int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_
     });
 }
 
+namespace {
+uint64_t row_bytes_locked(const rt_engine* engine) {
+    if (engine->math == RT_MATH_FIXED) return 0;
+    uint64_t floats = 0;
+    for (const rt::KvSlot& s : engine->layout.slots) floats += 2 * uint64_t(s.kv_heads) * s.head_dim;
+    return floats * (engine->pages.is_bf16() ? 2 : 4);
+}
+}  // namespace
+
+uint64_t rt_page_row_bytes(const rt_engine* engine) {
+    if (!engine) return 0;
+    std::lock_guard<std::mutex> lk(engine->mu);
+    return row_bytes_locked(engine);
+}
+
+int32_t rt_page_row(rt_engine* engine, rt_page_ref page, const void* copy, uint32_t row, void* out, uint64_t bytes,
+                    rt_error* err) {
+    static const char kSite[] = "rt_page_row";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const uint64_t want = row_bytes_locked(engine);
+        if (want == 0 || bytes != want)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("rt_page_row: byte count does not match a token's row in a page")
+                                              .kv("got", bytes).kv("expected", want));
+        const uint64_t pt = engine->layout.page_tokens;
+        if (row >= pt)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("rt_page_row: no such token slot in a page").kv("row", row).kv("page_tokens", pt));
+        if (!copy) engine->pages.check_unpinned(page);
+        const auto* from = copy ? static_cast<const uint8_t*>(copy) : engine->pages.bytes_of(page);
+        const uint64_t esz = engine->pages.is_bf16() ? 2 : 4;
+        auto* to = static_cast<uint8_t*>(out);
+        for (const rt::KvSlot& s : engine->layout.slots) {
+            const uint64_t width = uint64_t(s.kv_heads) * s.head_dim;
+            for (uint64_t kv = 0; kv < 2; ++kv, to += width * esz)
+                std::memcpy(to, from + (s.base + (kv * pt + row) * width) * esz, width * esz);
+        }
+    });
+}
+
 int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err) {
     static const char kSite[] = "rt_page_write_raw";
     if (!engine) return null_arg(err, kSite, "engine");

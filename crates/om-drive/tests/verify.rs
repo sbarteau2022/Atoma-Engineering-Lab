@@ -433,6 +433,7 @@ fn relog(
                     snapshots_published: b.snapshots_published.clone(),
                     kv_bytes_read: b.kv_bytes_read.clone(),
                     state_at_end: b.state_at_end,
+                    page_at_end: b.page_at_end,
                 };
                 edit_end(&mut close);
                 out.finish(b.request_id, close, r.measured().clone())
@@ -526,6 +527,51 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step_and_end() {
         assert!(hit);
         refused(forged, "state_after", &format!("step {at}"));
     }
+    // The page each step wrote last: by the row it added, or whole.
+    let mut by_row = 0;
+    for at in 0..steps.len() {
+        let edit = |n, d: &mut om_core::StepDraft| {
+            if n == at {
+                by_row += u32::from(
+                    d.input_tokens.len() == 1
+                        && d.position_start % 4 > 0
+                        && d.position_start % 4 < 3,
+                );
+                d.pages_appended.last_mut().unwrap().digest.0[0] ^= 1;
+            }
+        };
+        let forged = relog(&logs, &reqs, edit, |_| ());
+        refused(forged, "pages_appended", &format!("step {at}"));
+    }
+    assert!(by_row > 0 && by_row < steps.len() as u32);
+    // The page each request ended in, where its last step proves a row.
+    let mut pages = 0;
+    for request in &reqs {
+        let mut hit = false;
+        let forged = relog(
+            &logs,
+            &reqs,
+            |_, _| (),
+            |c| {
+                // The close names no request; its tokens tell them apart.
+                if let Some(p) = c.page_at_end.as_mut().filter(|_| {
+                    logs.core.entries().iter().any(|e| {
+                        matches!(e, om_core::Entry::Request(r)
+                            if r.body().request_id == request.id
+                                && r.body().state_at_end == c.state_at_end)
+                    })
+                }) {
+                    p.0[0] ^= 1;
+                    hit = true;
+                }
+            },
+        );
+        if hit {
+            pages += 1;
+            refused(forged, "page_at_end", "end");
+        }
+    }
+    assert!(pages > 0, "a request that ends in the middle of a page");
     // The state each request ended with, its steps untouched.
     let ends = logs.core.entries().iter().filter_map(|e| match e {
         om_core::Entry::Request(r) => Some(r.body().state_at_end),

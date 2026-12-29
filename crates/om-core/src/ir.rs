@@ -144,13 +144,15 @@
 //!                output_digest:digest output_tokens:u32 stop:u8
 //!                weight_bytes kv_bytes:reported<u64>  store_calls compiles graph_builds:reported<u32>
 //!                refusals:count:u32 (<= 65536) refusal*
-//!                [version 2 only: state_at_end:digest]  previous_request:digest
+//!                [version 2 only: ends:u8 (1 state | 2 page | 3 both)
+//!                 state_at_end:digest if 1 or 3  page_at_end:digest if 2 or 3]
+//!                previous_request:digest
 //! digests      = count:u32 (<= 65536) digest*
 //! request_time = "om-core-request-time" (20)  version:u16 (=1)  total_wall_ns:u64
 //! ```
 //!
-//! A request is written as version 2 exactly when it states the state at its
-//! end, which only a log of version 3 does, and otherwise as version 1 with
+//! A request is written as version 2 exactly when it states the state or the
+//! last page at its end, which only a log of version 3 does, and otherwise as version 1 with
 //! the bytes it had before the field existed.
 //!
 //! Every float of a record is the bit pattern of an `f32` made by rule F32-1
@@ -222,15 +224,15 @@ pub const REQUEST_MAGIC: &[u8; 15] = b"om-core-request";
 pub const REQUEST_TIME_MAGIC: &[u8; 20] = b"om-core-request-time";
 /// The encoding version of every record in this module, except a step that
 /// carries its kernels ([`STEP_KERNELS_VERSION`]) and a request that states
-/// the state at its end ([`REQUEST_STATE_VERSION`]).
+/// the state or the page at its end ([`REQUEST_ENDS_VERSION`]).
 pub const CORE_VERSION: u16 = 1;
 /// The step encoding version that carries the kernels chosen for the step
 /// (K-R3). Written only for a step whose kernels are anything but "no
 /// kernel registry"; see the grammar above.
 pub const STEP_KERNELS_VERSION: u16 = 2;
 /// The request encoding version that carries the digest of the whole recurrent
-/// state at the request's end.
-pub const REQUEST_STATE_VERSION: u16 = 2;
+/// state, or of the whole last page, at the request's end.
+pub const REQUEST_ENDS_VERSION: u16 = 2;
 
 /// Most layers a geometry may hold.
 pub const MAX_LAYERS: usize = 4096;

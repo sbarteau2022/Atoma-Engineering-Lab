@@ -15,6 +15,7 @@
 //! | identity | `om-core-identity-digest-v1` | `weights`, `vocabulary`, `template`, `geometry digest`, canonical geometry bytes, element types, profile, adapter, each as `u64 length` then bytes |
 //! | page content | `om-core-page-content-v1` | `u64 length`, the page bytes |
 //! | page | `om-core-page-v1` | identity digest, page content digest |
+//! | page row | `om-core-page-row-v1` | identity digest, the digest of the page before the row, `u32 row`, page content digest of the row's bytes |
 //! | state content, version 1 | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
 //! | state content, version 2 | `om-core-state-content-v2` | `u64 length`, then the SHA-256 of every 4096 bytes of the snapshot in order, the last of what is left |
 //! | state update | `om-core-state-update-v1` | `u64 length`, then the bytes the step added to the state |
@@ -53,6 +54,13 @@
 //! in an added part is found at its step; a state that went wrong in any other
 //! way is found at the end of its request and not at the step where it did
 //! (Stewart's decision, 2026-12-29).
+//!
+//! Pages are proven the same way there. A step that kept one row, neither the
+//! first nor the last of its page, states a page row digest: over the digest
+//! `pages_read` states for that page and the row's bytes, so the receipt itself
+//! says from what. The step that fills a page states the whole page's digest,
+//! and the request receipt that of a last page left part full
+//! ([`RequestDeterministic::page_at_end`]).
 
 use crate::ir::Geometry;
 use crate::ir::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
@@ -66,6 +74,8 @@ pub const GEOMETRY_DIGEST_SCHEME: &str = "om-core-geometry-digest-v1";
 pub const IDENTITY_DIGEST_SCHEME: &str = "om-core-identity-digest-v1";
 pub const PAGE_CONTENT_SCHEME: &str = "om-core-page-content-v1";
 pub const PAGE_SCHEME: &str = "om-core-page-v1";
+/// A page after one row was added to it.
+pub const PAGE_ROW_SCHEME: &str = "om-core-page-row-v1";
 pub const STATE_CONTENT_SCHEME: &str = "om-core-state-content-v1";
 pub const STATE_CONTENT_SCHEME_V2: &str = "om-core-state-content-v2";
 /// Bytes of a snapshot under one leaf digest of version 2.
@@ -251,6 +261,22 @@ pub(crate) fn page_digest(identity: Digest32, content: Digest32) -> Digest32 {
     finish(h)
 }
 
+/// The digest of a page to whose digest `before` a step added row `row`, of
+/// content digest `content`.
+pub(crate) fn page_row_digest(
+    identity: Digest32,
+    before: Digest32,
+    row: u32,
+    content: Digest32,
+) -> Digest32 {
+    let mut h = tagged(PAGE_ROW_SCHEME);
+    h.update(identity.0);
+    h.update(before.0);
+    h.update(row.to_le_bytes());
+    h.update(content.0);
+    finish(h)
+}
+
 pub(crate) fn state_digest(identity: Digest32, content: Digest32) -> Digest32 {
     let mut h = tagged(STATE_SCHEME);
     h.update(identity.0);
@@ -425,6 +451,25 @@ mod tests {
             page_digest(ascending(0), ascending(32)),
             state_digest(ascending(0), ascending(32))
         );
+    }
+
+    #[test]
+    fn a_page_row_digest_depends_on_every_bit_of_its_inputs() {
+        let of =
+            |[id, before, content]: [Digest32; 3], row| page_row_digest(id, before, row, content);
+        let base = [ascending(0), ascending(32), ascending(64)];
+        let mut variants: Vec<Digest32> = (0..32).map(|b| of(base, 5 ^ (1 << b))).collect();
+        for i in 0..3 {
+            for bit in 0..256 {
+                let mut of_one = base;
+                of_one[i] = flipped(of_one[i], bit);
+                variants.push(of(of_one, 5));
+            }
+        }
+        variants.push(of([base[1], base[0], base[2]], 5));
+        variants.push(of([base[0], base[2], base[1]], 5));
+        variants.push(page_digest(base[0], base[2]));
+        distinct("page row", of(base, 5), &variants);
     }
 
     #[test]

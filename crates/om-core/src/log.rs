@@ -39,7 +39,10 @@
 //! over the digests of its leaves in versions 2 and 3. In version 3 a step may
 //! state the digest of what it added to the state instead
 //! ([`StateProof::Added`]), and the request receipt states the digest of the
-//! whole state after the last step ([`RequestDeterministic::state_at_end`]).
+//! whole state after the last step ([`RequestDeterministic::state_at_end`]);
+//! and a page's digest may be one of a row added to it
+//! ([`Identity::tag_page_row`]), the whole page's then following when it is full
+//! or its request ends ([`RequestDeterministic::page_at_end`]).
 //! Nothing else differs. The first link is another one in each version, so the
 //! held head binds the version. This build writes version 3 and reads all.
 //!
@@ -215,6 +218,9 @@ pub struct RequestClose {
     /// states only what it added. A last step that states the whole state
     /// gives the receipt its digest, and this is `None`.
     pub state_at_end: Option<Digest32>,
+    /// The digest of the whole last page, when the last step's receipt states
+    /// one of a row added to it.
+    pub page_at_end: Option<Digest32>,
 }
 
 /// What a request was opened with, as far as its receipt keeps it.
@@ -463,6 +469,20 @@ impl RequestState {
         }
     }
 
+    /// Refuses a last page stated by a request of a log that proves every page
+    /// whole at its step, or of a request whose steps wrote none. Whether one
+    /// is missing only a replay can tell: the log does not hold which page
+    /// digests are of rows.
+    fn page_at_end(&self, states: StateScheme, stated: Option<Digest32>) -> Result<(), Fault> {
+        match stated {
+            Some(end) if states != StateScheme::Added || self.step_count == 0 => Err(fault(
+                "a request states a page at its end that no step added a row to",
+                format!("page_at_end={end}, steps={}", self.step_count),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The request body these steps and `supplied` make, but for the link to
     /// the request before.
     fn complete(
@@ -501,6 +521,7 @@ impl RequestState {
             graph_builds: self.graph_builds.clone(),
             refusals: self.refusals.clone(),
             state_at_end: supplied.close.state_at_end,
+            page_at_end: supplied.close.page_at_end,
             previous_request,
         }
     }
@@ -836,7 +857,8 @@ impl CoreLog {
             )
         })?;
         close.state_at_end = state
-            .state_at_end(self.states, close.state_at_end)
+            .page_at_end(self.states, close.page_at_end)
+            .and_then(|()| state.state_at_end(self.states, close.state_at_end))
             .map_err(|f| refuse(f.what, format!("request_id={request_id}, {}", f.detail)))?;
         let det = state.complete(
             self.identity.digest(),
@@ -1170,7 +1192,8 @@ impl CoreLog {
             ));
         }
         let state_at_end = state
-            .state_at_end(self.states, det.state_at_end)
+            .page_at_end(self.states, det.page_at_end)
+            .and_then(|()| state.state_at_end(self.states, det.state_at_end))
             .map_err(|f| {
                 refuse(
                     f.what,
@@ -1196,6 +1219,7 @@ impl CoreLog {
                     snapshots_published: det.snapshots_published.clone(),
                     kv_bytes_read: det.kv_bytes_read.clone(),
                     state_at_end,
+                    page_at_end: det.page_at_end,
                 },
             },
             self.last_request,

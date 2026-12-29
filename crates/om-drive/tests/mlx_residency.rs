@@ -534,6 +534,12 @@ fn step_stream() {
         let pages = n * (longest + new).div_ceil(page);
         let sched = sched(&spec, page, pages, 6 * n, n);
         let mut driver = Driver::open(config(sched), &spec, identity.clone()).unwrap();
+        // Packet STATE-ADD: `OM_STEP_STATES=leaves` proves the whole state and
+        // the whole page at every step, as before it.
+        if std::env::var("OM_STEP_STATES").is_ok_and(|v| v == "leaves") {
+            driver.record_states_as(StateScheme::Leaves).unwrap();
+        }
+        eprintln!("OM_STEP states={:?}", driver.core_log().unwrap().states());
         let run = std::env::var_os("OM_STEP_RUN_DIR")
             .map(|d| PathBuf::from(d).join(format!("streams-{streams}")));
         if let Some(run) = &run {

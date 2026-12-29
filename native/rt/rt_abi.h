@@ -448,6 +448,14 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
  * caps.page_bytes (pages) or caps.snapshot_bytes (snapshots), i.e. elements x sizeof(caps.page_dtype /
  * caps.snapshot_dtype). Same liveness / unpinned rules as the float calls. */
 int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err);
+/* Packet STATE-ADD, ONE_MIND.md 8.4.25. The bytes one token adds to a page: its K and then its V of every KV slot, in
+ * slot order. rt_page_row_bytes is how many, 0 when the engine does not say (NULL, or RT_MATH_FIXED, whose rows are
+ * laid out otherwise). rt_page_row copies those of token slot `row` out of the live page, under rt_page_read_raw's
+ * rules, or, with `copy` not NULL, out of a copy of a whole page that the caller holds; `page` is then not read. `bytes`
+ * must equal rt_page_row_bytes, and `row` be less than caps.page_tokens. Added without a struct change. */
+uint64_t rt_page_row_bytes(const rt_engine* engine);
+int32_t rt_page_row(rt_engine* engine, rt_page_ref page, const void* copy, uint32_t row, void* out, uint64_t bytes,
+                    rt_error* err);
 int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err);
 int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err);
 int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err);

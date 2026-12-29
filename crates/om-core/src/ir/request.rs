@@ -12,8 +12,8 @@ use super::shared::{
     reported_u64,
 };
 use super::{
-    PageRef, Reported, SamplingRule, StepRefusal, CORE_VERSION, REQUEST_MAGIC,
-    REQUEST_STATE_VERSION, REQUEST_TIME_MAGIC,
+    PageRef, Reported, SamplingRule, StepRefusal, CORE_VERSION, REQUEST_ENDS_VERSION,
+    REQUEST_MAGIC, REQUEST_TIME_MAGIC,
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -58,6 +58,10 @@ impl StopReason {
     }
 }
 
+/// Which ends a request of version 2 states.
+const ENDS_STATE: u8 = 1;
+const ENDS_PAGE: u8 = 2;
+
 fn digests_bytes(digests: &[Digest32]) -> Vec<u8> {
     let mut out = Vec::new();
     put_list(&mut out, digests, |o, d| o.extend_from_slice(&d.0));
@@ -96,6 +100,7 @@ named_fields! {
         GraphBuilds => "graph_builds",
         Refusals => "refusals",
         StateAtEnd => "state_at_end",
+        PageAtEnd => "page_at_end",
         PreviousRequest => "previous_request",
     }
 }
@@ -140,6 +145,11 @@ pub struct RequestDeterministic {
     /// whose steps prove what they added to it; `None` in an older log and
     /// where the last step left no state.
     pub state_at_end: Option<Digest32>,
+    /// The digest of the whole last page the steps wrote, when its digest in
+    /// the last step's receipt is one of rows added to it
+    /// ([`crate::Identity::tag_page_row`]); `None` in an older log, and when
+    /// the last step's receipt has the whole page's.
+    pub page_at_end: Option<Digest32>,
     /// The digest of the request receipt before this one in the session, zero
     /// for the first.
     pub previous_request: Digest32,
@@ -174,6 +184,7 @@ impl RequestDeterministic {
             graph_builds,
             refusals,
             state_at_end,
+            page_at_end,
             previous_request,
         } = self;
         let mut refusal_bytes = Vec::new();
@@ -223,10 +234,14 @@ impl RequestDeterministic {
             (RequestField::Compiles, reported_u32(compiles)),
             (RequestField::GraphBuilds, reported_u32(graph_builds)),
             (RequestField::Refusals, refusal_bytes),
+            // Version 2 says before these two which of them are there.
             (
-                // Nothing in version 1, whose field list ends without it.
                 RequestField::StateAtEnd,
                 state_at_end.map_or(Vec::new(), |d| d.0.to_vec()),
+            ),
+            (
+                RequestField::PageAtEnd,
+                page_at_end.map_or(Vec::new(), |d| d.0.to_vec()),
             ),
             (RequestField::PreviousRequest, previous_request.0.to_vec()),
         ]
@@ -245,12 +260,17 @@ impl RequestDeterministic {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(REQUEST_MAGIC);
-        let version = match self.state_at_end {
-            Some(_) => REQUEST_STATE_VERSION,
-            None => CORE_VERSION,
+        let ends = u8::from(self.state_at_end.is_some()) * ENDS_STATE
+            + u8::from(self.page_at_end.is_some()) * ENDS_PAGE;
+        let version = match ends {
+            0 => CORE_VERSION,
+            _ => REQUEST_ENDS_VERSION,
         };
         out.extend_from_slice(&version.to_le_bytes());
-        for (_, bytes) in self.fields() {
+        for (field, bytes) in self.fields() {
+            if field == RequestField::StateAtEnd && ends != 0 {
+                out.push(ends);
+            }
             out.extend_from_slice(&bytes);
         }
         out
@@ -261,7 +281,7 @@ impl RequestDeterministic {
         let version = r.header_of(
             REQUEST_MAGIC,
             "request",
-            &[CORE_VERSION, REQUEST_STATE_VERSION],
+            &[CORE_VERSION, REQUEST_ENDS_VERSION],
         )?;
         let identity = r.digest("identity digest")?;
         let request_id = r.u64("request id")?;
@@ -302,10 +322,19 @@ impl RequestDeterministic {
                 tag => Err(r.unknown_tag("refusal", at, tag)),
             }
         })?;
-        let state_at_end = match version {
-            REQUEST_STATE_VERSION => Some(r.digest("state at the end")?),
-            _ => None,
+        let ends = match version {
+            REQUEST_ENDS_VERSION => {
+                let at = r.at();
+                match r.u8("ends stated")? {
+                    ends @ 1..=3 => ends,
+                    tag => return Err(r.unknown_tag("ends stated", at, tag)),
+                }
+            }
+            _ => 0,
         };
+        let mut end = |bit: u8, field: &str| (ends & bit != 0).then(|| r.digest(field)).transpose();
+        let state_at_end = end(ENDS_STATE, "state at the end")?;
+        let page_at_end = end(ENDS_PAGE, "page at the end")?;
         let previous_request = r.digest("previous request digest")?;
         r.finish("request")?;
         Ok(RequestDeterministic {
@@ -333,6 +362,7 @@ impl RequestDeterministic {
             graph_builds,
             refusals,
             state_at_end,
+            page_at_end,
             previous_request,
         })
     }
@@ -407,6 +437,7 @@ pub(super) mod tests {
                 operation: None,
             }],
             state_at_end: None,
+            page_at_end: None,
             previous_request: Digest32([11; 32]),
         }
     }
@@ -416,8 +447,16 @@ pub(super) mod tests {
         round_trips(request(), 1);
         let mut with_state = request();
         with_state.state_at_end = Some(Digest32([12; 32]));
-        assert_eq!(with_state.encode().len(), request().encode().len() + 32);
-        round_trips(with_state, 2);
+        let mut with_page = request();
+        with_page.page_at_end = with_state.state_at_end;
+        assert_ne!(with_page.encode(), with_state.encode());
+        let mut with_both = with_state.clone();
+        with_both.page_at_end = Some(Digest32([13; 32]));
+        for (r, digests) in [(with_state, 1), (with_page, 1), (with_both, 2)] {
+            let more = r.encode().len() - request().encode().len();
+            assert_eq!(more, 1 + 32 * digests, "one byte says which are there");
+            round_trips(r, 2);
+        }
     }
 
     fn round_trips(r: RequestDeterministic, version: u8) {

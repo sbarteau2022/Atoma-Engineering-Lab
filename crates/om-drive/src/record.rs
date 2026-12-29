@@ -38,8 +38,9 @@
 //! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`), a verify step also giving one per accepted draft in the rows after it; other rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
 //! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them, and so is a page restored from disk); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
-//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture) |
+//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture). A step that kept one row, neither the first nor the last of its page, states the digest of that row over the digest `pages_read` has for the page (`Identity::tag_page_row`); every other step, and a log that began under an older scheme, the whole page's |
 //! | `state_after` | what the step added to the state (`Added`, packet STATE-ADD), where the engine says it: after a step of one query token and no drafts; else the whole of the plan's `snapshot_out` as the step left it (`Whole`). Either is leased from the engine, else a copy (at pipeline depth 2 from the step's capture), and digested on the writer's threads; `Value(None)` without a snapshot. A log that began under an older state scheme records `Whole` always |
+//! | `page_at_end` | the attempt's last page, whole, when its last recorded step is proven by the row it added; read as the attempt closes (`Recorder::ending`) |
 //! | `state_at_end` | the whole state after the attempt's last recorded step, kept here until the attempt closes; the log fills it itself when that step is `Whole` |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
 //! | `band` | for a run that binds kernels (`StepKernels`), the band of the executor pass the sequence ran in (`PassRule`); else `NotReported(NoKernelRegistry)` |
@@ -272,6 +273,31 @@ struct Open {
     /// The whole state after the last step recorded, when that step's receipt
     /// proves only what it added: the attempt's receipt proves the rest.
     state: Option<State>,
+    /// The last page the last recorded step wrote, when that step's receipt
+    /// proves only the row it added: the attempt's receipt proves the page.
+    page: Option<LastPage>,
+}
+
+/// A page a step added one row to.
+struct LastPage {
+    page: PageId,
+    /// The page as the step left it, taken from its capture; `None` where the
+    /// engine still has it (pipeline depth 1).
+    copy: Option<Vec<u8>>,
+    /// The digest of all of it, once taken at the attempt's end.
+    whole: Option<Digest32>,
+}
+
+/// A page digest already taken.
+struct Known {
+    /// The packed page id, generation included.
+    id: u64,
+    /// The engine's write stamp when the bytes were read.
+    stamp: u64,
+    digest: Digest32,
+    /// What the whole page digests to: `digest` itself unless that is one of a
+    /// row added; then taken only for [`Recorder::set_verify_reuse`].
+    whole: Option<Digest32>,
 }
 
 struct Live {
@@ -299,13 +325,12 @@ pub(crate) struct Recorder {
     page_tokens: u32,
     ms_per_tick: u32,
     live: BTreeMap<u64, Live>,
-    /// Page digests already taken, by slot: the packed id (generation
-    /// included), the engine's write stamp when the bytes were read, and the
-    /// digest. Reused while the id and stamp are the same, so a step reads
+    /// Page digests already taken, by slot. Reused while the id and stamp are the same, so a step reads
     /// and digests only the pages written since (the last page of each
     /// sequence), not its whole context.
-    digests: BTreeMap<u32, (u64, u64, Digest32)>,
-    /// Pages read and digested, and digests reused; for tests and telemetry.
+    digests: BTreeMap<u32, Known>,
+    /// Pages digested (whole or by the row added), and digests reused; for
+    /// tests and telemetry.
     pages_hashed: u64,
     pages_reused: u64,
     /// Check every reused digest against the page (see `set_verify_reuse`).
@@ -471,8 +496,19 @@ impl Recorder {
             known: prompt_len,
             opened_at: Instant::now(),
             state: None,
+            page: None,
         });
         Ok(())
+    }
+
+    fn stamp(engine: &Engine, page: PageId) -> Result<u64, OmError> {
+        engine.page_write_stamp(page).ok_or_else(|| {
+            refuse(
+                "drive.record",
+                "a page outside the engine's pool",
+                format!("index={}, generation={}", page.index, page.generation),
+            )
+        })
     }
 
     /// The digest of `page` as it is now. Taken from the cache when the
@@ -480,18 +516,13 @@ impl Recorder {
     /// taken; read and digested otherwise.
     fn page_ref(&mut self, engine: &mut Engine, page: PageId) -> Result<PageRef, OmError> {
         let id = page.packed();
-        let stamp = engine.page_write_stamp(page).ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "a page outside the engine's pool",
-                format!("index={}, generation={}", page.index, page.generation),
-            )
-        })?;
-        if let Some(&(cid, cstamp, digest)) = self.digests.get(&page.index) {
-            if cid == id && cstamp == stamp {
-                if self.verify_reuse {
+        let stamp = Self::stamp(engine, page)?;
+        if let Some(known) = self.digests.get(&page.index) {
+            if known.id == id && known.stamp == stamp {
+                let digest = known.digest;
+                if let Some(whole) = known.whole.filter(|_| self.verify_reuse) {
                     let bytes = engine.read_page(page)?;
-                    if self.identity.tag_page(&bytes) != digest {
+                    if self.identity.tag_page(&bytes) != whole {
                         return Err(refuse(
                             "drive.record",
                             "a reused page digest no longer matches the page's bytes",
@@ -509,8 +540,88 @@ impl Recorder {
         let bytes = engine.read_page(page)?;
         let digest = self.identity.tag_page(&bytes);
         self.pages_hashed += 1;
-        self.digests.insert(page.index, (id, stamp, digest));
+        let whole = Some(digest);
+        self.digests.insert(
+            page.index,
+            Known {
+                id,
+                stamp,
+                digest,
+                whole,
+            },
+        );
         Ok(PageRef { id, digest })
+    }
+
+    /// The digest of `page`, whose digest was `before`, now that a step added
+    /// row `row` to it: from that row alone, out of `copy` when the step was
+    /// captured (packet STATE-ADD).
+    fn page_row_ref(
+        &mut self,
+        engine: &mut Engine,
+        page: PageId,
+        copy: Option<&[u8]>,
+        before: Digest32,
+        row: u32,
+    ) -> Result<PageRef, OmError> {
+        let id = page.packed();
+        let bytes = engine.page_row(page, copy, row)?;
+        let digest = self.identity.tag_page_row(before, row, &bytes);
+        if copy.is_none() {
+            let stamp = Self::stamp(engine, page)?;
+            let whole = match self.verify_reuse {
+                true => Some(self.identity.tag_page(&engine.read_page(page)?)),
+                false => None,
+            };
+            self.digests.insert(
+                page.index,
+                Known {
+                    id,
+                    stamp,
+                    digest,
+                    whole,
+                },
+            );
+            self.pages_hashed += 1;
+        }
+        Ok(PageRef { id, digest })
+    }
+
+    /// A step of `id` failed. What it left in the last page is not known, so
+    /// the attempt's receipt will not state that page: in the run and in its
+    /// replay, which does not run the step again.
+    pub fn failed(&mut self, id: u64) {
+        if let Some(o) = self.live.get_mut(&id).and_then(|l| l.open.as_mut()) {
+            o.page = None;
+        }
+    }
+
+    /// The attempt of `id` is about to close. Digests the whole of its last
+    /// page where the last step's receipt proves only the row it added, before
+    /// the engine is told anything else. A page something else wrote since is
+    /// not what the receipt's steps left and is not stated.
+    pub fn ending(&mut self, engine: &mut Engine, id: u64) -> Result<(), OmError> {
+        let Some(last) = self
+            .live
+            .get_mut(&id)
+            .and_then(|l| l.open.as_mut())
+            .and_then(|o| o.page.as_mut())
+        else {
+            return Ok(());
+        };
+        let bytes = match last.copy.take() {
+            Some(copy) => copy,
+            None => {
+                let stamp = Self::stamp(engine, last.page)?;
+                let known = self.digests.get(&last.page.index);
+                if !known.is_some_and(|k| k.id == last.page.packed() && k.stamp == stamp) {
+                    return Ok(());
+                }
+                engine.read_page(last.page)?
+            }
+        };
+        last.whole = Some(self.identity.tag_page(&bytes));
+        Ok(())
     }
 
     /// Pages read and digested so far, and page digests reused from the cache.
@@ -518,8 +629,8 @@ impl Recorder {
         (self.pages_hashed, self.pages_reused)
     }
 
-    /// With `on`, every reused digest is checked: the page is read and
-    /// digested anyway, and a digest that no longer matches the bytes is a
+    /// With `on`, every reused digest taken from then on is checked: the page is
+    /// read and digested whole anyway, and a digest that no longer matches the bytes is a
     /// refusal that names the page. Costs what the cache saves; for tests and
     /// for an operator who wants the cache audited on a live engine.
     pub fn set_verify_reuse(&mut self, on: bool) {
@@ -676,22 +787,22 @@ impl Recorder {
         let pt = u64::from(self.page_tokens);
         let mut produced = Vec::new();
         // Packet ASYNC-1: with a capture, every page the step wrote is
-        // digested from the copy the engine took as the step finished.
-        let fresh: BTreeMap<u64, Digest32> = match &report.capture {
-            Some(c) => c
-                .pages
-                .iter()
-                .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes)))
-                .collect(),
-            None => BTreeMap::new(),
-        };
-        self.pages_hashed += fresh.len() as u64;
+        // digested from the copy the engine took as the step finished, by its
+        // new row alone where the step kept one row in the middle of it.
+        let captured = report.capture.as_ref().map_or(&[][..], |c| &c.pages);
+        self.pages_hashed += captured.len() as u64;
+        let by_row = self.log.states() == StateScheme::Added && engine.page_row_bytes() > 0;
+        let mut fresh: BTreeMap<u64, Digest32> = BTreeMap::new();
         let joint = match self.rule {
             Some(rule) => rule.joint(plan, report)?,
             None => Vec::new(),
         };
         for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
-            if got.status != RT_OK || dropped.contains(&s.seq_id) {
+            if got.status != RT_OK {
+                self.failed(s.seq_id);
+                continue;
+            }
+            if dropped.contains(&s.seq_id) {
                 continue;
             }
             let id = s.seq_id;
@@ -762,6 +873,9 @@ impl Recorder {
             let end = u64::from(s.context_len) + u64::from(rows);
             let need = end.div_ceil(pt) as usize;
             let from = (u64::from(s.context_len) / pt) as usize;
+            let row = s.context_len % self.page_tokens;
+            let one = by_row && rows == 1 && row > 0 && row + 1 < self.page_tokens;
+            let mut last = None;
             let mut appended = Vec::new();
             for p in table.get(from..need).ok_or_else(|| {
                 refuse(
@@ -778,24 +892,45 @@ impl Recorder {
                     index: p.index,
                     generation: p.generation,
                 };
-                appended.push(match &report.capture {
-                    None => self.page_ref(engine, page)?,
-                    Some(_) => PageRef {
+                let copy = match &report.capture {
+                    None => None,
+                    Some(c) => Some(c.page(page).ok_or_else(|| {
+                        refuse(
+                            "drive.record",
+                            "the step's capture holds no copy of a page it wrote",
+                            format!(
+                                "plan_id={}, request={id}, index={}, generation={}",
+                                plan.plan_id(),
+                                page.index,
+                                page.generation
+                            ),
+                        )
+                    })?),
+                };
+                // The page before the step is the last of its context.
+                let before = read.last().filter(|b| one && b.id == page.packed());
+                let new = match (before.map(|b| b.digest), copy) {
+                    (Some(before), copy) => {
+                        last = Some(LastPage {
+                            page,
+                            copy: copy.map(<[u8]>::to_vec),
+                            whole: None,
+                        });
+                        self.page_row_ref(engine, page, copy, before, row)?
+                    }
+                    (None, None) => self.page_ref(engine, page)?,
+                    (None, Some(bytes)) => PageRef {
                         id: page.packed(),
-                        digest: *fresh.get(&page.packed()).ok_or_else(|| {
-                            refuse(
-                                "drive.record",
-                                "the step's capture holds no copy of a page it wrote",
-                                format!(
-                                    "plan_id={}, request={id}, index={}, generation={}",
-                                    plan.plan_id(),
-                                    page.index,
-                                    page.generation
-                                ),
-                            )
-                        })?,
+                        digest: self.identity.tag_page(bytes),
                     },
-                });
+                };
+                if copy.is_some() {
+                    fresh.insert(new.id, new.digest);
+                }
+                appended.push(new);
+            }
+            if let Some(o) = self.live.get_mut(&id).and_then(|l| l.open.as_mut()) {
+                o.page = last;
             }
             let state = if s.snapshot_out.generation != 0 {
                 let snap = SnapshotId {
@@ -947,6 +1082,12 @@ impl Recorder {
                 produced.extend(committed.iter().map(|&t| (id, t)));
             }
         }
+        for (page, bytes) in captured {
+            // Written by a step that is in no receipt.
+            fresh
+                .entry(page.packed())
+                .or_insert_with(|| self.identity.tag_page(bytes));
+        }
         self.captured.extend(fresh);
         Ok(produced)
     }
@@ -966,6 +1107,7 @@ impl Recorder {
             kv_bytes_read: Reported::NotReported(NotReportedReason::NoKvByteCounter),
             // The writer's, from the state sent with it.
             state_at_end: None,
+            page_at_end: o.page.and_then(|p| p.whole),
         };
         let measured = RequestMeasured {
             total_wall_ns: u64::try_from(o.opened_at.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1680,7 +1822,8 @@ mod tests {
         assert_eq!(rec.page_digest_counts(), (1, 0));
         // The cache now claims other bytes for the same id and stamp.
         let entry = rec.digests.get_mut(&page.index).unwrap();
-        entry.2 = Digest32([0xab; 32]);
+        entry.digest = Digest32([0xab; 32]);
+        entry.whole = Some(entry.digest);
         // Unchecked, the cache is trusted: the poisoned digest comes back.
         let trusted = rec.page_ref(&mut engine, page).unwrap();
         assert_eq!(trusted.digest, Digest32([0xab; 32]));

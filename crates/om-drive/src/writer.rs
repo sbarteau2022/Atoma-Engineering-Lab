@@ -516,6 +516,7 @@ mod tests {
             snapshots_published: Vec::new(),
             kv_bytes_read: Reported::NotReported(Why::NoKvByteCounter),
             state_at_end: None,
+            page_at_end: None,
         }
     }
 

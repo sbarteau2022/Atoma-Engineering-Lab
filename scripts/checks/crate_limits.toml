@@ -22,8 +22,10 @@ dependents = ["om-ares", "om-harness-model", "om-ple", "om-report", "om-task"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
 # nothing shipped depends on it).
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 7800 -> 7900 for the digests of what a step added and of what a
+# request ended with, in log version 3 beside the two versions still read. 7,839 lines.
 [om-core]
-src_lines = 7800
+src_lines = 7900
 dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
@@ -43,8 +45,10 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
 # Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
 # engine's C interface, which is this crate. 6,448 lines.
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 6500 -> 6700 for reading what a step added to a state and a page's
+# row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
-src_lines = 6500
+src_lines = 6700
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -203,7 +207,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
 # 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
 # memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
-src_lines = 19200
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 19200 -> 19500 for the recorder and the writer proving a step by
+# what it added and a request by the whole. 19,395 lines.
+src_lines = 19500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the

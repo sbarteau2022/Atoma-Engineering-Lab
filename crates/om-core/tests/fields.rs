@@ -186,6 +186,7 @@ fn request() -> RequestDeterministic {
         graph_builds: Reported::Value(1),
         refusals: vec![],
         state_at_end: None,
+        page_at_end: None,
         previous_request: Digest32([11; 32]),
     }
 }
@@ -221,6 +222,7 @@ fn mutate_request(field: RequestField, r: &mut RequestDeterministic) {
             operation: Some(OperationId(1)),
         }),
         RequestField::StateAtEnd => r.state_at_end = Some(Digest32([9; 32])),
+        RequestField::PageAtEnd => r.page_at_end = Some(Digest32([9; 32])),
         RequestField::PreviousRequest => r.previous_request = Digest32([9; 32]),
     }
 }
@@ -240,7 +242,7 @@ fn every_deterministic_request_field_changes_the_digest_alone() {
             "{field}"
         );
     }
-    assert_eq!(RequestField::ALL.len(), 25);
+    assert_eq!(RequestField::ALL.len(), 26);
 }
 
 /// Every measured field of a step, changed alone.
