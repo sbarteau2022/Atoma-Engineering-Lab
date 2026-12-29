@@ -27,3 +27,11 @@ original and instrumented binaries to pass identical test lists. Score
 all distinct shortlisted plans, counting timeouts separately. Reject
 incomplete or ambiguous test runs as evidence. Record verification time,
 runs and the retained bank. Keep this experiment offline.
+
+## Small-bank contingency before mutation scoring
+
+The Rust index requires at least ten memories. If fewer than ten sources
+survive both challenges, use the entire surviving bank for every query
+and label this as frequency replay without geometric discrimination.
+Abort if fewer than two survive. No replacement examples or duplicate
+padding. Store plans and witnesses before evaluating either split.
