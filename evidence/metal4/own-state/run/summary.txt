@@ -1,0 +1,118 @@
+== 4 bit   medians; n rounds
+(512, 'kept', 'again') 8 wait=34.8 eval_ms=27.4 encode_ms=14.1 wait_ms=13.5 build_ms=0.9 host_cpu_ms=12.6 graph_nodes=1032.0 L=16.0 range 31.43 43.29
+(512, 'kept', 'again-pause') 8 wait=102.0 eval_ms=94.1 encode_ms=59.8 wait_ms=35.8 build_ms=1.2 host_cpu_ms=13.8 graph_nodes=1032.0 L=16.0 range 69.68 143.46
+(512, 'kept', 'first') 8 wait=30.7 eval_ms=28.2 encode_ms=16.2 wait_ms=12.6 build_ms=0.9 host_cpu_ms=12.1 graph_nodes=1014.0 L=16.0 range 29.0 42.04
+(512, 'kept-store', 'again') 8 wait=175.9 eval_ms=173.9 encode_ms=160.4 wait_ms=13.6 build_ms=0.5 host_cpu_ms=9.0 graph_nodes=1104.0 L=16.0 range 31.23 314.99
+(512, 'kept-store', 'again-pause') 8 wait=365.7 eval_ms=360.5 encode_ms=332.5 wait_ms=33.7 build_ms=1.1 host_cpu_ms=10.5 graph_nodes=1104.0 L=16.0 range 188.83 436.36
+(512, 'kept-store', 'first') 8 wait=31.2 eval_ms=28.9 encode_ms=16.1 wait_ms=12.8 build_ms=0.7 host_cpu_ms=12.0 graph_nodes=1014.0 L=16.0 range 29.56 48.31
+(512, 'ssd', 'again') 8 wait=37.4 eval_ms=27.8 encode_ms=14.0 wait_ms=13.5 build_ms=0.7 host_cpu_ms=11.9 graph_nodes=1032.0 L=16.0 range 31.55 59.05
+(512, 'ssd', 'again-pause') 8 wait=115.4 eval_ms=96.1 encode_ms=64.2 wait_ms=25.0 build_ms=1.9 host_cpu_ms=18.7 graph_nodes=1032.0 L=16.0 range 93.85 130.64
+(512, 'ssd', 'first') 8 wait=55.5 eval_ms=47.1 encode_ms=24.2 wait_ms=19.1 build_ms=1.5 host_cpu_ms=21.3 graph_nodes=1032.0 L=16.0 range 43.67 92.51
+(512, 'ssd-store', 'again') 8 wait=31.5 eval_ms=26.8 encode_ms=13.3 wait_ms=13.4 build_ms=0.7 host_cpu_ms=9.3 graph_nodes=1104.0 L=16.0 range 30.16 37.35
+(512, 'ssd-store', 'again-pause') 8 wait=403.2 eval_ms=395.2 encode_ms=351.2 wait_ms=34.0 build_ms=1.4 host_cpu_ms=12.0 graph_nodes=1104.0 L=16.0 range 355.07 495.15
+(512, 'ssd-store', 'first') 8 wait=377.2 eval_ms=356.8 encode_ms=341.6 wait_ms=13.9 build_ms=1.3 host_cpu_ms=14.6 graph_nodes=1104.0 L=16.0 range 271.85 424.02
+(2048, 'kept', 'again') 8 wait=42.8 eval_ms=33.6 encode_ms=16.9 wait_ms=16.5 build_ms=1.1 host_cpu_ms=13.0 graph_nodes=1032.0 L=16.0 range 39.85 75.29
+(2048, 'kept', 'again-pause') 8 wait=102.4 eval_ms=96.5 encode_ms=66.9 wait_ms=29.2 build_ms=0.8 host_cpu_ms=12.1 graph_nodes=1032.0 L=16.0 range 90.39 142.55
+(2048, 'kept', 'first') 8 wait=48.2 eval_ms=43.4 encode_ms=27.5 wait_ms=16.0 build_ms=0.9 host_cpu_ms=11.9 graph_nodes=1014.0 L=16.0 range 40.5 80.25
+(2048, 'kept-store', 'again') 8 wait=511.0 eval_ms=506.1 encode_ms=489.6 wait_ms=16.1 build_ms=1.8 host_cpu_ms=11.9 graph_nodes=1104.0 L=16.0 range 441.42 811.44
+(2048, 'kept-store', 'again-pause') 8 wait=527.5 eval_ms=522.9 encode_ms=492.9 wait_ms=25.1 build_ms=0.8 host_cpu_ms=11.5 graph_nodes=1104.0 L=16.0 range 485.38 657.9
+(2048, 'kept-store', 'first') 8 wait=41.9 eval_ms=39.0 encode_ms=23.8 wait_ms=14.7 build_ms=0.8 host_cpu_ms=12.5 graph_nodes=1014.0 L=16.0 range 39.32 58.96
+(2048, 'ssd', 'again') 8 wait=45.7 eval_ms=34.2 encode_ms=17.3 wait_ms=16.7 build_ms=1.2 host_cpu_ms=11.8 graph_nodes=1032.0 L=16.0 range 41.72 52.34
+(2048, 'ssd', 'again-pause') 8 wait=130.1 eval_ms=119.0 encode_ms=84.4 wait_ms=28.3 build_ms=1.4 host_cpu_ms=17.7 graph_nodes=1032.0 L=16.0 range 103.59 248.93
+(2048, 'ssd', 'first') 8 wait=137.9 eval_ms=107.4 encode_ms=68.3 wait_ms=30.9 build_ms=2.3 host_cpu_ms=31.7 graph_nodes=1032.0 L=16.0 range 75.56 227.6
+(2048, 'ssd-store', 'again') 8 wait=40.0 eval_ms=34.7 encode_ms=17.5 wait_ms=17.1 build_ms=0.7 host_cpu_ms=10.1 graph_nodes=1104.0 L=16.0 range 37.12 40.76
+(2048, 'ssd-store', 'again-pause') 8 wait=718.3 eval_ms=712.1 encode_ms=658.6 wait_ms=35.4 build_ms=1.7 host_cpu_ms=11.9 graph_nodes=1104.0 L=16.0 range 475.5 1285.78
+(2048, 'ssd-store', 'first') 8 wait=733.7 eval_ms=710.7 encode_ms=686.2 wait_ms=26.3 build_ms=1.4 host_cpu_ms=22.0 graph_nodes=1104.0 L=16.0 range 662.58 1148.27
+first_ms (512, 'kept', 'again') 35.7 range 32.2 44.3
+first_ms (512, 'kept', 'again-pause') 103.1 range 70.7 144.3
+first_ms (512, 'kept', 'first') 31.6 range 29.7 42.7
+first_ms (512, 'kept-store', 'again') 176.6 range 31.9 316.3
+first_ms (512, 'kept-store', 'again-pause') 366.5 range 189.7 437.6
+first_ms (512, 'kept-store', 'first') 32.0 range 30.2 49.0
+first_ms (512, 'ssd', 'again') 38.2 range 32.2 60.2
+first_ms (512, 'ssd', 'again-pause') 116.8 range 95.8 132.2
+first_ms (512, 'ssd', 'first') 231.4 range 197.7 267.5
+first_ms (512, 'ssd-store', 'again') 32.2 range 30.8 38.0
+first_ms (512, 'ssd-store', 'again-pause') 404.1 range 356.1 496.0
+first_ms (512, 'ssd-store', 'first') 586.8 range 506.7 820.7
+first_ms (2048, 'kept', 'again') 43.8 range 40.7 76.2
+first_ms (2048, 'kept', 'again-pause') 103.5 range 92.0 143.6
+first_ms (2048, 'kept', 'first') 49.3 range 41.3 81.4
+first_ms (2048, 'kept-store', 'again') 511.9 range 442.6 812.5
+first_ms (2048, 'kept-store', 'again-pause') 529.0 range 486.5 659.0
+first_ms (2048, 'kept-store', 'first') 42.8 range 40.6 60.1
+first_ms (2048, 'ssd', 'again') 46.5 range 42.8 53.1
+first_ms (2048, 'ssd', 'again-pause') 131.9 range 104.6 250.2
+first_ms (2048, 'ssd', 'first') 1307.7 range 1124.2 1509.9
+first_ms (2048, 'ssd-store', 'again') 41.4 range 38.2 42.3
+first_ms (2048, 'ssd-store', 'again-pause') 719.8 range 476.8 1287.2
+first_ms (2048, 'ssd-store', 'first') 1946.8 range 1659.1 2356.1
+wired pages (512, 'kept', 'first') -25159.5
+wired pages (512, 'kept-store', 'first') -25005.0
+wired pages (512, 'ssd', 'first') -912.5
+wired pages (512, 'ssd-store', 'first') 51466.5
+wired pages (2048, 'kept', 'first') -1438.0
+wired pages (2048, 'kept-store', 'first') -617.0
+wired pages (2048, 'ssd', 'first') -26190.0
+wired pages (2048, 'ssd-store', 'first') 67452.5
+512 O1 0.198  O2 0.286  O3 0.147  O4 +6.0 ms
+2048 O1 0.084  O2 0.181  O3 0.188  O4 +5.8 ms
+== 8 bit   medians; n rounds
+(512, 'kept', 'again') 8 wait=49.4 eval_ms=36.8 encode_ms=19.4 wait_ms=17.6 build_ms=2.1 host_cpu_ms=16.8 graph_nodes=1032.0 L=16.0 range 41.75 64.63
+(512, 'kept', 'again-pause') 8 wait=158.5 eval_ms=134.5 encode_ms=90.0 wait_ms=41.0 build_ms=1.6 host_cpu_ms=20.1 graph_nodes=1032.0 L=16.0 range 101.22 278.84
+(512, 'kept', 'first') 8 wait=43.4 eval_ms=40.8 encode_ms=20.9 wait_ms=16.3 build_ms=1.5 host_cpu_ms=13.6 graph_nodes=1014.0 L=16.0 range 37.58 104.05
+(512, 'kept-store', 'again') 8 wait=346.3 eval_ms=342.8 encode_ms=322.7 wait_ms=17.8 build_ms=1.7 host_cpu_ms=15.1 graph_nodes=1104.0 L=16.0 range 316.69 490.71
+(512, 'kept-store', 'again-pause') 8 wait=419.3 eval_ms=414.5 encode_ms=362.5 wait_ms=52.8 build_ms=1.1 host_cpu_ms=12.8 graph_nodes=1104.0 L=16.0 range 355.63 689.21
+(512, 'kept-store', 'first') 8 wait=44.7 eval_ms=41.0 encode_ms=25.1 wait_ms=16.1 build_ms=0.7 host_cpu_ms=16.5 graph_nodes=1014.0 L=16.0 range 35.4 71.02
+(512, 'ssd', 'again') 8 wait=47.6 eval_ms=33.2 encode_ms=15.5 wait_ms=17.0 build_ms=1.3 host_cpu_ms=15.4 graph_nodes=1032.0 L=16.0 range 36.56 60.28
+(512, 'ssd', 'again-pause') 8 wait=171.7 eval_ms=154.9 encode_ms=102.4 wait_ms=50.9 build_ms=2.6 host_cpu_ms=24.9 graph_nodes=1032.0 L=16.0 range 121.22 231.44
+(512, 'ssd', 'first') 8 wait=64.7 eval_ms=49.3 encode_ms=31.3 wait_ms=19.7 build_ms=1.8 host_cpu_ms=24.7 graph_nodes=1032.0 L=16.0 range 48.42 83.58
+(512, 'ssd-store', 'again') 8 wait=38.9 eval_ms=33.6 encode_ms=16.1 wait_ms=16.9 build_ms=1.6 host_cpu_ms=12.4 graph_nodes=1104.0 L=16.0 range 19.85 78.81
+(512, 'ssd-store', 'again-pause') 8 wait=449.7 eval_ms=442.2 encode_ms=375.5 wait_ms=61.3 build_ms=2.0 host_cpu_ms=15.5 graph_nodes=1104.0 L=16.0 range 372.99 1043.32
+(512, 'ssd-store', 'first') 8 wait=413.2 eval_ms=403.2 encode_ms=382.2 wait_ms=17.7 build_ms=1.7 host_cpu_ms=19.7 graph_nodes=1104.0 L=16.0 range 318.45 566.22
+(2048, 'kept', 'again') 8 wait=53.7 eval_ms=40.0 encode_ms=18.8 wait_ms=20.1 build_ms=5.7 host_cpu_ms=14.7 graph_nodes=1032.0 L=16.0 range 47.1 66.62
+(2048, 'kept', 'again-pause') 8 wait=143.3 eval_ms=134.4 encode_ms=94.1 wait_ms=40.1 build_ms=1.7 host_cpu_ms=17.0 graph_nodes=1032.0 L=16.0 range 110.07 216.44
+(2048, 'kept', 'first') 8 wait=55.5 eval_ms=49.5 encode_ms=28.5 wait_ms=19.0 build_ms=1.1 host_cpu_ms=13.9 graph_nodes=1014.0 L=16.0 range 47.69 219.3
+(2048, 'kept-store', 'again') 8 wait=774.4 eval_ms=763.0 encode_ms=742.1 wait_ms=20.0 build_ms=5.5 host_cpu_ms=13.2 graph_nodes=1104.0 L=16.0 range 491.31 1149.69
+(2048, 'kept-store', 'again-pause') 8 wait=555.0 eval_ms=549.5 encode_ms=510.1 wait_ms=36.7 build_ms=1.0 host_cpu_ms=13.0 graph_nodes=1104.0 L=16.0 range 452.81 1229.59
+(2048, 'kept-store', 'first') 8 wait=59.9 eval_ms=51.2 encode_ms=37.5 wait_ms=19.4 build_ms=0.7 host_cpu_ms=13.0 graph_nodes=1014.0 L=16.0 range 46.2 871.77
+(2048, 'ssd', 'again') 8 wait=54.6 eval_ms=39.0 encode_ms=18.8 wait_ms=20.0 build_ms=4.1 host_cpu_ms=13.8 graph_nodes=1032.0 L=16.0 range 48.96 117.5
+(2048, 'ssd', 'again-pause') 8 wait=145.6 eval_ms=133.9 encode_ms=93.2 wait_ms=42.2 build_ms=2.0 host_cpu_ms=20.9 graph_nodes=1032.0 L=16.0 range 73.81 209.39
+(2048, 'ssd', 'first') 8 wait=181.6 eval_ms=134.2 encode_ms=91.0 wait_ms=40.1 build_ms=3.3 host_cpu_ms=39.4 graph_nodes=1032.0 L=16.0 range 71.14 217.31
+(2048, 'ssd-store', 'again') 8 wait=49.9 eval_ms=39.3 encode_ms=18.0 wait_ms=20.1 build_ms=6.2 host_cpu_ms=9.8 graph_nodes=1104.0 L=16.0 range 46.24 56.9
+(2048, 'ssd-store', 'again-pause') 8 wait=839.3 eval_ms=829.9 encode_ms=763.2 wait_ms=48.1 build_ms=1.1 host_cpu_ms=16.0 graph_nodes=1104.0 L=16.0 range 552.1 1502.44
+(2048, 'ssd-store', 'first') 8 wait=826.3 eval_ms=791.9 encode_ms=720.7 wait_ms=58.2 build_ms=2.4 host_cpu_ms=28.3 graph_nodes=1104.0 L=16.0 range 720.37 1175.32
+first_ms (512, 'kept', 'again') 50.2 range 42.8 65.4
+first_ms (512, 'kept', 'again-pause') 160.3 range 102.2 302.1
+first_ms (512, 'kept', 'first') 45.4 range 38.8 105.6
+first_ms (512, 'kept-store', 'again') 347.3 range 317.7 491.7
+first_ms (512, 'kept-store', 'again-pause') 420.8 range 356.4 690.8
+first_ms (512, 'kept-store', 'first') 46.4 range 36.1 72.3
+first_ms (512, 'ssd', 'again') 48.3 range 37.2 61.3
+first_ms (512, 'ssd', 'again-pause') 173.1 range 122.3 250.6
+first_ms (512, 'ssd', 'first') 257.8 range 173.9 420.8
+first_ms (512, 'ssd-store', 'again') 44.2 range 36.8 84.4
+first_ms (512, 'ssd-store', 'again-pause') 451.4 range 374.4 1045.6
+first_ms (512, 'ssd-store', 'first') 609.4 range 486.2 814.7
+first_ms (2048, 'kept', 'again') 54.8 range 48.1 67.4
+first_ms (2048, 'kept', 'again-pause') 144.4 range 111.0 217.6
+first_ms (2048, 'kept', 'first') 56.7 range 48.6 224.4
+first_ms (2048, 'kept-store', 'again') 775.8 range 492.4 1150.9
+first_ms (2048, 'kept-store', 'again-pause') 556.8 range 453.7 1231.4
+first_ms (2048, 'kept-store', 'first') 60.8 range 47.0 914.0
+first_ms (2048, 'ssd', 'again') 55.6 range 50.0 118.9
+first_ms (2048, 'ssd', 'again-pause') 147.1 range 75.1 210.4
+first_ms (2048, 'ssd', 'first') 1342.7 range 933.4 1508.5
+first_ms (2048, 'ssd-store', 'again') 50.8 range 47.3 58.1
+first_ms (2048, 'ssd-store', 'again-pause') 841.4 range 553.5 1504.5
+first_ms (2048, 'ssd-store', 'first') 2063.3 range 1748.3 2674.1
+wired pages (512, 'kept', 'first') -52305.5
+wired pages (512, 'kept-store', 'first') -52296.0
+wired pages (512, 'ssd', 'first') -1631.0
+wired pages (512, 'ssd-store', 'first') 48909.5
+wired pages (2048, 'kept', 'first') -4531.5
+wired pages (2048, 'kept-store', 'first') -6105.5
+wired pages (2048, 'ssd', 'first') -25655.5
+wired pages (2048, 'ssd-store', 'first') 69343.0
+512 O1 0.143  O2 0.382  O3 0.157  O4 +8.7 ms
+2048 O1 0.069  O2 0.173  O3 0.220  O4 +4.8 ms

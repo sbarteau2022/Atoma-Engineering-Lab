@@ -1,0 +1,24 @@
+PR-OWN-STATE: does a pass that resumes from a saved state stop waiting when it is handed a copy of that one state?
+2026-12-29, before any run. Provenance: written in this repository. Probe branch claude/own-state-m1, never merged: main with the change (branch
+claude/own-state, packet OWN-STATE), the test of PR-RESTORE-WAIT, and a switch for the way before (a file named by OM_PROBE_STATE_FROM_STORE).
+
+Why. PR-RESTORE-WAIT: a pass that reads one 20 MB state out of the store of all states, when nothing has just read the store, waits 0.4 s (512 ids) to
+0.86 s (2,048), blocked, while about 1.1 GB becomes wired. The store is one Metal buffer. The change copies the state's bytes into arrays of its own
+(20 MB, on the host) and names nothing of the store.
+
+What is run. GitHub's hosted M1, both checkpoints, 512 and 2,048 ids, 8 rounds and one that is not read, medians, a fresh driver an arm:
+  kept, kept-store   the prompt is in memory and comes again at once; -store is the way before
+  ssd, ssd-store     the same with the prompt pushed out to the SSD and taken back
+  and in every arm the same prompt twice more: `again` at once, `again-pause` after 1.2 s of rest.
+Read: `wait`, the driver's wait for the engine up to the first token, and first_ms.
+
+Predictions, at 2,048 ids, both checkpoints
+  O1  kept's `again` waits at most 0.3 of kept-store's.                                  80 %
+  O2  ssd's `again-pause` waits at most 0.5 of ssd-store's.                              75 %   (the page pool pays for the rest too, about 0.1 s)
+  O3  ssd's first wait is at most 0.5 of ssd-store's.                                    65 %
+  O4  where the way before is fast (ssd's `again`), the change waits at most 10 ms more. 85 %
+  O5  every arm gives the same tokens, and both ssd runs replay.                         97 %
+Rule. O5 fails: the change is dropped. O1, O2 and O4 hold: it goes to a pull request, whatever O3 says. O1 or O2 fails: the cause named in PR-RESTORE-WAIT is
+wrong or not the whole, and nothing goes to main from this run. O4 fails: it is reported first and no pull request is opened from this run.
+Whether the SSD is then worth its cost is not decided here; it stays off.
+Limits: a virtual GPU with 3 cores and 7 GB. A real M1 may hold its memory differently.
