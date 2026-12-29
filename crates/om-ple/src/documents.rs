@@ -301,4 +301,81 @@ mod tests {
         }
         assert!(!quoted_in(&rows, "Gravel | m3 | 17.5"), "{rows}");
     }
+
+    #[test]
+    fn a_fact_that_stands_in_a_line_is_not_said_twice() {
+        let shown = |json: &str| render(&om_json::parse(json.as_bytes()).unwrap(), json.as_bytes());
+        let facts = r#""facts":[
+            {"kind":"quantity","value":"3","unit":"m","extra":{}},
+            {"kind":"heading","value":"H","unit":"","extra":{"a": 1}}]"#;
+        let with = shown(&format!(r#"{{"lines":[{{"text":"3 m"}}],{facts}}}"#));
+        assert!(!with.contains("quantity"), "{with}");
+        assert!(with.contains("heading: H  {\"a\": 1}\n"), "{with}");
+        let without = shown(&format!("{{{facts}}}"));
+        assert!(without.contains("quantity: 3 m\n"), "{without}");
+    }
+
+    #[test]
+    fn the_end_of_the_error_text_is_read() {
+        let path = std::env::temp_dir().join(format!("om-ple-tail-{}", std::process::id()));
+        let mut said = vec![b'a'; ERROR_TAIL as usize];
+        said.extend(b"end");
+        std::fs::write(&path, &said).unwrap();
+        assert_eq!(tail(&path).unwrap(), said[3..]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Runs a reader that is a shell script, and reads a file with it.
+    fn read_with(script: &str, wall: Duration) -> Result<Reading, String> {
+        use std::os::unix::fs::PermissionsExt;
+        let stand = crate::stand::desk("x");
+        let python = stand.folder.join("reader.sh");
+        std::fs::write(&python, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let readers = Readers {
+            python,
+            folder: stand.folder.clone(),
+        };
+        let dir = stand.folder.join("read");
+        readers.read(&dir, "a.txt", b"x", Instant::now() + wall)
+    }
+
+    #[test]
+    fn what_a_reader_makes_is_taken_up_to_the_bound() {
+        let wall = Duration::from_secs(60);
+        // $7 is the folder for pictures.
+        let most = MOST_TAKEN;
+        let got = read_with(
+            &format!(r#"truncate -s {most} "$7/p.png"; echo '{{}}'"#),
+            wall,
+        );
+        assert_eq!(got.unwrap().pictures[0].1.len() as u64, most);
+        let printed = format!(
+            r#"printf '{{}}'; head -c {} /dev/zero | tr '\0' ' '"#,
+            most - 2
+        );
+        assert!(read_with(&printed, wall).is_ok());
+        for over in [
+            format!(r#"truncate -s {} "$7/p.png"; echo '{{}}'"#, most + 1),
+            format!("head -c {} /dev/zero", most + 1),
+        ] {
+            let why = read_with(&over, wall).err().unwrap();
+            assert!(why.contains("more than 32 MiB"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_reader_that_hangs_or_is_not_there_is_said_so() {
+        let why = read_with("sleep 20", Duration::from_millis(100)).err();
+        assert_eq!(why.unwrap(), "the document reader reached its deadline");
+        let readers = Readers {
+            python: "/no/such/python".into(),
+            folder: "/".into(),
+        };
+        let stand = crate::stand::desk("x");
+        let dir = stand.folder.join("read");
+        let why = readers.read(&dir, "a.txt", b"x", Instant::now() + SURVEY_WALL);
+        let why = why.err().unwrap();
+        assert!(why.starts_with("the reader could not be run: "), "{why}");
+    }
 }

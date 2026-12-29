@@ -683,3 +683,190 @@ pub fn integrate(desk: &Desk, name: &str) -> Result<String, String> {
         checked.said
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meter::Allocation;
+    use crate::packet::Role;
+    use crate::stand::{self, Stand};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_tail_starts_on_a_whole_character() {
+        for (text, most, end) in [("abc", 2, "bc"), ("abc", 9, "abc"), ("éé", 3, "é")] {
+            assert_eq!(tail(text, most), end, "{text} {most}");
+        }
+    }
+
+    #[test]
+    fn paths_go_in_lots_a_command_line_can_hold() {
+        const LOT: usize = 48 << 10;
+        // Each path counts its length and 8 once it is in a lot.
+        let cases: [(&[usize], &[usize]); 6] = [
+            (&[], &[]),
+            (&[100, 100, 100], &[3]),
+            (&[1000, LOT - 1008], &[2]),
+            (&[1000, LOT - 1007], &[1, 1]),
+            (&[LOT + 1, 5], &[1, 1]),
+            (&[5, LOT, 5], &[1, 1, 1]),
+        ];
+        for (lengths, sizes) in cases {
+            let paths: Vec<String> = lengths.iter().map(|n| "p".repeat(*n)).collect();
+            let got: Vec<usize> = lots(&paths).iter().map(|lot| lot.len()).collect();
+            assert_eq!(got, sizes, "{lengths:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_of_the_harness_that_fails_is_an_error() {
+        let stand = stand::desk("x");
+        let session = &stand.desk.session;
+        assert_eq!(must(session, "echo ok", 60).unwrap(), "ok\n");
+        let why = must(session, "echo no; exit 3", 60).unwrap_err();
+        assert_eq!(why, "exit_code=3: no");
+    }
+
+    #[test]
+    fn what_is_there_and_who_may_read_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let stand = stand::desk("x");
+        let session = &stand.desk.session;
+        let file = stand.file("a.csv", b"1\n");
+        let gone = format!("{}/none", stand.app());
+        let both = [file.clone(), gone];
+        assert_eq!(
+            present(session, &both).unwrap(),
+            std::slice::from_ref(&file)
+        );
+        let opening = Opening::default();
+        assert_eq!(opening.since(session, &both).unwrap(), Vec::<String>::new());
+
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let closed = shut(session, &both).unwrap();
+        assert_eq!((mode(), closed.open.len()), (0o600, 0));
+        drop(closed);
+        assert_eq!(mode(), 0o644);
+    }
+
+    #[test]
+    fn the_list_of_a_workspace_is_cut_at_its_bound() {
+        let stand = stand::desk("x");
+        for n in 0..MOST_FILES {
+            stand.file(&format!("f{n:03}"), b"");
+        }
+        let list = || files(&stand.desk.session, &stand.app(), &[]).unwrap();
+        assert_eq!(list().len(), MOST_FILES);
+        assert!(!list().iter().any(|l| l.starts_with("and ")));
+        stand.file("g1", b"");
+        stand.file("g2", b"");
+        let list = list();
+        assert_eq!(list.len(), MOST_FILES + 1);
+        assert_eq!(
+            list.last().unwrap(),
+            "and 2 more, which no input of yours names"
+        );
+    }
+
+    fn ran(stand: &Stand, packet: &Packet, command: &str, asked: Option<(u64, &str)>) -> Checked {
+        run(&stand.desk, packet, "It", command, asked).unwrap()
+    }
+
+    #[test]
+    fn a_program_gets_the_seconds_it_is_allowed_and_no_more() {
+        let mut stand = stand::desk("x");
+        let mut packet = stand.packet("frame", Role::Engineer, &[], "true");
+        let got = ran(&stand, &packet, "exit 124", None);
+        assert!(
+            got.said.starts_with("It ended with exit_code=124."),
+            "{}",
+            got.said
+        );
+        assert!(!got.passed);
+        let got = ran(&stand, &packet, "sleep 3", Some((1, ": because X")));
+        let said = "It was stopped after 1 s: because X. The end";
+        assert!(got.said.starts_with(said), "{}", got.said);
+        // Asked for no less than is allowed: the allowance is the reason.
+        packet.allocation.program_seconds = 1;
+        for asked in [None, Some((1, ": because X"))] {
+            let got = ran(&stand, &packet, "sleep 3", asked);
+            let said = "It was stopped after 1 s: no program here may take longer";
+            assert!(got.said.starts_with(said), "{asked:?}: {}", got.said);
+        }
+        // A task with short commands: half of what one may take is left.
+        stand.change().task.limits.exec_timeout_sec = 100;
+        packet.allocation.program_seconds = 600;
+        let got = ran(&stand, &packet, r"tr '\0' ' ' </proc/$PPID/cmdline", None);
+        assert!(got.said.contains("timeout -k 5 50 bash -c"), "{}", got.said);
+    }
+
+    #[test]
+    fn a_program_is_counted_as_it_ended_and_gets_what_time_is_left() {
+        let stand = stand::desk("x");
+        let mut packet = stand.packet("frame", Role::Engineer, &[], "true");
+        packet.allocation = Allocation {
+            program_minutes: 1,
+            ..Allocation::default()
+        };
+        let meter = stand
+            .desk
+            .meters
+            .open(&packet, Instant::now() + Duration::from_secs(600));
+        let count = |part: &str| assert!(meter.render().contains(part), "{}", meter.render());
+        ran(&stand, &packet, "true", None);
+        count("(0 failed, 0 of them out of time)");
+        ran(&stand, &packet, "false", None);
+        count("(1 failed, 0 of them out of time)");
+        // A few seconds of the minute are left: the reason asked with is not why.
+        meter.program(Duration::from_secs(56), How::Passed, "");
+        let got = ran(&stand, &packet, "sleep 9", Some((30, ": because X")));
+        assert!(
+            got.said.starts_with("It was stopped after "),
+            "{}",
+            got.said
+        );
+        assert!(!got.said.contains("because X"), "{}", got.said);
+        count("(2 failed, 1 of them out of time)");
+    }
+
+    #[test]
+    fn a_check_that_cannot_be_read_is_told_apart_from_one_that_fails() {
+        let stand = stand::desk("x");
+        let session = &stand.desk.session;
+        for (check, read) in [
+            ("true", true),
+            ("false", true),
+            ("echo 'one", false),
+            ("if true", false),
+        ] {
+            assert_eq!(readable(session, check).is_ok(), read, "{check}");
+        }
+    }
+
+    /// The user that may write anywhere is no wall.
+    #[test]
+    fn root_is_no_wall() {
+        let stand = stand::desk("x");
+        assert!(wall(&stand.desk.session, &stand.app(), 0).is_err());
+    }
+
+    /// What a check left running is ended with it.
+    #[test]
+    fn a_check_leaves_no_process_behind() {
+        let stand = stand::desk("x");
+        let command = "sleep 600 >/dev/null 2>&1 & echo $! > pid";
+        let packet = stand.packet("p", Role::Engineer, &[], command);
+        check(&stand.desk, &packet).unwrap();
+        let folder = format!("{}{}", packet.root, stand.desk.task.workdir);
+        let pid = std::fs::read_to_string(format!("{folder}/pid")).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        // A process that was killed is gone, or waits for its parent as `Z`.
+        let ended = || std::fs::read_to_string(&stat).map_or(true, |s| s.contains(") Z "));
+        let until = Instant::now() + Duration::from_secs(30);
+        while !ended() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended(), "{stat}");
+    }
+}

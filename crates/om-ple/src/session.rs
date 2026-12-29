@@ -790,7 +790,11 @@ fn idle(e: &tungstenite::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{parts, Task};
+    use super::{parts, Fault, Task};
+    use crate::packet::Role;
+    use crate::stand;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_long_log_goes_in_parts_the_evaluator_keeps_whole() {
@@ -831,5 +835,122 @@ mod tests {
             let e = Task::parse(task(servers).as_bytes()).unwrap_err();
             assert!(e.contains("`mcp_servers` is a") && e.contains(kind), "{e}");
         }
+    }
+
+    #[test]
+    fn a_limit_is_a_positive_number_or_the_task_is_refused() {
+        let with = |limits: &str| {
+            let task = format!(
+                r#"{{"type": "task", "protocol": 1, "session": "s", "instruction": "i",
+                "workdir": "/app", "limits": {limits}}}"#
+            );
+            Task::parse(task.as_bytes())
+        };
+        for (limits, taken) in [
+            (r#"{"exec_timeout_sec": 1}"#, true),
+            (r#"{"exec_timeout_sec": 0}"#, false),
+            (r#"{"exec_timeout_sec": -1}"#, false),
+            (r#"{"max_write_bytes": "9"}"#, false),
+            (r#"{"agent_timeout_sec": null}"#, true),
+            (r#"{"agent_timeout_sec": 0}"#, false),
+        ] {
+            assert_eq!(with(limits).is_ok(), taken, "{limits}");
+        }
+        let untimed = with(r#"{"agent_timeout_sec": null}"#).unwrap();
+        assert_eq!(untimed.limits.agent_timeout_sec, None);
+    }
+
+    /// No request leaves with a byte the shell or a file name cannot hold,
+    /// after its deadline, or for an agent that was stopped.
+    #[test]
+    fn a_request_is_refused_before_it_is_sent() {
+        let stand = stand::desk("t");
+        let session = stand.desk.session.clone();
+        assert!(session.exec("true\0", 5).is_err());
+        assert!(session.read_file("a\0").is_err());
+        assert!(session.write_file("a\0", b"x").is_err());
+        assert!(session.exec("true", 5).is_ok());
+        assert!(!session.over());
+
+        let mut late = session.clone();
+        late.deadline = Some(Instant::now());
+        assert!(matches!(late.exec("true", 5), Err(Fault::TimedOut)));
+        assert!(matches!(late.read_file("a"), Err(Fault::TimedOut)));
+
+        let packet = stand.packet("p", Role::Engineer, &[], "");
+        let meter = stand
+            .desk
+            .meters
+            .open(&packet, Instant::now() + Duration::from_secs(60));
+        let child = session.for_child("p").metered(meter.clone());
+        assert!(child.meter().is_some() && !child.over());
+        assert!(child.exec("true", 5).is_ok());
+        meter.halt("enough", true);
+        assert!(child.over() && !session.over());
+        assert!(matches!(child.exec("true", 5), Err(Fault::Stopped)));
+    }
+
+    /// The connection being over, however it ended, ends the handle's work.
+    #[test]
+    fn a_cancelled_or_closed_connection_is_over() {
+        for closed in [false, true] {
+            let stand = stand::desk("t");
+            let session = stand.desk.session.clone();
+            let shared = &session.shared;
+            let flag = if closed {
+                &shared.closed
+            } else {
+                &shared.cancelled
+            };
+            flag.store(true, Ordering::Relaxed);
+            assert!(session.over(), "closed: {closed}");
+        }
+    }
+
+    /// A cut file is put together again, or refused when the split does not
+    /// say cleanly where its pieces are.
+    #[test]
+    fn a_cut_file_is_read_whole_or_refused() {
+        let stand = stand::desk("t");
+        let session = stand.desk.session.clone();
+        let text = b"0123456789";
+        for name in ["part-a", "part-stand-says-failed", "part-stand-says-noisy"] {
+            session.write_file(name, text).unwrap();
+        }
+        let read = session.read_whole("part-a").unwrap();
+        assert_eq!((read.bytes.as_slice(), read.truncated), (&text[..], false));
+        for name in ["part-stand-says-failed", "part-stand-says-noisy"] {
+            let e = session.read_whole(name).unwrap_err();
+            assert!(
+                matches!(&e, Fault::Refused(why) if why.contains("split")),
+                "{name}: {e}"
+            );
+        }
+    }
+
+    /// A request may ask for less time than the margin its answer is given.
+    #[test]
+    fn a_short_post_is_sent() {
+        let stand = stand::desk("t");
+        let answer = stand.desk.session.post("http://a.test/", &[], b"", 5);
+        assert!(answer.is_err());
+    }
+
+    /// With every handle gone and no `done` sent, the evaluator hears the
+    /// last words, and a subagent's are never those.
+    #[test]
+    fn the_last_words_are_said_when_every_handle_is_gone() {
+        let stand = stand::desk("t");
+        let said = stand.folder.with_extension("done");
+        stand.desk.session.last_words("as far as this");
+        stand.desk.session.for_child("p").last_words("a part");
+        drop(stand);
+        let until = Instant::now() + Duration::from_secs(60);
+        while !said.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "as far as this");
+        let _ = std::fs::remove_file(said);
     }
 }

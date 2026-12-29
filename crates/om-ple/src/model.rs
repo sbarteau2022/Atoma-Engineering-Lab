@@ -412,11 +412,11 @@ impl StreamPort {
             ]);
         }
         if self.settings.cache_marks {
+            // The first message and the last, each once.
             let last = messages.len() - 1;
-            for at in [0, last] {
-                if at == 0 || last > 0 {
-                    mark(&mut messages[at]);
-                }
+            mark(&mut messages[0]);
+            if last > 0 {
+                mark(&mut messages[last]);
             }
         }
         let mut out = b"{\"model\":".to_vec();
@@ -925,5 +925,304 @@ mod tests {
             String::from_utf8(out).unwrap(),
             r#"{"content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}"#
         );
+    }
+
+    use crate::stand::{self, Stand};
+    use om_harness::ir::harness_loop::Sampling;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    fn port(stand: &Stand) -> StreamPort {
+        let settings = stand.desk.settings.clone();
+        let session = stand.desk.session.clone();
+        StreamPort::new(
+            settings,
+            "test-key",
+            &Proxies::default(),
+            session,
+            ImageShelf::default(),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn request(messages: Vec<Message>) -> ModelRequest {
+        ModelRequest {
+            messages,
+            tools: Vec::new(),
+            sampling: Sampling {
+                temperature_milli: 1000,
+                top_p_milli: 1000,
+                max_output_tokens: 4096,
+                seed: None,
+            },
+        }
+    }
+
+    fn assistant(text: &str, calls: &[&str]) -> Message {
+        Message::Assistant {
+            text: text.into(),
+            calls: calls
+                .iter()
+                .map(|id| CallRef {
+                    id: (*id).into(),
+                    name: b"f".to_vec(),
+                    raw_arguments: b"{}".to_vec(),
+                })
+                .collect(),
+            reasoning: None,
+        }
+    }
+
+    fn body(port: &StreamPort, messages: Vec<Message>) -> String {
+        let (body, _) = port.render(&request(messages), 16).unwrap();
+        String::from_utf8(body).unwrap()
+    }
+
+    #[test]
+    fn a_window_of_nothing_is_no_window() {
+        let why = read(&[
+            ("MODEL_NAME", "new"),
+            ("MODEL_BASE_URL", "https://h"),
+            ("OM_PLE_CONTEXT_WINDOW", "0"),
+        ]);
+        assert!(why.unwrap_err().contains("not a positive whole number"));
+    }
+
+    #[test]
+    fn a_reply_in_the_history_says_what_it_held() {
+        let stand = stand::desk("x");
+        let port = port(&stand);
+        for (message, content) in [
+            (assistant("", &["a"]), r#""content":null"#),
+            (assistant("", &[]), r#""content":"(cut off)""#),
+            (assistant("t", &[]), r#""content":"t""#),
+        ] {
+            let said = body(&port, vec![message]);
+            assert!(said.contains(content), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_first_and_the_last_message_are_marked_once_each() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        port.settings.cache_marks = true;
+        let user = |t: &str| Message::User(t.into());
+        for (messages, marks) in [
+            (vec![user("a")], 1),
+            (vec![user("a"), user("b"), user("c")], 2),
+        ] {
+            let said = body(&port, messages);
+            assert_eq!(said.matches("cache_control").count(), marks, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_mark_is_put_beside_what_is_not_text() {
+        for (content, marked) in [
+            (
+                Held::Text(String::new()),
+                r#"{"content":"","cache_control":{"type":"ephemeral"}}"#,
+            ),
+            (
+                Held::List(vec![Held::Map(Vec::new())]),
+                r#"{"content":[{"cache_control":{"type":"ephemeral"}}]}"#,
+            ),
+        ] {
+            let mut m = vec![("content".to_string(), content)];
+            mark(&mut m);
+            let mut out = Vec::new();
+            Held::Map(m).write(&mut out);
+            assert_eq!(String::from_utf8(out).unwrap(), marked);
+        }
+    }
+
+    #[test]
+    fn pictures_past_the_most_are_left_out_from_the_oldest() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        let keys: Vec<String> = (0..25u8)
+            .map(|n| port.shelf.put("image/png", &[n]))
+            .collect();
+        port.refused.insert(keys[24].clone());
+        let results = keys
+            .iter()
+            .map(|key| Message::ToolResult {
+                call_id: b"c".to_vec(),
+                text: crate::tools::image_line(key, "image/png", 1).into_bytes(),
+            })
+            .collect();
+        let (said, shown) = port.render(&request(results), 16).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        let sent: Vec<bool> = keys.iter().map(|k| shown.contains(k)).collect();
+        let want: Vec<bool> = (0..25).map(|n| (10..24).contains(&n)).collect();
+        assert_eq!(sent, want);
+        assert_eq!(said.matches("data:image/png").count(), 14);
+        assert_eq!(said.matches("The pictures of the tool results").count(), 1);
+        assert_eq!(said.matches("Not shown, because refused").count(), 1);
+        // With none refused, and with all refused.
+        port.refused.clear();
+        assert!(!body_of_one(&port, &keys[0]).contains("Not shown"));
+        port.refused.insert(keys[0].clone());
+        assert!(!body_of_one(&port, &keys[0]).contains("The pictures of"));
+    }
+
+    fn body_of_one(port: &StreamPort, key: &str) -> String {
+        let text = crate::tools::image_line(key, "image/png", 1).into_bytes();
+        body(
+            port,
+            vec![Message::ToolResult {
+                call_id: b"c".to_vec(),
+                text,
+            }],
+        )
+    }
+
+    #[test]
+    fn what_a_failure_changes_in_the_next_request() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        let refused = |kind| Failed::Refused(ModelError::new(kind, "no"));
+        let empty = || Failed::Empty(ModelError::new(ModelFailureKind::ServerError, "e"));
+        let none = HashSet::new();
+        let new: HashSet<String> = ["p".to_string()].into();
+        let mut tried = Tried::default();
+        assert!(port.change(&empty(), &none, &none, &mut tried, true));
+        assert!(port.silent && !port.change(&empty(), &none, &none, &mut tried, true));
+        // A reply without usage is asked for whole, once.
+        let silent = || Failed::NoUsage(ModelError::new(ModelFailureKind::ServerError, "u"));
+        assert!(port.change(&silent(), &none, &none, &mut tried, true));
+        assert!(port.whole && !port.change(&silent(), &none, &none, &mut tried, true));
+        // The temperature goes first, once.
+        let bad = refused(ModelFailureKind::BadRequest);
+        assert!(port.change(&bad, &new, &none, &mut tried, true));
+        assert!(port.no_temperature && port.refused.is_empty());
+        // Then the new pictures, then the same again, then all of them.
+        assert!(port.change(&bad, &new, &none, &mut tried, true));
+        assert_eq!(port.refused, new);
+        assert!(port.change(&bad, &new, &none, &mut tried, true));
+        assert!(tried.again && port.refused.is_empty());
+        assert!(port.change(&bad, &none, &none, &mut tried, true));
+        assert!(!port.change(&bad, &new, &none, &mut tried, true));
+        // Pictures the endpoint has taken before are not the new ones.
+        let mut tried = Tried::default();
+        port.taken.clone_from(&new);
+        let other = refused(ModelFailureKind::Unsupported);
+        assert!(port.change(&other, &new, &none, &mut tried, false));
+        assert!(!tried.without_new && !tried.again && tried.without_all);
+    }
+
+    #[test]
+    fn no_call_is_made_when_it_may_not_be() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        let mut seen = Seen::new(Digest32::ZERO);
+        let timed_out =
+            |port: &mut StreamPort, ends, seen: &mut Seen| match port.ask(b"{}", ends, seen) {
+                Err(e) => e.error().kind == ModelFailureKind::TimedOut,
+                Ok(_) => false,
+            };
+        // Nothing listens on the port: a call that is made fails otherwise.
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(!timed_out(&mut port, later, &mut seen));
+        assert!(timed_out(&mut port, Instant::now(), &mut seen));
+        let packet = stand.packet("frame", crate::packet::Role::Engineer, &[], "true");
+        let meter = stand.desk.meters.open(&packet, later);
+        meter.halt("x", true);
+        port.session = port.session.metered(meter);
+        assert!(timed_out(&mut port, later, &mut seen));
+    }
+
+    /// An endpoint that answers its n-th request with `answer(n)` and counts
+    /// them.
+    fn endpoint(
+        port: &mut StreamPort,
+        answer: impl Fn(usize) -> (u16, &'static str) + Send + 'static,
+    ) -> Arc<Mutex<usize>> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        port.egress = Egress::new(&url, "test-key", &Proxies::default()).unwrap();
+        let count = Arc::new(Mutex::new(0));
+        let counted = count.clone();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim_end().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.strip_prefix("Content-Length: ") {
+                        len = v.trim_end().parse().unwrap();
+                    }
+                }
+                reader.read_exact(&mut vec![0; len]).unwrap();
+                *counted.lock().unwrap() += 1;
+                let (status, text) = answer(n);
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}",
+                    text.len()
+                );
+            }
+        });
+        count
+    }
+
+    #[test]
+    fn a_full_context_is_asked_again_twice_with_less_to_write() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        let asked = endpoint(&mut port, |_| {
+            (400, r#"{"error":{"code":"context_length_exceeded"}}"#)
+        });
+        let got = port.complete(&request(vec![Message::User(b"u".to_vec())]), 20_000);
+        assert_eq!(got.unwrap_err().kind, ModelFailureKind::ContextLength);
+        assert_eq!(*asked.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn an_id_left_out_or_given_twice_is_the_ports_own() {
+        let stand = stand::desk("x");
+        let mut port = port(&stand);
+        const REPLY: &str = r#"{"choices":[{"message":{"tool_calls":[
+            {"index":0,"id":"x","function":{"name":"f","arguments":"{}"}},
+            {"index":1,"function":{"name":"g","arguments":"{}"}},
+            {"index":1,"id":"x","function":{}},
+            {"index":2,"function":{"name":"h","arguments":"{}"}}]},"finish_reason":"tool_calls"}],
+            "usage":{"prompt_tokens":1,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":1}}}"#;
+        endpoint(&mut port, |_| (200, REPLY));
+        let messages = vec![Message::User(b"u".to_vec())];
+        let reply = port.complete(&request(messages), 20_000).unwrap();
+        let first = &reply.calls[0].call.id;
+        let ids: Vec<String> = port.kept[first]
+            .calls
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids, ["x", "r1_1", "r1_2"]);
+        // The count of the cache is read from a whole reply too.
+        assert_eq!(details(REPLY.as_bytes(), false).cached, Some(1));
+        let streamed = format!(
+            "data: {}\r\n\r\ndata: {{\"choices\":[]}}\r\n\r\n",
+            REPLY.replace('\n', " ")
+        );
+        assert_eq!(details(streamed.as_bytes(), true).cached, Some(1));
+    }
+
+    /// What is done next follows from why a call failed.
+    #[test]
+    fn a_failure_is_known_by_its_kind_and_its_words() {
+        let of = |kind, why: &str| Failed::from(ModelError::new(kind, why));
+        let bad = of(ModelFailureKind::BadRequest, NO_USAGE);
+        assert!(matches!(bad, Failed::Refused(_)));
+        let silent = of(ModelFailureKind::ServerError, NO_USAGE);
+        assert!(matches!(silent, Failed::NoUsage(_)));
+        let other = of(ModelFailureKind::ServerError, "it broke");
+        assert!(matches!(other, Failed::Other(_)));
     }
 }
