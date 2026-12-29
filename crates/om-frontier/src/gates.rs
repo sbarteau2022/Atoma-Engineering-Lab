@@ -207,6 +207,14 @@ pub fn regressed(
     None
 }
 
+/// A gate name or an order id: 1 to 64 bytes of `[A-Za-z0-9_-]`.
+pub(crate) fn plain_name(name: &[u8]) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
 /// Checks of a gate list (C88): names valid and unique, a time limit on every
 /// gate, a `min` only beside a metric, no program or argument naming a path in
 /// `scope`, and at least one visible gate when `need_visible`. A word is read
@@ -224,13 +232,7 @@ pub fn check_gates(
     let roots = [Some(normal(&root)), real(&root)];
     let mut seen: Vec<&[u8]> = Vec::new();
     for g in gates {
-        if g.name.is_empty()
-            || g.name.len() > 64
-            || !g
-                .name
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-        {
+        if !plain_name(&g.name) {
             return Err(format!(
                 "gate name `{}` is not 1..=64 bytes of [A-Za-z0-9_-]",
                 String::from_utf8_lossy(&g.name)
@@ -304,4 +306,110 @@ pub fn check_readings(gates: &[Gate], readings: &[GateReading]) -> Result<(), Om
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gate(name: &str) -> Gate {
+        Gate {
+            name: name.into(),
+            program: b"true".to_vec(),
+            args: Vec::new(),
+            metric: None,
+            min: None,
+            repeats: 1,
+            holdout: false,
+            timeout_millis: 1,
+        }
+    }
+
+    #[test]
+    fn a_metric_is_the_last_finite_number_of_its_own_line() {
+        for (out, want) in [
+            ("m=1", Some(1.0)),
+            ("m=1\nm= 2 \r\n", Some(2.0)),
+            ("m=1\nm=inf\nm=x", Some(1.0)),
+            ("m", None),
+            ("mm=1", None),
+            ("x=1", None),
+            ("m:1", None),
+        ] {
+            assert_eq!(metric_value(out.as_bytes(), b"m"), want, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn a_reading_is_the_mean_and_the_spread_of_runs_that_all_passed() {
+        let read = |metric: bool, min: Option<f64>, ok: bool, values: &[f64]| {
+            let mut g = gate("g");
+            g.metric = metric.then(|| b"m".to_vec());
+            g.min = min;
+            let r = reading_from(&g, ok, values, GateEnd::Exited(0), b"");
+            (r.passed, r.value, r.noise)
+        };
+        assert_eq!(read(true, None, true, &[1.0, 4.0]), (true, Some(2.5), 3.0));
+        assert_eq!(read(true, None, false, &[1.0]), (false, None, 0.0));
+        assert_eq!(read(true, None, true, &[]), (false, None, 0.0));
+        assert_eq!(read(false, None, true, &[1.0]), (true, None, 0.0));
+        assert_eq!(read(false, None, false, &[]), (false, None, 0.0));
+        assert_eq!(read(true, Some(2.0), true, &[2.0]), (true, Some(2.0), 0.0));
+        assert_eq!(read(true, Some(2.0), true, &[1.0]), (false, Some(1.0), 0.0));
+    }
+
+    #[test]
+    fn a_fall_within_the_baselines_noise_is_no_regression() {
+        let read = |name: &str, value: f64, noise: f64| {
+            let mut r = reading_from(&gate(name), true, &[], GateEnd::Exited(0), b"");
+            r.value = Some(value);
+            r.noise = noise;
+            r
+        };
+        let reference = [read("b", 5.0, 9.0)];
+        let baseline = [read("a", 0.0, 9.0), read("b", 0.0, 1.0)];
+        let fell = |to: f64| regressed(&reference, &[read("b", to, 9.0)], &baseline).is_some();
+        assert!(!fell(4.0));
+        assert!(fell(3.5));
+        assert!(regressed(&reference, &[], &baseline)
+            .unwrap()
+            .contains("no reading"));
+    }
+
+    #[test]
+    fn a_gate_list_is_checked_gate_by_gate() {
+        let t = Path::new("/nonexistent");
+        let check = |gates: &[Gate], need: bool| {
+            check_gates(gates, &[b"src".to_vec()], t, need)
+                .err()
+                .unwrap_or_default()
+        };
+        let one = |g: Gate| check(&[g], false);
+        assert_eq!(one(gate("A-b_1")), "");
+        assert_eq!(one(gate(&"a".repeat(64))), "");
+        for bad in ["", "a b", "a.b", &"a".repeat(65)] {
+            assert!(one(gate(bad)).contains("is not 1..=64"), "{bad:?}");
+        }
+        assert!(check(&[gate("a"), gate("a")], false).contains("twice"));
+        let mut g = gate("a");
+        g.min = Some(1.0);
+        assert!(one(g.clone()).contains("min and no metric"));
+        g.metric = Some(b"m".to_vec());
+        assert_eq!(one(g), "");
+        let mut held = gate("a");
+        held.holdout = true;
+        assert!(check(&[held.clone()], true).contains("visible"));
+        assert_eq!(check(&[held], false), "");
+        assert_eq!(check(&[gate("a")], true), "");
+    }
+
+    #[test]
+    fn readings_are_the_gates_by_name_and_number() {
+        let read = |n: &str| reading_from(&gate(n), true, &[], GateEnd::Exited(0), b"");
+        let gates = [gate("a"), gate("b")];
+        assert!(check_readings(&gates, &[read("a"), read("b")]).is_ok());
+        assert!(check_readings(&gates, &[read("a")]).is_err());
+        assert!(check_readings(&gates, &[read("b"), read("a")]).is_err());
+        assert!(check_readings(&gates[..1], &[read("a"), read("b")]).is_err());
+    }
 }

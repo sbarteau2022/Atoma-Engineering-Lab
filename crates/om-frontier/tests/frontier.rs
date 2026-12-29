@@ -1384,3 +1384,67 @@ fn a_rollback_takes_the_folders_the_order_made() {
     assert!(!target.join("src/new").exists());
     assert!(target.join("src").is_dir());
 }
+
+/// A peer that rejects and keeps the trait's own reason, which is none.
+struct Silent(Peer);
+
+impl FrontierPorts for Silent {
+    fn stage(&mut self, req: &StageRequest) -> Result<StageAnswer, OmError> {
+        self.0.stage(req)
+    }
+    fn approve(
+        &mut self,
+        stage: Stage,
+        attempt: u8,
+        document: &[u8],
+    ) -> Result<Option<Approval>, OmError> {
+        self.0.approve(stage, attempt, document)
+    }
+    fn plan(&mut self, req: &PlanRequest) -> Result<PlanAnswer, OmError> {
+        self.0.plan(req)
+    }
+    fn work(&mut self, req: &OrderRequest, copy: &Path) -> Result<WorkAnswer, OmError> {
+        self.0.work(req, copy)
+    }
+    fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError> {
+        self.0.review(req)
+    }
+    fn redesign(
+        &mut self,
+        round: u32,
+        design: &[u8],
+        lessons: &[Vec<u8>],
+    ) -> Result<(Vec<u8>, Usage), OmError> {
+        self.0.redesign(round, design, lessons)
+    }
+}
+
+#[test]
+fn a_rejection_with_no_reason_says_who_rejected() {
+    let (_r, target, skills) = world("silent");
+    let mut peer = Silent(Peer::new(Vec::new()));
+    peer.0.owner = Owner::RejectFirst(Stage::Research);
+    peer.0.kill = Some("audit");
+    let mut set = SkillSet::new(vec![skills]);
+    let mut runner = gates(&target);
+    assert!(run(&target, &spec(), &mut set, &mut peer, &mut runner).is_err());
+    let second = &peer.0.feedback[1];
+    assert_eq!((second.0, second.1), (Stage::Research, 2));
+    let reason = second.2.as_deref().unwrap_or_default();
+    assert_eq!(reason, b"rejected by the owner");
+}
+
+#[test]
+fn a_rollback_leaves_an_empty_folder_the_target_had() {
+    let (_r, target, skills) = world("empty-folder");
+    fs::create_dir_all(target.join("src/empty")).unwrap();
+    let mut peer = Peer::new(vec![Work::Set(0)]);
+    peer.allow = vec![b"src".to_vec()];
+    peer.hook = Some(|copy| {
+        fs::create_dir_all(copy.join("src/empty")).unwrap();
+        fs::write(copy.join("src/empty/new"), "n").unwrap();
+    });
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert!(!target.join("src/empty/new").exists());
+    assert!(target.join("src/empty").is_dir(), "{:?}", verdicts(&target));
+}

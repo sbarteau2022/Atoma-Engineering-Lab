@@ -11,10 +11,12 @@ A3  HALF. No byte of a log differs, but codec.rs lost 20 lines, not 40.
 A4  HOLDS. 414 MiB at the peak in a target with 100 MiB of build output, and 312 MiB after the first fixes; build output is no longer read since.
 List B is a forecast to the end of 2028 and stands open.
 
-TESTS: 37, none ignored. om-harness-model, its one dependent: 508 pass, 5 ignored.
-SIZE: src 3,724 lines before, 3,958 now.
+TESTS: 60, none ignored. om-harness-model, its one dependent: 510 pass, 5 ignored.
+SIZE: src 3,724 lines before, 4,599 now, 641 more than after the fixes, nearly all of it tests.
 MATH: floats in the readings of gates; no certificate.
-PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
+PLANTED FAULTS: on GitHub, 121 of 507 went unnoticed. Checked here on those, 2 go unnoticed, and both change nothing: an empty
+approval reason where the reason is empty already, and `^` for `|` between two numbers with no bit in common. One more only makes a
+test hang. The two readers of a plain file name became one function, and a length bound that could not apply was removed.
 LIMITS, stated: the target is read before a merge and not locked. A gate word that holds a path inside a longer text is not seen. Over many
 merges a metric may fall by more than the baseline's noise.
 
