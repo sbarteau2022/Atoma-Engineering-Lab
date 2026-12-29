@@ -867,6 +867,12 @@ impl Driver {
         self.pipe.set_room(Some(room));
     }
 
+    /// For tests: waits until every restore point is a file.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn flush_restore_points(&mut self) -> Result<(), OmError> {
+        self.pipe.flush_restore_points()
+    }
+
     /// Context pages the receipt recorder read and digested, and digests it
     /// reused because the page was not written since (packet B1-REC).
     pub fn page_digest_counts(&self) -> (u64, u64) {
@@ -991,7 +997,33 @@ impl Driver {
     /// are journaled, the five logs are written from the journal and the
     /// manifest after them, and the journal is removed; the files are then
     /// the ones written without one.
+    ///
+    /// Restore points still being written are waited for. One that could not
+    /// be written is refused by name, after the run is written: every token of
+    /// it was served, and none came from that file.
     pub fn finish(mut self, dir: &Path) -> Result<RunRecord, OmError> {
+        let points = self.close_restore_points();
+        let run = self.write(dir);
+        let Err(why) = points else { return run };
+        let run = match run {
+            Ok(r) => format!("written in {}", r.dir.display()),
+            Err(e) => format!("not written: {e}"),
+        };
+        Err(refuse(
+            "drive.finish",
+            "a restore point could not be written",
+            format!("why=\"{why}\", run=\"{run}\""),
+        ))
+    }
+
+    /// Waits until every restore point is a file, ends their writer, and
+    /// returns the first write that failed. [`Driver::finish`] does this; a
+    /// run that ends without a record calls it itself.
+    pub fn close_restore_points(&mut self) -> Result<(), OmError> {
+        self.pipe.close_restore_points()
+    }
+
+    fn write(mut self, dir: &Path) -> Result<RunRecord, OmError> {
         let ms = self.cfg.ms_per_tick;
         let Some(journal) = self.pipe.journal() else {
             let logs = self.pipe.into_logs()?;

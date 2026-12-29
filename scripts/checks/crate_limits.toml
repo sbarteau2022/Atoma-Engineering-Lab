@@ -204,7 +204,10 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
 # memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
 # 19200 -> 19450 with the crate audit of 2026-12-29 and its review (journal.rs, front.rs, run.rs). The count is 19,431.
-src_lines = 19450
+# 19200 -> 19700, packet MEM-9 (ONE_MIND.md 3.5.6), 2026-12-29: the restore folder's writer thread and what a write that failed
+# does to every later call and to the end of a run, half of it tests. The count is 19,565.
+# 19700 -> 20000 where the two met, 2026-12-29. The count is 19,931.
+src_lines = 20000
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the

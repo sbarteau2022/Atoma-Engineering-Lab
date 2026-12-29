@@ -1,0 +1,45 @@
+8bit replays 12 token sets {512: 1, 1024: 1, 2048: 1}
+8bit 512 main read512 n 8 first 498 (490-504) load 0 spill 0 restore 0 hits {'0'}
+8bit 512 main lost n 8 first 637 (622-692) load 5041 spill 0 restore 0 hits {'0'}
+8bit 512 main ssd n 8 first 1448 (1268-1846) load 7969 spill 3856 restore 120 hits {'512'}
+8bit 512 thread read512 n 8 first 494 (483-499) load 0 spill 0 restore 0 hits {'0'}
+8bit 512 thread lost n 8 first 645 (620-695) load 5076 spill 0 restore 0 hits {'0'}
+8bit 512 thread ssd n 8 first 495 (337-631) load 5246 spill 318 restore 53 hits {'512'}
+8bit 512 T2 thread/main 0.342 | T3 load ssd/lost 1.033 (main 1.581) | T4 ssd/read512 1.002 (main 2.910)
+8bit 1024 main read512 n 8 first 976 (967-980) load 0 spill 0 restore 0 hits {'0'}
+8bit 1024 main lost n 8 first 1280 (1209-1347) load 4982 spill 0 restore 0 hits {'0'}
+8bit 1024 main ssd n 8 first 2174 (1930-3241) load 8581 spill 5240 restore 145 hits {'1024'}
+8bit 1024 thread read512 n 8 first 966 (947-1030) load 0 spill 0 restore 0 hits {'0'}
+8bit 1024 thread lost n 8 first 1291 (1268-1484) load 5010 spill 0 restore 0 hits {'0'}
+8bit 1024 thread ssd n 8 first 743 (622-863) load 5278 spill 627 restore 74 hits {'1024'}
+8bit 1024 T2 thread/main 0.342 | T3 load ssd/lost 1.053 (main 1.723) | T4 ssd/read512 0.769 (main 2.229)
+8bit 2048 main read512 n 8 first 1912 (1880-1938) load 0 spill 0 restore 0 hits {'0'}
+8bit 2048 main lost n 8 first 2611 (2538-2655) load 10473 spill 0 restore 0 hits {'0'}
+8bit 2048 main ssd n 8 first 4622 (3443-4819) load 19119 spill 12005 restore 230 hits {'2048'}
+8bit 2048 thread read512 n 8 first 1934 (1896-1963) load 0 spill 0 restore 0 hits {'0'}
+8bit 2048 thread lost n 8 first 2717 (2631-2962) load 10840 spill 0 restore 0 hits {'0'}
+8bit 2048 thread ssd n 8 first 2045 (1696-2355) load 12169 spill 2129 restore 163 hits {'2048'}
+8bit 2048 T2 thread/main 0.442 | T3 load ssd/lost 1.123 (main 1.826) | T4 ssd/read512 1.058 (main 2.418)
+4bit replays 12 token sets {512: 1, 1024: 1, 2048: 1}
+4bit 512 main read512 n 8 first 498 (493-518) load 0 spill 0 restore 0 hits {'0'}
+4bit 512 main lost n 8 first 653 (629-694) load 4982 spill 0 restore 0 hits {'0'}
+4bit 512 main ssd n 8 first 1418 (1186-1624) load 8002 spill 3923 restore 128 hits {'512'}
+4bit 512 thread read512 n 8 first 489 (481-569) load 0 spill 0 restore 0 hits {'0'}
+4bit 512 thread lost n 8 first 668 (619-791) load 5084 spill 0 restore 0 hits {'0'}
+4bit 512 thread ssd n 8 first 505 (412-773) load 5393 spill 340 restore 62 hits {'512'}
+4bit 512 T2 thread/main 0.357 | T3 load ssd/lost 1.061 (main 1.606) | T4 ssd/read512 1.033 (main 2.847)
+4bit 1024 main read512 n 8 first 970 (959-988) load 0 spill 0 restore 0 hits {'0'}
+4bit 1024 main lost n 8 first 1267 (1238-1310) load 5008 spill 0 restore 0 hits {'0'}
+4bit 1024 main ssd n 8 first 2558 (2250-2683) load 9132 spill 5991 restore 160 hits {'1024'}
+4bit 1024 thread read512 n 8 first 956 (952-986) load 0 spill 0 restore 0 hits {'0'}
+4bit 1024 thread lost n 8 first 1304 (1209-1523) load 5028 spill 0 restore 0 hits {'0'}
+4bit 1024 thread ssd n 8 first 824 (723-1248) load 5303 spill 672 restore 136 hits {'1024'}
+4bit 1024 T2 thread/main 0.322 | T3 load ssd/lost 1.055 (main 1.823) | T4 ssd/read512 0.862 (main 2.638)
+4bit 2048 main read512 n 8 first 1914 (1886-1975) load 0 spill 0 restore 0 hits {'0'}
+4bit 2048 main lost n 8 first 2564 (2523-2705) load 10184 spill 0 restore 0 hits {'0'}
+4bit 2048 main ssd n 8 first 4432 (3729-5662) load 19484 spill 12742 restore 249 hits {'2048'}
+4bit 2048 thread read512 n 8 first 1926 (1894-1957) load 0 spill 0 restore 0 hits {'0'}
+4bit 2048 thread lost n 8 first 2653 (2455-2939) load 10654 spill 0 restore 0 hits {'0'}
+4bit 2048 thread ssd n 8 first 2044 (1784-2663) load 11430 spill 1994 restore 172 hits {'2048'}
+4bit 2048 T2 thread/main 0.461 | T3 load ssd/lost 1.073 (main 1.913) | T4 ssd/read512 1.061 (main 2.316)
+{'T1': True, 'T2': True, 'T3': True, 'T4': False}
