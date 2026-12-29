@@ -40,14 +40,14 @@ APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): 387 tests pass, none
 
 PLANTED FAULTS (GitHub: 246 of 1,872 unnoticed, 12 out of time; 258 lines judged here)
   Where each of the 258 stands after the work:
-    185  a test now fails
+    191  a test now fails
       9  the tests hang, which the run counts as noticed by time: draft_walk walk; ids head; relay_report recall_walk (3);
          sse next; tools visit_map; backend carry and cancel_departed
      16  gone with code that was removed
       1  does not compile when planted here (relay.rs tls)
      16  still unnoticed, below
      20  in tap.rs mod live and the mlx build of `tap::run`: not compiled here
-     11  in mlx.rs, below
+      5  in mlx.rs, below
   How it was checked: cargo mutants on the listed faults, in several runs (the machine was shared with other runs, and two
   runs reached their time limit); the last tls, width_store, tap and forced_reply faults were planted by hand, one at a
   time, against the named test. Not one run over all 258 with the final tree.
@@ -64,14 +64,14 @@ PLANTED FAULTS (GitHub: 246 of 1,872 unnoticed, 12 out of time; 258 lines judged
   relay.rs AbortOnDrop (the HTTP library closes the connection itself once its sender goes); intake.rs `need >=
   capacity` (takes a larger share of the body budget than needed when a body exactly fills its buffer).
 
-  mlx.rs (11): all but one block of this file is compiled without the mlx feature, so these are not "not compiled". Six are
-  private planning functions (fixed_units, Proven::on, executor_runs twice, plan_sourced twice) that a unit test could
-  reach, but the source-line limit has 4 lines left; five need a device (check_told_arch, served_kernels,
-  attached_entries, attach_checkpoint, start). NOT DONE.
+  mlx.rs (11): all but one block of this file is compiled without the mlx feature. Six are private planning rules
+  (fixed_units, Proven::on, executor_runs twice, plan_sourced twice); each has a unit test now, and each fault planted by
+  hand fails it. Five need a device and stay (check_told_arch, served_kernels, attached_entries, attach_checkpoint,
+  start).
 
   Code removed with the faults: `PartialEq`/`Eq` on the relay, the TLS edge and the server's HTTP settings; a redundant
   branch in the text stream's end; two needless `+ 1` / default forms; an unused count in the report's harness part. The
   scope-store check moved from main.rs to TextEdge::check_table. No behaviour change. No bug found.
-  Tests: om-server 421 passed, 13 ignored; relay, relay_proxy and tls with upstream-tls 51 passed, 1 ignored; om-seal,
+  Tests: om-server 425 passed, 13 ignored; relay, relay_proxy and tls with upstream-tls 51 passed, 1 ignored; om-seal,
   om-reuse and om-harness-model 627 passed, 5 ignored (one timing test of om-harness-model failed once under load and passed
-  on the full rerun). Clippy clean, also with upstream-tls. Source lines: 27,196 of 27,200.
+  on the full rerun). Clippy clean, also with upstream-tls. Source lines: 27,297 of 27,300.

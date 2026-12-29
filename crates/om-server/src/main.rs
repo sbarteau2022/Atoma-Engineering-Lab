@@ -1112,6 +1112,7 @@ fn scope_table_matches(
         .check_table(store.pieces(), dir)
 }
 
+/// A count of at least 1.
 fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     match v.parse::<u32>() {
         Ok(n) if n >= 1 => Ok(n),
