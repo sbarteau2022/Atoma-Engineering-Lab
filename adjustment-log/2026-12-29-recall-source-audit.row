@@ -1,1 +1,0 @@
-| 2026-12-29 | §8.4.52 joins lane R source attribution, acceptance belief and stream deletion in verified replay. The TIT experiments and their regression checks are in-tree. | The owner asked to integrate the experiment. Verified passes provide evidence about token acceptance. Speculative recombination lost the validation comparison and stays offline. |
