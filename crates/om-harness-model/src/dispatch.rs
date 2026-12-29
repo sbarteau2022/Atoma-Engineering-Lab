@@ -1307,6 +1307,23 @@ fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
 
 // --------------------------------------------------------------- the copies
 
+/// Puts `bytes` at `to`, its folders made, with the permission bits of
+/// `like`.
+pub(crate) fn put_as(to: &Path, bytes: &[u8], like: Option<&Path>) -> Result<(), String> {
+    let cannot =
+        |what: &str, at: &Path, e: std::io::Error| format!("cannot {what} {}: {e}", at.display());
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| cannot("create", parent, e))?;
+    }
+    fs::write(to, bytes).map_err(|e| cannot("write", to, e))?;
+    if let Some(like) = like {
+        let meta = fs::metadata(like).map_err(|e| cannot("read the permissions of", like, e))?;
+        fs::set_permissions(to, meta.permissions())
+            .map_err(|e| cannot("set the permissions of", to, e))?;
+    }
+    Ok(())
+}
+
 /// Copies the files `m` lists from `from` to `to` (which must not hold
 /// anything yet), reading each through the workspace port, and proves the
 /// copy: its manifest under `scope` must be `m`.
@@ -1317,18 +1334,7 @@ fn copy_tree(from: &Path, m: &Manifest, to: &Path, scope: &Scope) -> Result<Dige
         let bytes = src
             .read(&e.path, READ_LIMIT)
             .map_err(|f| format!("cannot copy {rel}: {f:?}"))?;
-        let target = to.join(&rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        fs::write(&target, &bytes)
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        let mode = fs::symlink_metadata(src.root().join(&rel))
-            .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
-            .permissions();
-        fs::set_permissions(&target, mode)
-            .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
+        put_as(&to.join(&rel), &bytes, Some(&src.root().join(&rel)))?;
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let copy = scope.manifest(to)?;
@@ -1383,20 +1389,7 @@ fn write_merged(
                 (bytes, Some(trees[i].1.join(&rel)))
             }
         };
-        let target = to.join(&rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        fs::write(&target, &bytes)
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        if let Some(from) = from {
-            let mode = fs::metadata(&from)
-                .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
-                .permissions();
-            fs::set_permissions(&target, mode)
-                .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
-        }
+        put_as(&to.join(&rel), &bytes, from.as_deref())?;
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let written = scope.manifest(to)?;

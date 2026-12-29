@@ -121,7 +121,7 @@
 //! No code from other repositories.
 
 use crate::dispatch::{
-    digest_from_hex, landing, parse_record_in, parse_template, record_text_in, Landing,
+    digest_from_hex, landing, parse_record_in, parse_template, put_as, record_text_in, Landing,
 };
 use crate::handback::{self, HeldTree, Next, Point, Taken};
 use om_contract::{is_a_reason, Answer, Contract};
@@ -1424,10 +1424,6 @@ fn apply(
         }
         let from = source.join(rel(&e.path));
         let to = into.join(rel(&e.path));
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|x| format!("cannot create {}: {x}", parent.display()))?;
-        }
         let bytes = fs::read(&from).map_err(|x| format!("cannot read {}: {x}", from.display()))?;
         if sha256(&bytes) != e.content {
             return Err(format!(
@@ -1435,12 +1431,7 @@ fn apply(
                 from.display()
             ));
         }
-        fs::write(&to, &bytes).map_err(|x| format!("cannot write {}: {x}", to.display()))?;
-        let mode = fs::metadata(&from)
-            .map_err(|x| format!("cannot read {}: {x}", from.display()))?
-            .permissions();
-        fs::set_permissions(&to, mode)
-            .map_err(|x| format!("cannot set the permissions of {}: {x}", to.display()))?;
+        put_as(&to, &bytes, Some(&from))?;
     }
     Ok(())
 }
