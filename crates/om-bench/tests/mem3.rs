@@ -302,19 +302,17 @@ fn a_tree_control_that_is_not_exactly_zero_is_refused_by_name() {
 
 #[test]
 fn other_than_twenty_batches_is_refused_by_name() {
-    let dir = scratch("batches");
-    write_graph_batches(
-        &dir,
-        "code-elle",
-        80,
-        &batches("0.1", 19),
-        "0",
-        &twenty("0.5"),
-    );
-    let err = read_dir(&dir).expect_err("batches");
-    let text = err.to_string();
-    assert!(text.contains("other than twenty batches"), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
+    for (n, says) in [
+        (19, "other than twenty batches"),
+        (21, "batch 21 is not one of the twenty"),
+    ] {
+        let dir = scratch("batches");
+        let batches = batches("0.1", n);
+        write_graph_batches(&dir, "code-elle", 80, &batches, "0", &twenty("0.5"));
+        let text = read_dir(&dir).expect_err("batches").to_string();
+        assert!(text.contains(says), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]

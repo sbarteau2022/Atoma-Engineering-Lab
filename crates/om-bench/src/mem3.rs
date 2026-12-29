@@ -738,7 +738,7 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
                 return Err(format!("batch line `{line}` has an h that is not finite"));
             }
             if !(1..=20).contains(&n) {
-                continue;
+                return Err(format!("batch {n} is not one of the twenty"));
             }
             if batches[n - 1].is_some() {
                 return Err(format!("batch {n} repeated"));

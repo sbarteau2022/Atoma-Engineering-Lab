@@ -18,6 +18,7 @@ PLANTED FAULTS: on GitHub, 121 of 507 went unnoticed. Checked here on those, 2 g
 approval reason where the reason is empty already, and `^` for `|` between two numbers with no bit in common. One more only makes a
 test hang. The two readers of a plain file name became one function, and a length bound that could not apply was removed.
 LIMITS, stated: the target is read before a merge and not locked. A gate word that holds a path inside a longer text is not seen. Over many
-merges a metric may fall by more than the baseline's noise.
+merges a metric may fall by more than the baseline's noise. A copy keeps of a file's mode only whether it can be run: a file deleted and
+restored comes back 0644 or 0755.
 
 APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 37 tests pass (one asks nothing there: the file system refuses the name it is about).

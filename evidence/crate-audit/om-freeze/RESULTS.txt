@@ -19,9 +19,9 @@ ARM64 and on big-endian s390x (crate_bits.sh om-freeze --lib).
 PLANTED FAULTS: on GitHub, 328 of 1,514 went unnoticed. Each gate got a table of small sources with the verdict it must give.
 Checked here on those that were left, 5 go unnoticed and one more only makes a test hang. Of the 5: three change nothing (a lower
 bound on a slice end that is always met, twice, and the same for a search position); two differ only for a match guard that holds `<`,
-where the arm is read on past its comma today (see LIMITS). Not run again: the faults the first run had already noticed.
+where the arm was read on past its comma: a guard with `<` in it blanked the arms after it. Fixed after
+that count, with a test. Not run again: the faults the first run had already noticed.
 LIMITS, stated: one reason phrase excuses every path of its Evidence cell. Markdown is looked for at the root and under crates/. Files under
-harness/ and parity/ of a copy are held to nothing. The cfg reading decides only what the words alone decide. A match arm under cfg
-whose guard holds `<` is read on to the end of its match, so the arms after it are blanked with it.
+harness/ and parity/ of a copy are held to nothing. The cfg reading decides only what the words alone decide.
 
 APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 205 tests pass.

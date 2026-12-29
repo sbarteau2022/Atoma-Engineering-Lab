@@ -1218,12 +1218,15 @@ fn item_end(text: &str, from: usize) -> usize {
     ]
     .contains(&&head[..word(head)]);
     let (mut depth, mut angle) = (0usize, 0usize);
+    // Past the `=>` of a match arm a `<` compares, unless `::` is before it.
+    let mut arm = false;
     for k in j..b.len() {
         match b[k] {
             b'(' | b'[' => depth += 1,
             b')' | b']' | b'}' if depth == 0 => return k,
             b')' | b']' => depth -= 1,
-            b'<' => angle += 1,
+            b'<' if !arm || b[k - 1] == b':' => angle += 1,
+            b'>' if depth == 0 && k > 0 && b[k - 1] == b'=' => (arm, angle) = (true, 0),
             b'>' if k > 0 && b[k - 1] != b'-' && b[k - 1] != b'=' => {
                 angle = angle.saturating_sub(1)
             }
@@ -1282,6 +1285,16 @@ mod tables {
             (
                 "match x { #[cfg(test)] A => b, K => keep, }",
                 "A b",
+                "K keep",
+            ),
+            (
+                "match x { #[cfg(test)] A if a < b => c < d, K => keep, }",
+                "A a b c d",
+                "K keep",
+            ),
+            (
+                "match x { #[cfg(test)] A => c::<D, E>(), K => keep, }",
+                "A c D E",
                 "K keep",
             ),
             (
