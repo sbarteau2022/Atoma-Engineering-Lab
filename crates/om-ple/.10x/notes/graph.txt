@@ -1,0 +1,1402 @@
+Scoped call graph (typed IR DAG) for om-ple at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-ple::board::Requirement
+crates/om-ple/src/board.rs from board::Sitrep
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read
+## om-ple::board::Conflict
+crates/om-ple/src/board.rs from board::Sitrep
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read
+## om-ple::board::Sitrep
+crates/om-ple/src/board.rs from board::<impl Sitrep>
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read x2
+crates/om-ple/src/board.rs from board::Held
+crates/om-ple/src/board.rs from board::<impl Board>::report
+crates/om-ple/src/board.rs from board::<impl Board>::sitrep
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::report
+crates/om-ple/src/packet.rs from packet::tests
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::Sitrep
+## om-ple::board::texts
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read x4
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::seats
+crates/om-ple/src/packet.rs from packet::read x4
+## om-ple::board::<impl Sitrep>::read
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::board::RESULT
+crates/om-ple/src/board.rs from board::<impl Board>::take_back
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::of
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/delegate.rs from delegate::whole x4
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::unsigned
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::kept
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::signed
+crates/om-ple/src/team.rs from team
+crates/om-ple/src/team.rs from team::refuse
+## om-ple::board::LEAD
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::of
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::books_of
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::lead
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::kept
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/plan.rs from plan::run_agent
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::export
+## om-ple::board::Seat
+crates/om-ple/src/board.rs from board::<impl Seat>
+crates/om-ple/src/board.rs from board::<impl Seat>::ALL x5
+crates/om-ple/src/board.rs from board::<impl Seat>::word x5
+crates/om-ple/src/board.rs from board::<impl Seat>::of
+crates/om-ple/src/board.rs from board::<impl Seat>::prefix x5
+crates/om-ple/src/board.rs from board::Package
+crates/om-ple/src/board.rs from board::Held
+crates/om-ple/src/board.rs from board::Unsigned
+crates/om-ple/src/board.rs from board::<impl Board>::sign
+crates/om-ple/src/board.rs from board::<impl Board>::filed
+crates/om-ple/src/board.rs from board::<impl Board>::all_filed
+crates/om-ple/src/board.rs from board::<impl Board>::unsigned
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::findings
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::WHOLE x3
+crates/om-ple/src/delegate.rs from delegate::Signing
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::minor
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/delegate.rs from delegate::whole x2
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::Role::Signer
+crates/om-ple/src/packet.rs from packet::<impl Packet>::agent_of
+crates/om-ple/src/packet.rs from packet::seats x5
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::system x5
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::kinds x2
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::seat
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::unverified
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::SignOff
+## om-ple::board::<impl Seat>::ALL
+crates/om-ple/src/board.rs from board::<impl Seat>::of
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/packet.rs from packet::kept
+## om-ple::board::<impl Seat>::word  (none)
+## om-ple::board::<impl Seat>::of
+crates/om-ple/src/packet.rs from packet::seats
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::board::<impl Seat>::prefix  (none)
+## om-ple::board::State
+crates/om-ple/src/board.rs from board::<impl State>
+crates/om-ple/src/board.rs from board::<impl State>::word x7
+crates/om-ple/src/board.rs from board::Package
+crates/om-ple/src/board.rs from board::<impl Board>::take_back x5
+crates/om-ple/src/board.rs from board::<impl Board>::put x7
+crates/om-ple/src/board.rs from board::<impl Board>::move_to
+crates/om-ple/src/board.rs from board::<impl Board>::waiting x2
+crates/om-ple/src/board.rs from board::<impl Board>::integrated x2
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::package x4
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::work x7
+crates/om-ple/src/delegate.rs from delegate::delegate x5
+crates/om-ple/src/delegate.rs from delegate::together x2
+crates/om-ple/src/delegate.rs from delegate::whole x2
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::preflight x2
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::read x4
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::integrate x3
+## om-ple::board::<impl State>::word  (none)
+## om-ple::board::Package
+crates/om-ple/src/board.rs from board::Held x2
+crates/om-ple/src/board.rs from board::<impl Board>::package
+crates/om-ple/src/board.rs from board::<impl Board>::packages
+crates/om-ple/src/board.rs from board::<impl Board>::put x2
+crates/om-ple/src/board.rs from board::<impl Board>::rounds
+crates/om-ple/src/board.rs from board::<impl Board>::move_to
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::package
+crates/om-ple/src/context.rs from context::scoped
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::work x2
+crates/om-ple/src/delegate.rs from delegate::delegate x2
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::read x3
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::Delegate
+## om-ple::board::Filed
+crates/om-ple/src/board.rs from board::Held
+crates/om-ple/src/board.rs from board::<impl Board>::sign
+crates/om-ple/src/board.rs from board::<impl Board>::filed
+crates/om-ple/src/board.rs from board::<impl Board>::all_filed
+crates/om-ple/src/context.rs from context::<impl Graph>::findings
+## om-ple::board::Finding
+crates/om-ple/src/board.rs from board::Filed
+crates/om-ple/src/board.rs from board::<impl Finding>
+crates/om-ple/src/board.rs from board::findings x3
+crates/om-ple/src/board.rs from board::<impl Board>::sign
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::unverified x4
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::certify x3
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::file_findings
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::FileFindings
+## om-ple::board::<impl Finding>::blocks
+crates/om-ple/src/board.rs from board::<impl Board>::sign
+crates/om-ple/src/context.rs from context::<impl Graph>::findings
+## om-ple::board::<impl Finding>::render
+crates/om-ple/src/delegate.rs from delegate::sign
+## om-ple::board::findings
+crates/om-ple/src/board.rs from board::<impl Board>::sign x4
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::board::Unsigned
+crates/om-ple/src/board.rs from board::<impl Unsigned>
+crates/om-ple/src/board.rs from board::<impl Board>::unsigned
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::sign
+## om-ple::board::<impl Unsigned>::none  (none)
+## om-ple::board::<impl Unsigned>::words  (none)
+## om-ple::board::Board
+crates/om-ple/src/board.rs from board::<impl Board>
+crates/om-ple/src/board.rs from board::<impl Board>::new x2
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::<impl Graph>::of
+crates/om-ple/src/context.rs from context::scoped
+crates/om-ple/src/lib.rs from om-ple (crate root)
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::read
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::Desk
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::board::<impl Board>::new
+crates/om-ple/src/lib.rs from <impl Server>::task
+## om-ple::board::<impl Board>::note  (none)
+## om-ple::board::<impl Board>::report  (none)
+## om-ple::board::<impl Board>::survey  (none)
+## om-ple::board::<impl Board>::claims  (none)
+## om-ple::board::<impl Board>::surveyed  (none)
+## om-ple::board::<impl Board>::next_reading  (none)
+## om-ple::board::<impl Board>::ask  (none)
+## om-ple::board::<impl Board>::asked  (none)
+## om-ple::board::<impl Board>::read_givens  (none)
+## om-ple::board::<impl Board>::readings  (none)
+## om-ple::board::<impl Board>::stand  (none)
+## om-ple::board::<impl Board>::sitrep  (none)
+## om-ple::board::<impl Board>::package  (none)
+## om-ple::board::<impl Board>::packages  (none)
+## om-ple::board::<impl Board>::put  (none)
+## om-ple::board::<impl Board>::rounds  (none)
+## om-ple::board::<impl Board>::next_whole  (none)
+## om-ple::board::<impl Board>::move_to  (none)
+## om-ple::board::<impl Board>::waiting  (none)
+## om-ple::board::<impl Board>::integrated  (none)
+## om-ple::board::<impl Board>::sign  (none)
+## om-ple::board::<impl Board>::filed  (none)
+## om-ple::board::<impl Board>::all_filed  (none)
+## om-ple::board::<impl Board>::unsigned  (none)
+## om-ple::board::<impl Board>::book  (none)
+## om-ple::board::<impl Board>::books  (none)
+## om-ple::board::<impl Board>::export  (none)
+## om-ple::board::<impl Board>::exports  (none)
+## om-ple::board::<impl Board>::add_worked  (none)
+## om-ple::board::<impl Board>::worked  (none)
+## om-ple::board::<impl Board>::render  (none)
+## om-ple::certify::survey
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::certify::surveyed
+crates/om-ple/src/certify.rs from certify::certify
+## om-ple::certify::Sources
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::new x2
+crates/om-ple/src/certify.rs from certify::prove
+## om-ple::certify::<impl Sources<'d>>::new
+crates/om-ple/src/certify.rs from certify::amiss
+crates/om-ple/src/certify.rs from certify::file
+## om-ple::certify::<impl Sources<'d>>::show  (none)
+## om-ple::certify::owed
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::certify::certify
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::certify::file
+crates/om-ple/src/certify.rs from certify::survey x4
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::open x3
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::file_givens
+## om-ple::certify::unsettled
+crates/om-ple/src/delegate.rs from delegate::sign_off
+## om-ple::code::graph
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::graph
+## om-ple::context::Kind
+crates/om-ple/src/context.rs from context::<impl Kind>
+crates/om-ple/src/context.rs from context::<impl Kind>::word x13
+crates/om-ple/src/context.rs from context::Node
+crates/om-ple/src/context.rs from context::<impl Graph>::add
+crates/om-ple/src/context.rs from context::<impl Graph>::at
+crates/om-ple/src/context.rs from context::<impl Graph>::all
+crates/om-ple/src/context.rs from context::<impl Graph>::of
+crates/om-ple/src/context.rs from context::<impl Graph>::report x5
+crates/om-ple/src/context.rs from context::<impl Graph>::package x11
+crates/om-ple/src/context.rs from context::<impl Graph>::lines x4
+crates/om-ple/src/context.rs from context::<impl Graph>::findings x4
+crates/om-ple/src/context.rs from context::<impl Graph>::slice x9
+## om-ple::context::Edge
+crates/om-ple/src/context.rs from context::<impl Edge>
+crates/om-ple/src/context.rs from context::<impl Edge>::word x11
+crates/om-ple/src/context.rs from context::Node
+crates/om-ple/src/context.rs from context::<impl Graph>::add
+crates/om-ple/src/context.rs from context::<impl Graph>::all x2
+crates/om-ple/src/context.rs from context::<impl Graph>::report
+crates/om-ple/src/context.rs from context::<impl Graph>::package x9
+crates/om-ple/src/context.rs from context::<impl Graph>::lines x2
+crates/om-ple/src/context.rs from context::<impl Graph>::findings x3
+## om-ple::context::Node
+crates/om-ple/src/context.rs from context::Graph
+crates/om-ple/src/context.rs from context::<impl Graph>::add
+crates/om-ple/src/context.rs from context::<impl Graph>::slice
+## om-ple::context::Graph
+crates/om-ple/src/context.rs from context::<impl Graph>
+crates/om-ple/src/context.rs from context::<impl Graph>::of
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/tools.rs from tools
+## om-ple::context::<impl Graph>::of
+crates/om-ple/src/context.rs from context::scoped
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::graph
+## om-ple::context::<impl Graph>::slice  (none)
+## om-ple::context::<impl Graph>::render  (none)
+## om-ple::context::<impl Graph>::about  (none)
+## om-ple::context::scoped
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::work
+## om-ple::coordinate::ANSWER_MILLIS
+crates/om-ple/src/coordinate.rs from coordinate::watch
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::plan
+## om-ple::coordinate::MAX_REDESIGNS
+crates/om-ple/src/coordinate.rs from coordinate::watch
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::plan
+## om-ple::coordinate::watched
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/delegate.rs from delegate::whole
+## om-ple::delegate::MAX_PACKETS
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl Settings>::read
+## om-ple::delegate::LEAST_LEFT
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::lead x2
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold x3
+## om-ple::delegate::LEAST_TO_SIGN
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::lead
+## om-ple::delegate::WHOLE
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::unsigned
+## om-ple::delegate::books_of
+crates/om-ple/src/delegate.rs from delegate::spreadsheet
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::export
+## om-ple::delegate::sheet_name
+crates/om-ple/src/delegate.rs from delegate::books_of
+crates/om-ple/src/receipts.rs from receipts::books
+## om-ple::delegate::spreadsheet
+crates/om-ple/src/delegate.rs from delegate::spreadsheets
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::export
+## om-ple::delegate::spreadsheets
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+## om-ple::delegate::delegate
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::delegate::result_files
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::preflight
+crates/om-ple/src/gate.rs from gate::unsigned
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close
+## om-ple::delegate::unpackaged
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::unbuilt
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold x2
+## om-ple::delegate::sign_off
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::deliverables::named
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::deliverables::quoted
+crates/om-ple/src/code.rs from code
+crates/om-ple/src/code.rs from code::graph x4
+crates/om-ple/src/deliverables.rs from deliverables::sizes
+crates/om-ple/src/session.rs from session
+crates/om-ple/src/session.rs from session::<impl Session>::read_whole x2
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::find x3
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::run_program x2
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::words
+crates/om-ple/src/workspace.rs from workspace::wall x2
+crates/om-ple/src/workspace.rs from workspace::state
+crates/om-ple/src/workspace.rs from workspace::readable x2
+crates/om-ple/src/workspace.rs from workspace::sweep
+crates/om-ple/src/workspace.rs from workspace::run x5
+crates/om-ple/src/workspace.rs from workspace::prepare x2
+crates/om-ple/src/workspace.rs from workspace::files
+crates/om-ple/src/workspace.rs from workspace::inside x2
+crates/om-ple/src/workspace.rs from workspace::integrate x5
+## om-ple::deliverables::sizes
+crates/om-ple/src/deliverables.rs from deliverables::missing
+crates/om-ple/src/deliverables.rs from deliverables::status x2
+## om-ple::deliverables::missing
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/deliverables.rs from deliverables::<impl Watch>::notice x4
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::preflight
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::lead x3
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::share x2
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::unfit
+## om-ple::deliverables::Watch
+crates/om-ple/src/deliverables.rs from deliverables::<impl Watch>
+crates/om-ple/src/deliverables.rs from deliverables::<impl Watch>::new x2
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::For
+crates/om-ple/src/tools.rs from tools::PleTools
+## om-ple::deliverables::<impl Watch>::new
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::deliverables::<impl Watch>::notice  (none)
+## om-ple::deliverables::status
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::documents::Readers
+crates/om-ple/src/documents.rs from documents::<impl Readers>
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::Settings
+crates/om-ple/src/model.rs from model::<impl Settings>::read
+## om-ple::documents::Reading
+crates/om-ple/src/documents.rs from documents::<impl Readers>::read x2
+## om-ple::documents::SURVEY_WALL
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::open
+crates/om-ple/src/documents.rs from documents::<impl Readers>::survey
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::walls
+## om-ple::documents::<impl Readers>::read  (none)
+## om-ple::documents::<impl Readers>::survey  (none)
+## om-ple::documents::place
+crates/om-ple/src/documents.rs from documents::render x4
+crates/om-ple/src/givens.rs from givens::claims
+## om-ple::egress::Proxies
+crates/om-ple/src/egress.rs from egress::<impl Proxies>
+crates/om-ple/src/egress.rs from egress::<impl Proxies>::from_env x2
+crates/om-ple/src/egress.rs from egress::<impl Egress>::new
+crates/om-ple/src/lib.rs from om-ple (crate root)
+crates/om-ple/src/lib.rs from Server
+crates/om-ple/src/main.rs from om-ple#bin=om-ple (crate root)
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::Desk
+## om-ple::egress::<impl Proxies>::from_env
+crates/om-ple/src/main.rs from start
+## om-ple::egress::Egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>
+crates/om-ple/src/egress.rs from egress::<impl Egress>::new x2
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::StreamPort
+## om-ple::egress::<impl Egress>::new
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new
+## om-ple::egress::<impl Egress>::post  (none)
+## om-ple::fit::fit
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::fitted
+## om-ple::gate::FINISH_GATE
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::plan
+## om-ple::gate::REFUSALS
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::lead x3
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold x3
+## om-ple::gate::FinishGate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::new x2
+crates/om-ple/src/gate.rs from gate::<impl VerifierPort for FinishGate>
+crates/om-ple/src/plan.rs from plan
+## om-ple::gate::<impl FinishGate>::new
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::givens::GIVENS
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::certify x3
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::kept
+## om-ple::givens::BRIEF
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::source_field x2
+crates/om-ple/src/givens.rs from givens::<impl Given>::file
+crates/om-ple/src/givens.rs from givens::<impl Given>::outright
+crates/om-ple/src/givens.rs from givens::<impl Reading>::file
+crates/om-ple/src/givens.rs from givens::stands x3
+## om-ple::givens::CALC
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::<impl Given>::unquoted
+crates/om-ple/src/givens.rs from givens::<impl Reading>::read
+crates/om-ple/src/givens.rs from givens::<impl Reading>::owes
+crates/om-ple/src/givens.rs from givens::<impl Reading>::file
+crates/om-ple/src/givens.rs from givens::stands x3
+## om-ple::givens::APPLICATION
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::<impl Given>::unquoted
+crates/om-ple/src/givens.rs from givens::<impl Reading>::read
+crates/om-ple/src/givens.rs from givens::<impl Reading>::file
+## om-ple::givens::STANDARD
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::<impl Given>::unquoted
+crates/om-ple/src/givens.rs from givens::<impl Reading>::read
+crates/om-ple/src/givens.rs from givens::<impl Reading>::file
+crates/om-ple/src/givens.rs from givens::stands x2
+## om-ple::givens::Standing
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::<impl Board>::report
+crates/om-ple/src/board.rs from board::<impl Board>::stand
+crates/om-ple/src/context.rs from context::tests
+crates/om-ple/src/givens.rs from givens::<impl Standing>
+crates/om-ple/src/givens.rs from givens::<impl Standing>::certified x3
+crates/om-ple/src/givens.rs from givens::<impl Standing>::word x10
+crates/om-ple/src/givens.rs from givens::Given
+crates/om-ple/src/givens.rs from givens::<impl Given>::read
+crates/om-ple/src/givens.rs from givens::<impl Given>::said x10
+crates/om-ple/src/givens.rs from givens::<impl Given>::openly x6
+crates/om-ple/src/givens.rs from givens::stands x11
+crates/om-ple/src/packet.rs from packet::tests
+## om-ple::givens::<impl Standing>::certified  (none)
+## om-ple::givens::<impl Standing>::word  (none)
+## om-ple::givens::Given
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::Sitrep
+crates/om-ple/src/board.rs from board::<impl Board>::report
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/certify.rs from certify::judge x2
+crates/om-ple/src/certify.rs from certify::told
+crates/om-ple/src/certify.rs from certify::brief
+crates/om-ple/src/certify.rs from certify::amiss
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/certify.rs from certify::unsettled
+crates/om-ple/src/givens.rs from givens::<impl Given>
+crates/om-ple/src/givens.rs from givens::<impl Given>::read x2
+crates/om-ple/src/givens.rs from givens::<impl Given>::same_value
+crates/om-ple/src/givens.rs from givens::<impl Claim>::states
+crates/om-ple/src/givens.rs from givens::unanswered
+crates/om-ple/src/givens.rs from givens::may_rest x2
+crates/om-ple/src/givens.rs from givens::stands
+## om-ple::givens::<impl Given>::read
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read
+## om-ple::givens::<impl Given>::file  (none)
+## om-ple::givens::<impl Given>::same_value  (none)
+## om-ple::givens::<impl Given>::amount  (none)
+## om-ple::givens::<impl Given>::render
+crates/om-ple/src/certify.rs from certify::told
+## om-ple::givens::<impl Given>::said  (none)
+## om-ple::givens::<impl Given>::openly  (none)
+## om-ple::givens::Reading
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::Held
+crates/om-ple/src/board.rs from board::<impl Board>::read_givens
+crates/om-ple/src/board.rs from board::<impl Board>::readings
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::<impl Reading>
+crates/om-ple/src/givens.rs from givens::<impl Reading>::read x2
+crates/om-ple/src/givens.rs from givens::stands x4
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::file_givens
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::FileGivens
+## om-ple::givens::<impl Reading>::read
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::givens::<impl Reading>::owes  (none)
+## om-ple::givens::<impl Reading>::words  (none)
+## om-ple::givens::agree
+crates/om-ple/src/givens.rs from givens::<impl Claim>::states
+crates/om-ple/src/givens.rs from givens::may_rest x2
+crates/om-ple/src/givens.rs from givens::stands
+## om-ple::givens::holds
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/givens.rs from givens::<impl Given>::read
+## om-ple::givens::named
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::survey
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/givens.rs from givens::source_field
+crates/om-ple/src/givens.rs from givens::in_words_or_spaced
+crates/om-ple/src/givens.rs from givens::may_rest
+## om-ple::givens::quoted_in
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show x2
+crates/om-ple/src/documents.rs from documents::tests
+## om-ple::givens::Stated
+crates/om-ple/src/givens.rs from givens::Claim x2
+crates/om-ple/src/givens.rs from givens::claims
+crates/om-ple/src/packet.rs from packet::tests
+## om-ple::givens::Claim
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::Held
+crates/om-ple/src/board.rs from board::<impl Board>::survey
+crates/om-ple/src/board.rs from board::<impl Board>::claims
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::survey x2
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/certify.rs from certify::judge
+crates/om-ple/src/certify.rs from certify::amiss
+crates/om-ple/src/documents.rs from documents
+crates/om-ple/src/documents.rs from documents::<impl Readers>::survey
+crates/om-ple/src/givens.rs from givens::claims x2
+crates/om-ple/src/givens.rs from givens::<impl Claim>
+crates/om-ple/src/givens.rs from givens::unanswered x3
+crates/om-ple/src/givens.rs from givens::may_rest
+crates/om-ple/src/givens.rs from givens::stands
+crates/om-ple/src/packet.rs from packet::tests
+## om-ple::givens::claims
+crates/om-ple/src/documents.rs from documents::<impl Readers>::survey
+crates/om-ple/src/givens.rs from givens::claims
+crates/om-ple/src/givens.rs from givens::unanswered
+crates/om-ple/src/givens.rs from givens::may_rest
+## om-ple::givens::<impl Claim>::contradicted  (none)
+## om-ple::givens::<impl Claim>::states  (none)
+## om-ple::givens::<impl Claim>::render  (none)
+## om-ple::givens::unanswered
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::amiss
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::read
+## om-ple::givens::may_rest
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::read
+## om-ple::givens::stands
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::judge
+## om-ple::Server
+crates/om-ple/src/lib.rs from <impl Server>
+crates/om-ple/src/main.rs from om-ple#bin=om-ple (crate root)
+crates/om-ple/src/main.rs from start x2
+## om-ple::<impl Server>::serve  (none)
+## om-ple::mcp::PROTOCOL
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::initialize
+## om-ple::mcp::McpTool
+crates/om-ple/src/mcp.rs from mcp::McpClient
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::list
+## om-ple::mcp::McpClient
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::open x2
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new
+## om-ple::mcp::Called
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::call x2
+## om-ple::mcp::Part
+crates/om-ple/src/mcp.rs from mcp::Called
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::call x4
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::mcp_call x3
+## om-ple::mcp::<impl McpClient>::open
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::mcp::<impl McpClient>::call  (none)
+## om-ple::meter::Allocation
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::Package
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::Signing
+crates/om-ple/src/meter.rs from meter::<impl Default for Allocation>
+crates/om-ple/src/meter.rs from meter::<impl Default for Allocation>::default x2
+crates/om-ple/src/meter.rs from meter::<impl Allocation>
+crates/om-ple/src/meter.rs from meter::<impl Allocation>::read x2
+crates/om-ple/src/meter.rs from meter::Meter
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::Packet
+crates/om-ple/src/team.rs from team
+crates/om-ple/src/team.rs from team::Order::Restart
+crates/om-ple/src/team.rs from team::Ask::Restart
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+## om-ple::meter::PARTS
+crates/om-ple/src/meter.rs from meter::<impl Allocation>::read
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::allocation
+## om-ple::meter::<impl Allocation>::read
+crates/om-ple/src/packet.rs from packet::read
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::meter::<impl Allocation>::words  (none)
+## om-ple::meter::How
+crates/om-ple/src/meter.rs from meter::<impl Meter>::program x3
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::run x3
+## om-ple::meter::Meter
+crates/om-ple/src/meter.rs from meter::<impl Meter>
+crates/om-ple/src/meter.rs from meter::<impl Meter>::new x2
+crates/om-ple/src/meter.rs from meter::Meters
+crates/om-ple/src/meter.rs from meter::<impl Meters>::all
+crates/om-ple/src/meter.rs from meter::<impl Meters>::open
+crates/om-ple/src/meter.rs from meter::<impl Meters>::of
+crates/om-ple/src/meter.rs from meter::<impl Meters>::running
+crates/om-ple/src/meter.rs from meter::<impl Meters>::news
+crates/om-ple/src/meter.rs from meter::<impl Meters>::stopped
+crates/om-ple/src/meter.rs from meter::<impl Meters>::last_stopped
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/session.rs from session
+crates/om-ple/src/session.rs from session::Session
+crates/om-ple/src/session.rs from session::<impl Session>::metered
+crates/om-ple/src/session.rs from session::<impl Session>::meter
+## om-ple::meter::<impl Meter>::new
+crates/om-ple/src/meter.rs from meter::<impl Meters>::open
+## om-ple::meter::<impl Meter>::stopped
+crates/om-ple/src/session.rs from session::<impl Session>::stopped
+## om-ple::meter::<impl Meter>::why  (none)
+## om-ple::meter::<impl Meter>::halt  (none)
+## om-ple::meter::<impl Meter>::may_ask
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+## om-ple::meter::<impl Meter>::reply  (none)
+## om-ple::meter::<impl Meter>::called  (none)
+## om-ple::meter::<impl Meter>::wrote  (none)
+## om-ple::meter::<impl Meter>::seconds  (none)
+## om-ple::meter::<impl Meter>::program  (none)
+## om-ple::meter::<impl Meter>::running  (none)
+## om-ple::meter::<impl Meter>::news  (none)
+## om-ple::meter::<impl Meter>::render  (none)
+## om-ple::meter::<impl Meter>::close  (none)
+## om-ple::meter::News
+crates/om-ple/src/meter.rs from meter::<impl Meter>::news x3
+crates/om-ple/src/meter.rs from meter::<impl Meters>::news
+crates/om-ple/src/team.rs from team
+crates/om-ple/src/team.rs from team::wait x3
+## om-ple::meter::Meters
+crates/om-ple/src/meter.rs from meter::<impl Meters>
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::Desk
+## om-ple::meter::<impl Meters>::open  (none)
+## om-ple::meter::<impl Meters>::of  (none)
+## om-ple::meter::<impl Meters>::running  (none)
+## om-ple::meter::<impl Meters>::news  (none)
+## om-ple::meter::<impl Meters>::halt  (none)
+## om-ple::meter::<impl Meters>::stopped  (none)
+## om-ple::meter::<impl Meters>::last_stopped  (none)
+## om-ple::model::MODEL_SCHEME  (none)
+## om-ple::model::Settings
+crates/om-ple/src/lib.rs from om-ple (crate root)
+crates/om-ple/src/lib.rs from Server
+crates/om-ple/src/main.rs from om-ple#bin=om-ple (crate root)
+crates/om-ple/src/model.rs from model::<impl Settings>
+crates/om-ple/src/model.rs from model::<impl Settings>::read x2
+crates/om-ple/src/model.rs from model::StreamPort
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::plan
+crates/om-ple/src/plan.rs from plan::Desk
+## om-ple::model::<impl Settings>::read
+crates/om-ple/src/main.rs from start
+## om-ple::model::StreamPort
+crates/om-ple/src/coordinate.rs from coordinate
+crates/om-ple/src/model.rs from model::<impl StreamPort> x2
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new x2
+crates/om-ple/src/model.rs from model::<impl ModelPort for StreamPort>
+crates/om-ple/src/plan.rs from plan
+## om-ple::model::<impl StreamPort>::new
+crates/om-ple/src/coordinate.rs from coordinate::watch
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::model::<impl StreamPort>::timed  (none)
+## om-ple::model::<impl StreamPort>::close_times  (none)
+## om-ple::packet::PACKETS
+crates/om-ple/src/packet.rs from packet::paths x2
+## om-ple::packet::BLOCKED
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::report
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+## om-ple::packet::EDGES
+crates/om-ple/src/packet.rs from packet::read x2
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::offer
+## om-ple::packet::Role
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::certify x2
+crates/om-ple/src/context.rs from context
+crates/om-ple/src/context.rs from context::scoped x3
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::delegate x2
+crates/om-ple/src/delegate.rs from delegate::together x2
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child x6
+crates/om-ple/src/meter.rs from meter::tests
+crates/om-ple/src/packet.rs from packet::Packet
+crates/om-ple/src/packet.rs from packet::<impl Packet>::agent_of x5
+crates/om-ple/src/packet.rs from packet::<impl Packet>::name_of
+crates/om-ple/src/packet.rs from packet::<impl Packet>::may_write
+crates/om-ple/src/packet.rs from packet::<impl Packet>::writes x2
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::system x7
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::kinds x6
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::export
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::seat x4
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::file_givens
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::packet::Packet
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::green
+crates/om-ple/src/delegate.rs from delegate::engineer x2
+crates/om-ple/src/delegate.rs from delegate::readable
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::run
+crates/om-ple/src/delegate.rs from delegate::work x2
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::FinishGate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::new
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+crates/om-ple/src/meter.rs from meter
+crates/om-ple/src/meter.rs from meter::<impl Meter>::new
+crates/om-ple/src/meter.rs from meter::<impl Meters>::open
+crates/om-ple/src/meter.rs from meter::<impl Meters>::of
+crates/om-ple/src/packet.rs from packet::<impl Packet>
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::system
+crates/om-ple/src/plan.rs from plan::task_text
+crates/om-ple/src/plan.rs from plan::plan
+crates/om-ple/src/plan.rs from plan::run_agent
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::offer
+crates/om-ple/src/tools.rs from tools::For
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::seat
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::unverified
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::check
+crates/om-ple/src/workspace.rs from workspace::sweep
+crates/om-ple/src/workspace.rs from workspace::run
+crates/om-ple/src/workspace.rs from workspace::prepare
+crates/om-ple/src/workspace.rs from workspace::unfit
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::packet::<impl Packet>::root_of
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/workspace.rs from workspace::integrate x2
+## om-ple::packet::<impl Packet>::agent_of
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/packet.rs from packet::<impl Packet>::name_of
+crates/om-ple/src/packet.rs from packet::<impl Packet>::agent
+## om-ple::packet::<impl Packet>::name_of
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/packet.rs from packet::<impl Packet>::name
+## om-ple::packet::<impl Packet>::agent
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+## om-ple::packet::<impl Packet>::name
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::packet::<impl Packet>::owned  (none)
+## om-ple::packet::<impl Packet>::may_write  (none)
+## om-ple::packet::<impl Packet>::named  (none)
+## om-ple::packet::<impl Packet>::place  (none)
+## om-ple::packet::<impl Packet>::writes  (none)
+## om-ple::packet::absolute
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::survey x2
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::show
+crates/om-ple/src/certify.rs from certify::certify x2
+crates/om-ple/src/packet.rs from packet::<impl Packet>::named
+crates/om-ple/src/packet.rs from packet::paths
+crates/om-ple/src/packet.rs from packet::read
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::named
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold
+## om-ple::packet::within
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::unpackaged x2
+crates/om-ple/src/packet.rs from packet::<impl Packet>::owned
+crates/om-ple/src/packet.rs from packet::<impl Packet>::may_write
+crates/om-ple/src/packet.rs from packet::overlap x2
+crates/om-ple/src/packet.rs from packet::paths x3
+crates/om-ple/src/packet.rs from packet::read
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::files
+## om-ple::packet::led_into
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::check
+## om-ple::packet::programs
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::readable
+## om-ple::packet::clip
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::survey
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/code.rs from code
+crates/om-ple/src/code.rs from code::graph x2
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::together x2
+crates/om-ple/src/meter.rs from meter
+crates/om-ple/src/meter.rs from meter::<impl Meter>::program
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::document
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::graph
+## om-ple::packet::read
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-ple::plan::Desk
+crates/om-ple/src/certify.rs from certify
+crates/om-ple/src/certify.rs from certify::survey
+crates/om-ple/src/certify.rs from certify::surveyed
+crates/om-ple/src/certify.rs from certify::Sources
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::new
+crates/om-ple/src/certify.rs from certify::<impl Sources<'d>>::open
+crates/om-ple/src/certify.rs from certify::judge
+crates/om-ple/src/certify.rs from certify::told
+crates/om-ple/src/certify.rs from certify::brief
+crates/om-ple/src/certify.rs from certify::amiss
+crates/om-ple/src/certify.rs from certify::owed
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/certify.rs from certify::file
+crates/om-ple/src/certify.rs from certify::unsettled
+crates/om-ple/src/coordinate.rs from coordinate
+crates/om-ple/src/coordinate.rs from coordinate::watched
+crates/om-ple/src/coordinate.rs from coordinate::watch
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::green
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::readable
+crates/om-ple/src/delegate.rs from delegate::workbooks
+crates/om-ple/src/delegate.rs from delegate::books_of
+crates/om-ple/src/delegate.rs from delegate::spreadsheet
+crates/om-ple/src/delegate.rs from delegate::spreadsheets
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::minor
+crates/om-ple/src/delegate.rs from delegate::run
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/delegate.rs from delegate::result_files
+crates/om-ple/src/delegate.rs from delegate::unpackaged
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::preflight
+crates/om-ple/src/gate.rs from gate::FinishGate
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::new
+crates/om-ple/src/gate.rs from gate::unwaited
+crates/om-ple/src/gate.rs from gate::open_lines
+crates/om-ple/src/gate.rs from gate::Rule
+crates/om-ple/src/gate.rs from gate::unreported
+crates/om-ple/src/gate.rs from gate::unbuilt
+crates/om-ple/src/gate.rs from gate::unintegrated
+crates/om-ple/src/gate.rs from gate::unsigned
+crates/om-ple/src/lib.rs from om-ple (crate root)
+crates/om-ple/src/lib.rs from <impl Server>::task
+crates/om-ple/src/plan.rs from plan::system
+crates/om-ple/src/plan.rs from plan::<impl Desk>
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/plan.rs from plan::run_agent
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/team.rs from team
+crates/om-ple/src/team.rs from team::start x2
+crates/om-ple/src/team.rs from team::seat
+crates/om-ple/src/team.rs from team::at_work
+crates/om-ple/src/team.rs from team::wait
+crates/om-ple/src/team.rs from team::render
+crates/om-ple/src/team.rs from team::order
+crates/om-ple/src/team.rs from team::end
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::For
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::check
+crates/om-ple/src/workspace.rs from workspace::run
+crates/om-ple/src/workspace.rs from workspace::prepare
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::plan::<impl Desk>::made  (none)
+## om-ple::plan::<impl Desk>::uid  (none)
+## om-ple::plan::Ended
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::report
+crates/om-ple/src/plan.rs from plan::run_agent x2
+## om-ple::plan::run_task
+crates/om-ple/src/lib.rs from <impl Server>::task
+## om-ple::plan::run_agent
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::run
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::receipts::FOLDER
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/receipts.rs from receipts::replay
+## om-ple::receipts::with_results
+crates/om-ple/src/plan.rs from plan::run_task
+crates/om-ple/src/receipts.rs from receipts::tests
+## om-ple::receipts::close
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::receipts::compile
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/receipts.rs from receipts::replay
+## om-ple::receipts::replay
+crates/om-ple/src/main.rs from replay
+## om-ple::second::SECOND  (not in the graph)
+## om-ple::second::LEAST  (not in the graph)
+## om-ple::second::Second  (not in the graph)
+## om-ple::second::Compared  (not in the graph)
+## om-ple::second::wanted  (not in the graph)
+## om-ple::second::work  (not in the graph)
+## om-ple::second::unworked  (not in the graph)
+## om-ple::second::differs  (not in the graph)
+## om-ple::second::closing  (not in the graph)
+## om-ple::session::MAX_FRAME
+crates/om-ple/src/session.rs from session::<impl Session>::serve x2
+crates/om-ple/src/session.rs from session::<impl Session>::request
+## om-ple::session::LAST_WORDS_AFTER
+crates/om-ple/src/session.rs from session::<impl Owner>::exchange
+## om-ple::session::Limits
+crates/om-ple/src/session.rs from session::Task
+crates/om-ple/src/session.rs from session::<impl Task>::parse
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::offer
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new
+## om-ple::session::McpServer
+crates/om-ple/src/mcp.rs from mcp
+crates/om-ple/src/mcp.rs from mcp::McpClient
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::open
+crates/om-ple/src/session.rs from session::Task
+crates/om-ple/src/session.rs from session::<impl Task>::parse
+## om-ple::session::Task
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::task_text
+crates/om-ple/src/plan.rs from plan::Desk
+crates/om-ple/src/session.rs from session::<impl Task>
+crates/om-ple/src/session.rs from session::<impl Task>::parse x2
+crates/om-ple/src/session.rs from session::<impl Session>::serve
+crates/om-ple/src/session.rs from session::tests
+## om-ple::session::<impl Task>::parse
+crates/om-ple/src/session.rs from session::<impl Session>::serve
+## om-ple::session::Fault
+crates/om-ple/src/mcp.rs from mcp
+crates/om-ple/src/mcp.rs from mcp::message x2
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::open
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::post
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::ask x4
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::initialize
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::list x4
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::call x2
+crates/om-ple/src/session.rs from session::<impl std::fmt::Display for Fault>
+crates/om-ple/src/session.rs from session::<impl std::fmt::Display for Fault>::fmt x6
+crates/om-ple/src/session.rs from session::no_nul x3
+crates/om-ple/src/session.rs from session::<impl Session>::seconds x2
+crates/om-ple/src/session.rs from session::<impl Session>::request x9
+crates/om-ple/src/session.rs from session::<impl Session>::exec x3
+crates/om-ple/src/session.rs from session::<impl Session>::read_file
+crates/om-ple/src/session.rs from session::<impl Session>::read_whole x3
+crates/om-ple/src/session.rs from session::<impl Session>::write_file
+crates/om-ple/src/session.rs from session::<impl Session>::post x2
+crates/om-ple/src/session.rs from session::decoded x3
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc x2
+crates/om-ple/src/tools.rs from tools::words
+## om-ple::session::Exec
+crates/om-ple/src/session.rs from session::<impl Session>::exec x2
+## om-ple::session::FileBytes
+crates/om-ple/src/session.rs from session::<impl Session>::read_file x2
+crates/om-ple/src/session.rs from session::<impl Session>::read_whole x2
+## om-ple::session::HttpAnswer
+crates/om-ple/src/mcp.rs from mcp
+crates/om-ple/src/mcp.rs from mcp::message
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::post
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::ask
+crates/om-ple/src/session.rs from session::<impl HttpAnswer>
+crates/om-ple/src/session.rs from session::<impl Session>::post x2
+## om-ple::session::<impl HttpAnswer>::header  (none)
+## om-ple::session::Session
+crates/om-ple/src/code.rs from code
+crates/om-ple/src/code.rs from code::graph
+crates/om-ple/src/deliverables.rs from deliverables
+crates/om-ple/src/deliverables.rs from deliverables::sizes
+crates/om-ple/src/deliverables.rs from deliverables::missing
+crates/om-ple/src/deliverables.rs from deliverables::<impl Watch>::notice
+crates/om-ple/src/deliverables.rs from deliverables::status
+crates/om-ple/src/gate.rs from gate
+crates/om-ple/src/gate.rs from gate::formats
+crates/om-ple/src/gate.rs from gate::preflight
+crates/om-ple/src/lib.rs from om-ple (crate root)
+crates/om-ple/src/mcp.rs from mcp
+crates/om-ple/src/mcp.rs from mcp::McpClient
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::open
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::StreamPort
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::Clock
+crates/om-ple/src/plan.rs from plan::Desk
+crates/om-ple/src/plan.rs from plan::close_record
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/session.rs from session::<impl Session>
+crates/om-ple/src/session.rs from session::<impl Session>::serve x2
+crates/om-ple/src/session.rs from session::<impl Session>::for_child x2
+crates/om-ple/src/session.rs from session::<impl Session>::metered x2
+crates/om-ple/src/tools.rs from tools
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new
+crates/om-ple/src/workspace.rs from workspace
+crates/om-ple/src/workspace.rs from workspace::must
+crates/om-ple/src/workspace.rs from workspace::wall
+crates/om-ple/src/workspace.rs from workspace::sums
+crates/om-ple/src/workspace.rs from workspace::state
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::read
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::since
+crates/om-ple/src/workspace.rs from workspace::leave_out
+crates/om-ple/src/workspace.rs from workspace::readable
+crates/om-ple/src/workspace.rs from workspace::files
+crates/om-ple/src/workspace.rs from workspace::inside
+crates/om-ple/src/workspace.rs from workspace::unfit
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::session::<impl Session>::serve
+crates/om-ple/src/lib.rs from <impl Server>::task
+## om-ple::session::<impl Session>::for_child  (none)
+## om-ple::session::<impl Session>::metered  (none)
+## om-ple::session::<impl Session>::meter  (none)
+## om-ple::session::<impl Session>::over  (none)
+## om-ple::session::<impl Session>::exec  (none)
+## om-ple::session::<impl Session>::read_file  (none)
+## om-ple::session::<impl Session>::read_whole  (none)
+## om-ple::session::<impl Session>::write_file  (none)
+## om-ple::session::<impl Session>::post  (none)
+## om-ple::session::<impl Session>::log  (none)
+## om-ple::session::<impl Session>::usage  (none)
+## om-ple::session::<impl Session>::last_words  (none)
+## om-ple::session::<impl Session>::finish  (none)
+## om-ple::stream::events
+crates/om-ple/src/mcp.rs from mcp::message
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::details
+crates/om-ple/src/stream.rs from stream::assemble
+## om-ple::stream::Held
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::render x4
+crates/om-ple/src/model.rs from model::<impl StreamPort>::message x11
+crates/om-ple/src/model.rs from model::<impl StreamPort>::with_images x8
+crates/om-ple/src/model.rs from model::mark x10
+crates/om-ple/src/stream.rs from stream::Held::List
+crates/om-ple/src/stream.rs from stream::Fields
+crates/om-ple/src/stream.rs from stream::find
+crates/om-ple/src/stream.rs from stream::put
+crates/om-ple/src/stream.rs from stream::<impl Held>
+crates/om-ple/src/stream.rs from stream::<impl Held>::of x5
+crates/om-ple/src/stream.rs from stream::<impl Held>::write x5
+crates/om-ple/src/stream.rs from stream::<impl Held>::text x4
+crates/om-ple/src/stream.rs from stream::merge x13
+crates/om-ple/src/stream.rs from stream::join_blocks x11
+crates/om-ple/src/stream.rs from stream::keep_signed x4
+crates/om-ple/src/stream.rs from stream::<impl Reply>::finish x15
+## om-ple::stream::Fields
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::message
+crates/om-ple/src/model.rs from model::<impl StreamPort>::with_images x2
+crates/om-ple/src/model.rs from model::mark
+crates/om-ple/src/stream.rs from stream::Held::Map
+crates/om-ple/src/stream.rs from stream::find
+crates/om-ple/src/stream.rs from stream::put
+crates/om-ple/src/stream.rs from stream::merge
+crates/om-ple/src/stream.rs from stream::keep_signed
+crates/om-ple/src/stream.rs from stream::KeptCall x2
+crates/om-ple/src/stream.rs from stream::Kept
+crates/om-ple/src/stream.rs from stream::Reply
+crates/om-ple/src/stream.rs from stream::extras
+## om-ple::stream::<impl Held>::write  (none)
+## om-ple::stream::KeptCall
+crates/om-ple/src/stream.rs from stream::Kept
+crates/om-ple/src/stream.rs from stream::Call
+## om-ple::stream::Kept
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::StreamPort
+crates/om-ple/src/stream.rs from stream::Assembled
+crates/om-ple/src/stream.rs from stream::<impl Reply>::finish
+## om-ple::stream::Assembled
+crates/om-ple/src/stream.rs from stream::<impl Reply>::finish x2
+crates/om-ple/src/stream.rs from stream::assemble
+## om-ple::stream::NO_USAGE
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl From<ModelError> for Failed>::from
+crates/om-ple/src/stream.rs from stream::<impl Reply>::finish
+## om-ple::stream::assemble
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+## om-ple::team::MAX_RESTARTS
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/team.rs from team::refuse
+## om-ple::team::ORDERED
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::work x2
+crates/om-ple/src/team.rs from team::order x2
+crates/om-ple/src/team.rs from team::end
+## om-ple::team::Order
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::work x4
+crates/om-ple/src/team.rs from team::Post x2
+crates/om-ple/src/team.rs from team::<impl Post>::take
+crates/om-ple/src/team.rs from team::<impl Post>::hold x2
+crates/om-ple/src/team.rs from team::Team
+crates/om-ple/src/team.rs from team::order x3
+crates/om-ple/src/team.rs from team::send
+crates/om-ple/src/team.rs from team::end
+## om-ple::team::Post
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::Theirs
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/team.rs from team::<impl Post>
+crates/om-ple/src/team.rs from team::start x2
+## om-ple::team::<impl Post>::waiting
+crates/om-ple/src/delegate.rs from delegate::sign
+## om-ple::team::<impl Post>::take  (none)
+## om-ple::team::<impl Post>::hold  (none)
+## om-ple::team::Team
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::Desk
+crates/om-ple/src/team.rs from team::start
+crates/om-ple/src/team.rs from team::seat x2
+crates/om-ple/src/team.rs from team::wait
+crates/om-ple/src/team.rs from team::render
+crates/om-ple/src/team.rs from team::send
+crates/om-ple/src/team.rs from team::refuse
+## om-ple::team::Ending
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/team.rs from team::<impl Drop for Ending>
+crates/om-ple/src/team.rs from team::start x2
+## om-ple::team::start
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::sign_off
+## om-ple::team::at_work
+crates/om-ple/src/gate.rs from gate::unwaited
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::hold
+## om-ple::team::Ask
+crates/om-ple/src/team.rs from team::order x9
+crates/om-ple/src/team.rs from team::refuse x3
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::Team
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower x3
+## om-ple::team::order
+crates/om-ple/src/team.rs from team::send
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::team::end
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::tools::TOOLS_SCHEME
+crates/om-ple/src/tools.rs from tools::<impl ToolTransport for PleTools>::identity
+## om-ple::tools::MAX_IMAGE_BYTES
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::shelve
+## om-ple::tools::Image
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::with_images
+crates/om-ple/src/tools.rs from tools::ImageShelf
+crates/om-ple/src/tools.rs from tools::<impl ImageShelf>::put
+crates/om-ple/src/tools.rs from tools::<impl ImageShelf>::get
+## om-ple::tools::ImageShelf
+crates/om-ple/src/coordinate.rs from coordinate
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::StreamPort
+crates/om-ple/src/model.rs from model::<impl StreamPort>::new
+crates/om-ple/src/tools.rs from tools::<impl ImageShelf>
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::shelf
+## om-ple::tools::<impl ImageShelf>::keys  (none)
+## om-ple::tools::<impl ImageShelf>::get  (none)
+## om-ple::tools::image_keys
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::with_images
+## om-ple::tools::For
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::run_agent
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new x2
+## om-ple::tools::PleTools
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::task_text
+crates/om-ple/src/tools.rs from tools::<impl PleTools>
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new x2
+crates/om-ple/src/tools.rs from tools::<impl ToolTransport for PleTools>
+## om-ple::tools::<impl PleTools>::new
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-ple::tools::<impl PleTools>::shelf  (none)
+## om-ple::tools::<impl PleTools>::declarations  (none)
+## om-ple::tools::<impl PleTools>::walls  (none)
+## om-ple::tools::<impl PleTools>::catalogue  (none)
+## om-ple::workspace::Checked
+crates/om-ple/src/tools.rs from tools::PleTools
+crates/om-ple/src/workspace.rs from workspace::check
+crates/om-ple/src/workspace.rs from workspace::run x2
+## om-ple::workspace::wall
+crates/om-ple/src/plan.rs from plan::<impl Desk>::uid
+## om-ple::workspace::sums
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/delegate.rs from delegate::work
+crates/om-ple/src/delegate.rs from delegate::sign_off
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+crates/om-ple/src/gate.rs from gate::unsigned
+crates/om-ple/src/receipts.rs from receipts::close
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::run_program
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::run_check
+crates/om-ple/src/workspace.rs from workspace::integrate x2
+## om-ple::workspace::state
+crates/om-ple/src/delegate.rs from delegate::delegate
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::read
+crates/om-ple/src/workspace.rs from workspace::run x2
+## om-ple::workspace::Opening
+crates/om-ple/src/plan.rs from plan::Desk
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::read x2
+## om-ple::workspace::<impl Opening>::read
+crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::workspace::<impl Opening>::held  (not in the graph)
+## om-ple::workspace::<impl Opening>::since  (none)
+## om-ple::workspace::leave_out
+crates/om-ple/src/certify.rs from certify::certify
+## om-ple::workspace::present  (not in the graph)
+## om-ple::workspace::Shut  (not in the graph)
+## om-ple::workspace::shut  (not in the graph)
+## om-ple::workspace::changed
+crates/om-ple/src/delegate.rs from delegate::together
+crates/om-ple/src/workspace.rs from workspace::run
+## om-ple::workspace::readable
+crates/om-ple/src/delegate.rs from delegate::delegate
+## om-ple::workspace::check
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::run_check
+crates/om-ple/src/workspace.rs from workspace::readable x2
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::workspace::run
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::run_program
+crates/om-ple/src/workspace.rs from workspace::check
+## om-ple::workspace::Base
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::Signing
+crates/om-ple/src/delegate.rs from delegate::work x2
+crates/om-ple/src/delegate.rs from delegate::delegate x3
+crates/om-ple/src/delegate.rs from delegate::whole
+crates/om-ple/src/workspace.rs from workspace::prepare x5
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::workspace::prepare
+crates/om-ple/src/certify.rs from certify::certify
+crates/om-ple/src/delegate.rs from delegate::engineer
+crates/om-ple/src/delegate.rs from delegate::sign
+crates/om-ple/src/workspace.rs from workspace::integrate
+## om-ple::workspace::files
+crates/om-ple/src/certify.rs from certify::survey
+crates/om-ple/src/delegate.rs from delegate::readable
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::read
+## om-ple::workspace::inside
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::place
+## om-ple::workspace::unfit
+crates/om-ple/src/gate.rs from gate::<impl FinishGate>::child
+## om-ple::workspace::integrate
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::dispatch
+## om-ple::tools::fields::Field
+crates/om-ple/src/tools/fields.rs from tools::fields::Fields
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::bind
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::optional_text x2
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::integer x2
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::flag x2
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::list x2
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::object x2
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower x5
+## om-ple::tools::fields::Fields
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>
+crates/om-ple/src/tools/fields.rs from tools::fields::<impl Fields<'a,T>>::bind x2
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+## om-ple::tools::fields::<impl Fields<'a, T>>::bind  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::optional_text  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::text  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::integer  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::flag  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::list  (not in the graph)
+## om-ple::tools::fields::<impl Fields<'a, T>>::object  (not in the graph)
