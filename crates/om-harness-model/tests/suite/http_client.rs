@@ -175,8 +175,14 @@ fn every_protocol_fault_is_a_typed_failure_of_the_right_kind() {
 #[test]
 fn the_wall_budget_cuts_a_slow_reply_and_a_stalled_one() {
     for script in [vec!["slow\t3000"], vec!["stall\t3000"]] {
+        // The peer stands before the clock starts: the first start of one
+        // asks cargo for its program, which waits while another test's
+        // cargo holds the build.
+        let peer = Peer::start(&script);
+        let mut port = port_for(&peer);
         let started = Instant::now();
-        let err = complete(&script, 300).unwrap_err();
+        let err = port.complete(&request(), 300).unwrap_err();
+        let took = started.elapsed();
         assert_eq!(
             err.kind,
             ModelFailureKind::TimedOut,
@@ -184,9 +190,8 @@ fn the_wall_budget_cuts_a_slow_reply_and_a_stalled_one() {
             err.detail
         );
         assert!(
-            started.elapsed() < Duration::from_millis(2500),
-            "{script:?} took {:?}",
-            started.elapsed()
+            took < Duration::from_millis(2500),
+            "{script:?} took {took:?}"
         );
     }
 }

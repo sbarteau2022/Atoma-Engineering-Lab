@@ -790,9 +790,14 @@ fn a_workspace_too_large_to_copy_is_refused_by_its_size() {
 #[test]
 fn a_copy_keeps_the_times_of_the_workspace() {
     let mut b = Bench::new("work-times");
-    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    // Half a second too: a copy keeps the fraction of a time.
+    let at = |s| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(s);
+    let old = at(1_000_000_500);
     let open = |p: &str| fs::File::open(b.out.join("work").join(p)).unwrap();
     open("total.sh").set_modified(old).unwrap();
+    // The shell of macOS compares whole seconds under -nt, so the three
+    // files stand more than a second apart.
+    open("docs/a.md").set_modified(at(2_000_000_000)).unwrap();
     let steps = vec![
         edit("n.txt", "one", "1"),
         check(
@@ -801,10 +806,10 @@ fn a_copy_keeps_the_times_of_the_workspace() {
         ),
         check(
             match MAC {
-                true => "grep 1 n.txt && stat -f %m total.sh",
-                false => "grep 1 n.txt && stat -c %Y total.sh",
+                true => "grep 1 n.txt && stat -f %Fm total.sh",
+                false => "grep 1 n.txt && stat -c %.9Y total.sh",
             },
-            &["1000000"],
+            &["1000000.500000000"],
         ),
     ];
     let (passed, report) = b.call(one(&["n.txt"], steps));

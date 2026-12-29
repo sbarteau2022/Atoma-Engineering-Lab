@@ -1881,7 +1881,8 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
             "{slice}"
         );
     }
-    let first = std::fs::read_to_string(opened.join("slices/packet-a/run/run.txt")).unwrap();
+    let first = std::fs::read_to_string(opened.join("slices/packet-a/run/run.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(&o)));
     assert!(
         lines_with(&first, "run-folder").len() == 1
             && lines_with(&first, "run-folder")[0]
@@ -1983,7 +1984,8 @@ pub(super) fn says_the_dispatch_was_moved(out: &Path, away: &Path, o: &Output) -
 pub(super) fn says_the_dispatch_s_name_is_lost(above: &Path, out: &Path, o: &Output) {
     assert_eq!(code(o), 1, "{}", shown(o));
     assert_eq!((mode_of(above), mode_of(out)), (0o777, 0o700));
-    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    let txt = std::fs::read_to_string(out.join("dispatch.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(o)));
     let folder = lines_with(&txt, "run-folder:");
     assert!(
         folder.len() == 1

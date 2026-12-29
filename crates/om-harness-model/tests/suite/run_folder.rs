@@ -406,7 +406,8 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
     let said = refused(&result, 1);
     let lost =
         "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
-    let text = run_txt(&out);
+    let text = std::fs::read_to_string(out.join("run.txt"))
+        .unwrap_or_else(|e| panic!("no run.txt ({e}), and the run said: {said}"));
     let lines = folder_lines(&text);
     assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
     assert!(lines[1].starts_with(lost), "{text}");
@@ -602,7 +603,13 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
             ),
             "{text}"
         );
-        assert_eq!(text.lines().count(), 2, "{text}");
+        // macOS: the run was given its folder, to change its mode, and the
+        // record names the grant and what stays closed in it.
+        assert_eq!(text.lines().count(), if MAC { 4 } else { 2 }, "{text}");
+        if MAC {
+            assert!(text.contains("\nshell-grants: read=[] write=["), "{text}");
+            assert!(text.contains("\ncontrol-files: kept "), "{text}");
+        }
     }
 
     // The control: a run whose command changes nothing ends as it did, with
