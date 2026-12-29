@@ -960,6 +960,19 @@ fn piece_wait() {
     }
 }
 
+/// As long as the driver's own thread works before the pass of a prompt taken
+/// back (PR-RESTORE-PARTS): nothing runs on the GPU meanwhile.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// What the machine does with memory, for the log.
+fn memory(when: &str) {
+    if let Ok(out) = std::process::Command::new("vm_stat").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line: Vec<&str> = text.lines().skip(1).collect();
+        eprintln!("VM {when} {}", line.join(" "));
+    }
+}
+
 /// PR-RESTORE-PARTS (evidence/metal4/restore-parts/PREREG.txt), PR-REUSE-M1's test: what a prompt read
 /// before costs when it comes again with 16 ids more. Arms, a fresh driver
 /// each: `read256` reads it whole in pieces of 256 (main's default); `kept`
@@ -972,7 +985,7 @@ fn piece_wait() {
 fn reuse_and_restore() {
     const PAGE: u32 = 64;
     const NEW: u32 = 16;
-    const ARMS: [&str; 4] = ["read256", "kept", "ssd", "ssd-idle"];
+    const ARMS: [&str; 3] = ["kept", "kept-pause", "ssd"];
     let raw = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../evidence/m1/paged-sdpa/token_ids_32784.u32"),
@@ -996,6 +1009,7 @@ fn reuse_and_restore() {
         unreachable!()
     };
     (source.overlap, source.state_residency) = (true, true);
+    source.settings.profile = true;
     let scratch = std::env::temp_dir().join(format!("om-reuse-{}", std::process::id()));
     println!();
     for length in lengths {
@@ -1043,7 +1057,7 @@ fn reuse_and_restore() {
                         return driver.submit(request(i, ids.to_vec(), new)).unwrap();
                     }
                     // As a chat comes back: what was read before, then the new turn.
-                    let old = if i == 5 { length } else { ids.len() };
+                    let old = if i >= 5 { length } else { ids.len() };
                     let spans = [(0, old), (old, ids.len())]
                         .into_iter()
                         .filter(|(from, to)| from < to)
@@ -1075,12 +1089,14 @@ fn reuse_and_restore() {
                     idle(&mut driver);
                 }
                 let load_ms = clock.elapsed().as_secs_f64() * 1e3;
-                if arm == "ssd-idle" {
-                    driver.flush_restore_points().unwrap();
+                if arm == "kept-pause" {
+                    std::thread::sleep(PAUSE);
                 }
+                memory("before");
                 let before = driver.core().stats();
                 let unwritten = driver.restore_unwritten();
                 om_drive::parts::take();
+                eprintln!("ASK length={length} round={round} arm={arm} what=first");
                 let clock = std::time::Instant::now();
                 submit(&mut driver, 5, &ids[..length + 16], NEW);
                 let (mut tokens, mut first) = (Vec::new(), 0.0);
@@ -1098,6 +1114,36 @@ fn reuse_and_restore() {
                     }
                 }
                 driver.run_until_idle().unwrap();
+                eprintln!("DONE");
+                memory("after");
+                // The same prompt a second time, in memory now: at once, and after the
+                // writer has nothing left and nothing has run for a while.
+                for (i, what) in [(6, "again"), (7, "again-pause")] {
+                    if i == 7 {
+                        driver.flush_restore_points().unwrap();
+                        std::thread::sleep(PAUSE);
+                    }
+                    om_drive::parts::take();
+                    eprintln!("ASK length={length} round={round} arm={arm} what={what}");
+                    let clock = std::time::Instant::now();
+                    submit(&mut driver, i, &ids[..length + 16], NEW);
+                    let mut first = None;
+                    while !driver.core().is_idle() {
+                        driver.step().unwrap();
+                        for (_, token) in driver.take_produced() {
+                            if first.is_none() {
+                                assert_eq!(token, tokens[0]);
+                                let parts = om_drive::parts::take();
+                                let wait = parts.get("wait").map_or(0.0, |p| p.0 as f64 / 1e6);
+                                first = Some((clock.elapsed().as_secs_f64() * 1e3, wait));
+                            }
+                        }
+                    }
+                    driver.run_until_idle().unwrap();
+                    eprintln!("DONE");
+                    let (ms, wait) = first.unwrap();
+                    println!("WAIT length={length} round={round} arm={arm} what={what} first_ms={ms:.1} wait={wait:.2}");
+                }
                 driver.check_conservation().unwrap();
                 let hit = driver
                     .take_ended()

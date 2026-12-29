@@ -1,0 +1,22 @@
+PR-RESTORE-WAIT: why do the last 16 ids of a prompt take 0.75 s after it was taken back from the SSD, and 0.05 s when it was kept?
+2026-12-29, before any run. Provenance: written in this repository. Probe branch claude/restore-wait-m1, never merged; the code and test of
+PR-RESTORE-PARTS (evidence/metal4/restore-parts/RESULTS.txt) with other arms and the engine's own line of each pass (RT_PROFILE).
+
+What is run. GitHub's hosted M1, both checkpoints, 512 and 2,048 ids, 8 rounds and one that is not read, medians, a fresh driver an arm:
+  kept         the prompt is in memory and comes again at once
+  kept-pause   the same, after 1.2 s in which nothing runs on the GPU, about as long as the driver works before the pass in `ssd`
+  ssd          as before: 0.8 to 1.2 s of work on the driver's thread, then the pass
+  and in every arm the same prompt twice more, now in memory: `again` at once, and `again-pause` after the writer is flushed and 1.2 s have gone by.
+Read: `wait`, the driver's wait for the engine up to the first token. RT_PROFILE's parts of that pass. vm_stat before and after.
+
+Suspects: (a) the GPU was idle and the first pass after a rest pays for it, for example because its buffers were let go; (b) the page and state written by
+the host, or the pool behind them (1.6 GB at 2,048 ids), must be brought back for the GPU; (c) the writer's threads are still hashing and writing.
+
+Predictions, at 2,048 ids, both checkpoints
+  W1  kept-pause waits at least half as long as ssd. 45 %. Holds: it is (a), not the restore, and every request that finds a server at rest pays it.
+  W2  ssd's `again` waits at most twice as long as kept. 75 %. Fails: it is the pool's state or the writer, not the first pass.
+  W3  at least 80 % of ssd's wait is the engine's wait for the GPU (wait_ms), not reading the state, building or encoding. 65 %.
+  W4  ssd's `again-pause` waits at least half as long as ssd. 45 %. With W1: the same cause.
+What follows. W1 and W4 hold: the cost of a rest is a gap of its own, reported as such; what holds MLX's memory is the next test. W1 fails, W2 holds: (b), and the
+next test is a smaller pool. W2 fails: (c) or the memory of the machine, read from vm_stat. Nothing is changed in the engine from this run.
+Limits: a virtual GPU with 3 cores and 7 GB. A real M1 may hold its memory differently.

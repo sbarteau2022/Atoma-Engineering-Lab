@@ -1,21 +1,20 @@
-# Where the time goes when a prompt comes back from the SSD, on a hosted Apple GPU (PR-RESTORE-PARTS,
-# evidence/metal4/restore-parts/PREREG.txt). A probe branch's file; never merged. In process, as metal-tile.yml.
-name: metal-restore-parts
+# Where the time goes when a prompt comes back from the SSD, on a hosted Apple GPU (PR-RESTORE-WAIT,
+# evidence/metal4/restore-wait/PREREG.txt). A probe branch's file; never merged. In process, as metal-tile.yml.
+name: metal-restore-wait
 
 on:
   workflow_dispatch:
   push:
-    branches: [claude/restore-latency-m1]
+    branches: [claude/restore-wait-m1]
     paths:
-      - .github/workflows/metal-restore-parts.yml
-      - evidence/metal4/restore-parts/**
+      - .github/workflows/metal-restore-wait.yml
 
 permissions:
   contents: read
 
 jobs:
   reuse:
-    name: Restore parts, ${{ matrix.width }} (M1)
+    name: Restore wait, ${{ matrix.width }} (M1)
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 120
@@ -69,17 +68,17 @@ jobs:
         run: |
           out="$RUNNER_TEMP/reuse"
           export OM_STEP_MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"
-          export OM_REUSE_ROUNDS="$(cut -d' ' -f1 evidence/metal4/restore-parts/rounds)"
-          export OM_REUSE_LENGTHS="$(cut -d' ' -f2- evidence/metal4/restore-parts/rounds)"
+          export OM_REUSE_ROUNDS=8
+          export OM_REUSE_LENGTHS="512 2048"
           { git rev-parse HEAD; df -h "$TMPDIR"; } | tee "$out/commit.txt"
           cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency \
-            reuse_and_restore -- --ignored --nocapture --test-threads=1 | tee -a "$out/run.txt"
+            reuse_and_restore -- --ignored --nocapture --test-threads=1 2>&1 | tee -a "$out/run.txt"
           test "$(grep -c REUSE-END "$out/run.txt")" = 1
 
       - name: Keep the record
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: restore-parts-${{ matrix.width }}
+          name: restore-wait-${{ matrix.width }}
           path: ${{ runner.temp }}/reuse
           retention-days: 30
