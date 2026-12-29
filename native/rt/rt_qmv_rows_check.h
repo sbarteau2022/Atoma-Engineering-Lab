@@ -1,6 +1,7 @@
 // Provenance: written in this repository, 2026-12-18, for the K-E4 rows sweep (ONE_MIND.md 3.4.5.1, K-LIN-3 item 8).
-// Consumers: rt_qmv_rows_ru.h (its launcher refuses through it), scripts/bench/qmv_rows_sweep.mm (the shipped
-// rt_qmv_rows is called only after it), native/rt/tests/test_qmv_rows_check.cpp. No MLX here, so the refusals are
+// Consumers: rt_qmv_rows.h, rt_qmv_rows_few.h and rt_qmv_rows_ru.h (their launchers refuse through it),
+// rt_mlx_model_executor.cpp (which kernel takes a pass), scripts/bench/qmv_rows_sweep.mm (the shipped rt_qmv_rows is
+// called only after it), native/rt/tests/test_qmv_rows_check.cpp and test_qmv_rows_emulated.cpp. No MLX here, so the refusals are
 // tested on any machine.
 //
 // What a row kernel of the qmv_fast family can take: 1 to cap rows of x [rows, cols], one affine matrix [out, cols]
@@ -57,6 +58,19 @@ inline std::string qmv_rows_refusal(const QmvRowsCall& c, int cap) {
                "x" + n(c.cols) + ")";
     }
     return qmv_rows_offsets_refusal(c.rows, c.cols, c.out, c.bits);
+}
+
+// The kernel of few rows (rt_qmv_rows_few.h): how many rows one thread holds in a pass of `rows` rows at `bits`, a divisor
+// of `rows`; 0 where rt_qmv_rows takes the pass. It is not 0 only where whole steps were measured faster with that kernel,
+// by a rule written before the run (evidence/metal4/rows-few, PREREG-2.txt and run2.txt).
+// Why two of four at 4 bits. Registers of 32 bits a thread (hand count, DERIVED): x 16 a row, its sum 1, its partial sums
+// 4, the codes 8 (as half), the packed weights 2, scale and bias 2, pointers and loop state about 12. With four rows held a
+// step took 4.3 times as long on an M1 (run1.txt), a spill by the look of it. At 8 bits a row's x takes 8 and four fit.
+constexpr int qmv_rows_few_held(int bits, int rows) {
+    if (bits == 8) return rows == 8 ? 4 : 0;
+    if (bits != 4) return 0;
+    if (rows == 2 || rows == 3) return rows;
+    return rows == 4 || rows == 8 ? 2 : 0;
 }
 
 }  // namespace rt

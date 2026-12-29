@@ -1,0 +1,38 @@
+Night review 2026-12-29, PR 330 (claude/project-thread-85ix06, packet PATH-1: path-word lookup arm, om-reuse mem2p).
+Provenance: written in this repository by the nightly review run. Cloud container, Linux x86-64, 4 cores, cargo +1.100.1.
+
+Main merged up to: 4b078301b4a364f1b87e01257970a9b7e1fcb5b19efae602c878321e984d5daf (merge commit 71697356c2de452f5dd148dee4185e2a34e5679ee7a9c36275f60e04b8e0d361; ONE_MIND.md merged without conflict).
+
+Reproduction (release build of om-reuse at this branch, before and after the night's fix; tokenizer from branch
+fixtures/qwen35-tokenizer, sessions from the committed sessions.tar.xz of each corpus):
+  c2: om-reuse mem2p --sessions <c2>/sessions --tokenizer <qwen3.5-0.8b> --code-repo . --split evidence/mem/corpus-c2/split.txt
+      --excluded evidence/mem/corpus-c2/excluded.txt --recorded evidence/mem/mem2c/lookup.txt
+      -> byte-identical to evidence/mem/mem2p/lookup-c2.txt (59 s)
+  c3: the same with --code-commit 9d176893 --split/--excluded of corpus-c3 --shell-root /c3/repo --pin-tree <checkout of 9d176893>
+      --recorded evidence/mem/mem2d/lookup.txt -> byte-identical to evidence/mem/mem2p/lookup-c3.txt (4 min 26 s)
+  Both runs passed the --recorded proof. The ONE_MIND 8.4.84 table and readings are what these files print.
+  Note for a rerun: --sessions is the folder "sessions" inside the extracted archive, not the archive's root.
+
+Scoped checks at 71697356c2de452f5dd148dee4185e2a34e5679ee7a9c36275f60e04b8e0d361
+  cargo fmt -p om-reuse -- --check, cargo clippy -p om-reuse --all-targets -D warnings: ok
+  cargo test -p om-reuse: 90 passed, 0 failed (om-reuse has no dependents; it is a tool)
+  fold_log --check-pr origin/main, om-freeze verify (26 entries) and check holes, boundary, doc, claims, wiring, prov syn,
+    intake parity: ok; check_readme.py: README OK; check_crate_limits.py: OK
+Scoped CI: the GitHub gate run on the pushed head (see the PR's checks).
+
+Mutants, one at a time, against the mem2p tests:
+  P1  tree_distance subtracts the common prefix once, not twice              CAUGHT
+  P2  the control's deal is not sorted by SHA-256                             CAUGHT
+  P3  the --recorded proof ignores the total of positives                     CAUGHT (by the night's test)
+  P4  lookup_reading never says NEGATIVE                                      CAUGHT
+  P5  the --recorded proof is not made at all                                 SURVIVED on the PR's head (cmd_mem2p has no test),
+                                                                               now CAUGHT (by the night's test)
+Finding and fix
+  1. crates/om-reuse/src/mem2p.rs: the proof that the recorded run scored the same lookups (each PROOF arm's count and the
+     total) was inline in cmd_mem2p, which no test runs. It is now same_lookups(), called at the same place with the same
+     message, and the_recorded_run_is_refused_unless_every_proof_arm_and_total_match tests both sides of each comparison
+     and that PW and PWS are not compared. Output unchanged: both corpora re-run byte-identical after the change.
+  The readings decide no preregistered line (the PR says so and takes no ledger row); lookup_reading and walk_reading are
+  tested at each word.
+
+CERTIFIED: PR 330 at 71697356c2de452f5dd148dee4185e2a34e5679ee7a9c36275f60e04b8e0d361
