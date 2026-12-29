@@ -265,11 +265,9 @@ impl Ball {
         Ball::new(value, work.add(&argument)?)?.marked(true).keep()
     }
 
-    /// As [`Ball::worked`], with an absolute working error. An exact argument
-    /// whose result is nearly zero has fewer than [`KEEP`] digits in the
-    /// working: refused, never passed on with digits it does not have.
+    /// As [`Ball::worked`], with an absolute working error: a result near
+    /// zero is known to fewer digits, as its bound says.
     fn held(&self, value: Rat, argument: Rat) -> Result<Ball, Refused> {
-        near_zero(self, &value)?;
         Ball::worked(value, num::slip(WORK), argument)
     }
 
@@ -416,7 +414,6 @@ impl Ball {
         let (side, _) = num::sqrt_at(&one.sub(&self.at.mul(&self.at)?)?, WORK)?;
         let slope = self.at.div(&side.round_sig(KEEP)?)?.round_sig(KEEP)?;
         let value = num::atan_at(&slope, WORK)?;
-        near_zero(self, &value)?;
         let work = cuts(&value)?;
         Ball::worked(value, work, spread)
     }
@@ -437,7 +434,6 @@ impl Ball {
         // acos x = 2 atan(sqrt((1 - x) / (1 + x))): no digits lost near 1.
         let (root, _) = num::sqrt_at(&one.sub(&self.at)?.div(&one.add(&self.at)?)?, WORK)?;
         let half = num::atan_at(&root.round_sig(KEEP)?, WORK)?;
-        near_zero(self, &half)?;
         let half = half.round_sig(KEEP)?;
         let two = Rat::int(2);
         Ball::worked(half.mul(&two)?, cuts(&half)?.mul(&two)?, spread)
@@ -484,18 +480,6 @@ impl Ball {
 /// the way: its slope moves it by under one part in 10^79, each cut a half.
 fn cuts(value: &Rat) -> Result<Rat, Refused> {
     num::slip(WORK).add(&value.abs().mul(&tens(1 - i64::from(KEEP))?)?)
-}
-
-/// An exact argument whose result is under 1e-8 has too few digits in the
-/// working.
-fn near_zero(argument: &Ball, value: &Rat) -> Result<(), Refused> {
-    if argument.is_exact() && value.abs() < tens(-8)? {
-        return refuse(format!(
-            "the result is too close to zero to keep {KEEP} significant digits; \
-             rewrite the formula so this is not worked near zero"
-        ));
-    }
-    Ok(())
 }
 
 fn too_large() -> Refused {
@@ -580,10 +564,14 @@ mod tests {
     }
 
     #[test]
-    fn results_near_zero_are_refused_not_flattened() {
-        let tiny = r("1e-100");
-        assert!(Ball::exact(Rat::int(1).add(&tiny).unwrap()).ln().is_err());
-        assert!(Ball::exact(tiny).wave(true).is_err());
+    fn a_result_near_zero_is_within_its_bound() {
+        // Under the working, the value is zero as far as it is known.
+        let one_and_a_hair = Ball::exact(Rat::int(1).add(&r("1e-100")).unwrap());
+        for x in [one_and_a_hair.ln(), b("1e-100").wave(true)] {
+            let x = x.unwrap();
+            assert!(x.at.is_zero() && x.off >= r("1e-100"), "{x:?}");
+            assert!(x.off < r("2e-94"), "{x:?}");
+        }
         assert_eq!(b("1").ln().unwrap(), b("0"));
         assert_eq!(b("0").wave(true).unwrap(), b("0"));
         assert_eq!(b("0").wave(false).unwrap(), b("1"));
@@ -873,14 +861,18 @@ mod tests {
     }
 
     #[test]
-    fn an_exact_result_under_the_working_is_refused_and_an_inexact_one_is_bounded() {
-        assert!(b("1.1e-8").wave(true).is_ok());
-        refused(b("0.99e-8").wave(true), "too close to zero");
-        refused(b("0.99e-8").atan(), "too close to zero");
-        refused(b("0.99e-8").asin(), "too close to zero");
-        refused(b("1.0000000099").ln(), "too close to zero");
-        refused(b("1.0000000099").log10(), "too close to zero");
-        refused(b("0.99999999999999999999").acos(), "too close to zero");
+    fn a_small_result_of_an_exact_argument_is_bounded_by_the_working() {
+        for got in [
+            b("0.99e-8").wave(true),
+            b("0.99e-8").atan(),
+            b("0.99e-8").asin(),
+            b("1.0000000099").ln(),
+            b("1.0000000099").log10(),
+            b("0.99999999999999999999").acos(),
+        ] {
+            let got = got.unwrap();
+            assert!(!got.at.is_zero() && got.off < r("1e-78"), "{got:?}");
+        }
         let tiny = w("1e-9", "1e-20").wave(true).unwrap();
         assert!(!tiny.at.is_zero() && tiny.off >= r("1e-20"));
     }
@@ -914,9 +906,6 @@ mod tests {
             "{got:?}"
         );
         assert!(w("0", "1e-10").atan().is_ok());
-        assert!(near_zero(&b("1"), &r("1e-8")).is_ok());
-        assert!(near_zero(&b("1"), &r("0.99999e-8")).is_err());
-        assert!(near_zero(&w("1", "1e-20"), &r("0.99999e-8")).is_ok());
     }
 
     /// The logarithm is worked with more places for a large power, and the

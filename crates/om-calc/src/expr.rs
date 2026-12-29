@@ -287,9 +287,16 @@ fn power(a: &Quantity, b: &Quantity) -> Result<Quantity, Refused> {
     }
     // A power within its bound of a whole number is that whole number.
     if let Some(n) = b.ball().whole()? {
+        // Nothing is known of such a power of what may be zero or a hair off
+        // it: by the least error in the power it is 0, 1 or past any size.
+        if !b.is_exact() && a.si.is_zero() && !a.is_exact() {
+            return refuse(
+                "a power that is not exact, of a value that is zero as far as it is known",
+            );
+        }
         let e = i64::try_from(n.numer()).map_err(|_| Refused("the power is too large".into()))?;
         let mut value = a.ball().powi(e)?;
-        if !b.is_exact() && !value.at.is_zero() {
+        if !b.is_exact() {
             // |ln |a|| is under the bits a number may hold, so a power off
             // by d moves the value by under twice that times d.
             let each = Rat::int(2 * MAX_BITS as i64);
@@ -305,17 +312,18 @@ fn power(a: &Quantity, b: &Quantity) -> Result<Quantity, Refused> {
     if b.si.is_integer() {
         return refuse("the power is not known well enough to say which whole number it is");
     }
-    // A broken power p/q of a unit needs q to divide every power of it.
-    let (p, q) = (
-        i64::try_from(b.si.numer()).map_err(|_| Refused("the power is too fine".into()))?,
-        i64::try_from(b.si.denom()).map_err(|_| Refused("the power is too fine".into()))?,
-    );
+    // A broken power p/q of a unit needs q to divide every power of it; a
+    // number alone takes any power.
     let dims: Dims = if a.dims.is_empty() {
         Dims::new()
     } else {
-        a.dims_pow(p, q)?
+        let fine = |_| Refused("the power is too fine".into());
+        a.dims_pow(
+            i64::try_from(b.si.numer()).map_err(fine)?,
+            i64::try_from(b.si.denom()).map_err(fine)?,
+        )?
     };
-    let value = if q == 2 && p == 1 && b.is_exact() {
+    let value = if b.si == Rat::ratio(1, 2) && b.is_exact() {
         a.ball().sqrt()?
     } else {
         a.ball().pow(&b.ball())?
@@ -353,7 +361,7 @@ fn between(args: Vec<Quantity>) -> Result<Quantity, Refused> {
         }
         if past > Rat::int(0) {
             at = Ball {
-                worked: at.worked || end.worked,
+                worked: at.worked,
                 ..Ball::new(end.at, at.off.add(&past)?)?
             };
         }
@@ -364,7 +372,10 @@ fn between(args: Vec<Quantity>) -> Result<Quantity, Refused> {
 }
 
 fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
-    if matches!(name, "min" | "max") && args.len() > 1 {
+    if matches!(name, "min" | "max") {
+        if args.len() < 2 {
+            return refuse(format!("{name} takes two or more values"));
+        }
         for q in &args[1..] {
             args[0].like(q, name)?;
         }
@@ -403,6 +414,13 @@ fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
         _ => return refuse(format!("no function {name}")),
     };
     Ok(Quantity::of(value, Dims::new()))
+}
+
+/// What the function comes to over these numbers, when that is exact.
+pub fn exactly(name: &str, numbers: Vec<Rat>) -> Option<Rat> {
+    let args = numbers.into_iter().map(Quantity::plain).collect();
+    let value = call(name, args).ok()?;
+    value.is_exact().then_some(value.si)
 }
 
 /// The formula's value and the lines it used, sorted.
@@ -586,5 +604,22 @@ mod tests {
         for number in ["2e-3", "2E+3"] {
             assert!(parse(number).unwrap_err().0.contains(number), "{number}");
         }
+    }
+
+    #[test]
+    fn a_place_taken_for_the_end_of_a_table_stays_marked_as_worked() {
+        // Past the end by a hair, within what is known of it.
+        let mut x = Ball::new(Rat::ratio(21, 10), Rat::ratio(1, 5)).unwrap();
+        x.worked = true;
+        let at = |v: i64| Quantity::plain(Rat::int(v));
+        let got = between(vec![
+            Quantity::of(x, Dims::new()),
+            at(1),
+            at(10),
+            at(2),
+            at(20),
+        ])
+        .unwrap();
+        assert!(got.worked && !got.is_exact(), "{got:?}");
     }
 }

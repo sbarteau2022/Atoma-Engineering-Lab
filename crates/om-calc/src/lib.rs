@@ -18,7 +18,8 @@
 //!
 //! - it carries a bound it is within of the true value, through every step;
 //! - a function or root of an exact value is within 2 parts in 10^79 of the
-//!   true value;
+//!   true value, unless the result is under 1e-8 in size: then within its
+//!   bound;
 //! - a line is entered only when 12 significant digits of it are known, and
 //!   one that is zero as far as known only when it is so to 12 places;
 //! - a value within its bound of an edge (a whole number for `floor` and
@@ -82,7 +83,16 @@ pub fn call(
             for e in entries {
                 if book.holds(e) {
                     left_out.retain(|name| *name != e.name);
-                    report.push_str(&format!("{}: already entered, the same\n", e.name));
+                    match book.differs(e) {
+                        None => {
+                            report.push_str(&format!("{}: already entered, the same\n", e.name));
+                        }
+                        Some(what) => report.push_str(&format!(
+                            "{}: already entered with another {what}; the new one was not taken: \
+                             a correction is a new line\n",
+                            e.name
+                        )),
+                    }
                     continue;
                 }
                 // The book may still hold a refused name under an older value.

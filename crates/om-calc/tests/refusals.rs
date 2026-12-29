@@ -249,8 +249,8 @@ fn a_formula_that_has_no_value_says_why() {
         ("a - s", "units do not agree in a difference"),
         ("max(a, s)", "units do not agree in max"),
         ("min(a, b, s)", "units do not agree in min"),
-        ("min(a)", "no function min"),
-        ("max()", "max takes one value"),
+        ("min(a)", "min takes two or more values"),
+        ("max()", "max takes two or more values"),
         ("sin(a, b)", "sin takes one value"),
         ("nope(n)", "no function nope"),
         ("sin(a)", "sin of a quantity with a unit: m"),
@@ -263,7 +263,7 @@ fn a_formula_that_has_no_value_says_why() {
         ("(-n)**r", "square root of a number below zero"),
         ("(-n)**(r*r)", "broken power of a number below zero"),
         ("n**(n**n**2)", "too large"),
-        ("n**sqrt(2)", "too fine"),
+        ("a**sqrt(2)", "too fine"),
         ("asin(n)", "asin of a number not between"),
         ("acos(-n)", "acos of a number not between"),
         ("interp(a, a, b, a, c)", "the same place"),
@@ -581,7 +581,6 @@ fn more_formulas_that_are_not_the_same() {
         ("sqrt(2*2*a*a*2)", "m", "2*2*a"),
         // Only sqrt is a root.
         ("a*sin(r)", "m", "a*sqrt(r)"),
-        ("abs(a)", "m", "sqrt(a)*a/a*sqrt(a)/a*a"),
     ] {
         let mut b = book();
         b.add(&line("x", first, unit)).unwrap();

@@ -27,10 +27,16 @@ use crate::units::{dims_text, parse_unit};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-/// The part of a value two engines may differ by and still agree.
+/// The part of a value two engines may differ by and still agree. A line that
+/// is zero to the calculator has no part, so its cell is checked as
+/// |C| <= NEAR in the line's own unit: the sheet cannot tell a value under
+/// that in that unit from zero.
 pub const NEAR: &str = "1E-9";
 /// The digits a binary64 cell keeps of a value.
 const DIGITS: u32 = 17;
+/// The digits `floor` and `ceil` round their argument to: a cell's noise is
+/// under them, and what the calculator knows of a value is not.
+const ROUNDED: u32 = 13;
 /// The longest formula and text a cell takes, less some room.
 const FORMULA: usize = 8_000;
 const TEXT: usize = 32_000;
@@ -113,58 +119,114 @@ fn typed(x: &Rat, look: Look) -> Result<Cell, Refused> {
     })
 }
 
-/// A formula that comes to `x`.
-fn live(formula: String, x: &Rat) -> Result<Cell, Refused> {
-    Ok(match number(x)? {
-        Some(n) if formula.len() <= FORMULA => Cell::Formula(formula, Found::Number(n)),
-        Some(n) => Cell::Number(n, Look::Plain),
-        None => text(written(x, DIGITS)),
+/// A formula that comes to `x`; where there is none, `x` written plain.
+fn live(formula: Option<String>, x: &Rat) -> Result<Cell, Refused> {
+    Ok(match (number(x)?, formula) {
+        (Some(n), Some(f)) => Cell::Formula(f, Found::Number(n)),
+        (Some(n), None) => Cell::Number(n, Look::Plain),
+        (None, _) => text(written(x, DIGITS)),
     })
+}
+
+/// The places `floor` (`ceil` false) or `ceil` of `arg` rounds to before it
+/// cuts: those of [`ROUNDED`] digits of the value. `None` where that rounding
+/// would not give the calculator's answer.
+fn places(book: &Book, arg: &Expr, ceil: bool) -> Result<Option<i64>, Refused> {
+    let at = book.worked(arg)?;
+    let call = Expr::Call(
+        if ceil { "ceil" } else { "floor" }.to_string(),
+        vec![arg.clone()],
+    );
+    let answer = book.worked(&call)?;
+    let places = i64::from(ROUNDED) - 1 - at.exponent().unwrap_or(0);
+    let scale = Rat::int(10).powi(places)?;
+    // As a spreadsheet's ROUND: half away from zero. A cell holds a value to
+    // a part in 10^15, so both sides of that must cut to the same.
+    let noise = at.abs().mul(&Rat::ratio(1, 1_000_000_000_000_000))?;
+    for held in [at.sub(&noise)?, at.add(&noise)?] {
+        let y = held.abs().mul(&scale)?.add(&Rat::ratio(1, 2))?.floor();
+        let y = if held.is_negative() { y.neg() } else { y };
+        let rounded = y.div(&scale)?;
+        let cut = if ceil {
+            rounded.ceil()
+        } else {
+            rounded.floor()
+        };
+        if cut != answer {
+            return Ok(None);
+        }
+    }
+    Ok(Some(places))
 }
 
 /// A formula of the calculator as one of a spreadsheet, over cells in SI.
 /// Every part is in brackets: a minus binds tighter than a power there.
-fn formula(e: &Expr, cells: &HashMap<&str, String>) -> Result<String, Refused> {
-    Ok(match e {
+/// `None` where a spreadsheet cannot hold it or would not give its value. A
+/// part is at most [`FORMULA`] long before it is used in another, so one that
+/// is named twice cannot grow without bound.
+fn formula(
+    e: &Expr,
+    cells: &HashMap<&str, String>,
+    book: &Book,
+) -> Result<Option<String>, Refused> {
+    macro_rules! part {
+        ($e:expr) => {
+            match formula($e, cells, book)? {
+                Some(part) => part,
+                None => return Ok(None),
+            }
+        };
+    }
+    let whole = match e {
         Expr::Name(n) => match cells.get(n.as_str()) {
             Some(cell) => cell.clone(),
-            None if n == "pi" => "PI()".to_string(),
-            None => return refuse(format!("{n} is not a line of the workbook")),
+            // A book's formulas name its lines and `pi` alone.
+            None => "PI()".to_string(),
         },
         Expr::Int(v) => v.to_string(),
-        Expr::Neg(x) => format!("(-({}))", formula(x, cells)?),
-        Expr::Bin(op, a, b) => {
-            format!("({}{op}{})", formula(a, cells)?, formula(b, cells)?)
-        }
-        Expr::Pow(a, b) => format!("(({})^({}))", formula(a, cells)?, formula(b, cells)?),
+        Expr::Neg(x) => format!("(-({}))", part!(x)),
+        Expr::Bin(op, a, b) => format!("({}{op}{})", part!(a), part!(b)),
+        Expr::Pow(a, b) => format!("(({})^({}))", part!(a), part!(b)),
         Expr::Call(name, args) => {
-            let args = args
-                .iter()
-                .map(|a| formula(a, cells))
-                .collect::<Result<Vec<_>, _>>()?;
-            match (name.as_str(), args.as_slice()) {
+            let mut written = Vec::with_capacity(args.len());
+            for a in args {
+                written.push(part!(a));
+            }
+            match (name.as_str(), written.as_slice()) {
                 ("interp", [x, x0, y0, x1, y1]) => {
                     format!("({y0}+({y1}-{y0})*({x}-{x0})/({x1}-{x0}))")
                 }
                 // Rounded first, so that a whole number held a hair past
                 // itself does not go to the next one.
-                ("floor", [x]) => format!("INT(ROUND({x},9))"),
-                ("ceil", [x]) => format!("(-INT(-ROUND({x},9)))"),
+                ("floor" | "ceil", [x]) => {
+                    let ceil = name == "ceil";
+                    let Some(places) = places(book, &args[0], ceil)? else {
+                        return Ok(None);
+                    };
+                    if ceil {
+                        format!("(-INT(-ROUND({x},{places})))")
+                    } else {
+                        format!("INT(ROUND({x},{places}))")
+                    }
+                }
                 (
                     "sqrt" | "exp" | "ln" | "log10" | "sin" | "cos" | "tan" | "atan" | "asin"
                     | "acos" | "abs" | "min" | "max",
                     _,
-                ) => format!("{}({})", name.to_uppercase(), args.join(",")),
+                ) => format!("{}({})", name.to_uppercase(), written.join(",")),
                 _ => return refuse(format!("{name} has no spreadsheet form")),
             }
         }
-    })
+    };
+    Ok((whole.len() <= FORMULA).then_some(whole))
 }
 
 /// A sheet's name: at most 31 characters, none of those a name may not hold,
 /// and no two alike because of its number.
 fn sheet_name(at: usize, name: &str) -> String {
+    // `_x` would be read as the start of a character's code.
     let clean: String = name
+        .replace("_x", " x")
         .chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' {
@@ -203,7 +265,7 @@ fn book_sheet(name: String, label: &str, book: &Book) -> Result<Sheet, Refused> 
     let mut rows = vec![
         title(format!("Workbook of {label}")),
         vec![text(
-            "Blue numbers are inputs, each with its source. Every other number is a live formula, worked in SI base units (F) and turned into the unit asked (C).",
+            "Blue numbers are inputs, each with its source. Columns C and F are live formulas, in SI base units (F) and turned into the unit asked (C); E and J are written by the calculator. Where a formula would be too long, or a floor or ceiling would not come out as the calculator's, F is a number written plain; past 1e300 a value is text.",
         )],
         vec![],
         heads(&[
@@ -220,14 +282,14 @@ fn book_sheet(name: String, label: &str, book: &Book) -> Result<Sheet, Refused> 
         let (value, si, from) = if e.kind == Kind::Given {
             (
                 typed(&own, Look::Input)?,
-                live(format!("C{at}*E{at}"), &row.value.si)?,
+                live(Some(format!("C{at}*E{at}")), &row.value.si)?,
                 e.source.clone().unwrap_or_default(),
             )
         } else {
             let written = e.formula.clone().unwrap_or_default();
-            let worked = formula(&expr::parse(&written)?, &cells)?;
+            let worked = formula(&expr::parse(&written)?, &cells, book)?;
             (
-                live(format!("F{at}/E{at}"), &own)?,
+                live(Some(format!("F{at}/E{at}")), &own)?,
                 live(worked, &row.value.si)?,
                 written,
             )
@@ -291,7 +353,7 @@ fn result_sheet(books: &[(String, Book)], names: &[String]) -> Result<Sheet, Ref
             let (scale, _) = parse_unit(e.unit.as_deref().unwrap_or(""))?;
             rows.push(vec![
                 text(e.name.clone()),
-                live(format!("'{sheet}'!C{at}"), &row.value.si.div(&scale)?)?,
+                live(Some(format!("'{sheet}'!C{at}")), &row.value.si.div(&scale)?)?,
                 text(e.unit.clone().unwrap_or_default()),
                 wrapped(match open.get(&e.name) {
                     Some(why) => format!("NOT TO BE USED: {why}"),
@@ -345,14 +407,14 @@ fn recheck_sheet(books: &[(String, Book)], names: &[String]) -> Result<Sheet, Re
                 rows.push(vec![
                     text(row.entry.name.clone()),
                     wrapped(route),
-                    live(formula(&tree, &cells)?, &second)?,
-                    live(cells[row.entry.name.as_str()].clone(), first)?,
+                    live(formula(&tree, &cells, book)?, &second)?,
+                    live(Some(cells[row.entry.name.as_str()].clone()), first)?,
                     live(
-                        if zero {
+                        Some(if zero {
                             format!("ABS(C{at}-D{at})")
                         } else {
                             format!("IF(D{at}=0,ABS(C{at}),ABS((C{at}-D{at})/D{at}))")
-                        },
+                        }),
                         &part,
                     )?,
                     typed(&allowed, Look::Plain)?,
@@ -443,7 +505,11 @@ impl Sheet {
                 let _ = match cell {
                     Cell::None => Ok(()),
                     Cell::Text(t, look) => {
+                        // A spreadsheet reads `_x0041_` in text as a
+                        // character: the underscore before `x` is written
+                        // as one of those.
                         let t: String = t.chars().take(TEXT).collect();
+                        let t = t.replace("_x", "_x005F_x");
                         write!(out, "<c r=\"{at}\" s=\"{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", *look as u8, escaped(&t))
                     }
                     Cell::Number(n, look) => {

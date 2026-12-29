@@ -257,7 +257,7 @@ impl Book {
                     .unwrap_or_default(),
             };
             let shown = book
-                .add(&entry)
+                .enter(&entry)
                 .map_err(|e| Refused(format!("book line {}: {e}", n + 1)))?;
             if shown != kept {
                 return refuse(format!(
@@ -269,8 +269,24 @@ impl Book {
         Ok(book)
     }
 
-    /// Adds one entry, or refuses it and leaves the book as it was.
+    /// Adds one entry, or refuses it and leaves the book as it was. A given
+    /// takes no formula and a line no value.
     pub fn add(&mut self, e: &Entry) -> Result<Shown, Refused> {
+        let written = |t: &Option<String>| t.as_deref().is_some_and(|t| !t.trim().is_empty());
+        match e.kind {
+            Kind::Given if written(&e.formula) => {
+                refuse("a given takes no formula: a worked value is a line")
+            }
+            Kind::Line if written(&e.value) => {
+                refuse("a line takes no value: it is worked from its formula")
+            }
+            _ => self.enter(e),
+        }
+    }
+
+    /// [`Book::add`] without what it asks of a new entry alone: a book
+    /// written before may hold a given with a formula or a line with a value.
+    fn enter(&mut self, e: &Entry) -> Result<Shown, Refused> {
         match e.kind {
             Kind::Recheck => self.recheck(e),
             _ if self.lines.contains_key(&e.name) => refuse(format!(
@@ -298,6 +314,27 @@ impl Book {
             (was.kind, &was.value, &was.unit, &was.formula)
                 == (e.kind, &e.value, &e.unit, &e.formula)
         })
+    }
+
+    /// Of an entry the book [holds](Book::holds): which of its source and why
+    /// are not those the book has. A line never changes, so they are not
+    /// taken.
+    pub fn differs(&self, e: &Entry) -> Option<&'static str> {
+        let kept = self.lines.get(&e.name)?;
+        let (source, why) = if e.kind == Kind::Recheck {
+            let mut same = kept.rechecks.iter().map(|(was, _)| was).filter(|was| {
+                (&was.formula, &was.within, &was.because) == (&e.formula, &e.within, &e.because)
+            });
+            (false, same.all(|was| was.why != e.why))
+        } else {
+            (kept.entry.source != e.source, kept.entry.why != e.why)
+        };
+        match (source, why) {
+            (true, true) => Some("source and why"),
+            (true, false) => Some("source"),
+            (false, true) => Some("why"),
+            (false, false) => None,
+        }
     }
 
     /// Notes a formula that used the built-in `pi`.
@@ -509,12 +546,11 @@ impl Book {
         let unit = k.entry.unit.clone().unwrap_or_default();
         let (scale, _) = parse_unit(&unit)?;
         let value = written(&self.values[name].si.div(&scale)?, SHOWN);
-        let what = k
-            .entry
-            .formula
-            .clone()
-            .or_else(|| k.entry.source.clone())
-            .unwrap_or_default();
+        let what = match k.entry.kind {
+            Kind::Given => &k.entry.source,
+            _ => &k.entry.formula,
+        };
+        let what = what.clone().unwrap_or_default();
         // Two spaces when there is no unit, as books have been shown.
         let mut out = format!("{name} = {value} {unit} [{}] {what}", k.state.word());
         if let Some(why) = &k.entry.why {
