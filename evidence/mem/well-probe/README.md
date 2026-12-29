@@ -93,3 +93,50 @@ also agreed with the Lorentz calculation. These observations are workload
 specific. Quantization can merge close points, so it cannot guarantee
 exact floating-point ordering for arbitrary inputs. Retain the direct
 scan on small components and a fallback for uncovered paths.
+
+## Recall across recorded sessions
+
+From the repository root, build the binary and run the offline evaluation.
+
+```sh
+cargo build --locked -p om-reuse
+python3 scripts/bench/tit/tiled_recall.py /tmp/trajectories.csv
+```
+
+[Per-window results](trajectories.csv) use the first 72 corpus-c3 sessions
+as memory and the remaining 24 as queries, matching the all-observed control
+in [the dream pilot](../../../scripts/bench/tit/DREAM.md). Each four-tool
+or longer prefix predicts the next three tool names. The two task families
+have separate indices of 1,150 and 1,133 prefixes. Both vote variants
+exclude the earlier session marked as failing checks. No test-session
+outcome, continuation or command argument enters the index.
+
+The chart here is a heuristic. For each of the latest twelve known calls,
+halve the previous sheet coordinates and add half the indicator for shell
+and file read respectively. Set height to the inverse square root of the
+prefix length. Rust receives two arrays of points in a JSON pair via
+`well-probe --recall PREFIX_JSON`. Only the bank gets indexed. Every query
+checks the quantized index against a quantized scan and compares ordered
+IDs with the original f64 scan. Each of the ten retrieved indices can
+supply one vote, limited to the closest prefix per session. Vote ties
+use lexical order. Timing the validation process includes both full scans.
+
+| Exact three-tool hits | All 710 | Excluding 362 shell triples |
+| --- | ---: | ---: |
+| Last four tools, direct recall | 314 | 28 |
+| Well lookup, outcome weights | 328 | 33 |
+| Well lookup, equal weights | 334 | 30 |
+| Direct, then well lookup on a miss | 320 | 30 |
+| Direct, then shorter suffix | 318 | 30 |
+| Direct, then shell triple | 319 | 28 |
+| Always shell triple | 362 | 0 |
+
+The well index examined 157,947 of 809,513 possible candidates. All 710
+ordered results agreed with both scans. The weighted method gained 20 hits
+on split tasks and lost six on deduplication. Relative to direct recall
+it won 11 sessions, lost ten and tied three. A descriptive paired bootstrap
+of sessions gives a 95% percentile interval from −1.53 to +5.85 percentage
+points for the pooled hit-rate difference (Python Random(17), 5,000 draws,
+24 sessions with replacement per draw, indices 125 and 4874). These windows
+overlap and the split has been examined repeatedly. The data do not establish
+superior prediction or any engineering-task quality gain.

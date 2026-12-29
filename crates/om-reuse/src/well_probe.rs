@@ -15,6 +15,15 @@ pub fn run(args: &[String]) -> Result<(), OmError> {
         return Err(bad("well-probe COMMIT PATHS".into()));
     };
     let paths = std::fs::read_to_string(paths).map_err(|e| bad(e.to_string()))?;
+    if commit == "--recall" {
+        let (bank, queries): (Vec<Point>, Vec<Point>) =
+            serde_json::from_str(&paths).map_err(|e| bad(e.to_string()))?;
+        println!(
+            "{}",
+            serde_json::to_string(&recall(&bank, &queries)?).map_err(|e| bad(e.to_string()))?
+        );
+        return Ok(());
+    }
     let mut pairs = code_pairs(Path::new("."), commit)?;
     pairs.retain(|(a, b)| a.starts_with("crates/") && b.starts_with("crates/"));
     let names: Vec<_> = pairs
@@ -318,9 +327,57 @@ fn bench(
     }
     Ok(())
 }
+// JSON input contains only prefix features. Labels and outcomes stay in the
+// evaluator. Never add one query to another query's candidate set.
+type Neighbors = (Vec<usize>, usize, bool);
+fn recall(bank: &[Point], queries: &[Point]) -> Result<Vec<Neighbors>, OmError> {
+    if bank.len() < K {
+        return Err(bad("need at least ten memories".into()));
+    }
+    let decode = |p: Point| {
+        if p.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || p[2] < 1e-30 {
+            return Err(bad("invalid trajectory chart".into()));
+        }
+        Well::encode(0, p)
+            .map(|w| w.decode())
+            .ok_or_else(|| bad("invalid memory".into()))
+    };
+    let mut raw = bank.to_vec();
+    let mut points: Vec<_> = bank.iter().copied().map(decode).collect::<Result<_, _>>()?;
+    let cells = index(&points);
+    let q = points.len();
+    let mut result = Vec::new();
+    for &p in queries {
+        points.push(decode(p)?);
+        raw.push(p);
+        let (hits, checked) = search(&points, q, Some(&cells));
+        if hits != search(&points, q, None).0 {
+            return Err(bad("trajectory scan mismatch".into()));
+        }
+        let changed = hits
+            .iter()
+            .map(|x| x.1)
+            .ne(search(&raw, q, None).0.into_iter().map(|x| x.1));
+        result.push((hits.into_iter().map(|x| x.1).collect(), checked, changed));
+        points.pop();
+        raw.pop();
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_queries_never_become_candidates() {
+        let bank = vec![[0., 0., 1.]; 32];
+        let q = [1., 0., 1.];
+        let rows = recall(&bank, &[q, q]).unwrap();
+        assert_eq!(rows[0], rows[1]);
+        assert_eq!(rows[0].0, (0..K).collect::<Vec<_>>());
+        assert!(recall(&bank, &[[0., 0., 0.]]).is_err());
+        assert!(recall(&bank[..K - 1], &[q]).is_err());
+    }
     #[test]
     fn octaves_boundaries_and_ties() {
         let mut points = vec![[0., 0., 1.]; 24];

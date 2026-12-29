@@ -71,6 +71,7 @@ const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out F
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
        om-reuse well-probe COMMIT PATHS
+       om-reuse well-probe --recall PREFIX_JSON
        om-reuse mem2d LOAD --code-commit HEX [--excluded FILE] [--budget-ids ruled] [--ruled-out FILE] [--timing]
        om-reuse mem2p LOAD [--code-commit HEX] [--excluded FILE] [--recorded FILE]
        om-reuse helix0 LOAD --code-commit HEX [--excluded FILE] [--rows FILE]
