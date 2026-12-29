@@ -160,31 +160,10 @@
 //!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
 //!   minted in MIND. Any other run enrols nothing; `run.txt` says which
 //!   (`enrol:`). A run that ends in an error enrols nothing.
-//! - `--papers DIR` (packet CITE-1): the pinned paper library in DIR
-//!   ([`om_cite::papers`]). Every text is read and checked against
-//!   the manifest before the run starts. The plan offers `paper` (lines of a
-//!   text) and `cite` (a quote and a statement; refused unless the quote
-//!   stands in the text byte for byte and the statement's numbers stand in
-//!   the quote), granted to an executor whose identity holds the manifest's
-//!   digest, and `DIR/papers.txt` of the run names the library. The two are
-//!   declared last, so a plan without the option keeps its bytes. With
-//!   `--no-executor` they are offered and, like every call, refused.
-//! - `--cite-judge FILE` (packet CITE-1, needs `--papers`): a second model
-//!   reads what the run cited. FILE is a run template's settings
-//!   ([`om_harness_model::dispatch::parse_template_settings`]), read and held
-//!   to a run's rules before this run starts. At close, when the library let
-//!   a citation through, `OUT/judge/` gets the statements and quotes
-//!   (`items.txt`), the judge's task (`task.txt`) and the judge's own run
-//!   (`run/`), started here from the template with `--cite-items`. The judge
-//!   is shown each statement and its quote and nothing else of this run. A
-//!   judge's run that fails ends this run in an error. Enrolment reads the
-//!   verdicts from that folder ([`om_harness_model::enrol`]).
-//! - `--cite-items FILE` (packet CITE-1): the run is a judge's. FILE is the
-//!   items file of [`om_cite::judge`]; the plan offers `verdict`
-//!   (an item's number, supported or not, and why), granted to an executor
-//!   whose identity holds the file's digest. It is declared last. Not with
-//!   `--papers`, `--cite-judge` or `--enrol-mind`: a judge cites nothing,
-//!   has no judge and enrols nothing.
+//! - `--papers DIR`, `--cite-judge FILE`, `--cite-items FILE` (packet CITE-1,
+//!   [`om_cite`]): a pinned paper library the run reads and cites, a second
+//!   model that judges what it cited, and that judge's own run. The fields of
+//!   `Args` with those names say what each does.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -837,13 +816,34 @@ struct Args {
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
     /// at close, when its own verifier passed.
     enrol_mind: Option<PathBuf>,
-    /// `--papers DIR` (packet CITE-1): the pinned paper library whose texts
-    /// the run may read and cite.
+    /// `--papers DIR` (packet CITE-1): the pinned paper library in DIR
+    /// ([`om_cite::papers`]). Every text is read and checked against the
+    /// manifest before the run starts. The plan offers `paper` (lines of a
+    /// text) and `cite` (a quote and a statement; refused unless the quote
+    /// stands in the text byte for byte and the statement's numbers stand in
+    /// the quote), granted to an executor whose identity holds the manifest's
+    /// digest, and `DIR/papers.txt` of the run names the library. The two are
+    /// declared last, so a plan without the option keeps its bytes. With
+    /// `--no-executor` they are offered and, like every call, refused.
     papers: Option<PathBuf>,
-    /// `--cite-judge FILE` (packet CITE-1): the options of the judge's run,
-    /// from the template FILE, held to a run's rules.
+    /// `--cite-judge FILE` (packet CITE-1, needs `--papers`): a second model
+    /// reads what the run cited. FILE is a run template's settings
+    /// ([`om_harness_model::dispatch::parse_template_settings`]), read and held
+    /// to a run's rules before this run starts; the field holds the options of
+    /// the judge's run. At close, when the library let a citation through,
+    /// `OUT/judge/` gets the statements and quotes (`items.txt`), the judge's
+    /// task (`task.txt`) and the judge's own run (`run/`), started here from
+    /// the template with `--cite-items`. The judge is shown each statement and
+    /// its quote and nothing else of this run. A judge's run that fails ends
+    /// this run in an error. Enrolment reads the verdicts from that folder
+    /// ([`om_harness_model::enrol`]).
     cite_judge: Option<Vec<String>>,
-    /// `--cite-items FILE` (packet CITE-1): the items this run judges.
+    /// `--cite-items FILE` (packet CITE-1): the run is a judge's. FILE is the
+    /// items file of [`om_cite::judge`]; the plan offers `verdict` (an item's
+    /// number, supported or not, and why), granted to an executor whose
+    /// identity holds the file's digest. It is declared last. Not with
+    /// `--papers`, `--cite-judge` or `--enrol-mind`: a judge cites nothing, has
+    /// no judge and enrols nothing.
     cite_items: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
