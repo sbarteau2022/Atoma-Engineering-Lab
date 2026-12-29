@@ -96,10 +96,10 @@
 //! Provenance: written in this repository (packet KIT-1, 2026-12-23). No
 //! code from other repositories.
 
-use crate::dispatch::digest_from_hex;
+use crate::dispatch::{digest_from_hex, parse_record_in, record_text_in};
 use crate::govern::{
-    check_name, evidence_paths, head_file, parse_governed_block, parse_record_in, parse_review,
-    read_bounded, record_text_in, write_durable, Governed, HeadFile, Outcome, Review, HEAD_BEHIND,
+    check_name, evidence_paths, head_file, lines, parse_governed_block, parse_review, read_bounded,
+    write_durable, Governed, HeadFile, Outcome, Review, HEAD_BEHIND,
 };
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
@@ -503,12 +503,6 @@ pub(crate) fn append(kit: &Path, body: String) -> Result<Digest32, String> {
     write_durable(&record_path(kit), text.as_bytes())?;
     write_durable(&kit.join("kit.head"), format!("{head}\n").as_bytes())?;
     Ok(head)
-}
-
-pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
-    body.lines()
-        .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
-        .collect()
 }
 
 pub(crate) fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {

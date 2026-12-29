@@ -13,7 +13,9 @@
 use super::common::*;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_model::dispatch::{digest_from_hex, parse_record, record_text, run_content, verify};
+use om_harness_model::dispatch::{
+    digest_from_hex, parse_record, record_text, record_text_of, run_content, verify,
+};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -561,6 +563,17 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         b[0] = b[0].replacen("kind plan", "kind plot", 1)
     });
     assert_eq!(e, "the record's first entry is not the plan");
+    // A coordinated record cut to its plan entry: refused, not a panic.
+    let e = tampered("cut-coordinated", &|c| {
+        let path = c.join("dispatch.record");
+        let (mut b, _) = parse_record(&std::fs::read(&path).unwrap()).unwrap();
+        b.truncate(1);
+        b[0] += &format!("coord {}\n", "0".repeat(64));
+        let (text, head) = record_text_of(true, &b);
+        std::fs::write(&path, text).unwrap();
+        std::fs::write(c.join("dispatch.head"), format!("{head}\n")).unwrap();
+    });
+    assert_eq!(e, "the record holds no slice entry");
     let e = forged("first-with-previous", &|b| {
         b[0] = b[0].replacen("previous none", &format!("previous {}", "0".repeat(64)), 1)
     });

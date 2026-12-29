@@ -120,7 +120,9 @@
 //! Provenance: written in this repository (packet GOVERN-1, 2026-12-23).
 //! No code from other repositories.
 
-use crate::dispatch::{digest_from_hex, entry_digest_in, landing, parse_template, Landing};
+use crate::dispatch::{
+    digest_from_hex, landing, parse_record_in, parse_template, record_text_in, Landing,
+};
 use crate::handback::{self, HeldTree, Next, Point, Taken};
 use om_contract::{is_a_reason, Answer, Contract};
 use om_harness::agent::slice::Decomposition;
@@ -367,78 +369,6 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
     parse_record_in(RECORD_HEADER, ENTRY_DOMAIN, "the governed record", text)
 }
 
-/// A record of this layout under its own header line and digest domain
-/// (`om-loop kit` keeps its ledger in it too).
-pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
-    let mut text = format!("{header}\n");
-    let mut prev = Digest32([0; 32]);
-    for (i, body) in bodies.iter().enumerate() {
-        let n = i as u32 + 1;
-        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
-    }
-    (text, prev)
-}
-
-/// Reads a record of this layout and proves its chain; `what` names it in
-/// a refusal.
-pub(crate) fn parse_record_in(
-    header: &str,
-    domain: &[u8],
-    what: &str,
-    text: &[u8],
-) -> Result<(Vec<String>, Digest32), String> {
-    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
-    let header = format!("{header}\n");
-    if !text.starts_with(header.as_bytes()) {
-        return Err(fault("it does not begin with its header line", 0));
-    }
-    let mut at = header.len();
-    let mut prev = Digest32([0; 32]);
-    let mut bodies = Vec::new();
-    while at < text.len() {
-        let n = bodies.len() as u32 + 1;
-        let Some(len) = text[at..].iter().position(|b| *b == b'\n') else {
-            return Err(fault("an entry line does not end in a line feed", at));
-        };
-        let line = std::str::from_utf8(&text[at..at + len])
-            .map_err(|_| fault("an entry line is not UTF-8", at))?;
-        let parts: Vec<&str> = line.split(' ').collect();
-        let ["entry", k, p, l] = parts.as_slice() else {
-            return Err(fault("a line is not `entry N PREV LEN`", at));
-        };
-        if *k != n.to_string() {
-            return Err(fault(&format!("entry {n} is not numbered {n}"), at));
-        }
-        if digest_from_hex(p) != Some(prev) {
-            return Err(fault(
-                &format!("entry {n} does not name the digest of the entry before it"),
-                at,
-            ));
-        }
-        let Ok(l) = l.parse::<usize>() else {
-            return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
-        };
-        let start = at + len + 1;
-        let end = start.saturating_add(l);
-        if end >= text.len() || text[end] != b'\n' {
-            return Err(fault(
-                &format!("entry {n}'s body is cut short or not followed by a line feed"),
-                start,
-            ));
-        }
-        let body = std::str::from_utf8(&text[start..end])
-            .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
-        bodies.push(body.to_string());
-        at = end + 1;
-    }
-    if bodies.is_empty() {
-        return Err(fault("it holds no entry", at));
-    }
-    Ok((bodies, prev))
-}
-
 /// What the head file beside a record says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeadFile {
@@ -558,7 +488,7 @@ fn append(out: &Path, body: String) -> Result<Digest32, String> {
 }
 
 /// The `key value` lines of a body.
-fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
     body.lines()
         .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
         .collect()

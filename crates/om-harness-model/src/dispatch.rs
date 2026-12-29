@@ -830,7 +830,7 @@ fn agree(
 
 // -------------------------------------------------------------------- record
 
-pub(crate) fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
     let mut b = Vec::with_capacity(body.len() + 96);
     put_bytes(&mut b, domain);
     b.extend_from_slice(&n.to_le_bytes());
@@ -848,19 +848,16 @@ pub fn record_text(bodies: &[String]) -> (String, Digest32) {
 /// The record's text and its head: version 3 when `coordinated` (packet
 /// COORD-3), version 2 otherwise.
 pub fn record_text_of(coordinated: bool, bodies: &[String]) -> (String, Digest32) {
-    let (header, domain) = if coordinated {
-        (RECORD_HEADER_COORD, ENTRY_DOMAIN_COORD)
-    } else {
-        (RECORD_HEADER, ENTRY_DOMAIN)
-    };
-    let mut text = format!("{header}\n");
-    let mut prev = Digest32([0; 32]);
-    for (i, body) in bodies.iter().enumerate() {
-        let n = i as u32 + 1;
-        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    let (header, domain) = layout(coordinated);
+    record_text_in(header, domain, bodies)
+}
+
+/// The header line and the digest domain of a dispatch record.
+fn layout(coordinated: bool) -> (&'static str, &'static [u8]) {
+    match coordinated {
+        true => (RECORD_HEADER_COORD, ENTRY_DOMAIN_COORD),
+        false => (RECORD_HEADER, ENTRY_DOMAIN),
     }
-    (text, prev)
 }
 
 /// Reads a record of version 2 or 3 and proves its chain: the bodies and
@@ -872,21 +869,44 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
 /// Reads a record and proves its chain: whether it is a coordinated
 /// dispatch's (version 3), the bodies and the head.
 pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), String> {
-    let fault = |what: &str, at: usize| format!("the record: {what} (offset={at})");
     if text.starts_with(format!("{RECORD_HEADER_V1}\n").as_bytes()) {
-        return Err(fault(
-            "it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing",
-            0,
-        ));
+        return Err(
+            "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing (offset=0)"
+                .to_string(),
+        );
     }
-    let (coordinated, header, domain) =
-        if text.starts_with(format!("{RECORD_HEADER_COORD}\n").as_bytes()) {
-            (true, format!("{RECORD_HEADER_COORD}\n"), ENTRY_DOMAIN_COORD)
-        } else if text.starts_with(format!("{RECORD_HEADER}\n").as_bytes()) {
-            (false, format!("{RECORD_HEADER}\n"), ENTRY_DOMAIN)
-        } else {
-            return Err(fault("it does not begin with its header line", 0));
-        };
+    let coordinated = text.starts_with(format!("{RECORD_HEADER_COORD}\n").as_bytes());
+    let (header, domain) = layout(coordinated);
+    let (bodies, head) = parse_record_in(header, domain, "the record", text)?;
+    Ok((coordinated, bodies, head))
+}
+
+/// A record of this layout under its own header line and digest domain
+/// (`om-loop kit` keeps its ledger in it too).
+pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
+    let mut text = format!("{header}\n");
+    let mut prev = Digest32([0; 32]);
+    for (i, body) in bodies.iter().enumerate() {
+        let n = i as u32 + 1;
+        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    }
+    (text, prev)
+}
+
+/// Reads a record of this layout and proves its chain; `what` names it in
+/// a refusal.
+pub(crate) fn parse_record_in(
+    header: &str,
+    domain: &[u8],
+    what: &str,
+    text: &[u8],
+) -> Result<(Vec<String>, Digest32), String> {
+    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
+    let header = format!("{header}\n");
+    if !text.starts_with(header.as_bytes()) {
+        return Err(fault("it does not begin with its header line", 0));
+    }
     let mut at = header.len();
     let mut prev = Digest32([0; 32]);
     let mut bodies = Vec::new();
@@ -901,7 +921,7 @@ pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), Str
         let ["entry", k, p, l] = parts.as_slice() else {
             return Err(fault("a line is not `entry N PREV LEN`", at));
         };
-        if decimal(k.as_bytes()) != Some(u64::from(n)) {
+        if *k != n.to_string() {
             return Err(fault(&format!("entry {n} is not numbered {n}"), at));
         }
         if digest_from_hex(p) != Some(prev) {
@@ -910,11 +930,11 @@ pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), Str
                 at,
             ));
         }
-        let Some(l) = decimal(l.as_bytes()) else {
+        let Ok(l) = l.parse::<usize>() else {
             return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
         };
         let start = at + len + 1;
-        let end = start + l as usize;
+        let end = start.saturating_add(l);
         if end >= text.len() || text[end] != b'\n' {
             return Err(fault(
                 &format!("entry {n}'s body is cut short or not followed by a line feed"),
@@ -930,7 +950,7 @@ pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), Str
     if bodies.is_empty() {
         return Err(fault("it holds no entry", at));
     }
-    Ok((coordinated, bodies, prev))
+    Ok((bodies, prev))
 }
 
 /// The `key value` lines of an entry body.
@@ -2825,7 +2845,7 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
             )
         }
     };
-    let slices_end = if coordinated { last - 1 } else { last };
+    let slices_end = last.saturating_sub(usize::from(coordinated));
     if slices_end < 1 {
         return Err("the record holds no slice entry".to_string());
     }
