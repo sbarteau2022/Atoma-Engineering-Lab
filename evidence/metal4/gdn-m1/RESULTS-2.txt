@@ -16,3 +16,4 @@ The tokens of packed are not served's: another order of sums, counted here and j
 Decision, as written: every line is met. At 4 and 8 streams 0.856 to 0.926 on the hosted M1 (RESULTS.txt), at 1 stream
 0.864 and 0.912 here. The kernel becomes the default (packet GDN-ONE).
 Not shown: om-server itself, 4 and 8 streams on a real M1, a pass with a step run ahead.
+To run it again: at df79eaa8 or older. The patch of modes gdn and gdn1 is written against that tree; the kernel is now in the engine.
