@@ -6,7 +6,7 @@
 //! a statement, and records the statement only when the quote stands byte for
 //! byte in one line of that text and every number of the statement stands in
 //! the quote. Nothing here judges whether the quote supports the statement:
-//! that is the judge's question ([`crate::enrol`]). What this module settles
+//! that is the judge's question (`om-harness-model::enrol`). What this module settles
 //! is where the words came from.
 //!
 //! # The library

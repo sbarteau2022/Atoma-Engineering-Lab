@@ -21,6 +21,7 @@ mod app_page;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;
+mod cite_judge;
 mod code4_symbols;
 mod coord_runs;
 mod ctx1b_options;

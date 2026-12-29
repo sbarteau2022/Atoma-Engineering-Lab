@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+om-cite = { path = "../om-cite" }
 # The brigade coordinator, its chain and its buses (out of om-harness, 2026-12-24).
 om-coord = { path = "../om-coord" }
 # The regulator of a governed plan (packet GOV-2): Shadow decisions at the

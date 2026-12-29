@@ -76,7 +76,9 @@ src_lines = 52300
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-energy, ENERGY-1, 2026-12-28: its digests and refusals are om-ir's; its users were dependents already.
-dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-task", "om-telemetry"]
+# + om-cite, packet CITE-1, 2026-12-29: the paper library's two calls and the judge's call are tool transports of
+# om-harness (a leaf crate that om-harness-model alone uses, split from it so that a change to them does not test its dependents).
+dependents = ["om-ares", "om-cite", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-task", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
 # src_lines 53150 -> 53350, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
@@ -114,7 +116,8 @@ src_lines = 2050
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-energy, ENERGY-1, 2026-12-28: its digests and refusals are om-ir's; its users were dependents already.
-dependents = ["om-ares", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-energy", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-task", "om-telemetry", "om-times", "om-torus", "om-transduce"]
+# + om-cite, packet CITE-1, 2026-12-29: its refusals are om-ir's; its one user, om-harness-model, was a dependent already.
+dependents = ["om-ares", "om-cite", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-energy", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-task", "om-telemetry", "om-times", "om-torus", "om-transduce"]
 
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
@@ -154,7 +157,8 @@ dependents = ["om-ares", "om-harness", "om-harness-mcp", "om-harness-model"]
 src_lines = 720
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
-dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-task"]
+# + om-cite, packet CITE-1, 2026-12-29: the arguments of its three calls are read by the strict reader, as every tool's are.
+dependents = ["om-ares", "om-calc", "om-cite", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-task"]
 # + om-calc, packet CALC-1, 2026-12-25: the calculator reads its entries and writes its workbook through the
 # strict reader and writer, so a number keeps the digits it was written with (never a float).
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
@@ -335,6 +339,9 @@ dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
 # 39500 -> 39600, ENERGY-1, 2026-12-28: meter.rs (the model's name beside a run and the energy log's start and close),
 # 90 lines with its test.
 # 39600 -> 39700, merge of main, 2026-12-29: main added lines to the crate after ENERGY-1 was sized. 39,609 lines.
+# 39700 -> 40600, CITE-1, 2026-12-29: the atom kind `sourced-statement` and the receipt `om-enrol 2` in enrol.rs (658 lines
+# with the check of the judge's chain and `mind cite-check`), and the options `--papers`, `--cite-judge` and `--cite-items`
+# in main.rs (224 lines). The library and the judge (1,566 lines) went to the new crate om-cite, not here. 40,491 lines.
 [om-harness-model]
-src_lines = 39700
+src_lines = 40600
 dependents = ["om-ple", "om-report", "om-task"]

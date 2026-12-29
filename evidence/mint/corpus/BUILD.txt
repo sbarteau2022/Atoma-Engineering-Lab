@@ -1,0 +1,519 @@
+om-papers-build 1
+frontier sha256 e6a72fd79bb69a1739602a17846d73ef7a55a6a53c0099420e80322bd3508ada
+ids cited 498
+ids taken 498
+papers 498
+refused 0
+abstracts 498
+full texts 270
+held out 51
+control characters dropped 1
+requests sent in this run 274
+manifest sha256 1a7dbd15f64e52dea8abf77df96dd8c350b8fc96866dccde363932374f876c06
+licence CC-BY-4.0 270
+licence CC-BY-NC-ND-4.0 12
+licence CC-BY-NC-SA-4.0 9
+licence CC-BY-SA-4.0 16
+licence CC0-1.0 4
+licence arXiv-nonexclusive-1.0 187
+full-text not taken: arXiv serves no HTML rendition of this version: 4
+full-text not taken: the paper's licence: 224
+full-text taken: 270
+paper arxiv:1802.08802v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:1806.11532v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:1909.05398v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:1910.14169v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:1911.00172v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2109.04212v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2203.07540v2 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2206.10498v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2207.01206v4 licence CC-BY-4.0 full taken: 160 lines under CC-BY-4.0
+paper arxiv:2303.11366v4 licence CC-BY-4.0 full taken: 174 lines under CC-BY-4.0
+paper arxiv:2304.04487v1 licence CC-BY-4.0 full taken: 85 lines under CC-BY-4.0
+paper arxiv:2305.11812v2 licence CC-BY-4.0 full taken: 296 lines under CC-BY-4.0
+paper arxiv:2305.14625v1 licence CC-BY-4.0 full taken: 95 lines under CC-BY-4.0
+paper arxiv:2307.13854v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2310.01655v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2310.06770v3 licence CC-BY-4.0 full taken: 215 lines under CC-BY-4.0
+paper arxiv:2311.04934v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2311.08252v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2312.07104v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2401.09670v3 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2401.10774v3 licence CC-BY-4.0 full taken: 179 lines under CC-BY-4.0
+paper arxiv:2401.17377v4 licence CC-BY-4.0 full taken: 211 lines under CC-BY-4.0
+paper arxiv:2402.01030v4 licence CC-BY-4.0 full taken: 138 lines under CC-BY-4.0
+paper arxiv:2402.02057v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2402.04347v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2403.02310v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2403.10444v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2404.08698v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2404.19737v1 licence CC-BY-4.0 full taken: 182 lines under CC-BY-4.0
+paper arxiv:2405.04437v3 licence CC-BY-4.0 full taken: 208 lines under CC-BY-4.0
+paper arxiv:2405.05465v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2405.16444v3 licence CC-BY-4.0 full taken: 180 lines under CC-BY-4.0
+paper arxiv:2405.19325v3 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2406.10774v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2406.13094v2 licence CC-BY-4.0 full taken: 149 lines under CC-BY-4.0
+paper arxiv:2406.14066v3 licence CC-BY-4.0 full taken: 169 lines under CC-BY-4.0
+paper arxiv:2406.16858v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2407.00023v2 licence CC-BY-4.0 full taken: 113 lines under CC-BY-4.0
+paper arxiv:2407.18901v1 licence CC-BY-4.0 full taken: 217 lines under CC-BY-4.0
+paper arxiv:2408.04323v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2408.04667v5 licence CC-BY-4.0 full taken: 85 lines under CC-BY-4.0
+paper arxiv:2408.04678v1 licence CC-BY-4.0 full taken: 88 lines under CC-BY-4.0
+paper arxiv:2408.08696v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2408.11815v1 licence CC-BY-4.0 full taken: 84 lines under CC-BY-4.0
+paper arxiv:2408.12757v2 licence CC-BY-4.0 full taken: 195 lines under CC-BY-4.0
+paper arxiv:2409.07429v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2409.10516v3 licence CC-BY-4.0 full taken: 132 lines under CC-BY-4.0
+paper arxiv:2409.20002v5 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2410.05004v1 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2410.05669v3 licence CC-BY-4.0 full taken: 120 lines under CC-BY-4.0
+paper arxiv:2410.15332v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2410.16179v4 licence CC-BY-4.0 full taken: 200 lines under CC-BY-4.0
+paper arxiv:2411.01076v4 licence CC-BY-4.0 full taken: 362 lines under CC-BY-4.0
+paper arxiv:2411.02820v4 licence CC-BY-4.0 full taken: 185 lines under CC-BY-4.0
+paper arxiv:2411.02886v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2411.03786v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2411.04975v3 licence CC-BY-4.0 full taken: 168 lines under CC-BY-4.0
+paper arxiv:2411.05894v3 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2411.09688v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2411.10666v3 licence CC-BY-4.0 full taken: 115 lines under CC-BY-4.0
+paper arxiv:2411.13543v2 licence CC-BY-4.0 full taken: 178 lines under CC-BY-4.0
+paper arxiv:2411.18424v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2411.19379v3 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2412.06464v3 licence CC-BY-4.0 full taken: 117 lines under CC-BY-4.0
+paper arxiv:2501.01005v2 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2501.16007v2 licence CC-BY-4.0 full taken: 139 lines under CC-BY-4.0
+paper arxiv:2502.01637v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2502.07115v5 licence CC-BY-4.0 full taken: 256 lines under CC-BY-4.0
+paper arxiv:2502.11089v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2502.12216v1 licence CC-BY-4.0 full taken: 124 lines under CC-BY-4.0
+paper arxiv:2502.13965v1 licence CC-BY-4.0 full taken: 171 lines under CC-BY-4.0
+paper arxiv:2502.14051v3 licence CC-BY-4.0 full taken: 174 lines under CC-BY-4.0
+paper arxiv:2502.14866v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2502.19405v1 licence CC-BY-4.0 full taken: 91 lines under CC-BY-4.0
+paper arxiv:2502.19732v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2503.01840v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2503.13773v2 licence CC-BY-4.0 full taken: 204 lines under CC-BY-4.0
+paper arxiv:2503.14456v2 licence CC-BY-4.0 full taken: 499 lines under CC-BY-4.0
+paper arxiv:2503.18292v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2503.18773v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2503.19786v1 licence CC-BY-4.0 full taken: 136 lines under CC-BY-4.0
+paper arxiv:2504.07347v3 licence CC-BY-4.0 full taken: 450 lines under CC-BY-4.0
+paper arxiv:2504.08784v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2504.09285v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2504.11320v4 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2504.11651v3 licence CC-BY-4.0 full taken: 158 lines under CC-BY-4.0
+paper arxiv:2504.14128v5 licence CC-BY-4.0 full taken: 405 lines under CC-BY-4.0
+paper arxiv:2504.19867v1 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2504.19874v1 licence CC-BY-4.0 full taken: 180 lines under CC-BY-4.0
+paper arxiv:2504.21798v2 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2505.00212v3 licence CC-BY-4.0 full taken: 152 lines under CC-BY-4.0
+paper arxiv:2505.09388v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2505.15141v2 licence CC-BY-4.0 full taken: 398 lines under CC-BY-4.0
+paper arxiv:2505.17694v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2505.23416v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2506.02634v5 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2506.02780v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2506.03296v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2506.04761v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2506.09501v2 licence CC-BY-4.0 full taken: 131 lines under CC-BY-4.0
+paper arxiv:2506.13059v2 licence CC-BY-4.0 full taken: 90 lines under CC-BY-4.0
+paper arxiv:2506.24045v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2507.01449v3 licence CC-BY-4.0 full taken: 213 lines under CC-BY-4.0
+paper arxiv:2507.07400v1 licence CC-BY-4.0 full taken: 92 lines under CC-BY-4.0
+paper arxiv:2507.11851v1 licence CC-BY-4.0 full taken: 103 lines under CC-BY-4.0
+paper arxiv:2508.01989v1 licence CC-BY-4.0 full taken: 182 lines under CC-BY-4.0
+paper arxiv:2508.03611v3 licence CC-BY-4.0 full taken: 129 lines under CC-BY-4.0
+paper arxiv:2508.04405v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2508.06133v5 licence CC-BY-4.0 full taken: 370 lines under CC-BY-4.0
+paper arxiv:2508.06433v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2508.06753v3 licence CC-BY-4.0 full taken: 111 lines under CC-BY-4.0
+paper arxiv:2508.09072v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2508.13231v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2508.14544v2 licence CC-BY-4.0 full taken: 368 lines under CC-BY-4.0
+paper arxiv:2508.15884v3 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2509.10406v4 licence CC-BY-4.0 full taken: 295 lines under CC-BY-4.0
+paper arxiv:2509.18847v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2509.21301v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2509.23202v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2509.23384v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2510.00615v3 licence CC-BY-4.0 full taken: 210 lines under CC-BY-4.0
+paper arxiv:2510.02676v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2510.03243v3 licence CC-BY-4.0 full taken: 137 lines under CC-BY-4.0
+paper arxiv:2510.04354v1 licence CC-BY-4.0 full taken: 154 lines under CC-BY-4.0
+paper arxiv:2510.05688v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2510.09665v2 licence CC-BY-4.0 full taken: 184 lines under CC-BY-4.0
+paper arxiv:2510.12872v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2510.14686v2 licence CC-BY-4.0 full taken: 287 lines under CC-BY-4.0
+paper arxiv:2510.20064v2 licence CC-BY-4.0 full taken: 264 lines under CC-BY-4.0
+paper arxiv:2510.22876v4 licence CC-BY-4.0 full taken: 181 lines under CC-BY-4.0
+paper arxiv:2510.26692v2 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2510.26788v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2511.00739v4 licence CC-BY-4.0 full taken: 137 lines under CC-BY-4.0
+paper arxiv:2511.01282v1 licence CC-BY-4.0 full taken: 112 lines under CC-BY-4.0
+paper arxiv:2511.01815v2 licence CC-BY-4.0 full taken: 266 lines under CC-BY-4.0
+paper arxiv:2511.02230v7 licence CC-BY-4.0 full taken: 181 lines under CC-BY-4.0
+paper arxiv:2511.11581v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2511.11907v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2511.17826v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2511.20621v1 licence CC-BY-4.0 full taken: 277 lines under CC-BY-4.0
+paper arxiv:2511.22138v1 licence CC-BY-4.0 full taken: 88 lines under CC-BY-4.0
+paper arxiv:2512.02556v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2512.07094v2 licence CC-BY-4.0 full taken: 216 lines under CC-BY-4.0
+paper arxiv:2512.12167v1 licence CC-BY-4.0 full taken: 271 lines under CC-BY-4.0
+paper arxiv:2512.14142v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2512.16962v1 licence CC-BY-4.0 full taken: 107 lines under CC-BY-4.0
+paper arxiv:2512.17077v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2512.18337v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2512.21911v1 licence CC-BY-4.0 full taken: 87 lines under CC-BY-4.0
+paper arxiv:2512.22195v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2512.22420v5 licence CC-BY-4.0 full taken: 214 lines under CC-BY-4.0
+paper arxiv:2601.01569v5 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2601.06007v2 licence CC-BY-4.0 full taken: 101 lines under CC-BY-4.0
+paper arxiv:2601.06118v1 licence CC-BY-4.0 full taken: 116 lines under CC-BY-4.0
+paper arxiv:2601.07239v2 licence CC-BY-4.0 full taken: 764 lines under CC-BY-4.0
+paper arxiv:2601.07372v2 licence CC-BY-4.0 full taken: 178 lines under CC-BY-4.0
+paper arxiv:2601.08833v1 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2601.10274v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2601.11868v1 licence CC-BY-4.0 full taken: 483 lines under CC-BY-4.0
+paper arxiv:2601.14914v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2601.15322v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2601.15498v2 licence CC-BY-4.0 full taken: 116 lines under CC-BY-4.0
+paper arxiv:2601.15727v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2601.17768v2 licence CC-BY-4.0 full taken: 140 lines under CC-BY-4.0
+paper arxiv:2601.19139v2 licence CC-BY-4.0 full taken: 112 lines under CC-BY-4.0
+paper arxiv:2601.20408v2 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2601.22705v1 licence CC-BY-4.0 full taken: 107 lines under CC-BY-4.0
+paper arxiv:2601.22996v1 licence CC-BY-4.0 full taken: 427 lines under CC-BY-4.0
+paper arxiv:2602.00182v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2602.03338v1 licence CC-BY-4.0 full taken: 240 lines under CC-BY-4.0
+paper arxiv:2602.04541v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2602.07187v1 licence CC-BY-4.0 full taken: 115 lines under CC-BY-4.0
+paper arxiv:2602.07223v2 licence CC-BY-4.0 full taken: 121 lines under CC-BY-4.0
+paper arxiv:2602.07878v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2602.16603v1 licence CC-BY-4.0 full taken: 133 lines under CC-BY-4.0
+paper arxiv:2602.21611v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2602.22480v4 licence CC-BY-4.0 full taken: 249 lines under CC-BY-4.0
+paper arxiv:2602.23200v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.01639v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.03251v3 licence CC-BY-4.0 full taken: 267 lines under CC-BY-4.0
+paper arxiv:2603.04257v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.04427v4 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2603.04428v1 licence CC-BY-4.0 full taken: 221 lines under CC-BY-4.0
+paper arxiv:2603.05451v1 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2603.06728v1 licence CC-BY-4.0 full taken: 180 lines under CC-BY-4.0
+paper arxiv:2603.08739v1 licence CC-BY-4.0 full taken: 173 lines under CC-BY-4.0
+paper arxiv:2603.09023v1 licence CC-BY-4.0 full taken: 314 lines under CC-BY-4.0
+paper arxiv:2603.10087v1 licence CC-BY-4.0 full taken: 94 lines under CC-BY-4.0
+paper arxiv:2603.10726v3 licence CC-BY-4.0 full taken: 200 lines under CC-BY-4.0
+paper arxiv:2603.12440v2 licence CC-BY-4.0 full taken: 177 lines under CC-BY-4.0
+paper arxiv:2603.14283v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.15589v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.16104v1 licence CC-BY-4.0 full taken: 194 lines under CC-BY-4.0
+paper arxiv:2603.17435v1 licence CC-BY-4.0 full taken: 146 lines under CC-BY-4.0
+paper arxiv:2603.20397v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2603.20421v2 licence CC-BY-4.0 full taken: 157 lines under CC-BY-4.0
+paper arxiv:2603.21485v1 licence CC-BY-4.0 full taken: 184 lines under CC-BY-4.0
+paper arxiv:2603.22774v3 licence CC-BY-4.0 full taken: 122 lines under CC-BY-4.0
+paper arxiv:2603.28052v1 licence CC-BY-4.0 full taken: 155 lines under CC-BY-4.0
+paper arxiv:2604.00499v2 licence CC-BY-4.0 full taken: 262 lines under CC-BY-4.0
+paper arxiv:2604.01496v2 licence CC-BY-4.0 full taken: 119 lines under CC-BY-4.0
+paper arxiv:2604.01757v1 licence CC-BY-4.0 full taken: 382 lines under CC-BY-4.0
+paper arxiv:2604.03950v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2604.06296v2 licence CC-BY-4.0 full taken: 171 lines under CC-BY-4.0
+paper arxiv:2604.07144v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2604.11001v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2604.15186v3 licence CC-BY-4.0 full taken: 130 lines under CC-BY-4.0
+paper arxiv:2604.15409v1 licence CC-BY-4.0 full taken: 181 lines under CC-BY-4.0
+paper arxiv:2604.15464v1 licence CC-BY-4.0 full taken: 191 lines under CC-BY-4.0
+paper arxiv:2604.16529v1 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2604.16790v1 licence CC-BY-4.0 full taken: 183 lines under CC-BY-4.0
+paper arxiv:2604.16957v1 licence CC-BY-4.0 full taken: 108 lines under CC-BY-4.0
+paper arxiv:2604.17111v1 licence CC-BY-4.0 full taken: 155 lines under CC-BY-4.0
+paper arxiv:2604.17627v1 licence CC-BY-4.0 full taken: 172 lines under CC-BY-4.0
+paper arxiv:2604.19157v1 licence CC-BY-4.0 full taken: 162 lines under CC-BY-4.0
+paper arxiv:2604.20913v1 licence CC0-1.0 full taken: 208 lines under CC0-1.0
+paper arxiv:2604.26963v3 licence CC-BY-4.0 full taken: 125 lines under CC-BY-4.0
+paper arxiv:2605.00528v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.01106v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.02329v3 licence CC-BY-4.0 full taken: 92 lines under CC-BY-4.0
+paper arxiv:2605.03375v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.04595v1 licence CC-BY-4.0 full taken: 162 lines under CC-BY-4.0
+paper arxiv:2605.05219v1 licence CC-BY-4.0 full taken: 179 lines under CC-BY-4.0
+paper arxiv:2605.05699v1 licence CC-BY-4.0 full taken: 138 lines under CC-BY-4.0
+paper arxiv:2605.06946v1 licence CC-BY-4.0 full taken: 132 lines under CC-BY-4.0
+paper arxiv:2605.08580v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2605.08717v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.14220v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.16893v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.17170v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.17613v1 licence CC-BY-4.0 full taken: 240 lines under CC-BY-4.0
+paper arxiv:2605.19049v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.20477v1 licence CC-BY-4.0 full taken: 92 lines under CC-BY-4.0
+paper arxiv:2605.22416v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.22791v2 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2605.23723v1 licence CC-BY-4.0 full taken: 190 lines under CC-BY-4.0
+paper arxiv:2605.23911v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.26266v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.27276v2 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2605.27740v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.29463v2 licence CC-BY-4.0 full taken: 116 lines under CC-BY-4.0
+paper arxiv:2605.30218v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2605.30571v1 licence CC-BY-4.0 full taken: 231 lines under CC-BY-4.0
+paper arxiv:2606.00198v1 licence CC-BY-4.0 full taken: 193 lines under CC-BY-4.0
+paper arxiv:2606.00279v2 licence CC-BY-4.0 full taken: 119 lines under CC-BY-4.0
+paper arxiv:2606.01839v1 licence CC-BY-4.0 full taken: 115 lines under CC-BY-4.0
+paper arxiv:2606.02875v2 licence CC-BY-4.0 full taken: 166 lines under CC-BY-4.0
+paper arxiv:2606.02963v1 licence CC-BY-4.0 full taken: 65 lines under CC-BY-4.0
+paper arxiv:2606.04511v2 licence CC-BY-4.0 full taken: 167 lines under CC-BY-4.0
+paper arxiv:2606.05933v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.06324v2 licence CC-BY-4.0 full taken: 136 lines under CC-BY-4.0
+paper arxiv:2606.07665v3 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2606.08275v1 licence CC-BY-4.0 full taken: 41 lines under CC-BY-4.0
+paper arxiv:2606.08347v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.09061v1 licence CC-BY-4.0 full taken: 140 lines under CC-BY-4.0
+paper arxiv:2606.09079v3 licence CC0-1.0 full taken: 108 lines under CC0-1.0
+paper arxiv:2606.11213v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2606.12765v1 licence CC-BY-4.0 full taken: 71 lines under CC-BY-4.0
+paper arxiv:2606.13663v1 licence CC-BY-4.0 full taken: 114 lines under CC-BY-4.0
+paper arxiv:2606.14249v3 licence CC-BY-4.0 full taken: 336 lines under CC-BY-4.0
+paper arxiv:2606.15789v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.16038v1 licence CC-BY-4.0 full taken: 89 lines under CC-BY-4.0
+paper arxiv:2606.19348v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.19992v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.20474v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.20683v1 licence CC-BY-4.0 full taken: 248 lines under CC-BY-4.0
+paper arxiv:2606.21804v2 licence CC-BY-4.0 full taken: 130 lines under CC-BY-4.0
+paper arxiv:2606.22283v3 licence CC-BY-4.0 full taken: 2305 lines under CC-BY-4.0
+paper arxiv:2606.22528v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.24428v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2606.26666v2 licence CC-BY-4.0 full taken: 110 lines under CC-BY-4.0
+paper arxiv:2606.30389v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.00501v1 licence CC-BY-4.0 full taken: 67 lines under CC-BY-4.0
+paper arxiv:2607.01299v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.02525v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.05147v1 licence CC-BY-4.0 full taken: 176 lines under CC-BY-4.0
+paper arxiv:2607.05378v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.07706v2 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2607.08032v1 licence CC-BY-4.0 full taken: 189 lines under CC-BY-4.0
+paper arxiv:2607.08964v3 licence CC-BY-4.0 full taken: 84 lines under CC-BY-4.0
+paper arxiv:2607.12875v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.13104v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.13884v3 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2607.14159v1 licence CC-BY-4.0 full taken: 136 lines under CC-BY-4.0
+paper arxiv:2607.14167v1 licence CC-BY-4.0 full taken: 68 lines under CC-BY-4.0
+paper arxiv:2607.15524v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.16200v1 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2607.16673v1 licence CC-BY-4.0 full taken: 140 lines under CC-BY-4.0
+paper arxiv:2607.17283v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2607.17299v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.17419v1 licence CC-BY-4.0 full taken: 418 lines under CC-BY-4.0
+paper arxiv:2607.17715v1 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2607.17979v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.19438v1 licence CC-BY-4.0 full taken: 60 lines under CC-BY-4.0
+paper arxiv:2607.19957v2 licence CC-BY-4.0 full taken: 261 lines under CC-BY-4.0
+paper arxiv:2607.20495v1 licence CC-BY-4.0 full taken: 130 lines under CC-BY-4.0
+paper arxiv:2607.20709v1 licence CC-BY-4.0 full taken: 319 lines under CC-BY-4.0
+paper arxiv:2607.22688v2 licence CC-BY-4.0 full taken: 185 lines under CC-BY-4.0
+paper arxiv:2607.22785v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2607.24762v1 licence CC-BY-4.0 full taken: 102 lines under CC-BY-4.0
+paper arxiv:2607.25066v1 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2607.26117v1 licence CC-BY-4.0 full taken: 91 lines under CC-BY-4.0
+paper arxiv:2607.26627v2 licence CC-BY-4.0 full taken: 270 lines under CC-BY-4.0
+paper arxiv:2608.01526v1 licence CC-BY-4.0 full taken: 73 lines under CC-BY-4.0
+paper arxiv:2608.03741v1 licence CC-BY-4.0 full taken: 137 lines under CC-BY-4.0
+paper arxiv:2608.03839v1 licence CC-BY-4.0 full taken: 105 lines under CC-BY-4.0
+paper arxiv:2608.06370v1 licence CC-BY-4.0 full taken: 113 lines under CC-BY-4.0
+paper arxiv:2608.06701v1 licence CC-BY-4.0 full taken: 106 lines under CC-BY-4.0
+paper arxiv:2608.08466v1 licence CC-BY-4.0 full taken: 241 lines under CC-BY-4.0
+paper arxiv:2608.10157v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2608.11242v2 licence CC-BY-4.0 full taken: 271 lines under CC-BY-4.0
+paper arxiv:2608.14376v1 licence CC-BY-4.0 full taken: 181 lines under CC-BY-4.0
+paper arxiv:2608.19072v3 licence CC-BY-4.0 full taken: 192 lines under CC-BY-4.0
+paper arxiv:2608.19662v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2608.23651v1 licence CC-BY-4.0 full taken: 298 lines under CC-BY-4.0
+paper arxiv:2608.26530v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2608.26965v2 licence CC-BY-4.0 full taken: 204 lines under CC-BY-4.0
+paper arxiv:2608.27460v1 licence CC-BY-4.0 full taken: 57 lines under CC-BY-4.0
+paper arxiv:2609.02986v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.03426v4 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.04105v1 licence CC-BY-4.0 full taken: 396 lines under CC-BY-4.0
+paper arxiv:2609.07883v1 licence CC-BY-4.0 full taken: 108 lines under CC-BY-4.0
+paper arxiv:2609.10266v2 licence CC-BY-4.0 full taken: 165 lines under CC-BY-4.0
+paper arxiv:2609.10964v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.11999v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.12205v1 licence CC-BY-4.0 full taken: 147 lines under CC-BY-4.0
+paper arxiv:2609.12404v1 licence CC-BY-4.0 full taken: 218 lines under CC-BY-4.0
+paper arxiv:2609.15096v1 licence CC-BY-4.0 full taken: 145 lines under CC-BY-4.0
+paper arxiv:2609.15126v1 licence CC-BY-4.0 full taken: 232 lines under CC-BY-4.0
+paper arxiv:2609.16215v1 licence CC-BY-4.0 full taken: 81 lines under CC-BY-4.0
+paper arxiv:2609.17475v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.19169v1 licence CC-BY-4.0 full taken: 155 lines under CC-BY-4.0
+paper arxiv:2609.20519v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.20625v1 licence CC-BY-4.0 full taken: 54 lines under CC-BY-4.0
+paper arxiv:2609.23130v1 licence CC-BY-4.0 full taken: 169 lines under CC-BY-4.0
+paper arxiv:2609.23570v1 licence CC-BY-4.0 full taken: 179 lines under CC-BY-4.0
+paper arxiv:2609.24130v1 licence CC-BY-4.0 full taken: 141 lines under CC-BY-4.0
+paper arxiv:2609.25624v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.27787v1 licence CC-BY-4.0 full taken: 191 lines under CC-BY-4.0
+paper arxiv:2609.32283v1 licence CC-BY-4.0 full taken: 91 lines under CC-BY-4.0
+paper arxiv:2609.32961v1 licence CC-BY-4.0 full taken: 191 lines under CC-BY-4.0
+paper arxiv:2609.33135v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.33477v2 licence CC-BY-4.0 full taken: 265 lines under CC-BY-4.0
+paper arxiv:2609.33746v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.34177v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.35540v1 licence CC-BY-4.0 full taken: 212 lines under CC-BY-4.0
+paper arxiv:2609.35578v1 licence CC-BY-4.0 full taken: 95 lines under CC-BY-4.0
+paper arxiv:2609.35741v1 licence CC-BY-4.0 full taken: 295 lines under CC-BY-4.0
+paper arxiv:2609.36173v2 licence CC-BY-4.0 full taken: 137 lines under CC-BY-4.0
+paper arxiv:2609.36807v1 licence CC-BY-4.0 full taken: 148 lines under CC-BY-4.0
+paper arxiv:2609.37532v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.37834v1 licence CC-BY-4.0 full taken: 131 lines under CC-BY-4.0
+paper arxiv:2609.38372v3 licence CC-BY-4.0 full taken: 228 lines under CC-BY-4.0
+paper arxiv:2609.38981v1 licence CC-BY-4.0 full taken: 168 lines under CC-BY-4.0
+paper arxiv:2609.39185v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.39816v3 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2609.40118v1 licence CC-BY-4.0 full taken: 133 lines under CC-BY-4.0
+paper arxiv:2609.40169v1 licence CC-BY-4.0 full taken: 170 lines under CC-BY-4.0
+paper arxiv:2610.00906v1 licence CC-BY-4.0 full taken: 202 lines under CC-BY-4.0
+paper arxiv:2610.01108v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.02163v1 licence CC-BY-4.0 full taken: 62 lines under CC-BY-4.0
+paper arxiv:2610.03430v1 licence CC0-1.0 full taken: 210 lines under CC0-1.0
+paper arxiv:2610.04313v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.04537v1 licence CC-BY-4.0 full taken: 93 lines under CC-BY-4.0
+paper arxiv:2610.04793v1 licence CC-BY-4.0 full not taken: arXiv serves no HTML rendition of this version
+paper arxiv:2610.05300v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.06011v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.07659v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.08722v1 licence CC-BY-4.0 full taken: 102 lines under CC-BY-4.0
+paper arxiv:2610.09025v3 licence CC-BY-4.0 full taken: 141 lines under CC-BY-4.0
+paper arxiv:2610.10833v1 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2610.14224v1 licence CC-BY-4.0 full taken: 152 lines under CC-BY-4.0
+paper arxiv:2610.14255v1 licence CC-BY-4.0 full taken: 203 lines under CC-BY-4.0
+paper arxiv:2610.14774v1 licence CC-BY-4.0 full taken: 165 lines under CC-BY-4.0
+paper arxiv:2610.15093v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.15150v1 licence CC-BY-4.0 full taken: 271 lines under CC-BY-4.0
+paper arxiv:2610.15384v1 licence CC-BY-4.0 full taken: 90 lines under CC-BY-4.0
+paper arxiv:2610.15899v1 licence CC-BY-4.0 full taken: 95 lines under CC-BY-4.0
+paper arxiv:2610.16661v1 licence CC-BY-4.0 full taken: 283 lines under CC-BY-4.0
+paper arxiv:2610.16725v1 licence CC-BY-4.0 full taken: 210 lines under CC-BY-4.0
+paper arxiv:2610.17633v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.18813v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.19026v1 licence CC-BY-4.0 full taken: 219 lines under CC-BY-4.0
+paper arxiv:2610.20456v1 licence CC-BY-4.0 full taken: 145 lines under CC-BY-4.0
+paper arxiv:2610.21810v3 licence CC-BY-4.0 full taken: 229 lines under CC-BY-4.0
+paper arxiv:2610.22791v1 licence CC-BY-4.0 full taken: 141 lines under CC-BY-4.0
+paper arxiv:2610.22984v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.23787v1 licence CC-BY-4.0 full taken: 94 lines under CC-BY-4.0
+paper arxiv:2610.24955v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.25516v1 licence CC-BY-4.0 full taken: 90 lines under CC-BY-4.0
+paper arxiv:2610.27377v1 licence CC-BY-4.0 full taken: 105 lines under CC-BY-4.0
+paper arxiv:2610.27406v1 licence CC-BY-4.0 full taken: 313 lines under CC-BY-4.0
+paper arxiv:2610.27465v1 licence CC-BY-4.0 full taken: 120 lines under CC-BY-4.0
+paper arxiv:2610.28577v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.28619v1 licence CC-BY-4.0 full taken: 243 lines under CC-BY-4.0
+paper arxiv:2610.30644v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.31169v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.31479v1 licence CC-BY-4.0 full not taken: arXiv serves no HTML rendition of this version
+paper arxiv:2610.31710v2 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2610.31846v1 licence CC-BY-4.0 full taken: 283 lines under CC-BY-4.0
+paper arxiv:2610.31895v2 licence CC-BY-4.0 full taken: 270 lines under CC-BY-4.0
+paper arxiv:2610.32305v1 licence CC-BY-4.0 full taken: 306 lines under CC-BY-4.0
+paper arxiv:2610.33024v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.33029v1 licence CC-BY-4.0 full taken: 169 lines under CC-BY-4.0
+paper arxiv:2610.33501v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.34425v1 licence CC-BY-4.0 full taken: 94 lines under CC-BY-4.0
+paper arxiv:2610.34763v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.35985v2 licence CC-BY-4.0 full taken: 184 lines under CC-BY-4.0
+paper arxiv:2610.38210v2 licence CC-BY-4.0 full taken: 109 lines under CC-BY-4.0
+paper arxiv:2610.38355v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.38968v2 licence CC-BY-4.0 full taken: 130 lines under CC-BY-4.0
+paper arxiv:2610.39223v1 licence CC-BY-4.0 full taken: 269 lines under CC-BY-4.0
+paper arxiv:2610.41177v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2610.41433v1 licence CC-BY-4.0 full taken: 89 lines under CC-BY-4.0
+paper arxiv:2610.41508v1 licence CC-BY-4.0 full taken: 126 lines under CC-BY-4.0
+paper arxiv:2611.00244v1 licence CC-BY-4.0 full taken: 467 lines under CC-BY-4.0
+paper arxiv:2611.00391v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.00486v2 licence CC-BY-4.0 full taken: 225 lines under CC-BY-4.0
+paper arxiv:2611.01446v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.04380v1 licence CC-BY-4.0 full taken: 26 lines under CC-BY-4.0
+paper arxiv:2611.04807v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.05391v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.05611v1 licence CC-BY-4.0 full taken: 208 lines under CC-BY-4.0
+paper arxiv:2611.06254v1 licence CC-BY-4.0 full taken: 133 lines under CC-BY-4.0
+paper arxiv:2611.07570v1 licence CC-BY-4.0 full taken: 86 lines under CC-BY-4.0
+paper arxiv:2611.09424v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.09722v1 licence CC-BY-4.0 full taken: 168 lines under CC-BY-4.0
+paper arxiv:2611.10611v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.10634v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.10756v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2611.11216v1 licence CC-BY-4.0 full not taken: arXiv serves no HTML rendition of this version
+paper arxiv:2611.11319v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2611.11581v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.12356v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.13413v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.13442v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.13730v1 licence CC-BY-4.0 full taken: 104 lines under CC-BY-4.0
+paper arxiv:2611.14246v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.14356v1 licence CC-BY-4.0 full taken: 152 lines under CC-BY-4.0
+paper arxiv:2611.14545v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.16661v1 licence CC-BY-4.0 full taken: 161 lines under CC-BY-4.0
+paper arxiv:2611.16714v1 licence CC-BY-4.0 full taken: 94 lines under CC-BY-4.0
+paper arxiv:2611.17857v1 licence CC-BY-4.0 full taken: 218 lines under CC-BY-4.0
+paper arxiv:2611.18392v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.18974v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.19101v1 licence CC0-1.0 full taken: 267 lines under CC0-1.0
+paper arxiv:2611.19455v1 licence CC-BY-4.0 full taken: 99 lines under CC-BY-4.0
+paper arxiv:2611.22299v1 licence CC-BY-4.0 full taken: 75 lines under CC-BY-4.0
+paper arxiv:2611.23335v1 licence CC-BY-4.0 full taken: 111 lines under CC-BY-4.0
+paper arxiv:2611.23386v3 licence CC-BY-NC-SA-4.0 full not taken: the paper's licence is CC-BY-NC-SA-4.0
+paper arxiv:2611.25123v1 licence CC-BY-4.0 full taken: 120 lines under CC-BY-4.0
+paper arxiv:2611.25673v1 licence CC-BY-4.0 full taken: 253 lines under CC-BY-4.0
+paper arxiv:2611.26020v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.26361v1 licence CC-BY-4.0 full taken: 93 lines under CC-BY-4.0
+paper arxiv:2611.27554v1 licence CC-BY-4.0 full not taken: arXiv serves no HTML rendition of this version
+paper arxiv:2611.28171v1 licence CC-BY-4.0 full taken: 269 lines under CC-BY-4.0
+paper arxiv:2611.29807v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.31770v1 licence CC-BY-SA-4.0 full not taken: the paper's licence is CC-BY-SA-4.0
+paper arxiv:2611.32969v1 licence CC-BY-4.0 full taken: 190 lines under CC-BY-4.0
+paper arxiv:2611.32989v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.34875v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.35727v1 licence CC-BY-4.0 full taken: 123 lines under CC-BY-4.0
+paper arxiv:2611.37561v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.37708v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.37738v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.37869v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.38402v1 licence CC-BY-4.0 full taken: 192 lines under CC-BY-4.0
+paper arxiv:2611.38421v2 licence CC-BY-4.0 full taken: 217 lines under CC-BY-4.0
+paper arxiv:2611.38968v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.39847v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2611.40186v1 licence CC-BY-4.0 full taken: 101 lines under CC-BY-4.0
+paper arxiv:2611.40264v1 licence CC-BY-4.0 full taken: 128 lines under CC-BY-4.0
+paper arxiv:2611.40782v1 licence CC-BY-4.0 full taken: 321 lines under CC-BY-4.0
+paper arxiv:2612.00940v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.01914v1 licence CC-BY-4.0 full taken: 121 lines under CC-BY-4.0
+paper arxiv:2612.02036v1 licence CC-BY-4.0 full taken: 202 lines under CC-BY-4.0
+paper arxiv:2612.02506v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.03155v1 licence CC-BY-4.0 full taken: 626 lines under CC-BY-4.0
+paper arxiv:2612.04294v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.04377v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.05714v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.06332v1 licence CC-BY-4.0 full taken: 134 lines under CC-BY-4.0
+paper arxiv:2612.07455v1 licence CC-BY-4.0 full taken: 204 lines under CC-BY-4.0
+paper arxiv:2612.08359v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.11575v1 licence CC-BY-4.0 full taken: 207 lines under CC-BY-4.0
+paper arxiv:2612.12468v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.12493v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.13575v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.14014v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.15434v1 licence CC-BY-4.0 full taken: 161 lines under CC-BY-4.0
+paper arxiv:2612.16206v1 licence CC-BY-4.0 full taken: 94 lines under CC-BY-4.0
+paper arxiv:2612.18111v1 licence CC-BY-NC-ND-4.0 full not taken: the paper's licence is CC-BY-NC-ND-4.0
+paper arxiv:2612.18631v2 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.23924v1 licence CC-BY-4.0 full taken: 126 lines under CC-BY-4.0
+paper arxiv:2612.28038v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.29384v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.29580v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0
+paper arxiv:2612.31111v1 licence arXiv-nonexclusive-1.0 full not taken: the paper's licence is arXiv-nonexclusive-1.0

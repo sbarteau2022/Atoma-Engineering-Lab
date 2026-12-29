@@ -9,10 +9,10 @@
 //! carried.
 
 use super::common::*;
+use om_cite::papers::{self, Library};
 use om_harness::ir::harness::Ended;
 use om_harness::ir::harness_loop::{Disposition, LoopOutcome, ToolTarget};
 use om_harness::sha256;
-use om_harness_model::papers::{self, Library};
 use std::path::Path;
 
 const ABSTRACT: &str = "We study rotary position codes in attention and measure them on 3 tasks.\nOn the long-range task the error falls from 12.5 to 9.1 percent with 1,024 positions.\n";

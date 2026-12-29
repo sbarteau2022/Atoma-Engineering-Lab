@@ -27,8 +27,6 @@
 //!   by `om-report` at close with no one asking (packet AGG-1).
 //! - [`enrol`]: `om-loop mind enrol`, text atoms from one finished, replayed
 //!   and verified run (packet DIST-4).
-//! - [`papers`]: `om-loop --papers`, the pinned paper library of a run and its
-//!   calls `paper` and `cite` (packet CITE-1).
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
 //!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
 //! - [`steps`]: the files of a run as they stood before each model call
@@ -82,7 +80,6 @@ pub mod kit_trial;
 pub mod mcp_http;
 pub mod memory;
 pub mod meter;
-pub mod papers;
 pub mod past_runs;
 pub mod port;
 pub mod record_lines;
