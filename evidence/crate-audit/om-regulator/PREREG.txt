@@ -1,0 +1,24 @@
+om-regulator: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (REG-1 to REG-4, so not predictions): crates/om-regulator/.10x/notes/SITREP.md.
+If this layer fails, a run is steered by a decision that its own log cannot show to be the one the rule gives.
+
+LIST A. Checked before the fixes are merged.
+
+A1  The six regulator.log files under evidence/ replay on this code to their heads with 0 differing receipts. Wrong with one.
+A2  200,000 changed log files with every digest and link computed again, given to decode_verified and then to replay: 0 panics.
+    Wrong with one.
+A3  With tests, under 10 % of the faults planted in holding.rs and counted.rs pass unnoticed. Wrong at 10 % or over.
+A4  10,000,000 random inputs to the conviction law: the state has the same bits on x86_64 and on aarch64. Wrong with one.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  The control decisions of a serving loop (what to draft, what to evict, how wide) are kept as records that another party works out
+    again from the inputs.                                                                               (35 %, end of 2028)
+    Pattern: exact specifications that providers certify step by step are proposed for the model itself (arXiv 2612.08359), not for
+    the controller around it.
+    Taken here: typed events, chained receipts and replay of the controller.
+    The step not taken: a head held outside the writer's reach, which this crate says it needs and does not provide.
+    Wrong if no widely used serving stack can replay its own scheduling and drafting decisions from a record by 31 Dec 2028.

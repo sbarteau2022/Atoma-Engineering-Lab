@@ -1,0 +1,2411 @@
+Scoped call graph (typed IR DAG) for om-regulator at e5ce33f2, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-regulator::balance::FLOOR
+crates/om-regulator/src/balance.rs from balance::<impl Pool>::acting x2
+## om-regulator::balance::Pools
+crates/om-regulator/src/balance.rs from balance::<impl Default for Pools>
+crates/om-regulator/src/balance.rs from balance::<impl Default for Pools>::default x2
+crates/om-regulator/src/balance.rs from balance::<impl Pools>
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+## om-regulator::balance::<impl Pools>::says  (none)
+## om-regulator::balance::<impl Pools>::take  (none)
+## om-regulator::belief::PRIOR
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::prior x2
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::starting_at x2
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::observe x2
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::<impl Default for Population>::default x2
+crates/om-regulator/src/learning.rs from learning::leak_once x2
+crates/om-regulator/src/learning.rs from learning::<impl Population>::tempered x2
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open x2
+## om-regulator::belief::KEEP
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::observe
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::leak_once
+## om-regulator::belief::BeliefRefusal
+crates/om-regulator/src/belief.rs from belief::<impl std::fmt::Display for BeliefRefusal>
+crates/om-regulator/src/belief.rs from belief::<impl std::fmt::Display for BeliefRefusal>::fmt x6
+crates/om-regulator/src/belief.rs from belief::<impl std::error::Error for BeliefRefusal>
+crates/om-regulator/src/belief.rs from belief::narrow x2
+crates/om-regulator/src/belief.rs from belief::ln_wide x3
+crates/om-regulator/src/belief.rs from belief::digamma_wide
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::check x3
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::starting_at x2
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::observe
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::observe_toward x3
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::expected_accepted
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::surprise
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::information_gain x2
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::<impl Population>::absorb x5
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::observe x3
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::close
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::bind_to_belief
+## om-regulator::belief::AcceptanceBelief
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::belief
+crates/om-regulator/src/belief.rs from belief::<impl Default for AcceptanceBelief>
+crates/om-regulator/src/belief.rs from belief::<impl Default for AcceptanceBelief>::default
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::prior x2
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::starting_at x2
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::StreamLearning
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::belief
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::belief
+## om-regulator::belief::<impl AcceptanceBelief>::prior
+crates/om-regulator/src/belief.rs from belief::<impl Default for AcceptanceBelief>::default
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open
+## om-regulator::belief::<impl AcceptanceBelief>::alpha  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::beta  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::steps  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::mean  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::starting_at
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open
+## om-regulator::belief::<impl AcceptanceBelief>::observe  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::observe_toward  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::expected_accepted  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::surprise  (none)
+## om-regulator::belief::<impl AcceptanceBelief>::information_gain  (none)
+## om-regulator::benefit::BenefitRefusal
+crates/om-regulator/src/benefit.rs from benefit::<impl fmt::Display for BenefitRefusal>
+crates/om-regulator/src/benefit.rs from benefit::<impl fmt::Display for BenefitRefusal>::fmt x15
+crates/om-regulator/src/benefit.rs from benefit::<impl From<BenefitRefusal> for OmError>
+crates/om-regulator/src/benefit.rs from benefit::<impl From<BenefitRefusal> for OmError>::from x3
+crates/om-regulator/src/benefit.rs from benefit::expected_accepted x4
+crates/om-regulator/src/benefit.rs from benefit::per_token x3
+crates/om-regulator/src/benefit.rs from benefit::objective x14
+crates/om-regulator/src/benefit.rs from benefit::benefit x2
+crates/om-regulator/src/benefit.rs from benefit::score x5
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x2
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts x7
+## om-regulator::benefit::expected_accepted
+crates/om-regulator/src/benefit.rs from benefit::objective
+crates/om-regulator/src/benefit.rs from benefit::score
+## om-regulator::benefit::per_token
+crates/om-regulator/src/benefit.rs from benefit::benefit
+crates/om-regulator/src/benefit.rs from benefit::score
+## om-regulator::benefit::objective
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::benefit::benefit
+crates/om-regulator/src/benefit.rs from benefit::score
+## om-regulator::benefit::Scored
+crates/om-regulator/src/benefit.rs from benefit::score
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts x2
+## om-regulator::benefit::DraftScores
+crates/om-regulator/src/benefit.rs from benefit::<impl DraftScores>
+crates/om-regulator/src/benefit.rs from benefit::score x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts
+## om-regulator::benefit::<impl DraftScores>::len  (none)
+## om-regulator::benefit::<impl DraftScores>::is_empty  (none)
+## om-regulator::benefit::<impl DraftScores>::default_index  (none)
+## om-regulator::benefit::<impl DraftScores>::f  (none)
+## om-regulator::benefit::<impl DraftScores>::benefit  (none)
+## om-regulator::benefit::<impl DraftScores>::per_token  (none)
+## om-regulator::benefit::<impl DraftScores>::proposed  (none)
+## om-regulator::benefit::<impl DraftScores>::default_loses  (none)
+## om-regulator::benefit::<impl DraftScores>::survivors  (none)
+## om-regulator::benefit::score
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts
+## om-regulator::counted::ROW
+crates/om-regulator/src/counted.rs from counted::Memory
+crates/om-regulator/src/counted.rs from counted::Request
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::take
+## om-regulator::counted::HISTORY
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl CountedLane>::rule
+## om-regulator::counted::Draft
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::draft x2
+## om-regulator::counted::Lengths
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl CountedLane>::rule
+crates/om-regulator/src/counted.rs from counted::Counted
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::new
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::choose
+## om-regulator::counted::Counted
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl CountedLane>::rule
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-regulator/src/counted.rs from counted::<impl Counted>
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::new x2
+## om-regulator::counted::<impl Counted>::new
+crates/om-drive/src/lane.rs from lane::<impl CountedLane>::rule
+## om-regulator::counted::<impl Counted>::text  (none)
+## om-regulator::counted::<impl Counted>::line  (none)
+## om-regulator::counted::<impl Counted>::open  (none)
+## om-regulator::counted::<impl Counted>::take  (none)
+## om-regulator::counted::<impl Counted>::pay  (none)
+## om-regulator::counted::<impl Counted>::close  (none)
+## om-regulator::counted::<impl Counted>::draft  (none)
+## om-regulator::drift::Throttle
+crates/om-regulator/src/drift.rs from drift::<impl Throttle>
+crates/om-regulator/src/drift.rs from drift::<impl Throttle>::NONE x2
+crates/om-regulator/src/drift.rs from drift::<impl Throttle>::from_caps x2
+crates/om-regulator/src/drift.rs from drift::compose
+crates/om-regulator/src/drift.rs from drift::DriftReading
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::drift::<impl Throttle>::NONE  (none)
+## om-regulator::drift::<impl Throttle>::from_caps
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::drift::Widening
+crates/om-regulator/src/drift.rs from drift::<impl Widening>
+crates/om-regulator/src/drift.rs from drift::<impl Widening>::NONE x2
+crates/om-regulator/src/drift.rs from drift::compose
+crates/om-regulator/src/drift.rs from drift::<impl DriftEstimator>::estimate x2
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::drift::<impl Widening>::NONE
+crates/om-regulator/src/drift.rs from drift::<impl DriftEstimator>::estimate x3
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::drift::<impl Widening>::caps  (none)
+## om-regulator::drift::compose
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::drift::DriftReading
+crates/om-regulator/src/drift.rs from drift::<impl DriftEstimator>::estimate
+## om-regulator::drift::DriftEstimator
+crates/om-regulator/src/drift.rs from drift::<impl DriftEstimator>
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::drift::<impl DriftEstimator>::estimate  (none)
+## om-regulator::epistemic::EpistemicRefusal
+crates/om-regulator/src/epistemic.rs from epistemic::<impl std::fmt::Display for EpistemicRefusal>
+crates/om-regulator/src/epistemic.rs from epistemic::<impl std::fmt::Display for EpistemicRefusal>::fmt x10
+crates/om-regulator/src/epistemic.rs from epistemic::<impl std::error::Error for EpistemicRefusal>
+crates/om-regulator/src/epistemic.rs from epistemic::fisher x4
+crates/om-regulator/src/epistemic.rs from epistemic::information_gain x12
+## om-regulator::epistemic::information_gain  (none)
+## om-regulator::fixed::STRAINED_Z_Q
+crates/om-regulator/src/fixed.rs from fixed::status_q
+## om-regulator::fixed::CHARGED_Z_Q
+crates/om-regulator/src/fixed.rs from fixed::status_q
+## om-regulator::fixed::z_q
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::reading_of
+## om-regulator::fixed::kappa_q
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::reading_of
+## om-regulator::fixed::status_q
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::reading_of
+## om-regulator::free_energy::terms_of
+crates/om-regulator/src/benefit.rs from benefit::score
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::free_energy::argmin_g
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::free_energy::argmin
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::free_energy::argmin_bounded  (none)
+## om-regulator::hold::HOLD_RECEIPT_MAGIC
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::encode
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode x2
+## om-regulator::hold::HOLD_RECEIPT_VERSION
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::encode
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode
+## om-regulator::hold::State
+crates/om-regulator/src/hold.rs from hold::<impl State>
+crates/om-regulator/src/hold.rs from hold::<impl State>::ALL x5
+## om-regulator::hold::<impl State>::ALL  (none)
+## om-regulator::hold::HoldParams
+crates/om-regulator/src/hold.rs from hold::<impl HoldParams>
+crates/om-regulator/src/hold.rs from hold::<impl HoldParams>::new x2
+crates/om-regulator/src/hold.rs from hold::Emitting
+crates/om-regulator/src/hold.rs from hold::trigger
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::new
+crates/om-regulator/src/hold.rs from hold::Holding
+crates/om-regulator/src/hold.rs from hold::next
+crates/om-regulator/src/hold.rs from hold::<impl Collapsed>::next_request
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::next_request
+## om-regulator::hold::<impl HoldParams>::new  (none)
+## om-regulator::hold::Trigger
+crates/om-regulator/src/hold.rs from hold::HoldReceipt
+crates/om-regulator/src/hold.rs from hold::put_trigger x6
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode x4
+crates/om-regulator/src/hold.rs from hold::DecodedReceipt
+crates/om-regulator/src/hold.rs from hold::trigger x5
+## om-regulator::hold::Refusal
+crates/om-regulator/src/hold.rs from hold::<impl HoldParams>::new x2
+crates/om-regulator/src/hold.rs from hold::<impl Refusal>
+crates/om-regulator/src/hold.rs from hold::<impl Refusal>::tag x11
+crates/om-regulator/src/hold.rs from hold::<impl Refusal>::named x11
+crates/om-regulator/src/hold.rs from hold::Ending::Refused
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step x5
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::fail
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::hold_round x4
+crates/om-regulator/src/hold.rs from hold::<impl Ready>::verify x2
+crates/om-regulator/src/hold.rs from hold::next x2
+crates/om-regulator/src/hold.rs from hold::<impl Collapsed>::next_request
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::refusal
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::next_request
+## om-regulator::hold::<impl Refusal>::named  (none)
+## om-regulator::hold::LosslessGate
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for ServedGate>
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for AssumedWidening>
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+## om-regulator::hold::ServedGate
+crates/om-regulator/src/hold.rs from hold::<impl sealed::Sealed for ServedGate>
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for ServedGate>
+## om-regulator::hold::AssumedWidening
+crates/om-regulator/src/hold.rs from hold::<impl sealed::Sealed for AssumedWidening>
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for AssumedWidening>
+## om-regulator::hold::StepInput
+crates/om-regulator/src/hold.rs from hold::trigger
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+## om-regulator::hold::Held
+crates/om-regulator/src/hold.rs from hold::HoldReceipt
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode
+crates/om-regulator/src/hold.rs from hold::DecodedReceipt
+crates/om-regulator/src/hold.rs from hold::least
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::hold_round
+## om-regulator::hold::Ending
+crates/om-regulator/src/hold.rs from hold::HoldReceipt
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::encode x3
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step x2
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::fail
+crates/om-regulator/src/hold.rs from hold::<impl Ready>::verify x2
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::refusal x3
+## om-regulator::hold::HoldReceipt
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step x2
+crates/om-regulator/src/hold.rs from hold::Holding
+crates/om-regulator/src/hold.rs from hold::Collapsed
+crates/om-regulator/src/hold.rs from hold::FailedClosed
+crates/om-regulator/src/hold.rs from hold::<impl Collapsed>::receipt
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::receipt
+## om-regulator::hold::<impl HoldReceipt>::encode  (none)
+## om-regulator::hold::<impl HoldReceipt>::digest  (none)
+## om-regulator::hold::<impl HoldReceipt>::decode  (none)
+## om-regulator::hold::DecodedReceipt
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode x2
+## om-regulator::hold::DecodedEnding
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode x2
+crates/om-regulator/src/hold.rs from hold::DecodedReceipt
+## om-regulator::hold::Emitting
+crates/om-regulator/src/hold.rs from hold::StepOutcome::Emitted
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::new x2
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+crates/om-regulator/src/hold.rs from hold::next
+crates/om-regulator/src/hold.rs from hold::<impl Collapsed>::next_request
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>::next_request
+## om-regulator::hold::StepOutcome
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step x4
+## om-regulator::hold::trigger
+crates/om-regulator/src/hold.rs from hold::<impl HoldReceipt>::decode
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+## om-regulator::hold::<impl Emitting>::new
+crates/om-regulator/src/hold.rs from hold::next
+## om-regulator::hold::<impl Emitting>::emitted  (none)
+## om-regulator::hold::<impl Emitting>::request  (none)
+## om-regulator::hold::<impl Emitting>::step  (none)
+## om-regulator::hold::Holding
+crates/om-regulator/src/hold.rs from hold::StepOutcome::Held
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+crates/om-regulator/src/hold.rs from hold::RoundOutcome::Continue
+crates/om-regulator/src/hold.rs from hold::<impl Holding>
+crates/om-regulator/src/hold.rs from hold::Ready
+## om-regulator::hold::RoundOutcome
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::fail x2
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::hold_round x3
+## om-regulator::hold::<impl Holding>::width  (none)
+## om-regulator::hold::<impl Holding>::length  (none)
+## om-regulator::hold::<impl Holding>::round  (none)
+## om-regulator::hold::<impl Holding>::hold_round  (none)
+## om-regulator::hold::Ready
+crates/om-regulator/src/hold.rs from hold::RoundOutcome::Ready
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::hold_round
+crates/om-regulator/src/hold.rs from hold::<impl Ready>
+## om-regulator::hold::<impl Ready>::chosen  (none)
+## om-regulator::hold::<impl Ready>::draft  (none)
+## om-regulator::hold::<impl Ready>::verify  (none)
+## om-regulator::hold::Verified
+crates/om-regulator/src/hold.rs from hold::<impl Ready>::verify x3
+crates/om-regulator/src/hold.rs from hold::<impl Verified>
+crates/om-regulator/src/hold.rs from hold::<impl Verified>::collapsed x3
+## om-regulator::hold::<impl Verified>::collapsed  (none)
+## om-regulator::hold::Collapsed
+crates/om-regulator/src/hold.rs from hold::<impl Ready>::verify
+crates/om-regulator/src/hold.rs from hold::Verified::Collapsed
+crates/om-regulator/src/hold.rs from hold::<impl Verified>::collapsed
+crates/om-regulator/src/hold.rs from hold::<impl Collapsed>
+## om-regulator::hold::FailedClosed
+crates/om-regulator/src/hold.rs from hold::StepOutcome::Failed
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+crates/om-regulator/src/hold.rs from hold::RoundOutcome::Failed
+crates/om-regulator/src/hold.rs from hold::<impl Holding>::fail
+crates/om-regulator/src/hold.rs from hold::<impl Ready>::verify
+crates/om-regulator/src/hold.rs from hold::Verified::Failed
+crates/om-regulator/src/hold.rs from hold::<impl Verified>::collapsed
+crates/om-regulator/src/hold.rs from hold::<impl FailedClosed>
+## om-regulator::hold::<impl Collapsed>::emitted  (none)
+## om-regulator::hold::<impl Collapsed>::run  (none)
+## om-regulator::hold::<impl Collapsed>::receipt  (none)
+## om-regulator::hold::<impl Collapsed>::next_request  (none)
+## om-regulator::hold::<impl FailedClosed>::emitted  (none)
+## om-regulator::hold::<impl FailedClosed>::receipt  (none)
+## om-regulator::hold::<impl FailedClosed>::refusal  (none)
+## om-regulator::hold::<impl FailedClosed>::next_request  (none)
+## om-regulator::holding::RHO_SLOW
+crates/om-regulator/src/belief.rs from belief
+crates/om-regulator/src/belief.rs from belief::KEEP
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::new
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::step
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::TODAY
+crates/om-regulator/src/learning.rs from learning::SET
+## om-regulator::holding::RHO_FAST
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::new
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::SET
+## om-regulator::holding::TAU_SECS
+crates/om-regulator/src/holding.rs from holding::root_tau
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::factor x3
+## om-regulator::holding::BARTLETT_FACTOR
+crates/om-regulator/src/holding.rs from holding::estimate_rho x2
+## om-regulator::holding::SHORTEN_BY
+crates/om-regulator/src/holding.rs from holding::<impl Throttle>::apply
+## om-regulator::holding::SERVED_THRESHOLD
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+## om-regulator::holding::CALIBRATION_PERSISTENCE
+crates/om-regulator/src/holding.rs from holding::<impl RhoPersistence>::observe
+## om-regulator::holding::MAX_WINDOW
+crates/om-regulator/src/holding.rs from holding::estimate_rho
+## om-regulator::holding::HoldingRefusal
+crates/om-regulator/src/hold.rs from hold
+crates/om-regulator/src/hold.rs from hold::Refusal::Governor
+crates/om-regulator/src/holding.rs from holding::<impl fmt::Display for HoldingRefusal>
+crates/om-regulator/src/holding.rs from holding::<impl fmt::Display for HoldingRefusal>::fmt x8
+crates/om-regulator/src/holding.rs from holding::<impl std::error::Error for HoldingRefusal>
+crates/om-regulator/src/holding.rs from holding::<impl From<HoldingRefusal> for OmError>
+crates/om-regulator/src/holding.rs from holding::<impl From<HoldingRefusal> for OmError>::from x3
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::new x2
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::apply
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::step x4
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::throttle x2
+crates/om-regulator/src/holding.rs from holding::replay
+crates/om-regulator/src/holding.rs from holding::estimate_rho x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record x2
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::the_served_threshold_is_unmeasured_and_keeps_every_cap
+## om-regulator::holding::Valve
+crates/om-regulator/src/holding.rs from holding::<impl Valve>
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::new x2
+crates/om-regulator/src/holding.rs from holding::Governor x2
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::slow
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::fast
+## om-regulator::holding::<impl Valve>::rho  (none)
+## om-regulator::holding::<impl Valve>::root  (none)
+## om-regulator::holding::<impl Valve>::tension  (none)
+## om-regulator::holding::<impl Valve>::drift  (none)
+## om-regulator::holding::<impl Valve>::loss  (none)
+## om-regulator::holding::Throttle
+crates/om-regulator/src/holding.rs from holding::<impl Throttle>
+crates/om-regulator/src/holding.rs from holding::<impl Throttle>::apply x4
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::throttle x4
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_measured_threshold_only_shortens_and_a_strained_fast_valve_stops
+## om-regulator::holding::<impl Throttle>::apply  (none)
+## om-regulator::holding::Event
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::apply x4
+crates/om-regulator/src/holding.rs from holding::replay
+## om-regulator::holding::Governor
+crates/om-regulator/src/hold.rs from hold
+crates/om-regulator/src/hold.rs from hold::<impl Emitting>::step
+crates/om-regulator/src/holding.rs from holding::<impl Governor>
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::new x2
+crates/om-regulator/src/holding.rs from holding::replay
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::holding
+## om-regulator::holding::<impl Governor>::new
+crates/om-regulator/src/holding.rs from holding::replay
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+## om-regulator::holding::<impl Governor>::apply  (none)
+## om-regulator::holding::<impl Governor>::gap  (none)
+## om-regulator::holding::<impl Governor>::step  (none)
+## om-regulator::holding::<impl Governor>::slow  (none)
+## om-regulator::holding::<impl Governor>::fast  (none)
+## om-regulator::holding::<impl Governor>::steps  (none)
+## om-regulator::holding::<impl Governor>::share  (none)
+## om-regulator::holding::<impl Governor>::acceptance  (none)
+## om-regulator::holding::<impl Governor>::throttle  (none)
+## om-regulator::holding::<impl Governor>::encode  (none)
+## om-regulator::holding::replay  (none)
+## om-regulator::holding::NotEstimable
+crates/om-regulator/src/epistemic.rs from epistemic
+crates/om-regulator/src/epistemic.rs from epistemic::EpistemicRefusal::RhoNull
+crates/om-regulator/src/holding.rs from holding::RhoEstimate::NotYetEstimable
+crates/om-regulator/src/holding.rs from holding::estimate_rho x4
+crates/om-regulator/src/holding.rs from holding::<impl RhoPersistence>::observe
+## om-regulator::holding::RhoEstimate
+crates/om-regulator/src/drift.rs from drift
+crates/om-regulator/src/drift.rs from drift::DriftReading
+crates/om-regulator/src/drift.rs from drift::<impl DriftEstimator>::estimate x2
+crates/om-regulator/src/epistemic.rs from epistemic
+crates/om-regulator/src/epistemic.rs from epistemic::information_gain x2
+crates/om-regulator/src/holding.rs from holding::estimate_rho x6
+crates/om-regulator/src/holding.rs from holding::<impl RhoPersistence>::observe x6
+## om-regulator::holding::kalman_gain
+crates/om-regulator/src/holding.rs from holding::estimate_rho
+## om-regulator::holding::estimate_rho  (none)
+## om-regulator::holding::RhoPersistence
+crates/om-regulator/src/holding.rs from holding::<impl RhoPersistence>
+## om-regulator::holding::<impl RhoPersistence>::observe  (none)
+## om-regulator::holding::<impl RhoPersistence>::streak  (none)
+## om-regulator::law::CONV_DEF  (none)
+## om-regulator::law::PHI
+crates/om-regulator/src/law.rs from law::CHARGED_Z x2
+crates/om-regulator/src/law.rs from law::canonical_constants
+crates/om-regulator/src/law.rs from law::step_asymmetric_z x3
+## om-regulator::law::ASYM_RHO
+crates/om-regulator/src/law.rs from law::canonical_constants
+crates/om-regulator/src/law.rs from law::step_asymmetric_z x2
+## om-regulator::law::ASYM_Z_MAX
+crates/om-regulator/src/law.rs from law::STRAINED_Z
+crates/om-regulator/src/law.rs from law::CHARGED_Z
+crates/om-regulator/src/law.rs from law::canonical_constants
+crates/om-regulator/src/law.rs from law::step_asymmetric_z
+## om-regulator::law::KAPPA_NEUTRAL
+crates/om-regulator/src/law.rs from law::canonical_constants
+## om-regulator::law::CONVICTION_ATR_N
+crates/om-regulator/src/law.rs from law::canonical_constants
+## om-regulator::law::TRIM_MIN_FRACTION
+crates/om-regulator/src/law.rs from law::canonical_constants
+## om-regulator::law::STRAINED_Z
+crates/om-regulator/src/law.rs from law::status_of
+## om-regulator::law::CHARGED_Z
+crates/om-regulator/src/law.rs from law::status_of
+## om-regulator::law::CONSTANTS_DIGEST_HEX  (none)
+## om-regulator::law::canonical_constants  (none)
+## om-regulator::law::step_asymmetric_z
+crates/om-regulator/src/observe.rs from observe
+crates/om-regulator/src/observe.rs from observe::observe_return_detail
+## om-regulator::law::kappa_f64
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading
+## om-regulator::law::status_of  (none)
+## om-regulator::learning::Candidate
+crates/om-regulator/src/learning.rs from learning::TODAY x2
+crates/om-regulator/src/learning.rs from learning::SET x2
+crates/om-regulator/src/learning.rs from learning::<impl Learning>::candidates
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::acting
+## om-regulator::learning::TODAY
+crates/om-regulator/src/learning.rs from learning::SET
+## om-regulator::learning::CANDIDATES
+crates/om-regulator/src/learning.rs from learning::SET x3
+crates/om-regulator/src/learning.rs from learning::KeyLearning
+crates/om-regulator/src/learning.rs from learning::StreamLearning x2
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open x2
+## om-regulator::learning::SET
+crates/om-regulator/src/learning.rs from learning::<impl Learning>::candidates x2
+## om-regulator::learning::Learning
+crates/om-regulator/src/learning.rs from learning::<impl Learning>
+crates/om-regulator/src/learning.rs from learning::<impl Learning>::candidates x3
+crates/om-regulator/src/learning.rs from learning::<impl KeyLearning>::acting
+crates/om-regulator/src/learning.rs from learning::<impl KeyLearning>::uneven
+crates/om-regulator/src/learning.rs from learning::StreamLearning
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::new
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::learning
+crates/om-regulator/src/regulator.rs from regulator::replay
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+## om-regulator::learning::<impl Learning>::candidates  (none)
+## om-regulator::learning::Population
+crates/om-regulator/src/learning.rs from learning::<impl Default for Population>
+crates/om-regulator/src/learning.rs from learning::<impl Default for Population>::default x2
+crates/om-regulator/src/learning.rs from learning::<impl Population>
+crates/om-regulator/src/learning.rs from learning::KeyLearning
+crates/om-regulator/src/learning.rs from learning::<impl KeyLearning>::population
+## om-regulator::learning::<impl Population>::alpha  (none)
+## om-regulator::learning::<impl Population>::beta  (none)
+## om-regulator::learning::<impl Population>::streams  (none)
+## om-regulator::learning::<impl Population>::absorb  (none)
+## om-regulator::learning::<impl Population>::tempered  (none)
+## om-regulator::learning::KeyLearning
+crates/om-regulator/src/learning.rs from learning::<impl KeyLearning>
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::observe
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::close
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::learned
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+## om-regulator::learning::<impl KeyLearning>::population  (none)
+## om-regulator::learning::<impl KeyLearning>::accumulated  (none)
+## om-regulator::learning::<impl KeyLearning>::acting  (none)
+## om-regulator::learning::<impl KeyLearning>::uneven  (none)
+## om-regulator::learning::StreamLearning
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>
+crates/om-regulator/src/learning.rs from learning::<impl StreamLearning>::open x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+## om-regulator::learning::<impl StreamLearning>::open
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+## om-regulator::learning::<impl StreamLearning>::belief  (none)
+## om-regulator::learning::<impl StreamLearning>::observe  (none)
+## om-regulator::learning::<impl StreamLearning>::close  (none)
+## om-regulator::observe::WILDER_WINDOW
+crates/om-regulator/src/observe.rs from observe::observe_return_detail
+crates/om-regulator/src/observe.rs from observe::observe_spec
+## om-regulator::observe::MAX_DRAFTS
+crates/om-regulator/src/observe.rs from observe::observe_spec
+## om-regulator::observe::StepDetail
+crates/om-regulator/src/observe.rs from observe::observe_return_detail x2
+crates/om-regulator/src/observe.rs from observe::SpecObservation
+## om-regulator::observe::observe_return  (none)
+## om-regulator::observe::observe_return_detail
+crates/om-regulator/src/observe.rs from observe::observe_return
+crates/om-regulator/src/observe.rs from observe::observe_spec
+## om-regulator::observe::AdapterSkip
+crates/om-regulator/src/observe.rs from observe::observe_spec x6
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe x4
+## om-regulator::observe::SpecObservation
+crates/om-regulator/src/observe.rs from observe::observe_spec x3
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::surprise_of
+## om-regulator::observe::observe_spec
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+## om-regulator::operator::pooled_key
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::pooled
+## om-regulator::operator::caps_for_raw
+crates/om-regulator/src/operator.rs from operator::caps_for
+## om-regulator::operator::caps_for
+crates/om-regulator/src/operator.rs from operator::reading_of
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::operator::reading_of
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::caps
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::reading
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::operator::OperatorReading
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading x2
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+## om-regulator::operator::SkipRecord
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::skip x2
+## om-regulator::operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::new x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+## om-regulator::operator::<impl PredictionOperator>::new
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+## om-regulator::operator::<impl PredictionOperator>::bases  (none)
+## om-regulator::operator::<impl PredictionOperator>::policy_version  (none)
+## om-regulator::operator::<impl PredictionOperator>::len  (none)
+## om-regulator::operator::<impl PredictionOperator>::is_empty  (none)
+## om-regulator::operator::<impl PredictionOperator>::is_live  (none)
+## om-regulator::operator::<impl PredictionOperator>::state_of  (none)
+## om-regulator::operator::<impl PredictionOperator>::admit  (none)
+## om-regulator::operator::<impl PredictionOperator>::release  (none)
+## om-regulator::operator::<impl PredictionOperator>::set_state  (none)
+## om-regulator::operator::<impl PredictionOperator>::caps  (none)
+## om-regulator::operator::<impl PredictionOperator>::observe  (none)
+## om-regulator::operator::<impl PredictionOperator>::skip  (none)
+## om-regulator::proposal::proposal_digest
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+## om-regulator::proposal::lane_key
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::new
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+## om-regulator::proposal::admission
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+## om-regulator::receipt::LOG_MAGIC
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::encode_header
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_header x3
+## om-regulator::receipt::LOG_VERSION
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::encode_header
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_header
+## om-regulator::receipt::body_digest
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::seal
+## om-regulator::receipt::policy_digest
+crates/om-drive/src/lane.rs from lane::tests
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::checkpoint
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::policy_digest
+crates/om-drive/src/run.rs from run::manifest_of
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::new
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/selection.rs from selection
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+## om-regulator::receipt::Receipt
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::RegSide::Replay
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::event
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::<impl Receipt>
+crates/om-regulator/src/receipt.rs from receipt::seal x2
+crates/om-regulator/src/receipt.rs from receipt::RegulatorLog
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::receipts
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::append
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_frames x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Decided
+crates/om-regulator/src/regulator.rs from regulator::Proposed
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::seal_event
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe_engine
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::outcome
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::settle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::apply
+## om-regulator::receipt::<impl Receipt>::body  (none)
+## om-regulator::receipt::<impl Receipt>::digest
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_frames
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_verified
+## om-regulator::receipt::RegulatorLog
+crates/om-drive/src/driver.rs from driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::regulator_log
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::rebuild
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::feed_log
+crates/om-drive/src/ledger.rs from ledger::read_regulator_log
+crates/om-drive/src/ledger.rs from ledger::holding_series
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::regulator_log
+crates/om-drive/src/pipeline.rs from pipeline::Logs
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::RegSide::Live
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::replaying
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-drive/src/run.rs from run
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::ShadowRegulator
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::new x2
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::whole
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_verified x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::replay
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+## om-regulator::receipt::<impl RegulatorLog>::new
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::live
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::open
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::release_drops_the_governor_and_replay_rebuilds_it
+## om-regulator::receipt::<impl RegulatorLog>::policy  (none)
+## om-regulator::receipt::<impl RegulatorLog>::receipts  (none)
+## om-regulator::receipt::<impl RegulatorLog>::len  (none)
+## om-regulator::receipt::<impl RegulatorLog>::is_empty  (none)
+## om-regulator::receipt::<impl RegulatorLog>::whole  (none)
+## om-regulator::receipt::<impl RegulatorLog>::head  (none)
+## om-regulator::receipt::<impl RegulatorLog>::append  (none)
+## om-regulator::receipt::<impl RegulatorLog>::encode  (none)
+## om-regulator::receipt::<impl RegulatorLog>::encode_header  (none)
+## om-regulator::receipt::<impl RegulatorLog>::take_frames  (none)
+## om-regulator::receipt::<impl RegulatorLog>::decode_verified
+crates/om-drive/src/ledger.rs from ledger::read_regulator_log
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+crates/om-harness-model/src/regulate.rs from regulate::verify_verdicts
+crates/om-server/src/atom_store.rs from atom_store::sources
+## om-regulator::regulator::outcome_surprise
+crates/om-regulator/src/regulator.rs from regulator::expected_outcome_surprise
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::outcome
+## om-regulator::regulator::expected_outcome_surprise
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::eviction_price
+## om-regulator::regulator::Decided
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x3
+## om-regulator::regulator::Proposed
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose x2
+## om-regulator::regulator::Regulator
+crates/om-drive/src/lane.rs from lane::tests
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::RegSide::Live
+crates/om-drive/src/policy.rs from policy::RegSide::Replay
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::event
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::ShadowRegulator
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::new
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build x2
+crates/om-regulator/src/regulator.rs from regulator::replay
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::swing
+## om-regulator::regulator::Accumulated
+crates/om-regulator/src/learning.rs from learning
+crates/om-regulator/src/learning.rs from learning::KeyLearning
+crates/om-regulator/src/learning.rs from learning::<impl KeyLearning>::accumulated
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Accumulated>
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::accumulated
+## om-regulator::regulator::<impl Regulator>::new
+crates/om-drive/src/ledger.rs from ledger::holding_series
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::live
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::replaying
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::open
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::the_served_threshold_is_unmeasured_and_keeps_every_cap
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_measured_threshold_only_shortens_and_a_strained_fast_valve_stops
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::release_drops_the_governor_and_replay_rebuilds_it
+## om-regulator::regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+## om-regulator::regulator::<impl Regulator>::holding  (none)
+## om-regulator::regulator::<impl Regulator>::belief  (none)
+## om-regulator::regulator::<impl Regulator>::learning  (none)
+## om-regulator::regulator::<impl Regulator>::acting  (none)
+## om-regulator::regulator::<impl Regulator>::learned  (none)
+## om-regulator::regulator::<impl Regulator>::throttle  (none)
+## om-regulator::regulator::<impl Regulator>::accumulated  (none)
+## om-regulator::regulator::<impl Regulator>::selected_predictor  (none)
+## om-regulator::regulator::<impl Regulator>::score  (none)
+## om-regulator::regulator::<impl Regulator>::policy  (none)
+## om-regulator::regulator::<impl Regulator>::head  (none)
+## om-regulator::regulator::<impl Regulator>::next_seq  (none)
+## om-regulator::regulator::<impl Regulator>::live_entries  (none)
+## om-regulator::regulator::<impl Regulator>::state_of  (none)
+## om-regulator::regulator::<impl Regulator>::reading  (none)
+## om-regulator::regulator::<impl Regulator>::admit  (none)
+## om-regulator::regulator::<impl Regulator>::observe  (none)
+## om-regulator::regulator::<impl Regulator>::observe_engine  (none)
+## om-regulator::regulator::<impl Regulator>::skip  (none)
+## om-regulator::regulator::<impl Regulator>::outcome  (none)
+## om-regulator::regulator::<impl Regulator>::release  (none)
+## om-regulator::regulator::<impl Regulator>::chance  (none)
+## om-regulator::regulator::<impl Regulator>::settle  (none)
+## om-regulator::regulator::<impl Regulator>::propose  (none)
+## om-regulator::regulator::<impl Regulator>::decide  (none)
+## om-regulator::regulator::<impl Regulator>::score_drafts  (none)
+## om-regulator::regulator::<impl Regulator>::apply  (none)
+## om-regulator::regulator::replay
+crates/om-drive/src/run.rs from run::verify_run_inner
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::verify_verdicts
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::release_drops_the_governor_and_replay_rebuilds_it
+## om-regulator::regulator::replay_with
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/regulator.rs from regulator::replay
+## om-regulator::retired::Level
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::surprise_of x2
+crates/om-regulator/src/retired.rs from retired::weights
+crates/om-regulator/src/retired.rs from retired::distribution
+crates/om-regulator/src/retired.rs from retired::one
+crates/om-regulator/src/retired.rs from retired::probabilities x2
+## om-regulator::retired::distribution  (none)
+## om-regulator::retired::probabilities
+crates/om-regulator/src/regulator.rs from regulator::surprise_of
+## om-regulator::select::ResourceUnit
+crates/om-regulator/src/select.rs from select::Candidate
+crates/om-regulator/src/select.rs from select::Request
+crates/om-regulator/src/select.rs from select::SelectRefusal::WrongUnit x2
+## om-regulator::select::CandidateId
+crates/om-regulator/src/select.rs from select::<impl fmt::Display for CandidateId>
+crates/om-regulator/src/select.rs from select::Candidate
+crates/om-regulator/src/select.rs from select::SelectKey
+crates/om-regulator/src/select.rs from select::SelectRefusal::WrongUnit
+crates/om-regulator/src/select.rs from select::SelectRefusal::NegativeCost
+crates/om-regulator/src/select.rs from select::SelectRefusal::QualityOutOfRange
+crates/om-regulator/src/select.rs from select::SelectRefusal::InformationGainOutOfRange
+crates/om-regulator/src/select.rs from select::SelectRefusal::DuplicateId
+crates/om-regulator/src/select.rs from select::SelectRefusal::Overflow
+## om-regulator::select::Candidate
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded
+crates/om-regulator/src/select.rs from select::validate
+crates/om-regulator/src/select.rs from select::<impl Misses>::of
+crates/om-regulator/src/select.rs from select::admissible
+crates/om-regulator/src/select.rs from select::key
+crates/om-regulator/src/select.rs from select::empty
+crates/om-regulator/src/select.rs from select::least_by_key
+crates/om-regulator/src/select.rs from select::select
+## om-regulator::select::Request
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded
+crates/om-regulator/src/select.rs from select::validate
+crates/om-regulator/src/select.rs from select::<impl Misses>::of
+crates/om-regulator/src/select.rs from select::admissible
+crates/om-regulator/src/select.rs from select::empty
+crates/om-regulator/src/select.rs from select::select
+## om-regulator::select::SelectKey
+crates/om-regulator/src/select.rs from select::key x2
+crates/om-regulator/src/select.rs from select::least_by_key
+## om-regulator::select::KeyField
+crates/om-regulator/src/select.rs from select::SelectRefusal::Overflow
+crates/om-regulator/src/select.rs from select::key x2
+## om-regulator::select::SelectRefusal
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded x2
+crates/om-regulator/src/select.rs from select::<impl fmt::Display for SelectRefusal>
+crates/om-regulator/src/select.rs from select::<impl fmt::Display for SelectRefusal>::fmt x11
+crates/om-regulator/src/select.rs from select::<impl From<SelectRefusal> for OmError>
+crates/om-regulator/src/select.rs from select::<impl From<SelectRefusal> for OmError>::from
+crates/om-regulator/src/select.rs from select::validate x8
+crates/om-regulator/src/select.rs from select::key x2
+crates/om-regulator/src/select.rs from select::empty x2
+crates/om-regulator/src/select.rs from select::least_by_key
+crates/om-regulator/src/select.rs from select::select
+## om-regulator::select::validate
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded
+crates/om-regulator/src/select.rs from select::select
+## om-regulator::select::admissible
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded
+crates/om-regulator/src/select.rs from select::select
+## om-regulator::select::key
+crates/om-regulator/src/select.rs from select::least_by_key
+## om-regulator::select::select  (none)
+## om-regulator::selection::SELECTION_MAGIC
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionHeader>::encode_into
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceiptBody>::encode_into
+## om-regulator::selection::SELECTION_VERSION
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionHeader>::encode_into
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceiptBody>::encode_into
+## om-regulator::selection::MAX_COST
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::measured
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::record
+## om-regulator::selection::LosslessReceipt
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::lossless_receipt x3
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl LosslessReceipt>
+crates/om-regulator/src/selection.rs from selection::<impl LosslessReceipt>::name x4
+crates/om-regulator/src/selection.rs from selection::<impl LosslessReceipt>::tag x4
+crates/om-regulator/src/selection.rs from selection::<impl fmt::Display for LosslessReceipt>
+crates/om-regulator/src/selection.rs from selection::Candidate
+crates/om-regulator/src/selection.rs from selection::SelectionReceiptBody
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build x2
+## om-regulator::selection::<impl LosslessReceipt>::name  (none)
+## om-regulator::selection::Vocabulary
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Vocabulary>
+crates/om-regulator/src/selection.rs from selection::<impl Vocabulary>::name x3
+crates/om-regulator/src/selection.rs from selection::SelectionHeader
+crates/om-regulator/src/selection.rs from selection::<impl SelectionHeader>::encode_into
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build x9
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::decide
+## om-regulator::selection::<impl Vocabulary>::name  (none)
+## om-regulator::selection::WIDTH_SITE
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+## om-regulator::selection::Site
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::InMotion
+crates/om-intel/src/calibration.rs from calibration::in_motion
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::WIDTH_SITE x2
+crates/om-regulator/src/selection.rs from selection::<impl fmt::Display for Site>
+crates/om-regulator/src/selection.rs from selection::SelectionHeader
+crates/om-regulator/src/selection.rs from selection::SelectionReceiptBody
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::site
+crates/om-regulator/src/selection.rs from selection::SelectionTable
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>::at
+## om-regulator::selection::Candidate
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::InMotion
+crates/om-intel/src/calibration.rs from calibration::in_motion x2
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::SelectionHeader
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::candidates
+## om-regulator::selection::ExplorationShare
+crates/om-drive/src/width.rs from width
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl ExplorationShare>
+crates/om-regulator/src/selection.rs from selection::<impl ExplorationShare>::NONE x2
+crates/om-regulator/src/selection.rs from selection::<impl ExplorationShare>::new x2
+crates/om-regulator/src/selection.rs from selection::<impl fmt::Display for ExplorationShare>
+crates/om-regulator/src/selection.rs from selection::Tuning
+crates/om-regulator/src/selection.rs from selection::<impl Tuning>::new
+## om-regulator::selection::<impl ExplorationShare>::NONE
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-regulator::selection::<impl ExplorationShare>::DENOM
+crates/om-regulator/src/selection.rs from selection::<impl ExplorationShare>::new x2
+crates/om-regulator/src/selection.rs from selection::<impl fmt::Display for ExplorationShare>::fmt
+crates/om-regulator/src/selection.rs from selection::<impl Tuning>::new x2
+crates/om-regulator/src/selection.rs from selection::<impl Rng>::bernoulli
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::leader x2
+## om-regulator::selection::<impl ExplorationShare>::new  (none)
+## om-regulator::selection::<impl ExplorationShare>::thousandths  (none)
+## om-regulator::selection::Tuning
+crates/om-drive/src/width.rs from width
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::<impl InMotion>::controller
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Tuning>
+crates/om-regulator/src/selection.rs from selection::<impl Tuning>::new x2
+crates/om-regulator/src/selection.rs from selection::SelectionHeader
+crates/om-regulator/src/selection.rs from selection::SelectionReceiptBody
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::tuning
+## om-regulator::selection::<impl Tuning>::new
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-regulator::selection::<impl Tuning>::slowdown_response_bound  (none)
+## om-regulator::selection::<impl Tuning>::recovery_response_bound  (none)
+## om-regulator::selection::<impl Tuning>::dwell_ceiling  (none)
+## om-regulator::selection::<impl Tuning>::worst_slowdown_response  (none)
+## om-regulator::selection::Reason
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Reason>
+crates/om-regulator/src/selection.rs from selection::<impl Reason>::name x5
+crates/om-regulator/src/selection.rs from selection::<impl Reason>::tag x5
+crates/om-regulator/src/selection.rs from selection::<impl fmt::Display for Reason>
+crates/om-regulator/src/selection.rs from selection::Decision
+crates/om-regulator/src/selection.rs from selection::SelectionReceiptBody
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::decide x4
+## om-regulator::selection::<impl Reason>::name  (none)
+## om-regulator::selection::Tie
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Tie>
+crates/om-regulator/src/selection.rs from selection::<impl Tie>::name x3
+crates/om-regulator/src/selection.rs from selection::<impl Tie>::tag x3
+crates/om-regulator/src/selection.rs from selection::SelectionReceiptBody
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::leader x4
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::decide x3
+## om-regulator::selection::<impl Tie>::name  (none)
+## om-regulator::selection::InitialRule
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl InitialRule>
+crates/om-regulator/src/selection.rs from selection::<impl InitialRule>::name x5
+crates/om-regulator/src/selection.rs from selection::<impl InitialRule>::tag x5
+crates/om-regulator/src/selection.rs from selection::SelectionHeader
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build x4
+## om-regulator::selection::<impl InitialRule>::name  (none)
+## om-regulator::selection::Decision
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::decide x2
+## om-regulator::selection::SelectionHeader
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionHeader>
+crates/om-regulator/src/selection.rs from selection::SelectionLedger
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::new
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::header
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+## om-regulator::selection::<impl SelectionHeader>::encode_into  (none)
+## om-regulator::selection::<impl SelectionHeader>::encode  (none)
+## om-regulator::selection::<impl SelectionHeader>::digest  (none)
+## om-regulator::selection::SelectionReceiptBody
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceiptBody>
+crates/om-regulator/src/selection.rs from selection::selection_body_digest
+crates/om-regulator/src/selection.rs from selection::SelectionReceipt
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceipt>::body
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::seal_and_append
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::record
+## om-regulator::selection::<impl SelectionReceiptBody>::encode_into  (none)
+## om-regulator::selection::<impl SelectionReceiptBody>::encode  (none)
+## om-regulator::selection::selection_body_digest
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::seal_and_append
+## om-regulator::selection::SelectionReceipt
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceipt>
+crates/om-regulator/src/selection.rs from selection::SelectionLedger
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::receipts
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::seal_and_append x2
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::record
+## om-regulator::selection::<impl SelectionReceipt>::body  (none)
+## om-regulator::selection::<impl SelectionReceipt>::digest  (none)
+## om-regulator::selection::SelectionLedger
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::new x2
+crates/om-regulator/src/selection.rs from selection::Controller
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::ledger
+## om-regulator::selection::<impl SelectionLedger>::header  (none)
+## om-regulator::selection::<impl SelectionLedger>::head  (none)
+## om-regulator::selection::<impl SelectionLedger>::len  (none)
+## om-regulator::selection::<impl SelectionLedger>::is_empty  (none)
+## om-regulator::selection::<impl SelectionLedger>::receipts  (none)
+## om-regulator::selection::<impl SelectionLedger>::replay  (none)
+## om-regulator::selection::Controller
+crates/om-drive/src/width.rs from width
+crates/om-drive/src/width.rs from width::State
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::<impl InMotion>::controller
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl Controller>
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build x2
+crates/om-regulator/src/selection.rs from selection::SelectionTable
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>::insert
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>::at
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>::controllers
+## om-regulator::selection::<impl Controller>::new
+crates/om-intel/src/calibration.rs from calibration::<impl InMotion>::controller
+## om-regulator::selection::<impl Controller>::new_widths
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+## om-regulator::selection::<impl Controller>::site  (none)
+## om-regulator::selection::<impl Controller>::tuning  (none)
+## om-regulator::selection::<impl Controller>::ledger  (none)
+## om-regulator::selection::<impl Controller>::drop_receipts  (none)
+## om-regulator::selection::<impl Controller>::step  (none)
+## om-regulator::selection::<impl Controller>::chosen  (none)
+## om-regulator::selection::<impl Controller>::dwell  (none)
+## om-regulator::selection::<impl Controller>::candidates  (none)
+## om-regulator::selection::<impl Controller>::belief  (none)
+## om-regulator::selection::<impl Controller>::decide  (none)
+## om-regulator::selection::<impl Controller>::record  (none)
+## om-regulator::selection::SelectionTable
+crates/om-regulator/src/lib.rs from om-regulator (crate root)
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>
+crates/om-regulator/src/selection.rs from selection::<impl SelectionTable>::new
+## om-regulator::selection::<impl SelectionTable>::new  (none)
+## om-regulator::selection::<impl SelectionTable>::insert  (none)
+## om-regulator::selection::<impl SelectionTable>::at  (none)
+## om-regulator::selection::<impl SelectionTable>::controllers  (none)
+## om-regulator::ir::chance::MAX_LENGTHS
+crates/om-regulator/src/balance.rs from balance
+crates/om-regulator/src/balance.rs from balance::<impl Pools>::says x2
+crates/om-regulator/src/ir/chance.rs from ir::chance::check_prices
+crates/om-regulator/src/ir/chance.rs from ir::chance::ChanceBody x2
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+## om-regulator::ir::chance::PLAIN
+crates/om-regulator/src/balance.rs from balance
+crates/om-regulator/src/balance.rs from balance::<impl Pool>::take
+crates/om-regulator/src/counted.rs from counted
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::new
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::pay x2
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::choose x3
+crates/om-regulator/src/ir/chance.rs from ir::chance::check_prices x2
+## om-regulator::ir::chance::Held
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-regulator/src/balance.rs from balance
+crates/om-regulator/src/balance.rs from balance::kind
+crates/om-regulator/src/balance.rs from balance::<impl Pools>::says
+crates/om-regulator/src/balance.rs from balance::<impl Pools>::take
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl Held>
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl Held>::of x2
+crates/om-regulator/src/ir/chance.rs from ir::chance::ChanceBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::held
+crates/om-regulator/src/ir/chance.rs from ir::chance::SettledBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::held
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_held
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::held x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+## om-regulator::ir::chance::<impl Held>::of
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+## om-regulator::ir::chance::Price
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::CountedLane
+crates/om-drive/src/lane.rs from lane::parse_prices x2
+crates/om-drive/src/lane.rs from lane::RecallLane
+crates/om-drive/src/lane.rs from lane::in_words
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::pools
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools
+crates/om-drive/src/lane.rs from lane::record_faults::what_the_mlx_executor_does_not_verify_is_refused_by_name
+crates/om-drive/src/price.rs from price
+crates/om-drive/src/price.rs from price::<impl Least>::lane x2
+crates/om-regulator/src/balance.rs from balance
+crates/om-regulator/src/balance.rs from balance::<impl Pool>::take
+crates/om-regulator/src/balance.rs from balance::<impl Pools>::says
+crates/om-regulator/src/balance.rs from balance::<impl Pools>::take
+crates/om-regulator/src/counted.rs from counted
+crates/om-regulator/src/counted.rs from counted::Counted
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::new
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::price
+crates/om-regulator/src/ir/chance.rs from ir::chance::check_prices
+crates/om-regulator/src/ir/chance.rs from ir::chance::ChanceBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::prices
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from DraftFlags
+## om-regulator::ir::chance::check_prices
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::check
+crates/om-regulator/src/counted.rs from counted
+crates/om-regulator/src/counted.rs from counted::<impl Counted>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+## om-regulator::ir::chance::ChanceBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Chance
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+## om-regulator::ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+## om-regulator::ir::chance::<impl ChanceBody>::seq  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::key  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::held  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::mode  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::leak  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::prices  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::says  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::most  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::default  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::proposed  (none)
+## om-regulator::ir::chance::<impl ChanceBody>::chosen  (none)
+## om-regulator::ir::chance::SettledBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Settled
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::chance::<impl SettledBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::settle
+## om-regulator::ir::chance::<impl SettledBody>::seq  (none)
+## om-regulator::ir::chance::<impl SettledBody>::key  (none)
+## om-regulator::ir::chance::<impl SettledBody>::chance  (none)
+## om-regulator::ir::chance::<impl SettledBody>::held  (none)
+## om-regulator::ir::chance::<impl SettledBody>::most  (none)
+## om-regulator::ir::chance::<impl SettledBody>::right  (none)
+## om-regulator::ir::proposal::PROPOSAL_MAGIC
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::encode x2
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::decode x2
+## om-regulator::ir::proposal::PROPOSAL_VERSION
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::encode
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::decode
+## om-regulator::ir::proposal::ProposalKind
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_counted
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalKind>
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalKind>::tag x5
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalKind>::from_tag x5
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::Proposal
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::ProposalFields
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::kind
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/proposal.rs from proposal::tests
+## om-regulator::ir::proposal::<impl ProposalKind>::tag  (none)
+## om-regulator::ir::proposal::<impl ProposalKind>::from_tag
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::decode
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+## om-regulator::ir::proposal::Proposal
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_counted
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools x2
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-drive/src/lane.rs from lane::as_verified x2
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::new x2
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::decode x2
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::proposal_digest
+## om-regulator::ir::proposal::ProposalFields
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_counted
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::new
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::fields x2
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::ProposalHeader
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalHeader>::new
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalHeader>::fields
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/proposal.rs from proposal::tests
+## om-regulator::ir::proposal::<impl Proposal>::new
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_counted
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-drive/src/lane.rs from lane::as_verified
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+## om-regulator::ir::proposal::<impl Proposal>::fields  (none)
+## om-regulator::ir::proposal::<impl Proposal>::kind  (none)
+## om-regulator::ir::proposal::<impl Proposal>::tokens  (none)
+## om-regulator::ir::proposal::<impl Proposal>::header  (none)
+## om-regulator::ir::proposal::<impl Proposal>::encode  (none)
+## om-regulator::ir::proposal::<impl Proposal>::decode  (none)
+## om-regulator::ir::proposal::ProposalHeader
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl Proposal>::header x2
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalHeader>
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalHeader>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ProposeBody
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::admission
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+## om-regulator::ir::proposal::<impl ProposalHeader>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+## om-regulator::ir::proposal::<impl ProposalHeader>::fields  (none)
+## om-regulator::ir::proposal::<impl ProposalHeader>::len  (none)
+## om-regulator::ir::proposal::<impl ProposalHeader>::is_empty  (none)
+## om-regulator::ir::proposal::<impl ProposalHeader>::digest  (none)
+## om-regulator::ir::proposal::ProposalBinding
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ProposeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::admission
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+## om-regulator::ir::proposal::ProposalRefusal
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalRefusal>
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalRefusal>::name x5
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::ProposalVerdict::Refused
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalVerdict>::tag x5
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalVerdict>::from_tag x4
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::admission x4
+## om-regulator::ir::proposal::<impl ProposalRefusal>::name  (none)
+## om-regulator::ir::proposal::ProposalVerdict
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::rebuild
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalVerdict>
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalVerdict>::tag x6
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::<impl ProposalVerdict>::from_tag x6
+crates/om-regulator/src/ir/regulator.rs from ir::regulator
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ProposeBody
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::admission x6
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Proposed
+## om-regulator::ir::proposal::<impl ProposalVerdict>::tag  (none)
+## om-regulator::ir::proposal::<impl ProposalVerdict>::from_tag
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+## om-regulator::ir::regulator::RECEIPT_MAGIC
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x2
+## om-regulator::ir::regulator::RECEIPT_VERSION
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+## om-regulator::ir::regulator::RECEIPT_VERSION_V3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x3
+## om-regulator::ir::regulator::RECEIPT_VERSION_V4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x2
+## om-regulator::ir::regulator::RECEIPT_VERSION_V1
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x5
+## om-regulator::ir::regulator::POLICY_MAGIC
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+## om-regulator::ir::regulator::POLICY_VERSION
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+## om-regulator::ir::regulator::MAX_DRAFTS
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::check x2
+crates/om-drive/src/lane.rs from lane::<impl SessionRead>::draft
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::open_served
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::enumerate
+crates/om-drive/src/pipeline.rs from pipeline::draft_candidates
+crates/om-intel/src/speculation.rs from speculation
+crates/om-intel/src/speculation.rs from speculation::speculation_options x2
+crates/om-regulator/src/balance.rs from balance
+crates/om-regulator/src/balance.rs from balance::ByLength
+crates/om-regulator/src/belief.rs from belief
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::check
+crates/om-regulator/src/belief.rs from belief::<impl AcceptanceBelief>::predictive x2
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::expected_accepted
+crates/om-regulator/src/benefit.rs from benefit::per_token
+crates/om-regulator/src/epistemic.rs from epistemic
+crates/om-regulator/src/epistemic.rs from epistemic::information_gain
+crates/om-regulator/src/hold.rs from hold
+crates/om-regulator/src/hold.rs from hold::<impl HoldParams>::new x2
+crates/om-regulator/src/holding.rs from holding
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::step
+crates/om-regulator/src/ir/chance.rs from ir::chance
+crates/om-regulator/src/ir/chance.rs from ir::chance::check_prices
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::new
+crates/om-regulator/src/ir/proposal.rs from ir::proposal
+crates/om-regulator/src/ir/proposal.rs from ir::proposal::check_len
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EngineTelemetry>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Bases>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>::check x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::MAX_VERIFY_ROWS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::max
+crates/om-regulator/src/observe.rs from observe::MAX_DRAFTS
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+crates/om-server/src/intel.rs from intel
+crates/om-server/src/intel.rs from intel::write_kernel_network
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+## om-regulator::ir::regulator::MAX_KEYS_PER_SEQ
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::KeyList
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl KeyList>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::keys x2
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::release_keys x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+## om-regulator::ir::regulator::MAX_OPTIONS
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::classify_forward
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::DraftScores x4
+crates/om-regulator/src/benefit.rs from benefit::score x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Verdict
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts
+## om-regulator::ir::regulator::MAX_ENTRIES_LIMIT
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new
+## om-regulator::ir::regulator::MAX_BODY_BYTES
+crates/om-regulator/src/receipt.rs from receipt
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_frames
+## om-regulator::ir::regulator::Z_LOWER
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ConvState>::new
+## om-regulator::ir::regulator::Z_UPPER
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ConvState>::new
+## om-regulator::ir::regulator::ByteSink
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ByteSink for Vec<u8>>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::p8
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::p16
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::p32
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::p64
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::pi64
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::pdig
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::popt
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_state
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_reading
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_caps
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_outcome_surprise
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_held
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_keys
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_source
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::encode_into
+crates/om-regulator/src/receipt.rs from receipt
+crates/om-regulator/src/receipt.rs from receipt::<impl ByteSink for HashSink>
+crates/om-regulator/src/selection.rs from selection
+crates/om-regulator/src/selection.rs from selection::<impl Tuning>::encode_into
+crates/om-regulator/src/selection.rs from selection::<impl ByteSink for HashSink>
+crates/om-regulator/src/selection.rs from selection::<impl SelectionHeader>::encode_into
+crates/om-regulator/src/selection.rs from selection::<impl SelectionReceiptBody>::encode_into
+## om-regulator::ir::regulator::EventKind
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EventKind>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EventKind>::tag x11
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EventBody>::kind x11
+## om-regulator::ir::regulator::<impl EventKind>::tag  (none)
+## om-regulator::ir::regulator::SeqId
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-drive/src/lane.rs from lane::not_admitted_lane
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::StreamLedger
+crates/om-drive/src/ledger.rs from ledger::feed_log
+crates/om-drive/src/ledger.rs from ledger::HoldingRow
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::after
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::release
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::conclude_inner x3
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::conclude_lane
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::belief
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::throttle
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::is_live
+crates/om-drive/src/policy.rs from policy::<impl Shared>::settle_chances
+crates/om-drive/src/policy.rs from policy::pooled
+crates/om-regulator/src/ir/chance.rs from ir::chance
+crates/om-regulator/src/ir/chance.rs from ir::chance::ChanceBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::seq
+crates/om-regulator/src/ir/chance.rs from ir::chance::SettledBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::seq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Subject::Stream
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::AdmitBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::SkipBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ReleaseBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ProposeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::OperatorReading
+crates/om-regulator/src/operator.rs from operator::SkipRecord
+crates/om-regulator/src/operator.rs from operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::is_live
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::state_of
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::admit
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::release
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::release_keys
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reserve
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::replace
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::set_state
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::caps
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::skip
+crates/om-regulator/src/operator.rs from operator::not_admitted
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator x3
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::holding
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::belief
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::state_of
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::reading
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe_engine
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::settle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::swing
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::the_served_threshold_is_unmeasured_and_keeps_every_cap x4
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_measured_threshold_only_shortens_and_a_strained_fast_valve_stops x4
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers x5
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::release_drops_the_governor_and_replay_rebuilds_it x6
+## om-regulator::ir::regulator::ProposerKey
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::record
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-drive/src/lane.rs from lane::not_admitted_lane
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::StreamLedger
+crates/om-drive/src/ledger.rs from ledger::feed_log
+crates/om-drive/src/ledger.rs from ledger::HoldingRow
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::Pipeline x2
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::conclude_lane
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::belief
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::throttle
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::is_live
+crates/om-regulator/src/ir/chance.rs from ir::chance
+crates/om-regulator/src/ir/chance.rs from ir::chance::ChanceBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl ChanceBody>::key
+crates/om-regulator/src/ir/chance.rs from ir::chance::SettledBody
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::new
+crates/om-regulator/src/ir/chance.rs from ir::chance::<impl SettledBody>::key
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl fmt::Debug for ProposerKey>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::KeyList
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl KeyList>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl KeyList>::keys
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Subject::Stream
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::SkipBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ProposeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::keys x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::pooled_key x2
+crates/om-regulator/src/operator.rs from operator::OperatorReading
+crates/om-regulator/src/operator.rs from operator::SkipRecord
+crates/om-regulator/src/operator.rs from operator::KEY_MIN x2
+crates/om-regulator/src/operator.rs from operator::KEY_MAX x2
+crates/om-regulator/src/operator.rs from operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::state_of
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::release_keys
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reserve
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::replace
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::set_state
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::caps
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::skip
+crates/om-regulator/src/operator.rs from operator::not_admitted
+crates/om-regulator/src/proposal.rs from proposal
+crates/om-regulator/src/proposal.rs from proposal::lane_key x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator x5
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::holding
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::belief
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::acting_index
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::acting
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::learned
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::state_of
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::reading
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe_engine
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release x2
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::settle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::K x2
+## om-regulator::ir::regulator::PolicyVersion
+crates/om-drive/src/config.rs from config
+crates/om-drive/src/config.rs from config::regulator_policy
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::version
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::OperatorReading
+crates/om-regulator/src/operator.rs from operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::new
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::policy_version
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+crates/om-regulator/src/selection.rs from selection::tests
+## om-regulator::ir::regulator::Calibration
+crates/om-drive/src/config.rs from config
+crates/om-drive/src/config.rs from config::regulator_policy x2
+crates/om-drive/src/config.rs from config::lane_regulator_policy x2
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::policy x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Calibration<T>>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Calibration<T>>::value_uncalibrated x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Policy x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::rho
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::weights
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::encode_into x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::objective
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::beta
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::uncalibrated x6
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy x2
+crates/om-regulator/src/selection.rs from selection::tests
+## om-regulator::ir::regulator::<impl Calibration<T>>::value_uncalibrated  (none)
+## om-regulator::ir::regulator::ConvState
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ConvState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ConvState>::FRESH x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ConvState>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for ConvState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for ConvState>::eq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Eq for ConvState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::SpecState
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>::conv
+crates/om-regulator/src/observe.rs from observe
+crates/om-regulator/src/observe.rs from observe::observe_return x2
+crates/om-regulator/src/observe.rs from observe::observe_return_detail x2
+## om-regulator::ir::regulator::<impl ConvState>::FRESH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>::FRESH
+## om-regulator::ir::regulator::<impl ConvState>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::state
+crates/om-regulator/src/observe.rs from observe::observe_return_detail
+## om-regulator::ir::regulator::<impl ConvState>::z  (none)
+## om-regulator::ir::regulator::<impl ConvState>::step  (none)
+## om-regulator::ir::regulator::<impl ConvState>::dev_scale  (none)
+## om-regulator::ir::regulator::SpecState
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>::FRESH x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SpecState>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for SpecState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for SpecState>::eq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Eq for SpecState>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ThrottleRecord
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::SkipBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_state
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::state
+crates/om-regulator/src/observe.rs from observe
+crates/om-regulator/src/observe.rs from observe::SpecObservation
+crates/om-regulator/src/observe.rs from observe::observe_spec
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::reading_of
+crates/om-regulator/src/operator.rs from operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::state_of
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::replace
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::set_state
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reading
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::surprise_of
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::state_of
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record
+## om-regulator::ir::regulator::<impl SpecState>::FRESH
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::reserve
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::observe
+## om-regulator::ir::regulator::<impl SpecState>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::state
+crates/om-regulator/src/observe.rs from observe::observe_spec x2
+## om-regulator::ir::regulator::<impl SpecState>::conv  (none)
+## om-regulator::ir::regulator::<impl SpecState>::mu  (none)
+## om-regulator::ir::regulator::LawStep
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/observe.rs from observe
+crates/om-regulator/src/observe.rs from observe::StepDetail
+## om-regulator::ir::regulator::Reading
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ThrottleRecord
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_reading
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::reading x2
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::reading_of x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::reading
+## om-regulator::ir::regulator::Caps
+crates/om-regulator/src/drift.rs from drift
+crates/om-regulator/src/drift.rs from drift::<impl Throttle>::from_caps x2
+crates/om-regulator/src/drift.rs from drift::<impl Widening>::caps x2
+crates/om-regulator/src/drift.rs from drift::compose x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ThrottleRecord x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_caps
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::caps x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record x2
+## om-regulator::ir::regulator::SourceError
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SourceError>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl SourceError>::skip_reason x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EngineTelemetry>::new x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl VerifierReceipt>::new x2
+## om-regulator::ir::regulator::<impl SourceError>::skip_reason  (none)
+## om-regulator::ir::regulator::EngineTelemetry
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EngineTelemetry>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EngineTelemetry>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObservationSource::EngineTelemetry
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::regulator::<impl EngineTelemetry>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::source
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe_engine
+## om-regulator::ir::regulator::<impl EngineTelemetry>::drafted  (none)
+## om-regulator::ir::regulator::<impl EngineTelemetry>::accepted  (none)
+## om-regulator::ir::regulator::<impl EngineTelemetry>::engine_receipt  (none)
+## om-regulator::ir::regulator::VerifierReceipt
+crates/om-drive/src/lane.rs from lane::tests
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl VerifierReceipt>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl VerifierReceipt>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObservationSource::VerifierReceipt
+## om-regulator::ir::regulator::<impl VerifierReceipt>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::source
+## om-regulator::ir::regulator::<impl VerifierReceipt>::receipt  (none)
+## om-regulator::ir::regulator::<impl VerifierReceipt>::verdict  (none)
+## om-regulator::ir::regulator::ObservationSource
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::rebuild
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ObservationSource>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ObservationSource>::counts x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_source x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::source x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe_engine
+## om-regulator::ir::regulator::<impl ObservationSource>::counts  (none)
+## om-regulator::ir::regulator::Bases
+crates/om-drive/src/config.rs from config
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Bases>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Bases>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::bases
+crates/om-regulator/src/operator.rs from operator
+crates/om-regulator/src/operator.rs from operator::caps_for
+crates/om-regulator/src/operator.rs from operator::reading_of
+crates/om-regulator/src/operator.rs from operator::PredictionOperator
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::new
+crates/om-regulator/src/operator.rs from operator::<impl PredictionOperator>::bases
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring
+crates/om-regulator/src/selection.rs from selection::tests
+## om-regulator::ir::regulator::<impl Bases>::new
+crates/om-drive/src/config.rs from config::regulator_policy
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-harness-model/src/regulate.rs from regulate::policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+## om-regulator::ir::regulator::<impl Bases>::l_base  (none)
+## om-regulator::ir::regulator::<impl Bases>::lanes_base  (none)
+## om-regulator::ir::regulator::Weights
+crates/om-drive/src/config.rs from config
+crates/om-drive/src/config.rs from config::regulator_policy
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-drive/src/config.rs from config::unit_weights
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::objective
+crates/om-regulator/src/benefit.rs from benefit::score
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::terms_of
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Weights>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Weights>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::weights
+crates/om-regulator/src/regulator.rs from regulator::uncalibrated
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring
+crates/om-regulator/src/selection.rs from selection::tests
+## om-regulator::ir::regulator::<impl Weights>::new
+crates/om-drive/src/config.rs from config::unit_weights
+crates/om-harness-model/src/regulate.rs from regulate::policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+## om-regulator::ir::regulator::<impl Weights>::version  (none)
+## om-regulator::ir::regulator::<impl Weights>::surprise  (none)
+## om-regulator::ir::regulator::<impl Weights>::per_token  (none)
+## om-regulator::ir::regulator::<impl Weights>::per_micro  (none)
+## om-regulator::ir::regulator::<impl Weights>::per_page  (none)
+## om-regulator::ir::regulator::Policy
+crates/om-drive/src/config.rs from config
+crates/om-drive/src/config.rs from config::DriveConfig
+crates/om-drive/src/config.rs from config::regulator_policy
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::live
+crates/om-drive/src/width.rs from width
+crates/om-drive/src/width.rs from width::<impl WidthPolicy>::over
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::shadow_policy
+crates/om-harness-model/src/regulate.rs from regulate::policy
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::open
+crates/om-intel/src/calibration.rs from calibration
+crates/om-intel/src/calibration.rs from calibration::<impl InMotion>::controller
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/receipt.rs from receipt
+crates/om-regulator/src/receipt.rs from receipt::policy_digest
+crates/om-regulator/src/receipt.rs from receipt::RegulatorLog
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::new
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::policy
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_header
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::new
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::with_learning
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::policy
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+crates/om-regulator/src/selection.rs from selection
+crates/om-regulator/src/selection.rs from selection::<impl SelectionLedger>::replay
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::new_widths
+crates/om-regulator/src/selection.rs from selection::<impl Controller>::build
+## om-regulator::ir::regulator::<impl Policy>::new
+crates/om-drive/src/config.rs from config::regulator_policy
+crates/om-drive/src/config.rs from config::lane_regulator_policy
+crates/om-harness-model/src/regulate.rs from regulate::policy
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::policy
+## om-regulator::ir::regulator::<impl Policy>::version  (none)
+## om-regulator::ir::regulator::<impl Policy>::bases  (none)
+## om-regulator::ir::regulator::<impl Policy>::mode  (none)
+## om-regulator::ir::regulator::<impl Policy>::rule  (none)
+## om-regulator::ir::regulator::<impl Policy>::max_entries  (none)
+## om-regulator::ir::regulator::<impl Policy>::rho  (none)
+## om-regulator::ir::regulator::<impl Policy>::weights  (none)
+## om-regulator::ir::regulator::<impl Policy>::encode_into  (none)
+## om-regulator::ir::regulator::<impl Policy>::encode  (none)
+## om-regulator::ir::regulator::<impl Policy>::decode
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_header
+## om-regulator::ir::regulator::PlanAction
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::by_pools x2
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask x2
+crates/om-drive/src/pipeline.rs from pipeline
+crates/om-drive/src/pipeline.rs from pipeline::<impl Pipeline>::enumerate
+crates/om-drive/src/pipeline.rs from pipeline::EnumOutcome::Offered
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with x2
+crates/om-drive/src/policy.rs from policy::acting_gate
+crates/om-drive/src/policy.rs from policy::<impl Shared>::ask x2
+crates/om-drive/src/policy.rs from policy::action_bytes x11
+crates/om-drive/src/policy.rs from policy::option_set_digest
+crates/om-drive/src/policy.rs from policy::classify_forward
+crates/om-drive/src/policy.rs from policy::is_default_action x3
+crates/om-drive/src/policy.rs from policy::speculation_choice x4
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::admission x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::evict x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::take x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::preempt
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::evict_reuse
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::preempt_reuse
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::action x7
+crates/om-harness-model/src/regulate.rs from regulate::value_of x6
+crates/om-intel/src/speculation.rs from speculation
+crates/om-intel/src/speculation.rs from speculation::<impl Candidate>::action x2
+crates/om-intel/src/speculation.rs from speculation::<impl SpeculationOptions>::actions
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::objective x3
+crates/om-regulator/src/benefit.rs from benefit::Scored
+crates/om-regulator/src/benefit.rs from benefit::score
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>::point x10
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>::is_loop x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>::may_act_in_loop x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanAction>::check
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::PlanOption
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>::new x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>::action
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into x10
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::acting_lossless x11
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x9
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x3
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::bind_to_belief
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts x3
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers x2
+## om-regulator::ir::regulator::<impl PlanAction>::point  (none)
+## om-regulator::ir::regulator::<impl PlanAction>::is_loop  (none)
+## om-regulator::ir::regulator::<impl PlanAction>::may_act_in_loop  (none)
+## om-regulator::ir::regulator::PlanCost
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with x2
+crates/om-drive/src/policy.rs from policy::<impl Shared>::ask
+crates/om-drive/src/policy.rs from policy::cost x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::evict
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::take
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::evict_reuse
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::decision
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::objective
+crates/om-regulator/src/benefit.rs from benefit::Scored
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::terms_of
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::PlanOption
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>::cost
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers x2
+## om-regulator::ir::regulator::PlanOption
+crates/om-drive/src/policy.rs from policy
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PlanOption>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::objective
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::options
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers
+## om-regulator::ir::regulator::<impl PlanOption>::new
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-harness-model/src/regulate.rs from regulate::decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers x2
+## om-regulator::ir::regulator::<impl PlanOption>::action  (none)
+## om-regulator::ir::regulator::<impl PlanOption>::cost  (none)
+## om-regulator::ir::regulator::Decision
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::settle
+crates/om-harness-model/src/regulate.rs from regulate::decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::objective
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for Decision>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for Decision>::eq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Eq for Decision>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::DecideBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::decision
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::bind_to_belief
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts
+## om-regulator::ir::regulator::<impl Decision>::new
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-harness-model/src/regulate.rs from regulate::decision
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Decision>::objective
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers
+## om-regulator::ir::regulator::<impl Decision>::objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+## om-regulator::ir::regulator::<impl Decision>::point  (none)
+## om-regulator::ir::regulator::<impl Decision>::options  (none)
+## om-regulator::ir::regulator::<impl Decision>::default_index  (none)
+## om-regulator::ir::regulator::<impl Decision>::beta  (none)
+## om-regulator::ir::regulator::<impl Decision>::acceptance  (none)
+## om-regulator::ir::regulator::<impl Decision>::carries_expected  (none)
+## om-regulator::ir::regulator::FreeEnergyTerms
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::objective x2
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::terms_of x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl FreeEnergyTerms>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::OptionTerms
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::NO_TERMS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::ir::regulator::<impl FreeEnergyTerms>::is_objective  (none)
+## om-regulator::ir::regulator::OptionTerms
+crates/om-regulator/src/free_energy.rs from free_energy
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_g
+crates/om-regulator/src/free_energy.rs from free_energy::argmin
+crates/om-regulator/src/free_energy.rs from free_energy::argmin_bounded
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::NO_TERMS x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::Verdict
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>::terms
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x2
+## om-regulator::ir::regulator::Verdict
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-drive/src/policy.rs from policy::<impl Shared>::ask
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Verdict>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for Verdict>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for Verdict>::eq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Eq for Verdict>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::DecideBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::verdict
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Decided
+## om-regulator::ir::regulator::<impl Verdict>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x2
+## om-regulator::ir::regulator::<impl Verdict>::chosen  (none)
+## om-regulator::ir::regulator::<impl Verdict>::proposed  (none)
+## om-regulator::ir::regulator::<impl Verdict>::mode  (none)
+## om-regulator::ir::regulator::<impl Verdict>::terms  (none)
+## om-regulator::ir::regulator::KeyList
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl KeyList>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl KeyList>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for KeyList>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl PartialEq for KeyList>::eq
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Eq for KeyList>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::AdmitBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ReleaseBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_keys
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::keys
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::regulator::<impl KeyList>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::keys
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+## om-regulator::ir::regulator::<impl KeyList>::keys  (none)
+## om-regulator::ir::regulator::Subject
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl DraftingPolicy>::ask x2
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_objective
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-drive/src/policy.rs from policy::<impl Shared>::ask
+crates/om-drive/src/policy.rs from policy::pooled x2
+crates/om-drive/src/policy.rs from policy::<impl Policy for RegulatedPolicy>::evict
+crates/om-drive/src/policy.rs from policy::<impl RegulatedPolicy>::evict_reuse
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::settle
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::DecideBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::new x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::subject
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide x2
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide x3
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::bind_to_belief x2
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts x2
+crates/om-regulator/src/regulator.rs from regulator::holding_wiring::a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers
+## om-regulator::ir::regulator::ThrottleRecord
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::throttle
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::DecideBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::throttle
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::throttle_record x2
+## om-regulator::ir::regulator::AdmitBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Admit
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+## om-regulator::ir::regulator::ObserveBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Observe
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+## om-regulator::ir::regulator::OutcomeSurprise
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::OutcomeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl OutcomeBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl OutcomeBody>::surprise
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::PredictorScore
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::put_outcome_surprise x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::outcome_surprise x3
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::outcome_surprise x3
+crates/om-regulator/src/regulator.rs from regulator::expected_outcome_surprise
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score x4
+## om-regulator::ir::regulator::OutcomeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl OutcomeBody>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl OutcomeBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Outcome
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::regulator::MAX_BUCKET
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl OutcomeBody>::new x2
+## om-regulator::ir::regulator::<impl OutcomeBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::outcome
+## om-regulator::ir::regulator::<impl OutcomeBody>::point  (none)
+## om-regulator::ir::regulator::<impl OutcomeBody>::block  (none)
+## om-regulator::ir::regulator::<impl OutcomeBody>::buckets  (none)
+## om-regulator::ir::regulator::<impl OutcomeBody>::predicted  (none)
+## om-regulator::ir::regulator::<impl OutcomeBody>::happened  (none)
+## om-regulator::ir::regulator::<impl OutcomeBody>::surprise  (none)
+## om-regulator::ir::regulator::MAX_PREDICTORS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ScoredBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::Regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::build
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score x2
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::apply
+## om-regulator::ir::regulator::PredictorScore
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ScoredBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>::scores
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score x2
+## om-regulator::ir::regulator::ScoredBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScoredBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Scored
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::regulator::<impl ScoredBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score
+## om-regulator::ir::regulator::<impl ScoredBody>::point  (none)
+## om-regulator::ir::regulator::<impl ScoredBody>::block  (none)
+## om-regulator::ir::regulator::<impl ScoredBody>::buckets  (none)
+## om-regulator::ir::regulator::<impl ScoredBody>::happened  (none)
+## om-regulator::ir::regulator::<impl ScoredBody>::scores  (none)
+## om-regulator::ir::regulator::SkipBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Skip
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+## om-regulator::ir::regulator::ReleaseBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Release
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+## om-regulator::ir::regulator::ProposeBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Propose
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+## om-regulator::ir::regulator::DecideBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl DecideBody>::new x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::EventBody::Decide
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator
+## om-regulator::ir::regulator::<impl DecideBody>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl Reader<'a>>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::ir::regulator::<impl DecideBody>::subject  (none)
+## om-regulator::ir::regulator::<impl DecideBody>::decision  (none)
+## om-regulator::ir::regulator::<impl DecideBody>::verdict  (none)
+## om-regulator::ir::regulator::<impl DecideBody>::throttle  (none)
+## om-regulator::ir::regulator::EventBody
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneTables>::rebuild x5
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::feed_log x4
+crates/om-drive/src/ledger.rs from ledger::holding_series
+crates/om-drive/src/policy.rs from policy::<impl RegSide>::decide_with
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting x2
+crates/om-harness-model/src/regulate.rs from regulate::verify_verdicts
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EventBody>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl EventBody>::kind x11
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ReceiptBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::encode_into x13
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x12
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::seal_event
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::admit
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::observe
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::skip_counts
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::outcome
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::release
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::chance
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::settle
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::propose
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::apply x12
+crates/om-regulator/src/regulator.rs from regulator::replay_with
+## om-regulator::ir::regulator::<impl EventBody>::kind  (none)
+## om-regulator::ir::regulator::ReceiptBody
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ReceiptBody>::decode x2
+crates/om-regulator/src/receipt.rs from receipt
+crates/om-regulator/src/receipt.rs from receipt::body_digest
+crates/om-regulator/src/receipt.rs from receipt::Receipt
+crates/om-regulator/src/receipt.rs from receipt::<impl Receipt>::body
+crates/om-regulator/src/receipt.rs from receipt::seal
+crates/om-regulator/src/regulator.rs from regulator
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::seal_event
+## om-regulator::ir::regulator::<impl ReceiptBody>::encode_into  (none)
+## om-regulator::ir::regulator::<impl ReceiptBody>::encode  (none)
+## om-regulator::ir::regulator::<impl ReceiptBody>::decode
+crates/om-regulator/src/receipt.rs from receipt::<impl RegulatorLog>::decode_frames
+## om-regulator::ir::regulator::FORWARD_POLICY_MAGIC
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::decode
+## om-regulator::ir::regulator::FORWARD_POLICY_VERSION
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::encode_into
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::decode
+## om-regulator::ir::regulator::MAX_BATCH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::max
+## om-regulator::ir::regulator::MAX_VERIFY_ROWS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::max
+## om-regulator::ir::regulator::LOSSLESS_DRAFT
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::LOSSLESS_WIDTH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::LOSSLESS_LENGTH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::LOSSLESS_VERIFY_ROWS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::LOSSLESS_BATCH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::LOSSLESS_DEPTH_CUT
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless
+## om-regulator::ir::regulator::REFERENCE_LOSSLESS_DRAFT
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless_on
+## om-regulator::ir::regulator::REFERENCE_LOSSLESS_LENGTH
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless_on
+## om-regulator::ir::regulator::REFERENCE_LOSSLESS_VERIFY_ROWS
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless_on
+## om-regulator::ir::regulator::REFERENCE_EXECUTOR
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::basis_on
+## om-regulator::ir::regulator::ForwardField
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::ALL x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::name x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::lossless_on x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::basis_on x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::hole x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::max x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ForwardRefusal::OutOfDomain
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ForwardRefusal::NotLossless
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ForwardRefusal::Inconsistent x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardRefusal>::field
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::checked x9
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::forward_consistent x8
+## om-regulator::ir::regulator::LosslessBasis
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::basis_on x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::basis x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ScheduleSet::Every
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::lossless
+## om-regulator::ir::regulator::<impl ForwardField>::ALL  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::name  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::lossless  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::lossless_on  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::basis_on  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::basis  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::hole  (none)
+## om-regulator::ir::regulator::<impl ForwardField>::max  (none)
+## om-regulator::ir::regulator::LosslessHole
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardField>::hole x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl LosslessHole>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl LosslessHole>::code x7
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ForwardRefusal::NotLossless
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ScheduleSet::DefaultOnly
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::hole x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ActingRefusal::Schedule
+## om-regulator::ir::regulator::<impl LosslessHole>::code  (none)
+## om-regulator::ir::regulator::ForwardRefusal
+crates/om-regulator/src/hold.rs from hold
+crates/om-regulator/src/hold.rs from hold::Refusal::Forward
+crates/om-regulator/src/hold.rs from hold::LosslessGate::admit
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for ServedGate>::admit
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for AssumedWidening>::admit
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardRefusal>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardRefusal>::field x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl fmt::Display for ForwardRefusal>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl fmt::Display for ForwardRefusal>::fmt x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl From<ForwardRefusal> for OmError>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl From<ForwardRefusal> for OmError>::from
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::new_on
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::checked x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::forward_consistent x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation_on
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ActingRefusal::Forward
+## om-regulator::ir::regulator::<impl ForwardRefusal>::field  (none)
+## om-regulator::ir::regulator::ForwardPolicy
+crates/om-regulator/src/hold.rs from hold
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy> x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::DEFAULT x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::new
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::new_on
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::checked x2
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::decode
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation_on
+## om-regulator::ir::regulator::<impl ForwardPolicy>::DEFAULT  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::new
+crates/om-regulator/src/hold.rs from hold::<impl LosslessGate for ServedGate>::admit
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::decode
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation
+## om-regulator::ir::regulator::<impl ForwardPolicy>::new_on
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ForwardPolicy>::speculation_on
+## om-regulator::ir::regulator::<impl ForwardPolicy>::draft  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::width  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::length  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::verify_rows  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::batch  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::depth_cut  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::encode_into  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::encode  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::decode  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::speculation  (none)
+## om-regulator::ir::regulator::<impl ForwardPolicy>::speculation_on
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::acting_lossless
+## om-regulator::ir::regulator::ScheduleField
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::ALL x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::name x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::of x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::hole x4
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::ActingRefusal::Schedule
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::acting_lossless x3
+## om-regulator::ir::regulator::ScheduleSet
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl ScheduleField>::lossless x3
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::acting_lossless
+## om-regulator::ir::regulator::<impl ScheduleField>::ALL  (none)
+## om-regulator::ir::regulator::<impl ScheduleField>::name  (none)
+## om-regulator::ir::regulator::<impl ScheduleField>::of  (none)
+## om-regulator::ir::regulator::<impl ScheduleField>::hole  (none)
+## om-regulator::ir::regulator::<impl ScheduleField>::lossless  (none)
+## om-regulator::ir::regulator::ActingRefusal
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl fmt::Display for ActingRefusal>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl fmt::Display for ActingRefusal>::fmt x5
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl From<ActingRefusal> for OmError>
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::<impl From<ActingRefusal> for OmError>::from
+crates/om-regulator/src/ir/regulator.rs from ir::regulator::acting_lossless x5
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::decide
+## om-regulator::ir::regulator::acting_lossless
+crates/om-drive/src/policy.rs from policy
+crates/om-drive/src/policy.rs from policy::acting_gate
+crates/om-drive/src/policy.rs from policy::classify_forward
