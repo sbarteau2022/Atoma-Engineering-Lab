@@ -1,0 +1,274 @@
+Scoped call graph (typed IR DAG) for om-freeze at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-freeze::boundary::FORBIDDEN_DEPS
+crates/om-freeze/src/boundary.rs from boundary::is_forbidden
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::PLANNED_MARK
+crates/om-freeze/src/boundary.rs from boundary::read_layout
+## om-freeze::boundary::FORBIDDEN_EXTS
+crates/om-freeze/src/boundary.rs from boundary::scan_crate_dir
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::Finding
+crates/om-freeze/src/boundary.rs from boundary::<impl std::fmt::Display for Finding>
+crates/om-freeze/src/boundary.rs from boundary::<impl std::fmt::Display for Finding>::fmt x6
+crates/om-freeze/src/boundary.rs from boundary::check_boundary
+crates/om-freeze/src/boundary.rs from boundary::check_boundary_with_doc x7
+crates/om-freeze/src/boundary.rs from boundary::check_boundary_paths x2
+crates/om-freeze/src/boundary.rs from boundary::key x7
+crates/om-freeze/src/boundary.rs from boundary::scan_cargo_toml x2
+crates/om-freeze/src/boundary.rs from boundary::scan_crate_dir x2
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::Layout
+crates/om-freeze/src/boundary.rs from boundary::<impl Layout>
+crates/om-freeze/src/boundary.rs from boundary::read_layout x2
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::<impl Layout>::inside  (none)
+## om-freeze::boundary::read_layout
+crates/om-freeze/src/boundary.rs from boundary::check_boundary_with_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::check_boundary
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::boundary::check_boundary_with_doc
+crates/om-freeze/src/boundary.rs from boundary::check_boundary
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::boundary::check_boundary_paths
+crates/om-freeze/src/boundary.rs from boundary::check_boundary_with_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::LedgerRow
+crates/om-freeze/src/claims.rs from claims::extract_ledger x3
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::Claim
+crates/om-freeze/src/claims.rs from claims::Finding::RowMissing
+crates/om-freeze/src/claims.rs from claims::Finding::RowNotMeasured
+crates/om-freeze/src/claims.rs from claims::Finding::TierMismatch
+crates/om-freeze/src/claims.rs from claims::extract_claims x3
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::Finding
+crates/om-freeze/src/claims.rs from claims::<impl std::fmt::Display for Finding>
+crates/om-freeze/src/claims.rs from claims::<impl std::fmt::Display for Finding>::fmt x4
+crates/om-freeze/src/claims.rs from claims::check_claims
+crates/om-freeze/src/claims.rs from claims::check_claims_from_doc x5
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::check_claims
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::claims::check_claims_from_doc
+crates/om-freeze/src/claims.rs from claims::check_claims
+crates/om-freeze/src/claims.rs from claims::facts_sheet
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::extract_ledger
+crates/om-freeze/src/claims.rs from claims::check_claims_from_doc
+crates/om-freeze/src/claims.rs from claims::facts_sheet
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::extract_claims
+crates/om-freeze/src/claims.rs from claims::check_claims_from_doc
+crates/om-freeze/src/claims.rs from claims::facts_sheet
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::claims::facts_sheet
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::doc::ALLOWED_ROOT_FILES
+crates/om-freeze/src/doc.rs from doc::check_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::doc::ALLOWED_ROOT_DIRS
+crates/om-freeze/src/doc.rs from doc::check_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::doc::ALLOWED_MARKDOWN
+crates/om-freeze/src/doc.rs from doc::check_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::doc::Finding
+crates/om-freeze/src/doc.rs from doc::<impl std::fmt::Display for Finding>
+crates/om-freeze/src/doc.rs from doc::<impl std::fmt::Display for Finding>::fmt x5
+crates/om-freeze/src/doc.rs from doc::check_doc
+crates/om-freeze/src/doc.rs from doc::check_doc_with x5
+crates/om-freeze/src/doc.rs from doc::key x6
+crates/om-freeze/src/doc.rs from doc::scan_crates_for_markdown x2
+crates/om-freeze/src/doc.rs from doc::finding x2
+crates/om-freeze/src/doc.rs from doc::check_ledger x2
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+crates/om-freeze/src/doc.rs from doc::check_ledger_label
+crates/om-freeze/src/doc.rs from doc::check_ledger_commit
+crates/om-freeze/src/doc.rs from doc::check_ledger_evidence
+crates/om-freeze/src/doc.rs from doc::check_ledger_reproduce
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::doc::check_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::doc::check_doc_with
+crates/om-freeze/src/doc.rs from doc::check_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::doc::REASON_MARKERS
+crates/om-freeze/src/doc.rs from doc::has_reason
+## om-freeze::doc::check_ledger
+crates/om-freeze/src/doc.rs from doc::check_doc
+## om-freeze::doc::parse_ledger_table
+crates/om-freeze/src/doc.rs from doc::check_ledger
+## om-freeze::doc::ledger_columns
+crates/om-freeze/src/doc.rs from doc::check_ledger
+## om-freeze::doc::git_is_shallow
+crates/om-freeze/src/doc.rs from doc::check_ledger
+## om-freeze::doc::LedgerRowContext
+crates/om-freeze/src/doc.rs from doc::check_ledger
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+## om-freeze::doc::check_ledger_row
+crates/om-freeze/src/doc.rs from doc::check_ledger
+## om-freeze::doc::check_ledger_label
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+## om-freeze::doc::check_ledger_commit
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+## om-freeze::doc::check_ledger_evidence
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+## om-freeze::doc::check_ledger_reproduce
+crates/om-freeze/src/doc.rs from doc::check_ledger_row
+## om-freeze::freeze::sha256_hex
+crates/om-freeze/src/claims.rs from claims::facts_sheet
+crates/om-freeze/src/freeze.rs from freeze::verify_text
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::freeze::find_root
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::freeze::workspace_root
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::freeze::verify_text
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::freeze::verify_root
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::freeze::enter
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::freeze::freeze_commit
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::freeze::introducing_commit
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::freeze::document_at
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::freeze_commit x2
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::freeze::utc_date
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::holes::hole_rows
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::holes::check_holes
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::intake::SECTION_START
+crates/om-freeze/src/intake.rs from intake::extract_section_4
+## om-freeze::intake::SECTION_END
+crates/om-freeze/src/intake.rs from intake::extract_section_4
+## om-freeze::intake::PARITY_PREFIX
+crates/om-freeze/src/intake.rs from intake::removed_copies x2
+crates/om-freeze/src/intake.rs from intake::find_parity_references
+crates/om-freeze/src/intake.rs from intake::list_disk_manifests
+## om-freeze::intake::PARITY_INFIX
+crates/om-freeze/src/intake.rs from intake::find_parity_references
+## om-freeze::intake::SANDBOX_PREFIX
+crates/om-freeze/src/intake.rs from intake::sandbox_dirs x2
+crates/om-freeze/src/intake.rs from intake::list_disk_manifests
+## om-freeze::intake::MANIFEST_SUFFIX
+crates/om-freeze/src/intake.rs from intake::removed_copies
+## om-freeze::intake::HELD_AT
+crates/om-freeze/src/intake.rs from intake::held_at
+## om-freeze::intake::Finding
+crates/om-freeze/src/intake.rs from intake::<impl std::fmt::Display for Finding>
+crates/om-freeze/src/intake.rs from intake::<impl std::fmt::Display for Finding>::fmt x12
+crates/om-freeze/src/intake.rs from intake::check_intake_parity
+crates/om-freeze/src/intake.rs from intake::verify_removed x2
+crates/om-freeze/src/intake.rs from intake::check_intake_parity_with_doc x9
+crates/om-freeze/src/intake.rs from intake::key x13
+crates/om-freeze/src/intake.rs from intake::verify_manifest x5
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::intake::Row
+crates/om-freeze/src/intake.rs from intake::read_rows x2
+crates/om-freeze/src/intake.rs from intake::verify_removed
+## om-freeze::intake::check_intake_parity
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::intake::read_rows
+crates/om-freeze/src/intake.rs from intake::check_intake_parity_with_doc
+## om-freeze::intake::check_intake_parity_with_doc
+crates/om-freeze/src/intake.rs from intake::check_intake_parity
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::intake::extract_section_4
+crates/om-freeze/src/intake.rs from intake::read_rows
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::intake::find_parity_references
+crates/om-freeze/src/intake.rs from intake::check_intake_parity_with_doc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+## om-freeze::prov::SCAN_ROOTS
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/prov.rs from prov::check_prov_syn
+## om-freeze::prov::SOURCE_EXTS
+crates/om-freeze/src/prov.rs from prov::scan_dir
+## om-freeze::prov::WORD_LIST_FILE
+crates/om-freeze/src/prov.rs from prov::scan_file
+## om-freeze::prov::Finding
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/prov.rs from prov::<impl std::fmt::Display for Finding>
+crates/om-freeze/src/prov.rs from prov::<impl std::fmt::Display for Finding>::fmt x3
+crates/om-freeze/src/prov.rs from prov::check_prov_syn
+crates/om-freeze/src/prov.rs from prov::check_prov_syn_with x2
+crates/om-freeze/src/prov.rs from prov::key x4
+crates/om-freeze/src/prov.rs from prov::scan_dir
+crates/om-freeze/src/prov.rs from prov::scan_file x3
+## om-freeze::prov::read_forbidden_words
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/prov.rs from prov::check_prov_syn
+## om-freeze::prov::check_prov_syn
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::prov::check_prov_syn_with
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/prov.rs from prov::check_prov_syn
+## om-freeze::wiring::Finding
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/wiring.rs from wiring::<impl fmt::Display for Finding>
+crates/om-freeze/src/wiring.rs from wiring::<impl fmt::Display for Finding>::fmt x5
+crates/om-freeze/src/wiring.rs from wiring::check_wiring
+crates/om-freeze/src/wiring.rs from wiring::check_wiring_with x7
+## om-freeze::wiring::CrateSrc
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/wiring.rs from wiring::check_wiring_with x2
+crates/om-freeze/src/wiring.rs from wiring::closure
+crates/om-freeze/src/wiring.rs from wiring::module_called x2
+crates/om-freeze/src/wiring.rs from wiring::owner
+crates/om-freeze/src/wiring.rs from wiring::reexported_names
+crates/om-freeze/src/wiring.rs from wiring::extension_methods
+crates/om-freeze/src/wiring.rs from wiring::public_items
+crates/om-freeze/src/wiring.rs from wiring::read_workspace x2
+## om-freeze::wiring::check_wiring
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch
+## om-freeze::wiring::check_wiring_with
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/wiring.rs from wiring::check_wiring
+## om-freeze::wiring::read_workspace
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/wiring.rs from wiring::check_wiring
+## om-freeze::wiring::clean
+crates/om-freeze/src/wiring.rs from wiring::read_workspace
+crates/om-freeze/src/wiring.rs from wiring::walk

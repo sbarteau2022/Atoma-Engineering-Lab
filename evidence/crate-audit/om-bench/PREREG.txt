@@ -1,0 +1,29 @@
+om-bench: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+The faults already seen are not predictions: crates/om-bench/.10x/notes/SITREP.md.
+If this layer fails, a gate of a preregistration reads open on damaged input.
+
+LIST A. Checked before the fixes are merged. No recorded file is rewritten.
+
+A1. Refusing values that are not finite and repeated sections leaves the output of
+    `mem3 read evidence/mem3/run-v4` byte for byte the same. Wrong if it differs.
+A2. Requiring three graphs of three different digests reproduces
+    evidence/mem/dim1/read.txt byte for byte. Wrong if it differs.
+A3. A `use` parser without recursion gives a byte-identical edge file for the
+    tree of this repository at f031097f. Wrong if one byte differs.
+A4. Dropping the swaps that change nothing, tried in a scratch build, changes at
+    least one of the 20 random controls of code-elle-worker and leaves its reading
+    TREE-LIKE. Wrong if no file changes or the reading does.
+
+LIST B. Where the field goes, two years out. Not checkable now. The sources were
+read as search-result summaries only, not as papers.
+
+B1. By the end of 2028 (70 %), no work will show that the four-point delta of a
+    code dependency graph alone predicts, on held-out repositories, that a
+    hyperbolic embedding beats a Euclidean one of equal size; the choice will rest
+    on fitting both, as PR-DIM-1 does. Grounds: delta is reported as a flawed and
+    too coarse proxy (Katsman and Gilbert, arXiv:2411.06688), and the gain is
+    reported to depend on the task (arXiv:2602.01828). Wrong if such a predictive
+    result on code graphs is published.
