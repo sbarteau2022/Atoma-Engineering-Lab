@@ -1,0 +1,62 @@
+om-drive: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on c0d37dd4. On a cloud machine of 4 CPUs with
+other work running; the engine is the CPU reference executor.
+
+STATUS: one independent review was made of the fixes of DRV-1 to DRV-6. What was fixed after it was checked by tests, not by a second
+reviewer.
+
+One test of a dependent changed with R4: om-harness-model's system gate flipped a byte in the last record of a killed run and expected a
+refusal. It now flips it in the record before, and checks that a flipped last record is dropped and counted.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 39,333 journals of a killed run (every zero length from 1 to 8,192 after the whole file, and 11 zero lengths after every cut
+    of the last record): all verify up to the last whole checkpoint. Not every zero length was tried after every cut.
+A2  HOLDS. 20,496 flipped bytes before the last record (three masks a byte): 0 accepted.
+A3  On GitHub's M1, to follow.
+A4  On GitHub's M1, to follow.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+DRV-1   zeros longer than a checkpoint after the last record          a write that did not finish, dropped and counted
+        refused the whole run
+DRV-2   a flipped tail length in an early record verified 2 of 13     refused
+        checkpoints and succeeded
+DRV-4   lane R kept a receipt chain that nothing read                 removed
+DRV-5   activation.rs had a byte reader of its own                    om_ir::reader
+DRV-6   two public functions without a user outside the crate         removed, or private; recorded_activation is public again since
+                                                                      om-server's verify-run reads it (pull request 328)
+        float arithmetic in price.rs                                  integers; the crate denies float arithmetic
+From the review:
+R1      a kill while manifest.bin was written left a run refused      written under another name and renamed; a manifest that does
+        as closed                                                     not decode beside a journal is read as unclosed
+R2      a record of another build read as damaged                     the refusal names another build or machine, with both holes
+R4      a last record with a lost block of frames refused the whole   the last record is dropped however it is damaged; a damaged one
+        run; so did a damaged tail length in it                       that another was begun after is refused
+R5      a checkpoint made up in a request's salt made a cut run       a later checkpoint counts only where its own lengths put it
+        unreadable
+R6      dropping a TokenStream waited for room in a full ingress      it does not wait
+R8      a decision log with a plan of no rows: divide by zero;        both refused by name
+        a pipe as a file of a run: waited on for ever
+R9      the pinned digests failed on s390x: the substrate probe does  the test states a machine where no accelerator probe exists
+        not name the architecture (no byte-order fault)
+Of the last record: 8,490 flipped bytes, every one dropped and counted, the run verified up to the checkpoint before.
+
+NOT CHANGED, both need a new version of the width policy (width.rs states them with the numbers):
+DRV-3   the rule's cost leaves out the time between steps.
+R3      a width the pages never let a step reach is never measured and stays answered (498 of 526 asks in a pool of 8 pages).
+
+BYTES: no format, no policy text and no recorded result changes. Runs written by the code before the audit (with and without the recall
+lane, closed and unclosed) verify with the same digests and counts, and 442 damaged and whole activation files are read as before. The
+recorded runs of om-drive's and om-seal's fixtures pass their tests. The real-model runs under evidence/m1 cannot be replayed here.
+SIZE: src 19,150 lines before, 19,430 now; tests/ 16,320 and 16,731.
+
+MATH CERTIFICATE: clippy::float_arithmetic is denied; the floats that remain are five fields of the ledger's settings, to be listed in
+scripts/checks/crate_math.toml. tests/activation.rs and tests/journal.rs, which hold the pinned digests and the journal, pass on ARM64 and
+on big-endian s390x (crate_bits.sh). The whole of the crate's tests was not run there.
+
+PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
+
+LIMITS, stated: damage to the last record reads as a write that did not finish.
+Reading an unclosed journal now decodes its logs once to check the last record (the cost was not measured). Nothing
+that needs MLX or real weights was run.

@@ -20,7 +20,9 @@
 //! scheduler's input log is therefore the ingress order, with the steps the
 //! thread took between messages. Dropping a [`TokenStream`] sends a `Cancel`
 //! on that same channel; it cannot overtake the submit it follows, because
-//! the submit was acknowledged before the stream existed.
+//! the submit was acknowledged before the stream existed. A drop never waits:
+//! when the channel is full the request is noted beside it, and the driver
+//! takes what is noted before its next message.
 //!
 //! # Backpressure
 //!
@@ -274,6 +276,18 @@ enum Msg {
         mode: ShutdownMode,
         dir: Option<PathBuf>,
     },
+    /// Nothing but a reason to look at [`Left`].
+    Wake,
+}
+
+/// The requests whose streams were dropped while the ingress was full.
+#[derive(Clone, Default)]
+struct Left(Arc<Mutex<Vec<u64>>>);
+
+impl Left {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 struct Inner {
@@ -351,6 +365,7 @@ pub struct TokenStream {
     ticket: u64,
     shared: Arc<Shared>,
     tx: SyncSender<Msg>,
+    left: Left,
 }
 
 impl TokenStream {
@@ -456,17 +471,25 @@ impl Iterator for TokenStream {
 impl Drop for TokenStream {
     fn drop(&mut self) {
         if self.shared.lock().end.is_none() {
-            // The same ordered ingress as every submit. If the driver thread
-            // is gone the send fails and there is nothing left to cancel.
+            // The same ordered ingress as every submit, without waiting for
+            // room in it: a drop can run on an async worker. If the driver
+            // thread is gone there is nothing left to cancel.
             //
             // No ack: nobody is waiting for it. The scheduler's answer is not
             // lost with it: a refused cancel (the request ended first) is a
             // `Refused` record in the decision log, and the stream's own
             // outcome says how the request ended.
-            let _ = self.tx.send(Msg::Cancel {
+            let cancel = Msg::Cancel {
                 request: self.ticket,
                 ack: None,
-            });
+            };
+            if let Err(TrySendError::Full(_)) = self.tx.try_send(cancel) {
+                // Left where the driver looks after each message it takes.
+                // The wake is for a driver that emptied the ingress since:
+                // one still full will be read, and the list with it.
+                self.left.lock().push(self.ticket);
+                let _ = self.tx.try_send(Msg::Wake);
+            }
         }
     }
 }
@@ -475,6 +498,7 @@ impl Drop for TokenStream {
 #[derive(Clone)]
 pub struct ServiceHandle {
     tx: SyncSender<Msg>,
+    left: Left,
     next: Arc<AtomicU64>,
     stopped: Stopped,
     memory: Option<Arc<MemoryWatch>>,
@@ -547,6 +571,7 @@ impl ServiceHandle {
             ticket: id,
             shared,
             tx: self.tx.clone(),
+            left: self.left.clone(),
         }
     }
 
@@ -768,6 +793,7 @@ fn read_memory(driver: &mut Driver, watch: Option<&MemoryWatch>) {
 fn run(
     mut driver: Driver,
     rx: Receiver<Msg>,
+    left: &Left,
     stopped: &Stopped,
     memory: Option<&MemoryWatch>,
 ) -> Result<ShutdownEnd, OmError> {
@@ -781,7 +807,12 @@ fn run(
         let mut taken = 0;
         loop {
             let busy = !driver.core().is_idle();
-            let msg = if busy {
+            // A cancel that found the ingress full comes first. The lock is
+            // given back before the driver waits.
+            let dropped = left.lock().pop();
+            let msg = if let Some(request) = dropped {
+                Some(Msg::Cancel { request, ack: None })
+            } else if busy {
                 match rx.try_recv() {
                     Ok(m) => Some(m),
                     Err(TryRecvError::Empty) => None,
@@ -860,6 +891,7 @@ fn run(
                         break 'serve;
                     }
                 }
+                Msg::Wake => {}
                 Msg::Shutdown { mode, dir } => {
                     shutdown = Some((mode, dir));
                     deliver(&mut driver, &mut sinks);
@@ -1000,6 +1032,8 @@ impl Service {
         }
         let (tx, rx) = sync_channel::<Msg>(ingress);
         let (ready_tx, ready_rx) = sync_channel::<Result<Opened, OmError>>(1);
+        let left = Left::default();
+        let thread_left = left.clone();
         let stopped = Stopped::default();
         let thread_stopped = stopped.clone();
         let join = std::thread::Builder::new()
@@ -1032,7 +1066,8 @@ impl Service {
                         return Err(e);
                     }
                 };
-                let r = run(driver, rx, &thread_stopped, thread_memory.as_deref());
+                let memory = thread_memory.as_deref();
+                let r = run(driver, rx, &thread_left, &thread_stopped, memory);
                 if let Err(e) = &r {
                     thread_stopped.set(e.to_string());
                 }
@@ -1050,6 +1085,7 @@ impl Service {
                 opened,
                 handle: ServiceHandle {
                     tx,
+                    left,
                     next: Arc::new(AtomicU64::new(1)),
                     stopped,
                     memory,
@@ -1160,6 +1196,7 @@ mod tests {
         (
             ServiceHandle {
                 tx,
+                left: Left::default(),
                 next: Arc::new(AtomicU64::new(1)),
                 stopped: Stopped::default(),
                 memory: None,
@@ -1450,5 +1487,43 @@ mod tests {
             sub.as_mut().poll(&mut cx),
             Poll::Ready(Err(SubmitError::Closed))
         ));
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    /// Dropping a stream holds no thread, a full ingress or not: an async
+    /// edge drops them on its own workers.
+    #[test]
+    fn dropping_a_stream_does_not_wait_for_room_in_a_full_ingress() {
+        let (tx, _rx) = sync_channel::<Msg>(1);
+        tx.try_send(Msg::Cancel {
+            request: 9,
+            ack: None,
+        })
+        .unwrap_or_else(|_| panic!("the ingress is empty"));
+        let stream = TokenStream {
+            ticket: 7,
+            shared: Arc::new(Shared {
+                mu: Mutex::new(Inner {
+                    tokens: VecDeque::new(),
+                    end: None,
+                    waker: None,
+                }),
+                cv: Condvar::new(),
+            }),
+            tx,
+            left: Left::default(),
+        };
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(stream);
+            done.send(()).unwrap();
+        });
+        waited
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the drop waits");
     }
 }

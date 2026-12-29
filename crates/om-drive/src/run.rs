@@ -83,7 +83,9 @@
 
 use crate::activation::{logged_entries, Activation, ActivationEntry};
 use crate::config::{DriveConfig, EngineSpec, LengthHistory, SchedPolicy};
-use crate::journal::{read_journal, Checkpoint, FILE_CHECKPOINTS, FILE_FAULT, LOG_FILES};
+use crate::journal::{
+    read_journal, read_regular, Checkpoint, FILE_CHECKPOINTS, FILE_FAULT, LOG_FILES,
+};
 use crate::lane::{DraftLane, NO_LANE, STATED};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
@@ -403,6 +405,32 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
     })
 }
 
+/// Writes `bytes` to the new file `path` so that the name holds all of them or
+/// does not exist: under another name, synced, then renamed to `path` without
+/// replacing anything, and the directory synced.
+fn publish(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    write_new(&part, bytes)?;
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        &part,
+        rustix::fs::CWD,
+        path,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(std::io::Error::from)
+    .and_then(|()| om_private::sync_parent(path))
+    .map_err(|e| {
+        refuse(
+            "drive.run",
+            "cannot give the file its name",
+            format!("path={}, error=\"{e}\"", path.display()),
+        )
+    })
+}
+
 /// The manifest of a run's logs as they stand.
 pub(crate) fn manifest_of(logs: &Logs, ms_per_tick: u32) -> RunManifest {
     RunManifest {
@@ -490,7 +518,7 @@ pub(crate) fn write_manifest(
     dir: &Path,
 ) -> Result<RunRecord, OmError> {
     let encoded = manifest.encode();
-    write_new(&dir.join(FILE_MANIFEST), &encoded)?;
+    publish(&dir.join(FILE_MANIFEST), &encoded)?;
     let [inputs, decisions, core, regulator, forward] = logs;
     Ok(RunRecord {
         dir: dir.to_path_buf(),
@@ -509,7 +537,7 @@ pub(crate) fn write_manifest(
 
 /// The activation a run directory records, `None` when it has no such file.
 pub fn recorded_activation(dir: &Path) -> Result<Option<Activation>, OmError> {
-    match fs::read(dir.join(FILE_ACTIVATION)) {
+    match read_regular(&dir.join(FILE_ACTIVATION)) {
         Ok(bytes) => Activation::decode(&bytes)
             .map(Some)
             .map_err(|e| named(FILE_ACTIVATION, e)),
@@ -597,7 +625,16 @@ pub fn row_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<RowCost>, OmE
                 plan_id, entries, ..
             } => {
                 let kind = RowKind::of(entries.iter().map(|e| e.query_len), drafts);
-                plans.insert(*plan_id, (kind, kind.rows(entries.len() as u32, drafts)));
+                let rows = kind.rows(entries.len() as u32, drafts);
+                if rows == 0 {
+                    return Err(named(
+                        FILE_DECISIONS,
+                        OmError::Refused(format!(
+                            "drive.row_costs: a plan of no rows (plan_id={plan_id})"
+                        )),
+                    ));
+                }
+                plans.insert(*plan_id, (kind, rows));
                 drafts = 0;
             }
             Decision::NoPlan { .. } => drafts = 0,
@@ -679,7 +716,7 @@ pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>,
 
 /// The seeds a run directory records, `None` when it has no such file.
 fn recorded_seeds(dir: &Path) -> Result<Option<WidthSeeds>, OmError> {
-    match fs::read(dir.join(FILE_WIDTH_SEEDS)) {
+    match read_regular(&dir.join(FILE_WIDTH_SEEDS)) {
         Ok(bytes) => WidthSeeds::decode(&bytes)
             .map(Some)
             .map_err(|e| named(FILE_WIDTH_SEEDS, e)),
@@ -721,7 +758,7 @@ fn named(file: &str, e: OmError) -> OmError {
 }
 
 fn read(dir: &Path, file: &str) -> Result<Vec<u8>, OmError> {
-    fs::read(dir.join(file)).map_err(|e| {
+    read_regular(&dir.join(file)).map_err(|e| {
         refuse(
             "drive.verify",
             "cannot read the file",
@@ -882,6 +919,13 @@ pub fn run_with_env(
 /// any entry that differs is refused, and so is `None` for a run that
 /// records an activation. A run of manifest version 2 predates activations:
 /// it verifies whatever the caller states, and records none.
+///
+/// The answer depends on the build and the machine that verify. The forward
+/// log records what the kernel enumeration saw of them (the substrate, the
+/// accelerator probe, the registry this build ships), and the replay
+/// enumerates again with its own: a record made where one of these differs is
+/// refused at the forward log, though nothing in it is damaged. A difference
+/// of holes is refused as "recorded by another build or machine", with both.
 pub fn verify_run(
     dir: &Path,
     expected_manifest_digest: Digest32,
@@ -915,8 +959,8 @@ pub struct VerifiedUnclosed {
     pub checkpoint_digest: Digest32,
     /// Whole checkpoints in the file.
     pub checkpoints: usize,
-    /// Bytes of a record (frames and checkpoint) the run was writing when it
-    /// stopped (dropped).
+    /// Bytes of the last record (frames and checkpoint) when the run was
+    /// writing it as it stopped, or it is damaged (dropped).
     pub torn_checkpoint_bytes: usize,
     /// The text of `fault.txt` when the run stopped on a fault; `None` when
     /// it ended with no word (a kill, a power loss).
@@ -941,7 +985,14 @@ pub fn verify_unclosed(
     spec: &EngineSpec,
     attached: Option<&[ActivationEntry]>,
 ) -> Result<VerifiedUnclosed, OmError> {
-    if dir.join(FILE_MANIFEST).exists() {
+    // A manifest that does not decode, beside the journal, was left in part by
+    // a kill: the run did not close.
+    let in_part = || {
+        dir.join(FILE_CHECKPOINTS).exists()
+            && read_regular(&dir.join(FILE_MANIFEST))
+                .is_ok_and(|bytes| RunManifest::decode(&bytes).is_err())
+    };
+    if dir.join(FILE_MANIFEST).exists() && !in_part() {
         return Err(refuse(
             "drive.verify",
             "the run closed: verify it with the manifest digest it was given",
@@ -957,7 +1008,9 @@ pub fn verify_unclosed(
             format!("file={FILE_CHECKPOINTS}, torn_bytes={}", found.torn_bytes),
         ));
     };
-    let fault = match fs::read_to_string(dir.join(FILE_FAULT)) {
+    let text = read_regular(&dir.join(FILE_FAULT))
+        .and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+    let fault = match text {
         Ok(t) => Some(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
@@ -1683,6 +1736,14 @@ fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmErr
                 ),
             ));
         }
+        // The hole says what the enumeration could not ask on the machine it
+        // ran on, so another one here is first of all another machine.
+        if a.hole != b.hole {
+            return Err(at(
+                "a forward record's hole does not reproduce: recorded by another build or machine, or changed",
+                format!("logged={:?}, replayed={:?}", b.hole, a.hole),
+            ));
+        }
         if a.class != b.class {
             return Err(at(
                 "a forward record's class does not reproduce",
@@ -1720,12 +1781,6 @@ fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmErr
             return Err(at(
                 "a taken answer does not reproduce",
                 format!("logged={:?}, replayed={:?}", b.taken_answer, a.taken_answer),
-            ));
-        }
-        if a.hole != b.hole {
-            return Err(at(
-                "a forward record's hole does not reproduce",
-                format!("logged={:?}, replayed={:?}", b.hole, a.hole),
             ));
         }
         if a.cause != b.cause {

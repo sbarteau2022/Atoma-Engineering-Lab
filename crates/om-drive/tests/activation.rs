@@ -9,10 +9,12 @@
 mod common;
 use common::*;
 use om_drive::activation::{logged_entries, Activation, ActivationEntry};
-use om_drive::run::{RunManifest, FILE_ACTIVATION, FILE_MANIFEST};
+use om_drive::run::{run_with_env, ForwardEnv, RunManifest, FILE_ACTIVATION, FILE_MANIFEST};
 use om_drive::width::WidthSeeds;
 use om_drive::{verify_run, DriveConfig, Driver, RunRecord, SchedPolicy};
+use om_engine_ir::substrate::{Arch, Backends, Os, Substrate};
 use om_ir::digest::Digest32;
+use om_ir::{HoleId, OmError};
 use om_regulator::ir::regulator::Mode;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -508,13 +510,17 @@ fn a_version_2_manifest_is_read_and_version_1_is_refused() {
 /// It answers on macOS (Metal, `rt_accel_metal.mm`) with or without `mlx`,
 /// and elsewhere only with `mlx` (`rt_accel_mlx.cpp`, CPU or CUDA device).
 /// The fit after it reads no CPU name, core count or memory size, so every
-/// answering host writes one head. Keyed on `mlx` alone, this test failed on
+/// answering host writes one head. A host where no probe answers is given a
+/// stated machine ([`stated_machine_head`]): the real probe of the substrate
+/// does not name every architecture (s390x), and its refusal would be in the
+/// record instead of the hole. Keyed on `mlx` alone, this test failed on
 /// every Mac build without `mlx`; keyed on macOS alone it would fail the
 /// gate's Linux mlx-cpu job (R15 review of 56503e04).
 #[test]
 fn the_digests_of_what_did_not_change_are_the_base_commits() {
     let f = Fixture::new(false);
-    let forward = if cfg!(any(target_os = "macos", feature = "mlx")) {
+    let probed = cfg!(any(target_os = "macos", feature = "mlx"));
+    let forward = if probed {
         "d786ac7bcbf2816c967afb605d76aaebddb9930b5cd46b18f10b69b65ee5ebdf"
     } else {
         "cf33a7248c59971d27909ee10dff5b03cf875732f05399130354bc36de14b4dc"
@@ -542,11 +548,53 @@ fn the_digests_of_what_did_not_change_are_the_base_commits() {
                 m.heads.decision,
                 "25723b4e6cb138204bf92204f5860d2e1bff3a2a59dec849d27bcfe29b72548b",
             ),
-            (m.heads.forward, forward),
+            (
+                if probed {
+                    m.heads.forward
+                } else {
+                    stated_machine_head(&f)
+                },
+                forward,
+            ),
         ] {
             assert_eq!(got.to_string(), base);
         }
     }
+}
+
+/// The forward log's head of the pinned run on a machine stated here: no
+/// accelerator probe, and a substrate that nothing reads once that is so.
+fn stated_machine_head(f: &Fixture) -> Digest32 {
+    let mut env = ForwardEnv::shipped().unwrap();
+    env.substrate = Ok(Substrate {
+        os: Os::Linux,
+        arch: Arch::X86_64,
+        logical_cores: 1,
+        perf_cores: None,
+        memory_bytes: 1 << 30,
+        page_bytes: 4096,
+        backends: Backends::from_bits(0).unwrap(),
+        cpu_name: None,
+    });
+    env.accelerator = Err(OmError::hole(HoleId::Accel01));
+    let requests = workload()
+        .into_iter()
+        .filter(|r| matches!(r.id, 1..=3))
+        .collect();
+    let dir = Dir::new("act-stated-machine");
+    run_with_env(
+        config(f, 3),
+        &f.spec,
+        f.identity.clone(),
+        requests,
+        &env,
+        &dir.file("run"),
+    )
+    .unwrap()
+    .record
+    .manifest
+    .heads
+    .forward
 }
 
 #[test]

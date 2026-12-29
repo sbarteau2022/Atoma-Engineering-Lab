@@ -502,3 +502,68 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
     }
     assert!(planted > 1, "{planted} of {steps} steps hold a state");
 }
+
+/// A record made where the accelerator probe answers otherwise is refused as
+/// that, with what each build saw, and not only as a record that differs.
+#[test]
+fn a_record_of_another_machine_is_refused_as_that() {
+    let f = Fixture::new(false);
+    let mut there = ForwardEnv::shipped().unwrap();
+    there.accelerator = match om_engine_sys::describe_accelerator() {
+        Ok(None) => Err(OmError::hole(HoleId::Accel01)),
+        _ => Ok(None),
+    };
+    let dir = Dir::new("verify-other-machine");
+    let run = om_drive::run::run_with_env(
+        drive_config(&f, Shape::small(), Mode::Shadow),
+        &f.spec,
+        f.identity.clone(),
+        vec![request(1, prompt(1, 12), 4)],
+        &there,
+        &dir.file("run"),
+    )
+    .unwrap();
+    let e = verify_run(&run.record.dir, run.record.digest, &f.spec, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("recorded by another build or machine")
+            && e.contains("logged=")
+            && e.contains("replayed="),
+        "{e}"
+    );
+}
+
+/// A decision log made by hand may state a plan of no rows; its cost is not
+/// divided by them.
+#[test]
+fn a_plan_of_no_rows_is_refused_by_name_where_costs_are_read() {
+    use om_sched::log::{sha256, Body, DecisionLog};
+    let f = Fixture::new(false);
+    let run = small(&f, Mode::Shadow, "verify-no-rows");
+    let dir = &run.record.dir;
+    let mut manifest = run.record.manifest;
+    let path = dir.join(FILE_DECISIONS);
+    let log =
+        DecisionLog::decode_verified(&fs::read(&path).unwrap(), manifest.heads.decision).unwrap();
+    let mut bytes = DecisionLog::encode_header();
+    let mut prev = Digest32::ZERO;
+    for r in log.receipts() {
+        let mut body = r.body().clone();
+        body.prev = prev;
+        if let om_sched::Decision::Planned { entries, .. } = &mut body.decision {
+            entries.clear();
+        }
+        let encoded = Body::encode(&body);
+        prev = sha256(&encoded);
+        bytes.extend_from_slice(&u32::try_from(encoded.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&encoded);
+        bytes.extend_from_slice(&prev.0);
+    }
+    fs::write(&path, bytes).unwrap();
+    manifest.heads.decision = prev;
+    let e = om_drive::run::row_costs(dir, &manifest)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("a plan of no rows"), "{e}");
+}

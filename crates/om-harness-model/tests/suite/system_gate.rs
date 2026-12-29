@@ -406,29 +406,38 @@ fn the_system_gate_survives_a_server_kill_and_every_log_verifies() {
     let e = refused(ServerRun::open(&f));
     assert!(e.contains("frame=1"), "{e}");
     println!("planted edge log fault: {e}");
-    // Input log of the killed run, inside its last checkpoint.
+    // Input log of the killed run, inside a checkpoint before its last.
     let f = plant("inputs", &run_a);
     // Packet WAL-2: an unclosed run's input frames live in the journal. A
     // record is five u64 tails, then each log's new frames (inputs first),
     // then its checkpoint; flip a byte inside the input frames of the last
-    // record that has any.
+    // record but one that has any.
     let journal = f.join(om_drive::journal::FILE_CHECKPOINTS);
     let found = om_drive::journal::read_checkpoints(&f).unwrap();
     let bytes = std::fs::read(&journal).unwrap();
-    let at = found
-        .starts
+    let input_frames = |s: u64| {
+        let s = s as usize;
+        let tail = u64::from_le_bytes(bytes[s..s + 8].try_into().unwrap()) as usize;
+        (tail > 0).then_some(s + 40 + tail - 9)
+    };
+    let last = found.starts.len() - 1;
+    let at = found.starts[..last]
         .iter()
         .rev()
-        .find_map(|&s| {
-            let s = s as usize;
-            let tail = u64::from_le_bytes(bytes[s..s + 8].try_into().unwrap()) as usize;
-            (tail > 0).then_some(s + 40 + tail - 9)
-        })
-        .expect("a record with input frames");
+        .find_map(|&s| input_frames(s))
+        .expect("a record before the last with input frames");
     flip(&journal, at);
     let e = refused(om_drive::verify_unclosed(&f, &spec, attached));
     assert!(e.contains("file=inputs.log"), "{e}");
     println!("planted input log fault: {e}");
+    // The last record, however damaged, reads as a write that did not finish:
+    // it is dropped and counted, and the run verifies up to the one before.
+    let f = plant("last-record", &run_a);
+    let journal = f.join(om_drive::journal::FILE_CHECKPOINTS);
+    flip(&journal, found.ends[last] as usize - 1);
+    let u = om_drive::verify_unclosed(&f, &spec, attached).unwrap();
+    assert_eq!(u.checkpoints, last);
+    assert!(u.torn_checkpoint_bytes > 0);
     // Core log of the closed run.
     let f = plant("core", &run_b);
     let core = f.join(om_drive::run::FILE_CORE);

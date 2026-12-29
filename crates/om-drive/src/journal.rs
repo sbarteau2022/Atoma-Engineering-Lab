@@ -25,7 +25,9 @@
 //! The five log files of [`crate::run`] are written at close, from the
 //! journal: each is its header and its frames, in order, so they are byte for
 //! byte what [`crate::Driver::finish`] writes without a journal. Then comes
-//! `manifest.bin`, and then the journal is removed. [`crate::verify_run`]
+//! `manifest.bin` (written as `manifest.bin.part`, synced and renamed, so the
+//! name holds all of it or nothing), and then the journal is removed.
+//! [`crate::verify_run`]
 //! checks a closed journaled run as any other. A run with no `manifest.bin` is
 //! **unclosed**: [`crate::run::verify_unclosed`] rebuilds its logs from the
 //! journal up to the last whole checkpoint. A run that died between writing
@@ -58,14 +60,16 @@
 //! # Write order and what a crash leaves
 //!
 //! A record is one write followed by one `fdatasync`; the next record is not
-//! begun before that returns. So every whole record in the file reached the
-//! disk, and a kill at any point leaves at most one torn record, which the
-//! reader drops and counts; the file is left as it is. A power cut can also
-//! leave the file grown past what reached the disk, so zeros to the end of
-//! the file, however many, are part of that torn record. A record is not
-//! taken for torn when a whole checkpoint that belongs after it stands
-//! further on (the one that follows the last one read, or a later one at the
-//! end of the file): that is damage, and it is refused. Revision 1 synced each log file before the
+//! begun before that returns. So every record before the last reached the
+//! disk, and a kill at any point leaves at most one torn record, at the end.
+//! The reader drops it and counts it; the file is left as it is. A power cut
+//! can leave the file grown past what reached the disk (zeros to the end) or
+//! a block of the last record not written, its checkpoint whole or not: the
+//! last record is dropped whatever is wrong with it. A damaged record is not
+//! the last, and is refused, when a later checkpoint stands where its lengths
+//! put it, or bytes follow the record's end and its own checkpoint is
+//! nowhere.
+//! Revision 1 synced each log file before the
 //! checkpoint that counted it (up to six syncs a step): the guarantee is the
 //! same, the order is now within one file.
 //!
@@ -100,13 +104,18 @@
 //!   journal header is named as revision 1 and not read.
 
 use crate::policy::refuse;
+use crate::record::ForwardLog;
 use crate::run::{RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS};
 use crate::run::{FILE_REGULATOR, MANIFEST_LEN};
+use om_core::CoreLog;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_regulator::RegulatorLog;
+use om_sched::{DecisionLog, InputLog};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{copy, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The journal file (its name is revision 1's, which held checkpoints only).
@@ -266,8 +275,9 @@ pub struct Checkpoints {
     /// checkpoint `k`.
     pub starts: Vec<u64>,
     pub ends: Vec<u64>,
-    /// Bytes after the last whole record: a record the run was writing when
-    /// it stopped. Zero when it stopped between records.
+    /// Bytes after the last record kept: a record the run was writing when
+    /// it stopped, or a damaged last one. Zero when it stopped between
+    /// records.
     pub torn_bytes: usize,
 }
 
@@ -286,16 +296,16 @@ pub fn read_checkpoints(dir: &Path) -> Result<Checkpoints, OmError> {
     read_journal(dir).map(|j| j.checkpoints)
 }
 
-/// Reads `checkpoints.log` and rebuilds the logs it holds. A short last
-/// record, or a last one whose checkpoint fails its own digest with nothing
-/// but zeros after it, is a write the run did not finish: it is dropped and
-/// counted. Anything wrong before it is refused by name: an edit, not a
-/// crash. The checkpoints must chain,
-/// their counts must not fall, and each checkpoint's lengths must be its
-/// logs' bytes so far.
+/// Reads `checkpoints.log` and rebuilds the logs it holds. The last record,
+/// however it is damaged (cut short, a checkpoint that fails its own digest,
+/// frames that are not the ones its checkpoint names), is dropped and
+/// counted: it is a write the run did not finish, or reads as one. A damaged
+/// record that another was begun after is refused by name. The checkpoints
+/// must chain, their counts must not fall, and each checkpoint's lengths must
+/// be its logs' bytes so far.
 pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
     let site = "drive.checkpoint";
-    let bytes = fs::read(dir.join(FILE_CHECKPOINTS)).map_err(|e| {
+    let bytes = read_regular(&dir.join(FILE_CHECKPOINTS)).map_err(|e| {
         refuse(
             site,
             "cannot read the journal",
@@ -354,6 +364,7 @@ pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
         log.extend_from_slice(&bytes[len_end..end]);
         at = end;
     }
+    let header_lens: [usize; 5] = std::array::from_fn(|k| logs[k].len());
     let mut all: Vec<Checkpoint> = Vec::new();
     let (mut starts, mut ends) = (Vec::new(), Vec::new());
     let mut torn_bytes = 0usize;
@@ -372,83 +383,86 @@ pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
         let need = RECORD_PREFIX_LEN
             .saturating_add(frames)
             .saturating_add(CHECKPOINT_LEN);
-        if rest < need {
-            torn_bytes = rest;
-            break;
-        }
-        let cp_at = at + RECORD_PREFIX_LEN + frames;
-        let c = match Checkpoint::decode(&bytes[cp_at..cp_at + CHECKPOINT_LEN], cp_at) {
-            Ok(c) => c,
-            // A last record whose checkpoint is wrong, with nothing or zeros
-            // after it: the write was cut (a block that reached the disk only
-            // in part, or a file grown before its bytes did).
-            Err(_) if zeros(&bytes[at + need..]) => {
-                torn_bytes = rest;
-                break;
-            }
-            Err(e) => return Err(e),
-        };
-        let (want_seq, want_prev) = following(all.last());
-        if c.seq != want_seq || c.prev != want_prev {
-            return Err(refuse(
-                site,
-                "a checkpoint does not follow the one before it",
-                format!(
-                    "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, expected_seq={want_seq}, prev={}, expected_prev={want_prev}",
-                    c.seq, c.prev
-                ),
-            ));
-        }
-        if let Some(p) = all.last() {
-            let (a, b) = (p.manifest.counts, c.manifest.counts);
-            let pairs = [
-                (a.inputs, b.inputs),
-                (a.decisions, b.decisions),
-                (a.core_entries, b.core_entries),
-                (a.regulator_receipts, b.regulator_receipts),
-                (a.forward_records, b.forward_records),
-            ];
-            if pairs.iter().any(|(x, y)| y < x) {
-                return Err(refuse(
-                    site,
-                    "a checkpoint counts less than the one before it",
-                    format!("file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}", c.seq),
-                ));
-            }
-        }
-        let mut from = at + RECORD_PREFIX_LEN;
-        for (k, log) in logs.iter_mut().enumerate() {
-            log.extend_from_slice(&bytes[from..from + tails[k]]);
-            from += tails[k];
-            if log.len() as u64 != c.lengths[k] {
-                return Err(refuse(
-                    site,
-                    "a checkpoint's length is not its log's bytes so far",
-                    format!(
-                        "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, log={}, bytes={}, checkpoint={}",
-                        c.seq,
-                        LOG_FILES[k],
-                        log.len(),
-                        c.lengths[k]
-                    ),
-                ));
-            }
-        }
-        starts.push(at as u64);
-        at = cp_at + CHECKPOINT_LEN;
-        ends.push(at as u64);
-        all.push(c);
-    }
-    if torn_bytes > 0 {
         let (seq, prev) = following(all.last());
-        if let Some(found) = whole_from(&bytes, at, seq, prev) {
-            return Err(refuse(
-                site,
-                "a whole checkpoint stands after the bytes that read as a cut write",
-                format!(
-                    "file={FILE_CHECKPOINTS}, offset={found}, unread_from={at}, expected_seq={seq}"
-                ),
-            ));
+        // Where a later record can be looked for, and why this one is not
+        // whole (`None`: the file ends before it does).
+        let mut search = at;
+        let why = if rest < need {
+            None
+        } else {
+            let cp_at = at + RECORD_PREFIX_LEN + frames;
+            match Checkpoint::decode(&bytes[cp_at..cp_at + CHECKPOINT_LEN], cp_at) {
+                Ok(c) => {
+                    follows(all.last(), &c, cp_at)?;
+                    // The checkpoint stands where the lengths say: nothing
+                    // inside the frames is taken for a later one.
+                    search = at + need;
+                    let short = (0..5).find(|&k| (logs[k].len() + tails[k]) as u64 != c.lengths[k]);
+                    let Some(k) = short else {
+                        let mut from = at + RECORD_PREFIX_LEN;
+                        for (log, tail) in logs.iter_mut().zip(tails) {
+                            log.extend_from_slice(&bytes[from..from + tail]);
+                            from += tail;
+                        }
+                        starts.push(at as u64);
+                        at += need;
+                        ends.push(at as u64);
+                        all.push(c);
+                        continue;
+                    };
+                    Some(refuse(
+                        site,
+                        "a checkpoint's length is not its log's bytes so far",
+                        format!(
+                            "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, log={}, bytes={}, checkpoint={}",
+                            c.seq,
+                            LOG_FILES[k],
+                            logs[k].len() + tails[k],
+                            c.lengths[k]
+                        ),
+                    ))
+                }
+                Err(e) => Some(e),
+            }
+        };
+        let so_far: [u64; 5] = std::array::from_fn(|k| logs[k].len() as u64);
+        let stands = standing(&bytes, at, search, seq, prev, so_far);
+        // Bytes after the end the record claims, with its own checkpoint
+        // nowhere: another record was begun after it.
+        let begun = rest >= need && !zeros(&bytes[at + need..]) && !stands.own;
+        if stands.later.is_some() || begun {
+            return Err(why.unwrap_or_else(|| {
+                refuse(
+                    site,
+                    "a whole checkpoint stands after the bytes that read as a cut write",
+                    format!(
+                        "file={FILE_CHECKPOINTS}, offset={}, unread_from={at}, expected_seq={seq}",
+                        stands.later.unwrap_or(at)
+                    ),
+                )
+            }));
+        }
+        torn_bytes = rest;
+        break;
+    }
+    // A record whose checkpoint is whole can still have lost a block of its
+    // frames. It is the last one when nothing but zeros follows it, and the
+    // loss is its own when the logs without it have the heads before it.
+    if let Some(last) = all.last().copied() {
+        let end = ends[ends.len() - 1] as usize;
+        if zeros(&bytes[end..]) && !heads_hold(&logs, None, &last) {
+            let before = all.len().checked_sub(2).map(|k| all[k]);
+            if before.is_none_or(|b| heads_hold(&logs, Some(b.lengths), &b)) {
+                let lengths = before.map(|b| b.lengths);
+                for (k, log) in logs.iter_mut().enumerate() {
+                    let header = header_lens[k];
+                    log.truncate(lengths.map_or(header, |l| l[k] as usize));
+                }
+                torn_bytes = bytes.len() - starts[starts.len() - 1] as usize;
+                all.pop();
+                starts.pop();
+                ends.pop();
+            }
         }
     }
     Ok(JournalRead {
@@ -467,26 +481,149 @@ fn following(last: Option<&Checkpoint>) -> (u64, Digest32) {
     last.map_or((0, Digest32::ZERO), |p| (p.seq + 1, p.digest()))
 }
 
+/// A whole checkpoint where the next one belongs: it chains from the one
+/// before and counts no less.
+fn follows(last: Option<&Checkpoint>, c: &Checkpoint, cp_at: usize) -> Result<(), OmError> {
+    let site = "drive.checkpoint";
+    let (want_seq, want_prev) = following(last);
+    if c.seq != want_seq || c.prev != want_prev {
+        return Err(refuse(
+            site,
+            "a checkpoint does not follow the one before it",
+            format!(
+                "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, expected_seq={want_seq}, prev={}, expected_prev={want_prev}",
+                c.seq, c.prev
+            ),
+        ));
+    }
+    if let Some(p) = last {
+        let (a, b) = (p.manifest.counts, c.manifest.counts);
+        let pairs = [
+            (a.inputs, b.inputs),
+            (a.decisions, b.decisions),
+            (a.core_entries, b.core_entries),
+            (a.regulator_receipts, b.regulator_receipts),
+            (a.forward_records, b.forward_records),
+        ];
+        if pairs.iter().any(|(x, y)| y < x) {
+            return Err(refuse(
+                site,
+                "a checkpoint counts less than the one before it",
+                format!("file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}", c.seq),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn zeros(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| *b == 0)
 }
 
-/// Where, at `from` or later, a whole checkpoint stands that a cut write
-/// cannot leave behind: the one of count `seq` that chains from `prev`, or a
-/// later one with nothing but zeros after it. A checkpoint inside the bytes
-/// of a log (a request's salt is any bytes a caller likes) is neither.
-fn whole_from(bytes: &[u8], from: usize, seq: u64, prev: Digest32) -> Option<usize> {
-    let tail = bytes.get(from..)?;
-    tail.windows(CHECKPOINT_LEN)
-        .enumerate()
-        .filter(|(_, w)| w.starts_with(CHECKPOINT_MAGIC))
-        .find(|(k, w)| {
-            Checkpoint::decode(w, from + k).is_ok_and(|c| {
-                (c.seq == seq && c.prev == prev)
-                    || (c.seq > seq && zeros(&tail[k + CHECKPOINT_LEN..]))
-            })
-        })
-        .map(|(k, _)| from + k)
+/// The whole checkpoints found behind a record that is not whole.
+struct Standing {
+    /// The record's own checkpoint, with nothing but zeros after it.
+    own: bool,
+    /// One that shows a record was begun after it, and where it stands.
+    later: Option<usize>,
+}
+
+/// Looks from byte `from` for the checkpoints of the record that starts at
+/// `at` and of those after it: the one of count `seq` chains from `prev`, and
+/// a checkpoint stands only where the bytes its lengths say the logs gained
+/// since `so_far`, and the records before it, put it. So a checkpoint among
+/// the bytes of a log (a request's salt is any bytes its sender likes) is not
+/// taken for one of the journal's. Before the first record is read any whole
+/// checkpoint counts.
+fn standing(
+    bytes: &[u8],
+    at: usize,
+    from: usize,
+    seq: u64,
+    prev: Digest32,
+    so_far: [u64; 5],
+) -> Standing {
+    let mut found = Standing {
+        own: false,
+        later: None,
+    };
+    let Some(tail) = bytes.get(from..) else {
+        return found;
+    };
+    for (k, w) in tail.windows(CHECKPOINT_LEN).enumerate() {
+        if !w.starts_with(CHECKPOINT_MAGIC) {
+            continue;
+        }
+        let here = from + k;
+        let Ok(c) = Checkpoint::decode(w, here) else {
+            continue;
+        };
+        let Some(between) = c.seq.checked_sub(seq) else {
+            continue;
+        };
+        let gained = c
+            .lengths
+            .iter()
+            .zip(so_far)
+            .try_fold(0u64, |sum, (now, was)| {
+                sum.checked_add(now.checked_sub(was)?)
+            });
+        let put = gained.and_then(|g| {
+            g.checked_add(between.checked_mul(CHECKPOINT_LEN as u64)?)?
+                .checked_add((between.checked_add(1)?).checked_mul(RECORD_PREFIX_LEN as u64)?)
+        });
+        // With no record read, the log headers are all that says where a
+        // checkpoint belongs, and they may be what is damaged. The first
+        // record is written before any request, so it holds no salt.
+        if seq > 0 && put != Some((here - at) as u64) {
+            continue;
+        }
+        if between > 0 {
+            found.later = Some(here);
+        } else if c.prev == prev {
+            if zeros(&bytes[here + CHECKPOINT_LEN..]) {
+                found.own = true;
+            } else {
+                found.later = Some(here);
+            }
+        }
+        if found.later.is_some() {
+            break;
+        }
+    }
+    found
+}
+
+/// Whether the logs, cut to `lengths` when given, have the heads `c` names.
+fn heads_hold(logs: &[Vec<u8>; 5], lengths: Option<[u64; 5]>, c: &Checkpoint) -> bool {
+    let log = |k: usize| {
+        let whole = &logs[k][..];
+        lengths.map_or(whole, |l| &whole[..l[k] as usize])
+    };
+    let heads = c.manifest.heads;
+    InputLog::decode_verified(log(0), heads.input).is_ok()
+        && DecisionLog::decode_verified(log(1), heads.decision).is_ok()
+        && CoreLog::decode_verified_unclosed(log(2), heads.core).is_ok()
+        && RegulatorLog::decode_verified(log(3), heads.regulator).is_ok()
+        && ForwardLog::decode_verified(log(4), heads.forward).is_ok()
+}
+
+/// The bytes of a run's file. Only a regular file is read: a pipe under its
+/// name would be waited on.
+pub(crate) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// What the driver hands the writer for one checkpoint: the frames its four

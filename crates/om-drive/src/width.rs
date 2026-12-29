@@ -51,6 +51,16 @@
 //! step. Counting that time needs a new value in the input log or a new
 //! meaning of `encode_ns`, so a new version of this policy.
 //!
+//! A second limit (audit of 2026-12-29, not changed). Version 4 measures a
+//! width only by a step that ran as many rows. While the pool has too few
+//! pages for that many sequences, the answered width is never measured, so
+//! nothing replaces it, whatever the steps of fewer rows cost. On the CPU
+//! reference engine (40 requests of 8 prompt and 16 new tokens, 4 running,
+//! pages of 4 tokens, one row the cheapest) a pool of 8 pages was answered
+//! width 4 at 498 of 526 asks and no step ran 4 rows; a pool of 64 pages was
+//! answered width 1 at 610 of 615. Leaving such an answer needs a new
+//! version of this policy too.
+//!
 //! The rules text. [`om_sched::Policy::rules`] answers a `&'static str`,
 //! so the width policy's text (its own rules, then the wrapped policy's) is
 //! built once per distinct text and leaked: bounded by the distinct wrapped

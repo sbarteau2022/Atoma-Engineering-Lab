@@ -29,9 +29,23 @@ The table above is the code as it was read. Fixed since:
 - DRV-3 is not changed. The limit and its numbers stand in the module note of `width.rs`; the owner decides.
 - The crate denies float arithmetic. The one place that did float arithmetic for itself (`price.rs`, rounding a price to hundredths) is integer now, and rounds an exact half up every time.
 
-A1 and A2 of the predictions held: 38,618 cut and zero-filled journals and 20,898 flipped bytes, none read as a shorter run. A3 and A4 need the GitHub M1 runner and are not measured.
+A1 and A2 of the predictions held, measured again after the review: 39,333 cut and zero-filled journals and 20,496 flipped bytes before the last record, none read as a shorter run. A3 and A4 need the GitHub M1 runner and are not measured. All numbers are in `evidence/crate-audit/om-drive/RESULTS.txt`.
 
-**Limit of DRV-2.** Damage to the last record still reads as a cut write: nothing stands behind it to tell the two apart.
+## The independent review (2026-12-29)
+
+| Id | Finding | Now |
+|---|---|---|
+| R1 | A kill while `manifest.bin` was written left a part file, and the run was then refused as closed. | The manifest is written under `manifest.bin.part`, synced and renamed without replacing. A manifest that does not decode, beside a journal, is read as unclosed. |
+| R2 | `verify_run` depends on the build and machine that verify. | Said in its doc; a difference of holes is refused as "recorded by another build or machine". No format change. |
+| R3 | `fcfs-lane+width` keeps an answered width that the pages never let a step reach. | Not changed: a limit in `width.rs` beside DRV-3, with numbers. It needs a new policy version. |
+| R4 | The last record with lost frames refused the whole run; a damaged tail length in it was refused. | The last record is dropped however it is damaged; a damaged record that another was begun after is refused. |
+| R5 | A checkpoint made up inside a request's salt could make a cut run unreadable. | A later checkpoint counts only where the lengths it states put it. |
+| R6 | Dropping a `TokenStream` waited for room in a full ingress. | It does not wait; the driver takes what was noted beside the channel. |
+| R7 | The flip test read only the checkpoints. | It verifies the run too. |
+| R8 | A decision log with a plan of no rows made `row_costs` divide by zero; a pipe as a run's file was waited on. | Both refused by name. |
+| R9 | The s390x digest difference. | No byte-order fault: the substrate probe does not name s390x. The test states a machine where no accelerator probe exists; no crate code changed for it. |
+
+**Limits of R4 and R5.** Damage to the last record reads as a cut write: nothing stands behind it to tell the two apart. So an edit inside the last record of a dead run is dropped, not refused; `om-harness-model`'s system gate planted its input log fault there, and now plants it in the record before and checks that the last is dropped and counted.
 
 **Checked and not a fault.**
 - A `times.log` of version 1 seals: the om-seal fixture's server log is version 1, and the 14 tests of `om-seal/tests/seal.rs` pass on it.
@@ -41,9 +55,7 @@ A1 and A2 of the predictions held: 38,618 cut and zero-filled journals and 20,89
 - A run that fails while its files are written: no manifest, so nothing is read as a closed run, and the journal is still there (read in code, not run).
 - `token_budget = max_new - generated` in the recorder can only go below zero if the scheduler oversteps `max_new` (read in code, not run).
 
-**Suspected, not shown.** `attach_journal` leaves the journal attached with no step checkpoints if `times.log` cannot be made afterwards (needs a disk fault). The two log readers in `ledger.rs` read a file of any size.
-
-**Not fixed, found while checking.** On s390x (big-endian, under qemu) `the_digests_of_what_did_not_change_are_the_base_commits` gets another forward log head (`e2dbc234…`, expected `cf33a724…`), before and after these changes. The other 11 tests of `tests/activation.rs` and the 16 of `tests/journal.rs` pass there; on aarch64 both files pass whole. The cause was not looked for. It stands against a two-architecture certificate for this crate.
+**Suspected, not shown.** `attach_journal` leaves the journal attached with no step checkpoints if `times.log` cannot be made afterwards (needs a disk fault). The two log readers in `ledger.rs` read a file of any size (only a regular file now). `om_seal` `ServerRun::open_unclosed` still refuses a run that holds a manifest left in part by the old writer (another crate).
 
 **Depends on open pull requests.** 324 rewrites the restore writer (`restore.rs`, `driver.rs`, `pipeline.rs`, two tests); nothing above is in those files' restore paths, and none of the planned changes needs them. 328 adds one field to a test in `record.rs` and to `tests/mlx_fixture`. 326 does not touch this crate.
 

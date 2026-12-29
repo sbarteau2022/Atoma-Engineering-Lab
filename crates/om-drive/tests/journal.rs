@@ -999,10 +999,23 @@ fn every_cut_and_flipped_byte_of_a_journal_is_never_read_as_a_shorter_run() {
             let mut bytes = whole.clone();
             bytes[at] ^= x;
             replace(&path, &bytes);
-            if let Ok(got) = read_checkpoints(&run) {
-                let least = if at < last { count } else { count - 1 };
-                if got.all.len() < least {
-                    wrong.push((at, x, got.all.len()));
+            let got = read_checkpoints(&run).map(|c| c.all.len());
+            if at < last {
+                // Refused, or nothing lost and then the run is refused.
+                if got.is_ok_and(|n| {
+                    n < count || (x == 0xff && verify_unclosed(&run, &f.spec, None).is_ok())
+                }) {
+                    wrong.push((at, x));
+                }
+            } else {
+                // The last record, however damaged, is dropped and counted.
+                // One mask is replayed: the replays are what take the time.
+                let dropped = x != 0xff
+                    || verify_unclosed(&run, &f.spec, None).is_ok_and(|u| {
+                        u.checkpoints == count - 1 && u.torn_checkpoint_bytes == bytes.len() - last
+                    });
+                if got.ok() != Some(count - 1) || !dropped {
+                    wrong.push((at, x));
                 }
             }
         }
@@ -1013,4 +1026,171 @@ fn every_cut_and_flipped_byte_of_a_journal_is_never_read_as_a_shorter_run() {
         wrong.len(),
         &wrong[..wrong.len().min(5)]
     );
+}
+
+/// A manifest a kill left in part (by the writer before it wrote under
+/// another name) does not make the run a closed one.
+#[test]
+fn a_part_manifest_beside_the_journal_leaves_the_run_unclosed() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-part-manifest");
+    let run = small_journal(&f, &dir);
+    let want = verify_unclosed(&run, &f.spec, None).unwrap();
+    for name in [FILE_MANIFEST, "manifest.bin.part"] {
+        for bytes in [&b""[..], &b"om-drive-run-manifest"[..], &[0; 389][..]] {
+            let _ = fs::remove_file(run.join(FILE_MANIFEST));
+            fs::write(run.join(name), bytes).unwrap();
+            let got = verify_unclosed(&run, &f.spec, None)
+                .unwrap_or_else(|e| panic!("{name}, {} bytes: {e}", bytes.len()));
+            assert_eq!(got, want);
+        }
+    }
+}
+
+/// The manifest takes its name only once it is whole: the directory sees it
+/// renamed in, never created and then filled.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_manifest_is_renamed_to_its_name_and_never_written_under_it() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-rename");
+    for journal in [true, false] {
+        let run = dir.file(if journal { "journaled" } else { "plain" });
+        fs::create_dir_all(&run).unwrap();
+        let watch = inotify::init(CreateFlags::NONBLOCK).unwrap();
+        inotify::add_watch(&watch, &run, WatchFlags::CREATE | WatchFlags::MOVED_TO).unwrap();
+        let mut d = open(&f, Shape::small(), Mode::Shadow);
+        if journal {
+            d.attach_journal(&run, 1).unwrap();
+        }
+        d.submit(request(1, prompt(1, 5), 3)).unwrap();
+        d.run_until_idle().unwrap();
+        d.finish(&run).unwrap();
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = inotify::Reader::new(&watch, &mut buf);
+        let mut seen = Vec::new();
+        while let Ok(e) = events.next() {
+            if e.file_name()
+                .is_some_and(|n| n.to_bytes() == FILE_MANIFEST.as_bytes())
+            {
+                seen.push(e.events());
+            }
+        }
+        assert_eq!(seen, [ReadFlags::MOVED_TO], "journal={journal}");
+        assert!(!run.join("manifest.bin.part").exists());
+    }
+}
+
+/// A record whose checkpoint is whole but whose frames did not all reach the
+/// disk is a write that did not finish.
+#[test]
+fn a_last_record_with_a_lost_block_of_frames_is_dropped() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-lost-block");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let mut bytes = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    let start = cps.starts[count - 1] as usize + RECORD_PREFIX_LEN;
+    let end = cps.ends[count - 1] as usize - CHECKPOINT_LEN;
+    assert!(end > start, "the last record holds frames");
+    bytes[start..end].fill(0);
+    replace(&path, &bytes);
+    let got = verify_unclosed(&run, &f.spec, None).unwrap();
+    assert_eq!(got.checkpoints, count - 1);
+    assert_eq!(
+        got.torn_checkpoint_bytes,
+        bytes.len() - cps.starts[count - 1] as usize
+    );
+}
+
+/// A record that was begun after a damaged one shows the damaged one was not
+/// the last, though the later one was cut.
+#[test]
+fn a_damaged_record_with_a_cut_one_after_it_is_refused() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-damaged-then-cut");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    // The checkpoint of the last record but one, and its first tail length.
+    let cp = cps.ends[count - 2] as usize - 1;
+    let tail = cps.starts[count - 2] as usize + 1;
+    for at in [cp, tail] {
+        for keep in [1, 45, CHECKPOINT_LEN] {
+            let mut bytes = whole[..cps.starts[count - 1] as usize + keep].to_vec();
+            bytes[at] ^= 0xff;
+            replace(&path, &bytes);
+            read_checkpoints(&run)
+                .map(|c| c.all.len())
+                .expect_err(&format!("at={at}, keep={keep}"));
+        }
+    }
+}
+
+/// A request's salt is any bytes its sender likes, a checkpoint of their own
+/// making among them.
+#[test]
+fn a_checkpoint_inside_a_request_s_salt_does_not_make_a_cut_run_unreadable() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-salt");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 0);
+    d.submit(request(1, prompt(1, 5), 3)).unwrap();
+    d.run_until_idle().unwrap();
+    written(&d);
+    let before = read_checkpoints(&run).unwrap();
+    let mut made = before.all[0];
+    made.seq = 1000;
+    let salt = made.encode();
+    let mut r = request(2, prompt(2, 5), 3);
+    r.cache_salt = salt.clone();
+    d.submit(r).unwrap();
+    d.run_until_idle().unwrap();
+    drop(d);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let at = whole.windows(salt.len()).position(|w| w == salt).unwrap();
+    for zeros in [0, 4096] {
+        let mut bytes = whole[..at + salt.len()].to_vec();
+        bytes.resize(bytes.len() + zeros, 0);
+        replace(&path, &bytes);
+        let got =
+            verify_unclosed(&run, &f.spec, None).unwrap_or_else(|e| panic!("zeros={zeros}: {e}"));
+        assert_eq!(got.checkpoints, before.all.len(), "zeros={zeros}");
+    }
+}
+
+/// A pipe where a file of the run should be is refused, not waited on.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_a_run_directory_is_refused_and_not_waited_on() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-pipe");
+    for name in [FILE_CHECKPOINTS, FILE_FAULT] {
+        let run = dir.file(name);
+        let mut d = journaled(&f, 1, &run, 0);
+        d.submit(request(1, prompt(1, 5), 3)).unwrap();
+        d.run_until_idle().unwrap();
+        drop(d);
+        let _ = fs::remove_file(run.join(name));
+        let made = std::process::Command::new("mkfifo")
+            .arg(run.join(name))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spec = f.spec.clone();
+        let at = run.clone();
+        std::thread::spawn(move || tx.send(verify_unclosed(&at, &spec, None).map(|_| ())));
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|e| panic!("{name}: the read waits ({e})"));
+        let e = got.unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{name}: {e}");
+    }
 }
