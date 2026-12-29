@@ -29,7 +29,7 @@ FLAGS=(-std=c++20 -O1 -Wall -Wextra -Werror -pthread -DRT_TESTING -DRT_HAVE_MLX_
 LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$OM_MLX_ROOT/lib" -Wl,--wrap="$SYMBOL")
 STEP="rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp"
 
-for suite in test_qmv_rows test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn metal_text_paged test_mlx_step_program test_mlx_fx_step; do
+for suite in test_qmv_rows test_mlx_gdn_one test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn metal_text_paged test_mlx_step_program test_mlx_fx_step; do
     case "$suite" in metal_text_paged) srcs=rt_paged_sdpa.cpp ;; test_mlx_step_program | test_mlx_fx_step) srcs=$STEP ;; *) srcs="" ;; esac
     files=(native/rt/tests/metal_text_capture.cpp "native/rt/tests/$suite.cpp")
     for s in $srcs; do files+=("native/rt/$s"); done

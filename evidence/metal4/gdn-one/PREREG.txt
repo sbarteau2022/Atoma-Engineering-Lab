@@ -43,3 +43,9 @@ Decision written before the run
   G3 fails: the run is not deterministic; the cause is found first.
 Not covered: speed (PR-GDN-M1's), prompts over 1,024 ids in Part A, other models, a real M1, and the kernel together with
 the row kernels of PR 326.
+
+Added 2026-12-29 03:15Z, before any result of Part A or B was read
+  Part C  native/rt/tests/test_mlx_gdn_one.cpp on the hosted M1 (paged-suite.yml): each of 2 to 16 rows has the bits of its
+          sequence alone, on values spread over many powers of two; output within 1 % and state within 1e-5 of MLX's
+          largest value; calls the kernel is not cut for are refused. The gate also compiles its text now, as every kernel's.
+  G6  Part C passes. 95 %. A differing row reads as G4's failure.
