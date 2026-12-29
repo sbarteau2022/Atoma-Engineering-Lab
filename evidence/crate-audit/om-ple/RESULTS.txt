@@ -45,8 +45,6 @@ MATH: no float in the crate's src (clippy::float_arithmetic is denied, scripts/c
 pass on ARM64 and on big-endian s390x (crate_bits.sh om-ple --lib). The tests over sockets were not run there, so no more than that is
 claimed.
 
-LIMITS, stated: the server listens on every interface with no password and no TLS, as the kit's container needs; idle connections can fill
-the 64 places for a minute. A key inside a reply that is read without fault is not taken out of it, and a tool name an endpoint gives is cut
-to 64 characters before anything looks at it. A reader's output is bounded when it is taken in, not while it is written to disk. A search's
+LIMITS, stated: the server listens on every interface with no password and no TLS, as the kit's container needs. A reader's output is bounded when it is taken in, not while it is written to disk. A search's
 exit code is that of the last program of its pipe. Where two answers name the elements of a list in different ways, their values are said to
 be in one and not the other.

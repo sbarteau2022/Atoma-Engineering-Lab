@@ -41,7 +41,7 @@ Call graph: `graph.txt` beside this file (its header names the graph it was cut 
 - R5: a duration that cannot be written is a warning; `verify` passes over `timings.log` only when it is not there.
 - R6: the new `relay.head` and the exchange files are synced before they are named, then their folders. Seen with strace: the code before synced `relay.log` alone. A crash still leaves a line ahead of the head or part of a line, and `verify` names each.
 - R7: `auth-verify --head` with `--without-head` is refused.
-- R8: every read by name in the crate's own code is of a regular file, bounded where no honest file is large. `mlx.rs` is not touched (another pull request changes it): its one such read stays.
+- R8: every read by name in the crate's own code is of a regular file, bounded where no honest file is large. The reads of `mlx.rs` are in its tests.
 - R9: a member given twice is found with a set past 32 members, as om-json does.
 - R10: a client is told what failed and not where; the paths go to the server's error output.
 - R11: "four logs" is five; `EdgeLog::by_ticket` and `by_edge_id`, used by tests alone, are gone.

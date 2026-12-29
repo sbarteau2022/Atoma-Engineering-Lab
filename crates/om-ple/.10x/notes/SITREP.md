@@ -53,7 +53,7 @@ Givens and the second route compare with `om_calc::Rat`.
 
 **Predictions.** A1: 100,000 changed reply bodies (9,676 accepted) and 100,000 changed argument texts (28,163 were JSON and reached a reader), no panic. A2: 3,315 accepted packages with 4,462 paths, none under `/tmp/packets` or `/scratch`. A3: 50,000 pairs more than 1 % apart, none called one value, worked or not. A4: the largest output of the readers' test files is 2.4 MB, the largest pictures 4 KB. A5: not measured, the crate is over 3,000 lines.
 
-**Limits.** The server listens on every interface and asks no password, as the kit's container needs: on a developer's machine whoever can reach the port can spend the key with a program. 64 idle connections keep others out for the minute a first message may take. A key that a successful reply holds is not taken out of it. A reader's output is bounded when it is taken in, not while the reader writes it to disk. Not dumpable is no bound on root, and other systems than Linux have no such switch.
+**Limits.** The server listens on every interface and asks no password, as the kit's container needs: on a developer's machine whoever can reach the port can spend the key with a program.  A reader's output is bounded when it is taken in, not while the reader writes it to disk. Not dumpable is no bound on root, and other systems than Linux have no such switch.
 
 **The independent review, 2026-12-29.** Five findings in the code (R1 to R5), fixed; each and its proof are in `evidence/crate-audit/om-ple/RESULTS.txt`, the tests in `tests/limits.rs` and `tests/brigade.rs`.
 
