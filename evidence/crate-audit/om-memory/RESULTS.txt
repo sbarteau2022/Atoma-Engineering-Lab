@@ -1,0 +1,13 @@
+om-memory: results against PREREG.txt.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Measured 2026-12-29 on a shared four-core machine, debug builds with the `edge` feature.
+
+A1  holds after a change.  2,000 entries, 22 files, 88 damages: 0 panics reach the caller. The first run had 1 (a panic in the
+    engine's search thread, out of a recall); every call into the engine is now caught, not only the load. Of the 88: 52 refused
+    at open, 3 refused later, 31 intact, 2 lost entries without a word (mutable_id_tracker.versions cut in half or emptied, MEM-1).
+A2  holds.  0 recalls in that sweep returned a summary that was never committed.
+A3  holds.  200,000 random summaries, queries and source lists: no panic (166,088 accepted, 33,912 refused).
+A4  see the hand-back: planted faults were run after this file was written, or left to GitHub.
+
+The new tests of the two faults failed on the old code. crate_bits.sh om-memory passes on aarch64 and s390x (the digests, without
+the engine). om-hosted's tests and om-harness-model's with `edge` pass.

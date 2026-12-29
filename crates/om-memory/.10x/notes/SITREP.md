@@ -24,3 +24,20 @@ Damage sweep for MEM-1 and MEM-2: 20 entries, each of 24 files with its first 64
 **Unused outside tests.** `Memory::withdraw`, `verify`, `optimize`, `len`, `is_empty`. None is proposed for deletion: withdrawal by receipt is what the crate is kept for, and it has no command yet.
 
 **Open for the owner.** MEM-1 needs a record of our own (a count and a sum of the entry ids, written with each commit), which is a change of the directory's format and of `SCHEMA_VERSION`, or it stays a stated limit of the engine.
+
+## After the fixes (2026-12-29)
+
+Results against the predictions: `evidence/crate-audit/om-memory/RESULTS.txt`.
+
+MEM-2: a panic of the engine, at open or in a later call, is a refusal that names the folder and keeps the engine's words; after
+one the `Memory` refuses every call. MEM-3: the head of the crate is corrected. MEM-4: at most 4096 distinct sources (a shard
+holding an entry with more is now refused on read). A withdrawal is flushed before it returns, and the folder is synced after the
+identity record is renamed into it; no test can show the second.
+
+MEM-1 is a stated limit. Counting the engine's mappings against its versions before it opens would refuse a sound folder: a flush
+writes the mappings first and the versions last (the engine's `segment/entry.rs`), and its log repairs what a crash between them
+leaves. The smallest change that would tell: a file beside the identity record holding the count of entries and the sum of their
+content digests modulo 2^256, rewritten and synced after the engine is flushed at each commit and withdrawal; `open` and `verify`
+refuse a shard that holds less. It adds a flush and two syncs to each commit, and is an owner decision.
+
+Seen in the sweep and not a fault of the answers: a damaged file can also make `commit`, `recall` or `verify` refuse later.

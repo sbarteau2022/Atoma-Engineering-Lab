@@ -646,3 +646,82 @@ fn a_summary_with_no_indexable_terms_is_refused_at_commit() {
     assert!(message(&err).contains("no indexable terms"), "{err:?}");
     assert_eq!(memory.len().unwrap(), 0);
 }
+
+/// Every file called `name` under `dir`.
+fn files_named(dir: &Path, name: &str, found: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files_named(&p, name, found);
+        } else if p.file_name().is_some_and(|n| n == name) {
+            found.push(p);
+        }
+    }
+}
+
+#[test]
+fn a_shard_file_the_engine_panics_on_is_refused_by_folder_and_words() {
+    for name in ["mutable_id_tracker.mappings", "status.dat"] {
+        let dir = TempDir::new("fault-panic");
+        {
+            let mut memory = open(dir.path()).unwrap();
+            fill(&mut memory, 20, 10);
+        }
+        let mut found = Vec::new();
+        files_named(dir.path(), name, &mut found);
+        found.retain(|p| name != "status.dat" || p.to_string_lossy().contains("deleted"));
+        assert!(!found.is_empty(), "{name}");
+        for p in &found {
+            std::fs::write(p, b"").unwrap();
+        }
+        let err = open(dir.path()).unwrap_err();
+        let text = message(&err);
+        assert!(text.contains("panicked"), "{name}: {err:?}");
+        assert!(text.contains(&dir.path().display().to_string()), "{err:?}");
+    }
+}
+
+/// The engine writes a removal to its log at once and to its own files at a
+/// flush; only the second is synced.
+#[test]
+fn a_withdrawal_is_in_the_synced_files_when_it_returns() {
+    let dir = TempDir::new("withdraw-durable");
+    let mut memory = open(dir.path()).unwrap();
+    fill(&mut memory, 4, 2);
+    memory.flush().unwrap();
+    assert_eq!(memory.withdraw(digest_of("receipt", 1)).unwrap(), 2);
+    let mut found = Vec::new();
+    files_named(dir.path(), "mutable_id_tracker.mappings", &mut found);
+    let written: Vec<u8> = found
+        .iter()
+        .flat_map(|p| std::fs::read(p).unwrap())
+        .collect();
+    for i in [2, 3] {
+        // A removal of a UUID point: the byte 4, then the id.
+        let removal = [&[4u8][..], &entry(i, 1).id().0].concat();
+        assert!(written.windows(17).any(|w| w == removal), "entry {i}");
+    }
+}
+
+#[test]
+fn a_panic_in_a_search_is_a_refusal_and_the_shard_is_not_used_again() {
+    let dir = TempDir::new("fault-search-panic");
+    {
+        let mut memory = open(dir.path()).unwrap();
+        fill(&mut memory, 2000, 50);
+    }
+    let mut found = Vec::new();
+    files_named(dir.path(), "tracker.dat", &mut found);
+    found.retain(|p| p.to_string_lossy().contains("payload_storage"));
+    assert!(!found.is_empty());
+    for p in &found {
+        let mut bytes = std::fs::read(p).unwrap();
+        bytes[..64].fill(0xff);
+        std::fs::write(p, bytes).unwrap();
+    }
+    let memory = open(dir.path()).unwrap();
+    let err = memory.recall(&corpus_query(3), 5).unwrap_err();
+    assert!(message(&err).contains("panicked"), "{err:?}");
+    let err = memory.len().unwrap_err();
+    assert!(message(&err).contains("not used again"), "{err:?}");
+}

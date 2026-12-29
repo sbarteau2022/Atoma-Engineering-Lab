@@ -154,7 +154,10 @@ impl Identity {
         file.write_all(self.encode().as_bytes()).map_err(fail)?;
         file.sync_all().map_err(fail)?;
         drop(file);
-        std::fs::rename(&tmp, dir.join(IDENTITY_FILE)).map_err(fail)
+        std::fs::rename(&tmp, dir.join(IDENTITY_FILE)).map_err(fail)?;
+        std::fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(fail)
     }
 }
 

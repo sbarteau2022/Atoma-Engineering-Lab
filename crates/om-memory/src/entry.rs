@@ -27,6 +27,10 @@ const ANSWER_SCHEME: &str = "om-memory-answer-v1";
 /// measured one.
 pub const MAX_SUMMARY_BYTES: usize = 64 * 1024;
 
+/// The most distinct sources an entry names: with 32 bytes each, twice the
+/// bytes of the longest summary. A stated limit, not a measured one.
+pub const MAX_SOURCES: usize = 4096;
+
 fn sha256(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
@@ -69,7 +73,8 @@ impl Entry {
     /// An entry, or the reason it is refused.
     ///
     /// Refused: an empty or all-blank summary; a summary longer than
-    /// [`MAX_SUMMARY_BYTES`]; a zero receipt digest; a zero source digest. An
+    /// [`MAX_SUMMARY_BYTES`]; a zero receipt digest; a zero source digest; more
+    /// than [`MAX_SOURCES`] distinct sources. An
     /// entry with no sources is allowed (a summary of the run's own reasoning
     /// has none); it still needs its receipt.
     pub fn new(
@@ -103,6 +108,12 @@ impl Entry {
         let mut sources = sources;
         sources.sort();
         sources.dedup();
+        if sources.len() > MAX_SOURCES {
+            return Err(OmError::Invalid(format!(
+                "om-memory entry: more sources than the limit (sources={}, limit={MAX_SOURCES})",
+                sources.len()
+            )));
+        }
         Ok(Entry {
             summary,
             receipt,
@@ -243,6 +254,21 @@ mod tests {
         assert!(Entry::new("  \n", d(1), vec![]).is_err());
         assert!(Entry::new("x".repeat(MAX_SUMMARY_BYTES + 1), d(1), vec![]).is_err());
         assert!(Entry::new("x".repeat(MAX_SUMMARY_BYTES), d(1), vec![]).is_ok());
+    }
+
+    #[test]
+    fn more_sources_than_the_limit_are_refused_and_repeats_do_not_count() {
+        let source = |i: usize| {
+            let mut b = [1u8; 32];
+            b[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            Digest32(b)
+        };
+        let most: Vec<_> = (0..MAX_SOURCES).map(source).collect();
+        let twice = [most.clone(), most.clone()].concat();
+        assert!(Entry::new("a summary", d(1), twice).is_ok());
+        let over: Vec<_> = (0..=MAX_SOURCES).map(source).collect();
+        let err = Entry::new("a summary", d(1), over).unwrap_err();
+        assert!(matches!(&err, OmError::Invalid(m) if m.contains("sources=4097")));
     }
 
     #[test]
