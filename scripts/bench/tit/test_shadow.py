@@ -125,3 +125,12 @@ class Shadow(unittest.TestCase):
         promoted = recall(state, [[1, 1, 1]])[0]
         self.assertEqual(base["awake"], promoted["awake"])
         self.assertNotEqual(base["extra"], promoted["extra"])
+
+    def test_markers_stay_with_their_test(self):
+        from shadow_lab import sites
+
+        log = (
+            "SHADOW-HIT-99\n---- a stdout ----\nSHADOW-HIT-1\nSHADOW-HIT-1\n"
+            "---- b stdout ----\nSHADOW-HIT-1\nSHADOW-HIT-2\n"
+        )
+        self.assertEqual(sites(log), {1: {"a", "b"}, 2: {"b"}})

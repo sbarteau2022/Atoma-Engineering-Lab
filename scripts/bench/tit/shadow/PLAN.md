@@ -46,3 +46,13 @@ either site, including a switched reference run. Exclude functions with
 no recorded coverage. Require exact name and status accounting for every
 selected test. Report the full-suite and per-site scopes separately.
 This change precedes all mutation scoring.
+
+## Exploratory audit after the primary run
+
+Rerun all 36 plans per retained learning source against its complete
+instrumented library suite. Count passing alternatives. Apply P-10 J1
+sampling to the 35 alternatives per memory in crate, source and fixed
+operator order. Compare distinct ambiguous memories detected and probes
+spent for the five standard arms, 32 offsets and rates 1/4, 1/8 and 1/16.
+An ambiguity means the suite accepts more than one operator pair. Do not
+infer a semantic defect from source divergence alone. No retuning.
