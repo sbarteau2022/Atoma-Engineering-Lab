@@ -55,11 +55,48 @@ fn tail(text: &str, most: usize) -> &str {
     &text[at..]
 }
 
-/// Runs a harness command that must succeed.
+/// Runs a harness command that must succeed and say all it has to say.
 fn must(session: &Session, command: &str, longest: u64) -> Result<String, String> {
+    let (output, cut) = ran(session, command, longest)?;
+    if cut {
+        return Err(
+            "the container cut the output of a command of the harness's own; nothing is taken from it"
+                .to_string(),
+        );
+    }
+    Ok(output)
+}
+
+/// [`must`] for a command that lists files and may be run twice: a list too
+/// long for one output is written to a file and read whole.
+fn listed(session: &Session, command: &str, longest: u64) -> Result<String, String> {
+    let (output, cut) = ran(session, command, longest)?;
+    if !cut {
+        return Ok(output);
+    }
+    let into = format!("t=$(mktemp) && {{ {command}; }} > \"$t\" && echo \"$t\"");
+    let at = must(session, &into, longest)?.trim().to_string();
+    let file = session.read_whole(&at).map_err(|e| e.to_string());
+    must(session, &format!("rm -f -- {}", quoted(&at)), 60)?;
+    let file = file?;
+    if file.truncated {
+        return Err(format!(
+            "the list of files is {} bytes long and cannot be read whole; give fewer files",
+            file.size
+        ));
+    }
+    // The list may name the file it was being written to.
+    Ok(String::from_utf8_lossy(&file.bytes)
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(&at))
+        .collect())
+}
+
+/// What a command that succeeded said, and whether that was cut.
+fn ran(session: &Session, command: &str, longest: u64) -> Result<(String, bool), String> {
     let ran = session.exec(command, longest).map_err(|e| e.to_string())?;
     if ran.exit_code == 0 && !ran.timed_out {
-        return Ok(ran.output);
+        return Ok((ran.output, ran.truncated));
     }
     Err(format!(
         "exit_code={}: {}",
@@ -89,7 +126,7 @@ pub fn sums(session: &Session, root: &str, paths: &[String]) -> Result<String, S
         return Ok(String::new());
     }
     let list = words(paths.iter().map(|p| format!("{root}{p}")));
-    let out = must(
+    let out = listed(
         session,
         &format!("for f in {list}; do if [ -e \"$f\" ]; then find -L \"$f\" -type f -exec sha256sum {{}} + ; fi; done | LC_ALL=C sort"),
         120,
@@ -107,7 +144,7 @@ pub fn state(session: &Session, workdir: &str) -> Result<Vec<String>, String> {
         "find {} -path /tmp/packets -prune -o -type f -printf '%p\\t%s %T@\\n' | LC_ALL=C sort",
         quoted(workdir)
     );
-    Ok(must(session, &command, 120)?
+    Ok(listed(session, &command, 120)?
         .lines()
         .map(str::to_string)
         .collect())
@@ -148,7 +185,7 @@ impl Opening {
             return Ok(Vec::new());
         }
         let list = words(paths.iter().cloned());
-        let found = must(
+        let found = listed(
             session,
             &format!("for f in {list}; do if [ -e \"$f\" ]; then find -L \"$f\" -path /tmp/packets -prune -o -type f -newermt @{} -printf '%p\\t%s %T@\\n'; fi; done | LC_ALL=C sort -u", self.at),
             120,
@@ -195,7 +232,7 @@ pub fn present(session: &Session, paths: &[String]) -> Result<Vec<String>, Strin
     let list = words(paths.iter().cloned());
     let command =
         format!("for f in {list}; do if [ -e \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done");
-    Ok(must(session, &command, 60)?
+    Ok(listed(session, &command, 60)?
         .lines()
         .map(str::to_string)
         .collect())
@@ -218,7 +255,7 @@ pub fn shut<'d>(session: &'d Session, paths: &[String]) -> Result<Shut<'d>, Stri
         let command = format!(
             "for f in {list}; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then {act}; fi; done"
         );
-        must(session, &command, 120)
+        listed(session, &command, 120)
     };
     let mut shut = Shut {
         session,
@@ -503,7 +540,7 @@ pub fn prepare(
 /// at or under `first` before the rest, and how many are left out of the
 /// list. The scratch folder and what Python compiled are not among them.
 pub fn files(session: &Session, root: &str, first: &[String]) -> Result<Vec<String>, String> {
-    let found = must(
+    let found = listed(
         session,
         &format!(
             "cd {} && find . \\( -path ./scratch -o -name __pycache__ -o -name .git \\) -prune -o \\( -type f -o -type l \\) -print | sort | cut -c2- | head -c 1000000",
@@ -551,7 +588,7 @@ pub fn unfit(session: &Session, packet: &Packet) -> Result<Vec<String>, String> 
         })
         .collect();
     if out.is_empty() {
-        let links = must(
+        let links = listed(
             session,
             &format!("find {} -type l", words(placed.into_iter())),
             120,

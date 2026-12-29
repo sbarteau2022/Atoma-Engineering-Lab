@@ -646,6 +646,22 @@ impl StreamPort {
             self.session.log(&format!("om-ple: {e}"));
             Failed::from(e)
         };
+        // An error of the reading below quotes a few bytes of the reply, and
+        // the key cut short is not known by its spelling. So where the reply
+        // holds the key, whole or over two events, nothing of it is quoted.
+        let unread = |mut e: ModelError, reply: &[u8]| {
+            let parts = events(reply).concat();
+            let holds = |said: &[u8]| {
+                let said = String::from_utf8_lossy(said);
+                withheld(&said) != said
+            };
+            if holds(reply) || holds(&parts) {
+                if let Some((head, _)) = e.detail.split_once("seen=") {
+                    e.detail = format!("{head}its words are left out, for they hold the key)");
+                }
+            }
+            failed(e)
+        };
         let answer = self
             .egress
             .post(body, wall, &mut seen.when, &|| self.session.over())
@@ -678,7 +694,7 @@ impl StreamPort {
             n += 1;
             format!("r{reply_number}.{}", n - 1)
         })
-        .map_err(failed)?;
+        .map_err(|e| unread(e, &answer.body))?;
         let reply = wire::parse_reply(
             &got.body,
             wire::Reading {
@@ -687,7 +703,7 @@ impl StreamPort {
                 left_form: false,
             },
         )
-        .map_err(failed)?;
+        .map_err(|e| unread(e, &got.body))?;
         self.session.usage(
             &self.settings.model,
             u64::from(reply.usage.prompt_tokens),

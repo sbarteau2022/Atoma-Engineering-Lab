@@ -7,9 +7,13 @@
 
 mod common;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use common::*;
 use om_ple::documents::Readers;
+use om_ple::session::Session;
 use om_ple::stream::assemble;
+use om_ple::workspace;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -20,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest as _;
+use tungstenite::WebSocket;
 
 /// An empty folder of this test's own.
 fn folder(name: &str) -> PathBuf {
@@ -294,4 +299,199 @@ fn many_thinking_pieces_are_joined_as_fast_as_text() {
         thinking < text * 3 + Duration::from_millis(300),
         "thinking {thinking:?}, text {text:?}"
     );
+}
+
+const LONG_KEY: &str = "sk-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGH";
+
+/// What is said of a run whose endpoint answers 200 with `body`.
+fn said_of(body: String) -> String {
+    let (base, _) = model_keyed(LONG_KEY, move |n, _| match n {
+        0 => (200, body.clone()),
+        _ => call("z", "finish", json!({"summary": "done"})),
+    });
+    let (mut ws, _) = connect_keyed(LONG_KEY, "gemini-test", &base, &[], false);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    format!("{}\n{}", seen.logs.join("\n"), seen.done)
+}
+
+/// An answer that is not JSON is quoted in part, and the part must not be of
+/// the key: at its start, further in, or split over two events.
+#[test]
+fn no_part_of_the_key_is_quoted_from_an_answer_that_is_not_json() {
+    let (one, two) = LONG_KEY.split_at(20);
+    for body in [
+        format!("data: {LONG_KEY}\n\n"),
+        format!("data: {{\"said\": {LONG_KEY}}}\n\n"),
+        format!("data: {one}\n\ndata: {two}\n\n"),
+    ] {
+        let said = said_of(body);
+        assert!(said.contains("not strict JSON"), "{said}");
+        for part in [&LONG_KEY[..12], &LONG_KEY[20..32]] {
+            assert!(!said.contains(part), "{said}");
+        }
+    }
+}
+
+/// Plays the evaluator until `done`; `run` gives what a command answers: exit
+/// code, output, whether it was cut and whether it ran out of time.
+fn play(ws: &mut WebSocket<TcpStream>, run: impl Fn(&str) -> (i32, String, bool, bool)) {
+    loop {
+        let Ok(tungstenite::Message::Text(text)) = ws.read() else {
+            return;
+        };
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        let id = frame["id"].clone();
+        match frame["type"].as_str().unwrap() {
+            "exec" => {
+                let (exit, output, cut, late) = run(frame["command"].as_str().unwrap());
+                send(
+                    ws,
+                    json!({"type": "result", "id": id, "ok": true, "exit_code": exit,
+                        "output": output, "truncated": cut, "timed_out": late}),
+                );
+            }
+            "read_file" => {
+                let bytes = std::fs::read(frame["path"].as_str().unwrap()).unwrap();
+                send(
+                    ws,
+                    json!({"type": "result", "id": id, "ok": true, "content_b64": B64.encode(&bytes),
+                        "size": bytes.len(), "truncated": false}),
+                );
+            }
+            "done" => return,
+            _ => {}
+        }
+    }
+}
+
+/// The digests of many files are more than one command's output holds.
+#[test]
+fn a_list_of_files_that_was_cut_is_read_whole() {
+    let dir = folder("many");
+    for n in 0..60 {
+        std::fs::write(dir.join(format!("f{n:02}")), format!("{n}")).unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let evaluator = std::thread::spawn(move || {
+        let stream = TcpStream::connect(address).unwrap();
+        let (mut ws, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
+        send(&mut ws, task(3600, json!([])));
+        play(&mut ws, |command| {
+            let ran = Command::new("bash")
+                .arg("-c")
+                .arg(command)
+                .output()
+                .unwrap();
+            let mut said = String::from_utf8(ran.stdout).unwrap();
+            // As the kit cuts a long output: its middle.
+            let cut = said.len() > 1000;
+            if cut {
+                said = format!("{}\n[...]\n{}", &said[..500], &said[said.len() - 500..]);
+            }
+            (ran.status.code().unwrap_or(-1), said, cut, false)
+        });
+    });
+    let (session, _, owner) = Session::serve(listener.accept().unwrap().0).unwrap();
+    let paths = vec![dir.display().to_string()];
+    let sums = workspace::sums(&session, "", &paths).unwrap();
+    assert_eq!(sums.lines().count(), 60, "{sums}");
+    assert!(sums.lines().all(|l| l.contains("/f")), "{sums}");
+    let state = workspace::state(&session, &paths[0]).unwrap();
+    assert_eq!(state.len(), 60, "{state:?}");
+    session.finish("done");
+    drop(session);
+    let _ = owner.join();
+    evaluator.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_search_that_did_not_finish_is_said_to_be_so() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call("a", "find_files", json!({"path": "/app"})),
+        _ => call("z", "finish", json!({"summary": "done"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    play(&mut ws, |command| {
+        if command.contains("head -n") {
+            (2, "/app/a\n".to_string(), true, true)
+        } else {
+            (0, "1000.5\n".to_string(), false, false)
+        }
+    });
+    let asked = asked.lock().unwrap();
+    let said = asked[1]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    for part in ["exit_code=2", "stopped after 120 s", "was cut"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+}
+
+#[test]
+fn places_that_overlap_are_each_counted() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call(
+            "a",
+            "edit_file",
+            json!({"path": "/app/f.txt", "old": "aa", "new": "b"}),
+        ),
+        _ => call("z", "finish", json!({"summary": "done"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let files = HashMap::from([("/app/f.txt".to_string(), b"xaaay\n".to_vec())]);
+    evaluate(&mut ws, files);
+    let asked = asked.lock().unwrap();
+    let said = asked[1]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(said.contains("occurs 2 times"), "{said}");
+}
+
+/// A list too long to be read even from a file is not taken in part.
+#[test]
+fn a_list_of_files_too_long_to_read_whole_is_refused() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let evaluator = std::thread::spawn(move || {
+        let stream = TcpStream::connect(address).unwrap();
+        let (mut ws, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
+        send(&mut ws, task(3600, json!([])));
+        loop {
+            let frame = next(&mut ws);
+            let id = frame["id"].clone();
+            let answer = match frame["type"].as_str().unwrap() {
+                "exec" => json!({"type": "result", "id": id, "ok": true, "exit_code": 0,
+                    "output": "/tmp/list\n", "truncated": true, "timed_out": false}),
+                "read_file" => json!({"type": "result", "id": id, "ok": true,
+                    "content_b64": "", "size": 200_000_000, "truncated": true}),
+                "done" => return,
+                _ => continue,
+            };
+            // The command that writes the list to a file says its name whole.
+            let mut answer = answer;
+            let command = frame["command"].as_str().unwrap_or("");
+            if command.starts_with("t=$(mktemp)") || command.starts_with("rm ") {
+                answer["truncated"] = json!(false);
+            }
+            send(&mut ws, answer);
+        }
+    });
+    let (session, _, owner) = Session::serve(listener.accept().unwrap().0).unwrap();
+    let why = workspace::sums(&session, "", &["/app".to_string()]).expect_err("taken in part");
+    assert!(why.contains("cannot be read whole"), "{why}");
+    session.finish("done");
+    drop(session);
+    let _ = owner.join();
+    evaluator.join().unwrap();
 }

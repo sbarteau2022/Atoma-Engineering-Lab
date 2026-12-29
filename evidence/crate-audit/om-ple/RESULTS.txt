@@ -1,0 +1,52 @@
+om-ple: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 10cad24f.
+
+STATUS: one independent review was made of the first fixes; its five findings in the code are fixed below, each checked against the old code
+by a test. What was fixed after it was checked by tests alone, not by a second reviewer. The findings of the audit's own read are in
+crates/om-ple/.10x/notes/SITREP.md.
+
+PREDICTIONS (PREREG.txt, list A; measured by generated tests that are not kept, on the first fixes)
+A1  HOLDS. 100,000 changed reply bodies, whole and streamed (9,676 accepted), and 100,000 changed argument texts (28,163 were JSON and
+    reached a reader of reports, givens, readings or packages): 0 panics.
+A2  HOLDS. 3,315 packages accepted with 4,462 paths: none under /tmp/packets or /scratch.
+A3  HOLDS. 50,000 pairs more than 1 % apart, in thousands, powers of ten and two units: none called one value.
+A4  HOLDS. The largest output of the readers' test files is 2.4 MB, the largest pictures 4 KB.
+A5  NOT MEASURED here: planted faults run on GitHub, count to follow.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+OPL-1   a reader's output of any size taken in                        32 MiB of output or pictures; error text by its last 4 KiB
+OPL-2   an endpoint that quoted the key put it in the log             withheld
+OPL-3   values only the second route gave not said                    named
+OPL-4   thinking pieces joined in time by the square                  by their number
+OPL-6   edit_file named the line before                               the line of the change
+OPL-7   a spent rule let go again at every finish                     once
+OPL-8   records readable by every account                             their owner alone
+OPL-11  a handshake from any web page taken                           an Origin refused with 403
+OPL-12  no bound on open connections                                  64
+OPL-13  a program of the same account could read the environment      the server is not dumpable (Linux)
+OPL-10  ten classes of the readers' tests ran nowhere                 in gate.yml
+From the review:
+R1      a reply of status 200 that was not JSON was quoted cut to     where the reply holds the key, whole or over two events, nothing
+        32 bytes, which could hold part of the key                    of it is quoted
+R2      a value with its unit was dropped without a word, and then    number and unit compared where the unit is the same words; other
+        said to be missing from the files handed in                   texts of several words and other units named as not compared
+R3      a list of files cut by the container was taken as whole       written to a file and read whole; refused by name if that is cut
+R4      find_files said nothing of a search that was cut, stopped or  said, as the command tool says it
+        failed
+R5      edit_file counted "aa" in "xaaay" as one place               two, and refused
+
+BYTES: the evaluator's protocol, the facts and receipt formats and the store are as before. The board's "compared" line has one field more,
+only_second. A rule let go once is listed once in the receipt. Records made before the change were not replayed with it.
+SIZE: src 16,167 lines before, 16,452 now; tests/ 3,295 and 3,855.
+
+MATH: no float in the crate's src (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none). The library's 69 tests
+pass on ARM64 and on big-endian s390x (crate_bits.sh om-ple --lib). The tests over sockets were not run there, so no more than that is
+claimed.
+
+LIMITS, stated: the server listens on every interface with no password and no TLS, as the kit's container needs; idle connections can fill
+the 64 places for a minute. A key inside a reply that is read without fault is not taken out of it, and a tool name an endpoint gives is cut
+to 64 characters before anything looks at it. A reader's output is bounded when it is taken in, not while it is written to disk. A search's
+exit code is that of the last program of its pipe. Where two answers name the elements of a list in different ways, their values are said to
+be in one and not the other.

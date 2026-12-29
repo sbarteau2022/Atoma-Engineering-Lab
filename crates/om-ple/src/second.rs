@@ -67,9 +67,10 @@ pub struct Second {
     broke: Option<String>,
 }
 
-/// The results of a JSON file by their place in it: numbers as written, and
-/// texts of one word.
-type Leaves = BTreeMap<String, String>;
+/// The results of a JSON file by their place in it: numbers as written, texts
+/// of one word, a number with its unit; `None` for a text of another kind,
+/// which is not compared.
+type Leaves = BTreeMap<String, Option<String>>;
 
 /// Two answers side by side.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,6 +80,8 @@ pub struct Compared {
     pub differ: Vec<(String, String, String)>,
     /// What the second did not give.
     pub alone: Vec<String>,
+    /// What both gave, and no script can set side by side.
+    pub unread: Vec<String>,
     /// What only the second gave.
     pub only_second: Vec<String>,
 }
@@ -128,15 +131,24 @@ fn gather(node: &Node, bytes: &[u8], at: &str, out: &mut Leaves) {
             }
         }
         Value::Str(text) => {
-            let text = text.trim();
-            if text.len() <= WORD_BYTES && !text.contains(char::is_whitespace) {
-                out.insert(at.to_string(), text.to_string());
-            }
+            out.insert(at.to_string(), word(text.trim()));
         }
         Value::Null | Value::Bool(_) | Value::Number { .. } => {
             let raw = String::from_utf8_lossy(node.bytes(bytes)).into_owned();
-            out.insert(at.to_string(), raw);
+            out.insert(at.to_string(), Some(raw));
         }
+    }
+}
+
+/// A text as it is compared: one word, or a number and its unit.
+fn word(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match words[..] {
+        _ if text.len() > WORD_BYTES => None,
+        [] => Some(String::new()),
+        [one] => Some(one.to_string()),
+        [number, unit] if Rat::parse(number).is_ok() => Some(format!("{number} {unit}")),
+        _ => None,
     }
 }
 
@@ -148,9 +160,11 @@ fn leaves(bytes: &[u8]) -> Result<Leaves, String> {
 }
 
 /// Whether two values say the same: numbers within one part in [`ONE_IN`],
-/// anything else word for word but for its capitals.
+/// anything else word for word but for its capitals. Of two values with a
+/// unit, which [`compare`] has found to be the same, the numbers are taken.
 fn same(a: &str, b: &str) -> bool {
-    let (Ok(x), Ok(y)) = (Rat::parse(a), Rat::parse(b)) else {
+    let number = |v| str::split(v, ' ').next().unwrap_or(v);
+    let (Ok(x), Ok(y)) = (Rat::parse(number(a)), Rat::parse(number(b))) else {
         return a.eq_ignore_ascii_case(b);
     };
     let near = || {
@@ -161,17 +175,35 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 fn compare(first: &Leaves, second: &Leaves) -> Compared {
+    // Whether `name` holds further values in `file`.
+    let group = |file: &Leaves, name: &str| {
+        [".", "["].iter().any(|mark| {
+            let under = format!("{name}{mark}");
+            file.range(under.clone()..)
+                .next()
+                .is_some_and(|(k, _)| k.starts_with(&under))
+        })
+    };
+    let unit = |v: &str| v.split_once(' ').map(|(_, unit)| unit.to_string());
     let mut out = Compared::default();
     for (name, value) in first {
-        match second.get(name) {
-            None => out.alone.push(name.clone()),
-            Some(other) if same(value, other) => out.agree += 1,
-            Some(other) => out
-                .differ
-                .push((name.clone(), value.clone(), other.clone())),
+        match (value, second.get(name)) {
+            (_, None) if group(second, name) => out.unread.push(name.clone()),
+            (_, None) => out.alone.push(name.clone()),
+            (Some(value), Some(Some(other))) if unit(value) == unit(other) => {
+                if same(value, other) {
+                    out.agree += 1;
+                } else {
+                    out.differ
+                        .push((name.clone(), value.clone(), other.clone()));
+                }
+            }
+            _ => out.unread.push(name.clone()),
         }
     }
-    let only = second.keys().filter(|name| !first.contains_key(*name));
+    let only = second
+        .keys()
+        .filter(|name| !first.contains_key(*name) && !group(first, name));
     out.only_second = only.cloned().collect();
     out
 }
@@ -218,6 +250,7 @@ fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, 
         let differ = one.differ.into_iter();
         out.differ.extend(differ.map(|(n, a, b)| (named(n), a, b)));
         out.alone.extend(one.alone.into_iter().map(named));
+        out.unread.extend(one.unread.into_iter().map(named));
         out.only_second
             .extend(one.only_second.into_iter().map(named));
     }
@@ -227,6 +260,7 @@ fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, 
             ("agree", &out.agree.to_string()),
             ("differ", &out.differ.len().to_string()),
             ("alone", &out.alone.len().to_string()),
+            ("only_second", &out.only_second.len().to_string()),
         ],
     )?;
     Ok(out)
@@ -409,6 +443,10 @@ fn told(
             if !c.alone.is_empty() {
                 out.push_str(&list("It did not give", &c.alone.iter().take(LISTED).cloned().collect::<Vec<_>>()));
             }
+            if !c.unread.is_empty() {
+                out.push_str("\nNot compared by the script, being texts it cannot read or in other units; look at these yourself:\n");
+                out.push_str(&few(c.unread.iter().cloned()));
+            }
             if !c.only_second.is_empty() {
                 out.push_str("\nThe second gave these, and your files do not have them by these names. See whether the task asks for them:\n");
                 out.push_str(&few(c.only_second.iter().cloned()));
@@ -467,6 +505,10 @@ pub fn closing(desk: &Desk, session: &Session) -> String {
     }
     if !c.alone.is_empty() {
         let _ = writeln!(out, "It gave no value for {} of them.", c.alone.len());
+    }
+    if !c.unread.is_empty() {
+        out.push_str("Not compared, being texts a script cannot read or in other units:\n");
+        out.push_str(&few(c.unread.iter().cloned()));
     }
     if !c.only_second.is_empty() {
         out.push_str("It also gave these, which the files handed in do not hold:\n");

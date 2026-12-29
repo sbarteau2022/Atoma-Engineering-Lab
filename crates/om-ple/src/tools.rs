@@ -1030,7 +1030,14 @@ impl PleTools {
             return Err("the old text is empty".to_string());
         }
         let text = self.text_file(path)?;
-        match text.matches(old).count() {
+        // Every place it begins at, those that overlap too.
+        let (mut places, mut from) = (0, 0);
+        while let Some(at) = text[from..].find(old) {
+            places += 1;
+            from += at;
+            from += text[from..].chars().next().map_or(1, char::len_utf8);
+        }
+        match places {
             1 => {
                 self.write(path, &text.replacen(old, new, 1))?;
                 let before = text.split(old).next().unwrap_or("");
@@ -1093,12 +1100,26 @@ impl PleTools {
             .lines()
             .map(|l| l.strip_prefix(root).unwrap_or(l))
             .collect();
+        // As the command tool says it.
+        let mut how = String::new();
+        if ran.exit_code != 0 {
+            let _ = write!(how, " exit_code={}", ran.exit_code);
+        }
+        if ran.timed_out {
+            how.push_str(" (stopped after 120 s: the search is not complete)");
+        }
+        if ran.truncated {
+            how.push_str(" (the middle of a long output was cut)");
+        }
         if lines.is_empty() {
-            return Err(format!("nothing found in {whole}"));
+            return Err(format!("nothing found in {whole}{how}"));
         }
         let more = lines.len() > FOUND_LINES;
         lines.truncate(FOUND_LINES);
         let mut out = lines.join("\n");
+        if !how.is_empty() {
+            let _ = write!(out, "\n[{}]", how.trim_start());
+        }
         if more {
             let _ = write!(out, "\n[more than {FOUND_LINES}; ask for a narrower path]");
         }
