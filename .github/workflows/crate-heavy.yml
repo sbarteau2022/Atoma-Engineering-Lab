@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-edge om-hosted om-harness-mcp
+  CRATES: om-contract om-calc om-json
   SLOW: ""
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
       - run: |
           bad=0
-          for c in $CRATES; do cargo test --locked -p "$c" $([ "$c" != om-hosted ] || echo --features tls) || bad=1; done
+          for c in $CRATES; do cargo test --locked -p "$c" || bad=1; done
           exit $bad
 
   faults:
@@ -45,19 +45,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [om-edge, om-hosted, om-harness-mcp]
-        shard: [0, 1, 2, 3, 4, 5]
+        crate: [om-contract, om-calc, om-json]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      FEATURES: ${{ matrix.crate == 'om-hosted' && 'tls' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - run: scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/6
+      - run: scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/8
       - if: always()
         uses: actions/upload-artifact@v7
         with:

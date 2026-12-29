@@ -1,13 +1,14 @@
 //! Formulas: read, then worked over the workbook's lines.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). The
-//! rules are those of `crates/om-ple/bench/calc.py` (PR 230): a formula names
-//! earlier lines; the only bare numbers it may hold are 0, 1, 2 and the
-//! whole number of a power; any other number is a given with a source. `pi`
-//! is a name. Python's `**` is the power; `^` is refused, not read as `**`.
+//! rules: a formula names earlier lines; the only bare numbers it may hold
+//! are 0, 1, 2 and the whole number of a power; any other number is a given
+//! with a source. `pi` is a name. `**` is the power, right to left; `^` is
+//! refused, not read as `**`.
 
-use crate::num::{self, refuse, Rat, Refused};
-use crate::units::{Dims, Quantity, PART};
+use crate::ball::Ball;
+use crate::num::{refuse, Rat, Refused, MAX_BITS};
+use crate::units::{Dims, Quantity};
 use std::collections::HashMap;
 
 /// A read formula. Two formulas are the same formula when their trees are
@@ -99,6 +100,19 @@ pub const MAX_FORMULA: usize = 1000;
 
 /// How deep brackets, signs, powers and calls may nest.
 pub const MAX_DEPTH: usize = 64;
+
+impl Expr {
+    /// Whether the formula names `name`.
+    pub fn reads(&self, name: &str) -> bool {
+        match self {
+            Expr::Name(n) => n == name,
+            Expr::Int(_) => false,
+            Expr::Neg(x) => x.reads(name),
+            Expr::Bin(_, a, b) | Expr::Pow(a, b) => a.reads(name) || b.reads(name),
+            Expr::Call(_, args) => args.iter().any(|a| a.reads(name)),
+        }
+    }
+}
 
 struct Reader {
     toks: Vec<Tok>,
@@ -257,16 +271,6 @@ pub fn parse(text: &str) -> Result<Expr, Refused> {
     Ok(e)
 }
 
-fn kept(q: Quantity) -> Result<Quantity, Refused> {
-    if q.exact {
-        return Ok(q);
-    }
-    Ok(Quantity {
-        si: q.si.round_sig(num::KEEP)?,
-        ..q
-    })
-}
-
 fn plain<'a>(name: &str, q: &'a Quantity) -> Result<&'a Rat, Refused> {
     if !q.dims.is_empty() {
         return refuse(format!(
@@ -281,41 +285,50 @@ fn power(a: &Quantity, b: &Quantity) -> Result<Quantity, Refused> {
     if !b.dims.is_empty() {
         return refuse("a power has a unit");
     }
-    if b.si.is_integer() {
-        let e =
-            i64::try_from(b.si.numer()).map_err(|_| Refused("the power is too large".into()))?;
-        if a.si.is_zero() && e < 0 {
-            return refuse("division by zero");
+    // A power within its bound of a whole number is that whole number.
+    if let Some(n) = b.ball().whole()? {
+        // Nothing is known of such a power of what may be zero or a hair off
+        // it: by the least error in the power it is 0, 1 or past any size.
+        if !b.is_exact() && a.si.is_zero() && !a.is_exact() {
+            return refuse(
+                "a power that is not exact, of a value that is zero as far as it is known",
+            );
         }
-        return Ok(Quantity {
-            si: a.si.powi(e)?,
-            dims: a.dims_pow(e, 1)?,
-            exact: a.exact && b.exact,
-        });
+        let e = i64::try_from(n.numer()).map_err(|_| Refused("the power is too large".into()))?;
+        let mut value = a.ball().powi(e)?;
+        if !b.is_exact() {
+            // |ln |a|| is under the bits a number may hold, so a power off
+            // by d moves the value by under twice that times d.
+            let each = Rat::int(2 * MAX_BITS as i64);
+            let size = value.at.abs().add(&value.off)?;
+            let off = value.off.add(&size.mul(&each)?.mul(&b.off)?)?;
+            value = Ball {
+                worked: value.worked || b.worked,
+                ..Ball::new(value.at, off)?
+            };
+        }
+        return Ok(Quantity::of(value, a.dims_pow(e, 1)?));
     }
-    // A broken power p/q of a unit needs q to divide every power of it.
-    let (p, q) = (
-        i64::try_from(b.si.numer()).map_err(|_| Refused("the power is too fine".into()))?,
-        i64::try_from(b.si.denom()).map_err(|_| Refused("the power is too fine".into()))?,
-    );
+    if b.si.is_integer() {
+        return refuse("the power is not known well enough to say which whole number it is");
+    }
+    // A broken power p/q of a unit needs q to divide every power of it; a
+    // number alone takes any power.
     let dims: Dims = if a.dims.is_empty() {
         Dims::new()
     } else {
-        a.dims_pow(p, q)?
+        let fine = |_| Refused("the power is too fine".into());
+        a.dims_pow(
+            i64::try_from(b.si.numer()).map_err(fine)?,
+            i64::try_from(b.si.denom()).map_err(fine)?,
+        )?
     };
-    if q == 2 && p == 1 {
-        let (si, exact) = num::sqrt(&a.si)?;
-        return Ok(Quantity {
-            si,
-            dims,
-            exact: exact && a.exact,
-        });
-    }
-    Ok(Quantity {
-        si: num::pow_broken(&a.si, &b.si)?,
-        dims,
-        exact: false,
-    })
+    let value = if b.si == Rat::ratio(1, 2) && b.is_exact() {
+        a.ball().sqrt()?
+    } else {
+        a.ball().pow(&b.ball())?
+    };
+    Ok(Quantity::of(value, dims))
 }
 
 /// `interp(x, x0, y0, x1, y1)`: the value at x on the straight line between
@@ -326,87 +339,88 @@ fn between(args: Vec<Quantity>) -> Result<Quantity, Refused> {
     x.like(&x0, "interp")?;
     x.like(&x1, "interp")?;
     y0.like(&y1, "interp")?;
-    if x0.si == x1.si {
+    let width = x1.ball().sub(&x0.ball())?;
+    if width.at.is_zero() {
         return refuse("the two rows of interp are at the same place");
     }
     let (low, high) = if x0.si < x1.si {
-        (&x0.si, &x1.si)
+        (x0.ball(), x1.ball())
     } else {
-        (&x1.si, &x0.si)
+        (x1.ball(), x0.ball())
     };
-    if &x.si < low || &x.si > high {
-        return refuse("the value is outside the two rows of interp");
+    let mut at = x.ball();
+    // Past an end by no more than is known of both is the end.
+    for (end, below) in [(low, true), (high, false)] {
+        let past = if below {
+            end.at.sub(&at.at)?
+        } else {
+            at.at.sub(&end.at)?
+        };
+        if past > at.off.add(&end.off)? {
+            return refuse("the value is outside the two rows of interp");
+        }
+        if past > Rat::int(0) {
+            at = Ball {
+                worked: at.worked,
+                ..Ball::new(end.at, at.off.add(&past)?)?
+            };
+        }
     }
-    let part = x.si.sub(&x0.si)?.div(&x1.si.sub(&x0.si)?)?;
-    let exact = [&x, &x0, &y0, &x1, &y1].iter().all(|q| q.exact);
-    Ok(Quantity {
-        si: y0.si.add(&y1.si.sub(&y0.si)?.mul(&part)?)?,
-        dims: y0.dims,
-        exact,
-    })
+    let part = at.sub(&x0.ball())?.div(&width)?;
+    let rise = y1.ball().sub(&y0.ball())?;
+    Ok(Quantity::of(y0.ball().add(&rise.mul(&part)?)?, y0.dims))
 }
 
 fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
-    if matches!(name, "min" | "max") && args.len() > 1 {
+    if matches!(name, "min" | "max") {
+        if args.len() < 2 {
+            return refuse(format!("{name} takes two or more values"));
+        }
         for q in &args[1..] {
             args[0].like(q, name)?;
         }
-        let pick = args
-            .into_iter()
-            .reduce(|a, b| {
-                let take_b = if name == "min" {
-                    b.si < a.si
-                } else {
-                    b.si > a.si
-                };
-                if take_b {
-                    b
-                } else {
-                    a
-                }
-            })
-            .expect("two or more");
-        return Ok(pick);
+        let dims = args[0].dims.clone();
+        let mut rest = args.iter().map(Quantity::ball);
+        let mut pick = rest.next().expect("two or more");
+        for other in rest {
+            pick = pick.pick(other, name == "max")?;
+        }
+        return Ok(Quantity::of(pick, dims));
     }
     if name == "interp" {
         return between(args);
     }
     let [q] =
         <[Quantity; 1]>::try_from(args).map_err(|_| Refused(format!("{name} takes one value")))?;
-    let unitless = |si: Rat| Quantity {
-        si,
-        dims: Dims::new(),
-        exact: false,
+    let value = match name {
+        "abs" => return Ok(Quantity::of(q.ball().abs(), q.dims)),
+        "sqrt" => return power(&q, &Quantity::plain(Rat::ratio(1, 2))),
+        "ceil" | "floor" | "exp" | "ln" | "log10" | "sin" | "cos" | "tan" | "atan" | "asin"
+        | "acos" => {
+            plain(name, &q)?;
+            let x = q.ball();
+            match name {
+                "ceil" | "floor" => x.round_to_whole(name == "ceil")?,
+                "exp" => x.exp()?,
+                "ln" => x.ln()?,
+                "log10" => x.log10()?,
+                "sin" | "cos" => x.wave(name == "sin")?,
+                "tan" => x.wave(true)?.div(&x.wave(false)?)?,
+                "atan" => x.atan()?,
+                "asin" => x.asin()?,
+                _ => x.acos()?,
+            }
+        }
+        _ => return refuse(format!("no function {name}")),
     };
-    match name {
-        "abs" => Ok(Quantity {
-            si: q.si.abs(),
-            ..q
-        }),
-        "ceil" | "floor" => {
-            let x = plain(name, &q)?;
-            Ok(Quantity {
-                si: if name == "ceil" { x.ceil() } else { x.floor() },
-                dims: Dims::new(),
-                exact: q.exact,
-            })
-        }
-        "sqrt" => power(&q, &Quantity::plain(Rat::ratio(1, 2))),
-        "exp" => Ok(unitless(num::exp(plain(name, &q)?)?)),
-        "ln" => Ok(unitless(num::ln(plain(name, &q)?)?)),
-        "log10" => Ok(unitless(
-            num::ln(plain(name, &q)?)?.div(&num::ln(&Rat::int(10))?)?,
-        )),
-        "sin" | "cos" => Ok(unitless(num::wave(plain(name, &q)?, name == "sin")?)),
-        "tan" => {
-            let x = plain(name, &q)?;
-            Ok(unitless(num::wave(x, true)?.div(&num::wave(x, false)?)?))
-        }
-        "atan" => Ok(unitless(num::atan(plain(name, &q)?)?)),
-        "asin" => Ok(unitless(num::asin(plain(name, &q)?)?)),
-        "acos" => Ok(unitless(num::acos(plain(name, &q)?)?)),
-        _ => refuse(format!("no function {name}")),
-    }
+    Ok(Quantity::of(value, Dims::new()))
+}
+
+/// What the function comes to over these numbers, when that is exact.
+pub fn exactly(name: &str, numbers: Vec<Rat>) -> Option<Rat> {
+    let args = numbers.into_iter().map(Quantity::plain).collect();
+    let value = call(name, args).ok()?;
+    value.is_exact().then_some(value.si)
 }
 
 /// The formula's value and the lines it used, sorted.
@@ -425,43 +439,27 @@ pub fn evaluate(
                     used.push(n.clone());
                     q.clone()
                 }
-                None if n == "pi" => Quantity {
-                    si: num::pi()?,
-                    dims: Dims::new(),
-                    exact: false,
-                },
+                None if n == "pi" => Quantity::of(Ball::pi()?, Dims::new()),
                 None => return refuse(format!("{n} is not a line of the workbook")),
             },
             Expr::Int(v) => Quantity::plain(Rat::int(*v)),
             Expr::Neg(x) => {
                 let q = go(x, names, used)?;
-                Quantity {
-                    si: q.si.neg(),
-                    ..q
-                }
+                Quantity::of(q.ball().neg(), q.dims)
             }
             Expr::Bin(op, a, b) => {
                 let (a, b) = (go(a, names, used)?, go(b, names, used)?);
                 match op {
-                    '+' | '-' => {
-                        a.like(&b, if *op == '+' { "a sum" } else { "a difference" })?;
-                        Quantity {
-                            si: if *op == '+' {
-                                a.si.add(&b.si)?
-                            } else {
-                                a.si.sub(&b.si)?
-                            },
-                            dims: a.dims,
-                            exact: a.exact && b.exact,
-                        }
+                    '+' => {
+                        a.like(&b, "a sum")?;
+                        Quantity::of(a.ball().add(&b.ball())?, a.dims)
+                    }
+                    '-' => {
+                        a.like(&b, "a difference")?;
+                        Quantity::of(a.ball().sub(&b.ball())?, a.dims)
                     }
                     '*' => a.times(&b, 1)?,
-                    _ => {
-                        if b.si.is_zero() {
-                            return refuse("division by zero");
-                        }
-                        a.times(&b, -1)?
-                    }
+                    _ => a.times(&b, -1)?,
                 }
             }
             Expr::Pow(a, b) => power(&go(a, names, used)?, &go(b, names, used)?)?,
@@ -473,7 +471,8 @@ pub fn evaluate(
                 call(name, args)?
             }
         };
-        kept(q)
+        let value = q.ball().keep()?;
+        Ok(Quantity::of(value, q.dims))
     }
     let mut used = Vec::new();
     let q = go(e, names, &mut used)?;
@@ -482,23 +481,14 @@ pub fn evaluate(
     Ok((q, used))
 }
 
-/// Whether a unit power is whole.
-pub fn whole(p: i64) -> bool {
-    p % PART == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::units::parse_unit;
+    use crate::units::{parse_unit, PART};
 
     fn given(v: &str, unit: &str) -> Quantity {
         let (k, dims) = parse_unit(unit).unwrap();
-        Quantity {
-            si: Rat::parse(v).unwrap().mul(&k).unwrap(),
-            dims,
-            exact: true,
-        }
+        Quantity::of(Ball::exact(Rat::parse(v).unwrap().mul(&k).unwrap()), dims)
     }
 
     fn names() -> HashMap<String, Quantity> {
@@ -514,7 +504,7 @@ mod tests {
     fn a_formula_over_lines_is_exact_and_carries_units() {
         let (q, used) = evaluate(&parse("(q + f) * s**2").unwrap(), &names()).unwrap();
         assert_eq!(used, vec!["f", "q", "s"]);
-        assert!(q.exact);
+        assert!(q.is_exact());
         let (lb, dims) = parse_unit("lb").unwrap();
         assert_eq!(q.dims, dims);
         assert_eq!(q.si.div(&lb).unwrap(), Rat::parse("38160").unwrap());
@@ -552,7 +542,7 @@ mod tests {
             .0
             .dims
             .values()
-            .all(|p| !whole(*p)));
+            .all(|p| p % PART != 0));
         assert!(evaluate(&parse("exp(s)").unwrap(), &names()).is_err());
         assert!(evaluate(&parse("max(q, f)").unwrap(), &names()).unwrap().0 == names()["q"]);
         assert!(evaluate(&parse("max(q, s)").unwrap(), &names()).is_err());
@@ -581,5 +571,55 @@ mod tests {
         assert!(parse(&nested).unwrap_err().0.contains("nests more than"));
         let fine = format!("{}q{}", "(".repeat(20), ")".repeat(20));
         assert!(parse(&fine).is_ok());
+    }
+
+    #[test]
+    fn a_power_not_quite_known_widens_the_result() {
+        let inexact = |at: &str, worked: bool| {
+            let mut b = Ball::new(Rat::parse(at).unwrap(), Rat::parse("1e-40").unwrap()).unwrap();
+            b.worked = worked;
+            Quantity::of(b, Dims::new())
+        };
+        // 3^2, the 2 off by 1e-40: no less than 9 times that, and no more
+        // than 9 * 2 * 8192 times it.
+        let got = power(&given("3", ""), &inexact("2", true)).unwrap();
+        assert!(got.off >= Rat::parse("1.4e-35").unwrap(), "{got:?}");
+        assert!(got.off <= Rat::parse("1.5e-35").unwrap(), "{got:?}");
+        assert!(got.worked);
+        let got = power(&given("3", ""), &given("2", "")).unwrap();
+        assert!(got.is_exact() && !got.worked, "{got:?}");
+        let got = power(&given("0", ""), &inexact("2", true)).unwrap();
+        assert!(got.is_exact() && got.si.is_zero(), "{got:?}");
+    }
+
+    #[test]
+    fn brackets_and_signs_one_after_another_do_not_add_to_the_depth() {
+        assert!(parse(&vec!["(-a)"; 100].join(" + ")).is_ok());
+        assert!(parse(&vec!["-a"; 100].join(" * ")).is_ok());
+    }
+
+    #[test]
+    fn a_sign_belongs_to_a_number_only_after_its_e() {
+        assert!(parse("a**2+b").is_ok() && parse("a**2-b").is_ok());
+        for number in ["2e-3", "2E+3"] {
+            assert!(parse(number).unwrap_err().0.contains(number), "{number}");
+        }
+    }
+
+    #[test]
+    fn a_place_taken_for_the_end_of_a_table_stays_marked_as_worked() {
+        // Past the end by a hair, within what is known of it.
+        let mut x = Ball::new(Rat::ratio(21, 10), Rat::ratio(1, 5)).unwrap();
+        x.worked = true;
+        let at = |v: i64| Quantity::plain(Rat::int(v));
+        let got = between(vec![
+            Quantity::of(x, Dims::new()),
+            at(1),
+            at(10),
+            at(2),
+            at(20),
+        ])
+        .unwrap();
+        assert!(got.worked && !got.is_exact(), "{got:?}");
     }
 }

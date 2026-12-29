@@ -8,10 +8,15 @@
 //! padded. [`Form`] writes a formula so that these come out alike: the order
 //! of terms and factors, brackets, whole factors, `*1`, `+0`, `/x` against
 //! `*x**(-1)`, `x*x` against `x**2`, `sqrt` against `**(1/2)`, the order of
-//! `min` and `max`, and a line that only renames another. A product over a
-//! sum is not multiplied out: `(a + b)*c` and `a*c + b*c` are two routes.
+//! `min` and `max`, and a line that only renames another; and what changes
+//! nothing: a function of constants whose value is exact (`cos(0)`), the same
+//! thing twice in `min` or `max`, `abs`, and a table read at a row's own
+//! place or between rows of one value. A product over a sum is not multiplied
+//! out: `(a + b)*c` and `a*c + b*c` are two routes. A stored book whose
+//! recheck is one of these disguises is refused as changed when it is read,
+//! as it should be: that line was never checked.
 
-use crate::expr::Expr;
+use crate::expr::{self, Expr};
 use crate::num::{Rat, Refused};
 use std::collections::BTreeMap;
 
@@ -206,6 +211,43 @@ impl Form {
         Form::opened(t)
     }
 
+    /// A call of `name` over the forms of its arguments.
+    fn call(name: &str, mut args: Vec<Form>) -> Result<Form, Refused> {
+        // Of constants alone, an exact value is that number.
+        if let Some(numbers) = args.iter().map(Form::as_number).collect::<Option<Vec<_>>>() {
+            if let Some(v) = expr::exactly(name, numbers) {
+                return Ok(Form::number(v));
+            }
+        }
+        match name {
+            "abs" => return Ok(args.remove(0)),
+            "min" | "max" => {
+                args.sort_by_cached_key(Form::key);
+                args.dedup();
+                if args.len() == 1 {
+                    return Ok(args.remove(0));
+                }
+            }
+            "interp" => {
+                let [x, x0, y0, x1, y1] = [0, 1, 2, 3, 4].map(|i| &args[i]);
+                if y0 == y1 || x == x0 {
+                    return Ok(y0.clone());
+                }
+                if x == x1 {
+                    return Ok(y1.clone());
+                }
+                // The two rows of a table may be named in either order.
+                let mut rows = [(x0, y0), (x1, y1)].map(|(x, y)| [x.key(), y.key()].join(","));
+                rows.sort();
+                let key = format!("interp({},{})", x.key(), rows.join(","));
+                return Ok(Form::atom(key));
+            }
+            _ => {}
+        }
+        let keys: Vec<String> = args.iter().map(Form::key).collect();
+        Ok(Form::atom(format!("{name}({})", keys.join(","))))
+    }
+
     /// The name this form is, if it is only a name.
     pub fn as_name(&self) -> Option<&str> {
         let (_, t) = self.0.iter().next().filter(|_| self.0.len() == 1)?;
@@ -239,19 +281,8 @@ impl Form {
                 go(&args[0])?.power(&Rat::ratio(1, 2))
             }
             Expr::Call(name, args) => {
-                let mut keys = args
-                    .iter()
-                    .map(|a| Ok(go(a)?.key()))
-                    .collect::<Result<Vec<_>, Refused>>()?;
-                if matches!(name.as_str(), "min" | "max") {
-                    keys.sort();
-                }
-                // The two rows of a table may be named in either order.
-                if name == "interp" && keys.len() == 5 && keys[1..3] > keys[3..5] {
-                    keys.swap(1, 3);
-                    keys.swap(2, 4);
-                }
-                Ok(Form::atom(format!("{name}({})", keys.join(","))))
+                let args = args.iter().map(go).collect::<Result<Vec<_>, _>>()?;
+                Form::call(name, args)
             }
         }
     }

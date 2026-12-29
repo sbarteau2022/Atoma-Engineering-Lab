@@ -1,0 +1,183 @@
+Scoped call graph (typed IR DAG) for om-contract at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-contract::MAX_FALSE_ALARM_PERCENT
+crates/om-contract/src/lib.rs from instrument_points
+## om-contract::MIN_POWER_PERCENT
+crates/om-contract/src/lib.rs from instrument_points
+## om-contract::MIN_WORLDS
+crates/om-contract/src/lib.rs from instrument_points x2
+## om-contract::LAW_REFUTED
+crates/om-contract/src/lib.rs from judge
+## om-contract::MIN_QUOTE
+crates/om-contract/src/lib.rs from quotes_wrong
+## om-contract::MIN_WORDS
+crates/om-contract/src/lib.rs from judge x2
+crates/om-contract/src/lib.rs from is_a_reason
+crates/om-contract/src/lib.rs from check_handback x5
+## om-contract::MAX_EVIDENCE
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::in_tree
+crates/om-contract/src/lib.rs from size_and_digest
+## om-contract::Site
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::issue x5
+crates/om-contract/src/lib.rs from Place
+crates/om-contract/src/lib.rs from <impl Contract>::parse
+## om-contract::Place
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::issue
+crates/om-contract/src/lib.rs from Contract
+crates/om-contract/src/lib.rs from <impl Contract>::parse
+crates/om-contract/src/lib.rs from lines_went
+crates/om-contract/src/lib.rs from site_lines_differ
+crates/om-contract/src/lib.rs from quotes_wrong
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::place_line
+## om-contract::Contract
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::issue x2
+crates/om-code/src/contract.rs from contract::issue_over
+crates/om-code/src/contract.rs from contract::check
+crates/om-code/src/contract.rs from contract::ask_of
+crates/om-code/src/contract.rs from contract::crossings
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-contract/src/lib.rs from <impl Contract>
+crates/om-contract/src/lib.rs from <impl Contract>::parse x2
+crates/om-contract/src/lib.rs from check_handback
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::Governing
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::open_record
+crates/om-harness-model/src/govern.rs from govern::issued_to
+crates/om-harness-model/src/govern.rs from govern::issued_before
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::Taken
+crates/om-harness-model/src/handback.rs from handback::Answered::Refused
+crates/om-harness-model/src/handback.rs from handback::answer x2
+crates/om-harness-model/src/handback.rs from handback::table
+crates/om-harness-model/src/handback.rs from handback::brief
+crates/om-harness-model/src/handback.rs from handback::findings
+crates/om-harness-model/src/handback.rs from handback::HandbackVerifier
+crates/om-harness-model/src/handback.rs from handback::take
+## om-contract::Answer
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::check_cmd
+crates/om-contract/src/lib.rs from Handback
+crates/om-contract/src/lib.rs from <impl Handback>::render x4
+crates/om-contract/src/lib.rs from <impl Handback>::parse x3
+crates/om-contract/src/lib.rs from check_handback x4
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::show x4
+## om-contract::Handback
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::check
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-contract/src/lib.rs from <impl Handback>
+crates/om-contract/src/lib.rs from <impl Handback>::parse x2
+crates/om-contract/src/lib.rs from check_handback
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::Taken
+crates/om-harness-model/src/handback.rs from handback::next
+## om-contract::Share
+crates/om-contract/src/lib.rs from <impl Share>
+crates/om-contract/src/lib.rs from Bound x2
+crates/om-contract/src/lib.rs from <impl Bound>::read x2
+## om-contract::State
+crates/om-contract/src/lib.rs from Redesign
+crates/om-contract/src/lib.rs from <impl Bound>::render x4
+crates/om-contract/src/lib.rs from <impl Bound>::read x3
+crates/om-contract/src/lib.rs from judge x12
+## om-contract::Redesign
+crates/om-contract/src/lib.rs from Bound
+crates/om-contract/src/lib.rs from <impl Bound>::read
+crates/om-contract/src/lib.rs from judge x2
+## om-contract::Ends
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::print_bound x4
+crates/om-contract/src/lib.rs from Bound
+crates/om-contract/src/lib.rs from <impl Bound>::render x4
+crates/om-contract/src/lib.rs from <impl Bound>::read x3
+crates/om-contract/src/lib.rs from judge x5
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::bound_text x4
+crates/om-harness-model/src/handback.rs from handback::next
+## om-contract::Bound
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::print_bound
+crates/om-contract/src/lib.rs from Handback
+crates/om-contract/src/lib.rs from <impl Bound>
+crates/om-contract/src/lib.rs from <impl Bound>::parse
+crates/om-contract/src/lib.rs from <impl Bound>::read x2
+crates/om-contract/src/lib.rs from open_points
+crates/om-contract/src/lib.rs from instrument_points
+crates/om-contract/src/lib.rs from judge_bound
+crates/om-contract/src/lib.rs from judge
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::bound_text
+## om-contract::path_word
+crates/om-contract/src/lib.rs from <impl Contract>::render x2
+crates/om-contract/src/lib.rs from <impl Handback>::render x2
+crates/om-contract/src/lib.rs from check_handback x2
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::table
+## om-contract::digest_of
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::check_cmd
+crates/om-contract/src/lib.rs from digest_at
+## om-contract::<impl Contract>::render  (none)
+## om-contract::<impl Contract>::parse
+crates/om-code/src/contract_command.rs from contract_command::check_cmd
+crates/om-contract/src/lib.rs from <impl Contract>::issued_text
+crates/om-harness-model/src/govern.rs from govern::issued_to
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>::open
+## om-contract::<impl Contract>::issued_text  (none)
+## om-contract::<impl Contract>::digest  (none)
+## om-contract::<impl Bound>::render  (none)
+## om-contract::<impl Bound>::parse
+crates/om-code/src/contract_command.rs from contract_command::bound_cmd
+## om-contract::<impl Bound>::digest  (none)
+## om-contract::<impl Handback>::render  (none)
+## om-contract::<impl Handback>::parse
+crates/om-code/src/contract_command.rs from contract_command::check_cmd
+crates/om-harness-model/src/handback.rs from handback::answer
+## om-contract::ReadFile
+crates/om-contract/src/lib.rs from judge_bound
+crates/om-contract/src/lib.rs from check_handback x2
+## om-contract::open_points
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::print_bound
+crates/om-contract/src/lib.rs from judge
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::bound_text
+## om-contract::judge_bound
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::bound_cmd
+## om-contract::Seen
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::differences
+crates/om-code/src/contract.rs from contract::check
+crates/om-code/src/contract.rs from contract::seen x2
+crates/om-contract/src/lib.rs from check_handback
+## om-contract::Verdict
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::check
+crates/om-contract/src/lib.rs from check_handback
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::Taken
+## om-contract::writes
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::issue
+crates/om-code/src/contract.rs from contract::crossings
+crates/om-contract/src/lib.rs from <impl Contract>::parse
+crates/om-contract/src/lib.rs from quotes_wrong
+## om-contract::site_lines_differ
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::crossings
+## om-contract::is_a_reason
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::parse_review
+## om-contract::check_handback
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::check

@@ -1,0 +1,25 @@
+om-json: predictions, written before they were measured.
+Written 2026-12-29 on bf1cc8ba.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (JSN-1 to JSN-5, so not predictions): crates/om-json/.10x/notes/SITREP.md.
+If this layer fails, two readers of one text can see two values; the record of a tool call keeps the bytes, so the difference can be shown later.
+
+LIST A. Checked before the fixes are merged.
+
+A1  JSONTestSuite's rules by kind and 1,000,000 random texts against serde_json: the two take the same texts, but for keys said twice,
+    depth over 64 and numbers serde_json cannot hold; every value the same. Predicted: 0 other differences. Wrong with one.
+A2  The old and the new reader and writer give the same on the same 1,000,000 texts: value, spans, offset and words of the error, but for
+    JSN-1 and JSN-3. Predicted: 0 differences. Wrong with one.
+A3  Strings without escapes are read and written at least three times as fast. Wrong under three times for either.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A tool call is read once: the guard hands the executor what it read, and never the bytes to read again.           (60 %, end of 2028)
+    Pattern: request smuggling between proxies and servers ended in one rule for framing. Tool-call smuggling (arXiv 2611.30624)
+    finds the same between a guard and an executor: 17 pinned readers, most pairs apart on some input.
+    The step not taken: JSON text inside a string argument is read by the same strict reader before a command gets it.
+    Wrong if the MCP specification says nothing on keys said twice by 31 Dec 2028.
+B2  A JSON reader with a machine-checked proof is the default of a widely used agent SDK.                              (15 %, end of 2028)
+    Wrong if none of them documents one by 31 Dec 2028.
