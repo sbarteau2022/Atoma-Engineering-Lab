@@ -1,0 +1,904 @@
+Scoped call graph (typed IR DAG) for om-ares at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-ares::acts::MAX_SEAT_ACTS
+crates/om-ares/src/acts.rs from acts::<impl Read>::fits
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::put
+## om-ares::acts::MAX_FOLDER_BYTES
+crates/om-ares/src/acts.rs from acts::plain_folder
+## om-ares::acts::Added
+crates/om-ares/src/acts.rs from acts::<impl Started>::added x2
+crates/om-ares/src/acts.rs from acts::Act::Added
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::Read
+crates/om-ares/src/acts.rs from acts::<impl Read>::whole_runs
+crates/om-ares/src/acts.rs from acts::<impl Read>::taken
+crates/om-ares/src/acts.rs from acts::<impl Acts>::added
+crates/om-ares/src/acts.rs from acts::<impl Acts>::add x2
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::is_the_one
+crates/om-ares/src/root.rs from root::load
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Stand::Whole
+crates/om-ares/src/serve.rs from serve::<impl From<Added> for Run>
+crates/om-ares/src/serve.rs from serve::<impl From<Added> for Run>::from
+crates/om-ares/src/serve.rs from serve::<impl Run>::whole
+crates/om-ares/src/serve.rs from serve::<impl Edge>::loaded
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::refill
+## om-ares::acts::NewRun
+crates/om-ares/src/acts.rs from acts::<impl Acts>::add
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::add
+## om-ares::acts::Replayed
+crates/om-ares/src/acts.rs from acts::Act::Replayed
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::Read
+crates/om-ares/src/acts.rs from acts::<impl Acts>::replays
+crates/om-ares/src/acts.rs from acts::<impl Acts>::replayed
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::replayed
+## om-ares::acts::NewStart
+crates/om-ares/src/acts.rs from acts::start_id
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::started
+crates/om-ares/src/acts.rs from acts::<impl Acts>::start
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::begin x2
+## om-ares::acts::Started
+crates/om-ares/src/acts.rs from acts::<impl Started>
+crates/om-ares/src/acts.rs from acts::Act::Started
+crates/om-ares/src/acts.rs from acts::started x2
+crates/om-ares/src/acts.rs from acts::Read
+crates/om-ares/src/acts.rs from acts::<impl Acts>::started
+crates/om-ares/src/acts.rs from acts::<impl Acts>::start
+crates/om-ares/src/acts.rs from acts::<impl Acts>::end x3
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl From<&Started> for Run>
+crates/om-ares/src/serve.rs from serve::<impl From<&Started> for Run>::from
+crates/om-ares/src/serve.rs from serve::<impl Edge>::see_through
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::place
+crates/om-ares/src/start.rs from start::spawn
+crates/om-ares/src/start.rs from start::attend
+crates/om-ares/src/start.rs from start::whole
+crates/om-ares/src/start.rs from start::left
+## om-ares::acts::Seated
+crates/om-ares/src/acts.rs from acts::Act::Seated
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::Read
+crates/om-ares/src/acts.rs from acts::<impl Acts>::seated
+crates/om-ares/src/acts.rs from acts::<impl Acts>::seat
+## om-ares::acts::How
+crates/om-ares/src/acts.rs from acts::Started
+crates/om-ares/src/acts.rs from acts::<impl Started>::added
+crates/om-ares/src/acts.rs from acts::Ended
+crates/om-ares/src/acts.rs from acts::HOWS x5
+crates/om-ares/src/acts.rs from acts::encode x2
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::<impl Acts>::end
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Stand::Not
+crates/om-ares/src/serve.rs from serve::closed_as x2
+crates/om-ares/src/serve.rs from serve::unclosed x6
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::attend x7
+crates/om-ares/src/start.rs from start::left x3
+## om-ares::acts::<impl Started>::folder  (none)
+## om-ares::acts::<impl Started>::added
+crates/om-ares/src/acts.rs from acts::<impl Read>::whole_runs
+## om-ares::acts::plain_folder
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::<impl Acts>::add
+crates/om-ares/src/plans.rs from plans
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::folder
+## om-ares::acts::Acts
+crates/om-ares/src/acts.rs from acts::<impl Acts>
+crates/om-ares/src/acts.rs from acts::<impl Acts>::open x2
+crates/om-ares/src/acts.rs from acts::<impl Drop for Acts>
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Edge
+crates/om-ares/src/serve.rs from serve::<impl Edge>::acts
+## om-ares::acts::<impl Acts>::open
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::acts::<impl Acts>::added  (none)
+## om-ares::acts::<impl Acts>::replays  (none)
+## om-ares::acts::<impl Acts>::started  (none)
+## om-ares::acts::<impl Acts>::seated  (none)
+## om-ares::acts::<impl Acts>::torn  (none)
+## om-ares::acts::<impl Acts>::next  (none)
+## om-ares::acts::<impl Acts>::is_new  (none)
+## om-ares::acts::<impl Acts>::add  (none)
+## om-ares::acts::<impl Acts>::start  (none)
+## om-ares::acts::<impl Acts>::end  (none)
+## om-ares::acts::<impl Acts>::replayed  (none)
+## om-ares::acts::<impl Acts>::seat  (none)
+## om-ares::app::INDEX
+crates/om-ares/src/app.rs from app::<impl App>::read x2
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::answer
+## om-ares::app::MAX_FILES
+crates/om-ares/src/app.rs from app::<impl App>::read
+## om-ares::app::MAX_FILE_BYTES
+crates/om-ares/src/app.rs from app::<impl App>::read
+## om-ares::app::PAGE_POLICY
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::page_file
+## om-ares::app::POLICY
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::route
+## om-ares::app::File
+crates/om-ares/src/app.rs from app::App
+crates/om-ares/src/app.rs from app::<impl App>::read x2
+crates/om-ares/src/app.rs from app::<impl App>::file
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::page_file
+## om-ares::app::App
+crates/om-ares/src/app.rs from app::<impl App>
+crates/om-ares/src/app.rs from app::<impl App>::read x2
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Config
+crates/om-ares/src/serve.rs from serve::Edge
+## om-ares::app::<impl App>::read
+crates/om-ares/src/main.rs from served
+## om-ares::app::<impl App>::file  (none)
+## om-ares::events::EVENTS_MAGIC
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create
+## om-ares::events::EVENTS_VERSION
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create
+## om-ares::events::MAX_EVENT_BYTES
+crates/om-ares/src/events.rs from events::verify x2
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append
+## om-ares::events::EventsError
+crates/om-ares/src/events.rs from events::<impl std::fmt::Display for EventsError>
+crates/om-ares/src/events.rs from events::<impl std::error::Error for EventsError>
+crates/om-ares/src/events.rs from events::refused x2
+crates/om-ares/src/events.rs from events::io
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::own
+crates/om-ares/src/events.rs from events::alone
+crates/om-ares/src/events.rs from events::sync_dir
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append
+## om-ares::events::Verified
+crates/om-ares/src/events.rs from events::verify x3
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Checked
+## om-ares::events::verify
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::check_against
+## om-ares::events::after
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::events
+## om-ares::events::EventsLog
+crates/om-ares/src/events.rs from events::<impl Drop for EventsLog>
+crates/om-ares/src/events.rs from events::<impl EventsLog>
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create x2
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open x2
+crates/om-ares/src/live.rs from live
+crates/om-ares/src/live.rs from live::Follower
+crates/om-ares/src/record.rs from record
+## om-ares::events::<impl EventsLog>::create
+crates/om-ares/src/live.rs from live::<impl Follower<'a>>::take
+crates/om-ares/src/record.rs from record::fill_from
+## om-ares::events::<impl EventsLog>::open
+crates/om-ares/src/record.rs from record::fill_from
+## om-ares::events::<impl EventsLog>::head  (none)
+## om-ares::events::<impl EventsLog>::next_seq  (none)
+## om-ares::events::<impl EventsLog>::append  (none)
+## om-ares::live::Following
+crates/om-ares/src/live.rs from live::<impl Feed>::follow x2
+crates/om-ares/src/live.rs from live::<impl Following>
+crates/om-ares/src/live.rs from live::<impl Drop for Following>
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Answer::Live
+## om-ares::plans::MAX_PLANS
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+## om-ares::plans::MAX_PLAN_BYTES
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+## om-ares::plans::Plan
+crates/om-ares/src/plans.rs from plans::Library
+crates/om-ares/src/plans.rs from plans::<impl Library>::open x2
+crates/om-ares/src/plans.rs from plans::<impl Library>::of
+crates/om-ares/src/plans.rs from plans::<impl Library>::rows
+crates/om-ares/src/plans.rs from plans::<impl Library>::plan
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::see_through
+crates/om-ares/src/serve.rs from serve::<impl Edge>::of_plan
+crates/om-ares/src/serve.rs from serve::begin
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::spawn
+crates/om-ares/src/start.rs from start::attend
+## om-ares::plans::Library
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/plans.rs from plans::<impl Library>
+crates/om-ares/src/plans.rs from plans::<impl Library>::open x2
+crates/om-ares/src/plans.rs from plans::<impl Library>::of x2
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Config
+crates/om-ares/src/serve.rs from serve::Edge
+## om-ares::plans::command
+crates/om-ares/src/plans.rs from plans::asked
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::spawn
+## om-ares::plans::keep_out
+crates/om-ares/src/plans.rs from plans::asked
+crates/om-ares/src/plans.rs from plans::<impl Library>::open x2
+crates/om-ares/src/plans.rs from plans::<impl Library>::of
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::spawn
+## om-ares::plans::<impl Library>::open
+crates/om-ares/src/main.rs from served
+## om-ares::plans::<impl Library>::rows
+crates/om-ares/src/serve.rs from serve::answer
+## om-ares::plans::<impl Library>::keep_out
+crates/om-ares/src/serve.rs from serve::<impl Edge>::see_through
+## om-ares::plans::<impl Library>::plan  (none)
+## om-ares::plans::<impl Library>::program  (none)
+## om-ares::record::EVENTS_LOG
+crates/om-ares/src/live.rs from live
+crates/om-ares/src/live.rs from live::<impl Follower<'a>>::take
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/record.rs from record::fill_from
+crates/om-ares/src/record.rs from record::check_against
+## om-ares::record::Shown
+crates/om-ares/src/record.rs from record::loop_event x2
+crates/om-ares/src/record.rs from record::end x2
+crates/om-ares/src/record.rs from record::Record
+crates/om-ares/src/record.rs from record::of_loop
+crates/om-ares/src/record.rs from record::Walk
+crates/om-ares/src/record.rs from record::walk x2
+crates/om-ares/src/record.rs from record::so_far
+crates/om-ares/src/record.rs from record::events_of
+crates/om-ares/src/record.rs from record::stands
+crates/om-ares/src/record.rs from record::record_end
+crates/om-ares/src/record.rs from record::fill_from
+crates/om-ares/src/replay.rs from replay::tests
+## om-ares::record::Record
+crates/om-ares/src/record.rs from record::of_loop x2
+crates/om-ares/src/record.rs from record::of_coordinated x2
+crates/om-ares/src/record.rs from record::read
+crates/om-ares/src/record.rs from record::check_against
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::beside
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::Loaded
+crates/om-ares/src/root.rs from root::is_the_one
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::note
+crates/om-ares/src/serve.rs from serve::closed_as
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::whole
+## om-ares::record::outcome_word
+crates/om-ares/src/record.rs from record::of_loop
+## om-ares::record::so_far
+crates/om-ares/src/live.rs from live
+crates/om-ares/src/live.rs from live::<impl Follower<'a>>::take
+## om-ares::record::events_of
+crates/om-ares/src/record.rs from record::fill
+## om-ares::record::read
+crates/om-ares/src/record.rs from record::same_as_own_log
+crates/om-ares/src/record.rs from record::events_of
+crates/om-ares/src/record.rs from record::check
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::load
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::whole
+crates/om-ares/src/start.rs from start::refill
+crates/om-report/src/lib.rs from as_coordinated
+## om-ares::record::Filled
+crates/om-ares/src/record.rs from record::fill
+crates/om-ares/src/record.rs from record::fill_from x2
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::refill
+## om-ares::record::fill
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/main.rs from events
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::add
+## om-ares::record::Checked
+crates/om-ares/src/record.rs from record::check
+crates/om-ares/src/record.rs from record::check_against x2
+## om-ares::record::check
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/main.rs from events
+## om-ares::record::check_against
+crates/om-ares/src/record.rs from record::check
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::load
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::see_through
+## om-ares::replay::verdict
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::replayed
+## om-ares::replay::replay
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::replayed
+## om-ares::root::EDGE_LOG
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::root::RUNS
+crates/om-ares/src/root.rs from root::folder
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::journal
+crates/om-ares/src/seat.rs from seat::asks
+crates/om-ares/src/seat.rs from seat::queue
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::see_through
+crates/om-ares/src/serve.rs from serve::unclosed
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::spawn
+## om-ares::root::Loaded
+crates/om-ares/src/root.rs from root::load x2
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::loaded
+crates/om-ares/src/serve.rs from serve::closed
+## om-ares::root::load
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::loaded
+crates/om-ares/src/serve.rs from serve::list
+## om-ares::root::add
+crates/om-ares/src/main.rs from runs
+## om-ares::routes::RouteClass
+crates/om-ares/src/lib.rs from om-ares (crate root)
+crates/om-ares/src/routes.rs from routes::ROUTES x13
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl From<RouteClass> for Class>
+crates/om-ares/src/serve.rs from serve::<impl From<RouteClass> for Class>::from x6
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::RouteRow
+## om-ares::routes::ROUTES
+crates/om-ares/src/lib.rs from om-ares (crate root)
+crates/om-ares/src/routes.rs from routes::rows
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::named
+crates/om-ares/src/serve.rs from serve::class_of
+crates/om-ares/src/serve.rs from serve::page x2
+crates/om-ares/src/serve.rs from serve::answer
+## om-ares::routes::MAX_RUNS_PAGE
+crates/om-ares/src/routes.rs from routes::limits
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::page x2
+## om-ares::routes::MAX_TASK_BYTES
+crates/om-ares/src/routes.rs from routes::limits
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::<impl View for StartRun>::read
+## om-ares::routes::rows
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::answer
+## om-ares::routes::limits
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::answer
+crates/om-ares/src/serve.rs from serve::serve x3
+## om-ares::seat::TAKEN_WITHIN
+crates/om-ares/src/serve.rs from serve::seated x2
+## om-ares::seat::MAX_NUDGES
+crates/om-ares/src/seat.rs from seat::open_of
+## om-ares::serve::MAX_LOADS
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_STREAMS_EACH
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_STREAMS
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_REPLAYS_EACH
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_REPLAYS
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_STARTED_EACH
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_STARTED
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_SEATED_EACH
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_SEATED
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::MAX_BODY_BYTES
+crates/om-ares/src/serve.rs from serve::body_of x2
+## om-ares::serve::BODY_TIME
+crates/om-ares/src/serve.rs from serve::body_of
+## om-ares::serve::DRAIN
+crates/om-ares/src/serve.rs from serve::serve
+## om-ares::serve::Class
+crates/om-ares/src/serve.rs from serve::<impl From<RouteClass> for Class>
+crates/om-ares/src/serve.rs from serve::<impl From<RouteClass> for Class>::from x5
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>::ALL x6
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>::word x6
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>::public
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>::opens_to x6
+crates/om-ares/src/serve.rs from serve::class_of x2
+crates/om-ares/src/serve.rs from serve::Edge
+crates/om-ares/src/serve.rs from serve::<impl Edge>::gate
+crates/om-ares/src/serve.rs from serve::answer
+crates/om-ares/src/serve.rs from serve::caller
+crates/om-ares/src/serve.rs from serve::events
+crates/om-ares/src/serve.rs from serve::replayed
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::seated
+## om-ares::serve::Answer
+crates/om-ares/src/serve.rs from serve::<impl Body for Answer>
+crates/om-ares/src/serve.rs from serve::<impl Body for Answer>::poll_frame x10
+crates/om-ares/src/serve.rs from serve::<impl Body for Answer>::is_end_stream x2
+crates/om-ares/src/serve.rs from serve::<impl Body for Answer>::size_hint x5
+crates/om-ares/src/serve.rs from serve::<impl From<Failed> for Response<Answer>>
+crates/om-ares/src/serve.rs from serve::<impl From<Failed> for Response<Answer>>::from
+crates/om-ares/src/serve.rs from serve::json x2
+crates/om-ares/src/serve.rs from serve::answer x2
+crates/om-ares/src/serve.rs from serve::page_file x2
+crates/om-ares/src/serve.rs from serve::list
+crates/om-ares/src/serve.rs from serve::status
+crates/om-ares/src/serve.rs from serve::events x3
+crates/om-ares/src/serve.rs from serve::replayed
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-ares/src/serve.rs from serve::receipt
+crates/om-ares/src/serve.rs from serve::route
+crates/om-ares/src/serve.rs from serve::served
+## om-ares::serve::Place
+crates/om-ares/src/serve.rs from serve::Answer::Events
+crates/om-ares/src/serve.rs from serve::Answer::Live
+crates/om-ares/src/serve.rs from serve::<impl Places>::take x2
+crates/om-ares/src/serve.rs from serve::<impl Drop for Place>
+crates/om-ares/src/serve.rs from serve::begin
+## om-ares::serve::Config
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/main.rs from served
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-ares::serve::Edge
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/main.rs from listen_until_told
+crates/om-ares/src/serve.rs from serve::<impl Edge>
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::reading x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::working x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::loaded
+crates/om-ares/src/serve.rs from serve::answer
+crates/om-ares/src/serve.rs from serve::page_file
+crates/om-ares/src/serve.rs from serve::list
+crates/om-ares/src/serve.rs from serve::status
+crates/om-ares/src/serve.rs from serve::under_way
+crates/om-ares/src/serve.rs from serve::events
+crates/om-ares/src/serve.rs from serve::replayed
+crates/om-ares/src/serve.rs from serve::unrecorded
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::Counted
+crates/om-ares/src/serve.rs from serve::begin
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-ares/src/serve.rs from serve::receipt
+crates/om-ares/src/serve.rs from serve::route
+crates/om-ares/src/serve.rs from serve::served
+crates/om-ares/src/serve.rs from serve::serve
+## om-ares::serve::<impl Edge>::open
+crates/om-ares/src/main.rs from served
+## om-ares::serve::<impl Edge>::gate  (none)
+## om-ares::serve::<impl Edge>::runs  (none)
+## om-ares::serve::<impl Edge>::plans  (none)
+## om-ares::serve::<impl Edge>::app  (none)
+## om-ares::serve::<impl Edge>::end_runs  (none)
+## om-ares::serve::<impl Edge>::stopping  (none)
+## om-ares::start::STARTS
+crates/om-ares/src/start.rs from start::place
+crates/om-ares/src/start.rs from start::spawn
+## om-ares::start::GRACE
+crates/om-ares/src/start.rs from start::attend
+## om-ares::view::ViewError
+crates/om-ares/src/lib.rs from om-ares (crate root)
+crates/om-ares/src/view.rs from view::<impl fmt::Display for ViewError>
+crates/om-ares/src/view.rs from view::<impl std::error::Error for ViewError>
+crates/om-ares/src/view.rs from view::refused x2
+crates/om-ares/src/view.rs from view::View::read
+crates/om-ares/src/view.rs from view::from_json
+crates/om-ares/src/view.rs from view::closed
+crates/om-ares/src/view.rs from view::field
+crates/om-ares/src/view.rs from view::variant
+crates/om-ares/src/view.rs from view::<impl View for String>::read
+crates/om-ares/src/view.rs from view::<impl View for bool>::read
+crates/om-ares/src/view.rs from view::<impl View for u64>::read
+crates/om-ares/src/view.rs from view::<impl View for Vec<T>>::read
+crates/om-ares/src/view.rs from view::<impl View for Option<T>>::read
+crates/om-ares/src/view.rs from view::read_hex
+crates/om-ares/src/view.rs from view::<impl View for Digest>::read
+crates/om-ares/src/view.rs from view::<impl View for RunId>::read
+crates/om-ares/src/view.rs from view::<impl View for RunState>::read
+crates/om-ares/src/view.rs from view::<impl View for StartRun>::read
+crates/om-ares/src/view.rs from view::<impl View for EventSource>::read
+crates/om-ares/src/view.rs from view::<impl View for EventBody>::read
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>::read
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>::read
+crates/om-ares/src/view.rs from view::<impl View for LogName>::read
+## om-ares::view::View
+crates/om-ares/src/lib.rs from om-ares (crate root)
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::hex_id
+crates/om-ares/src/serve.rs from serve::json
+crates/om-ares/src/view.rs from view::View::read
+crates/om-ares/src/view.rs from view::to_json
+crates/om-ares/src/view.rs from view::from_json
+crates/om-ares/src/view.rs from view::<impl Obj<'a>>::field
+crates/om-ares/src/view.rs from view::field
+crates/om-ares/src/view.rs from view::<impl View for String>
+crates/om-ares/src/view.rs from view::<impl View for bool>
+crates/om-ares/src/view.rs from view::<impl View for u64>
+crates/om-ares/src/view.rs from view::<impl View for Vec<T>> x2
+crates/om-ares/src/view.rs from view::<impl View for Option<T>> x2
+crates/om-ares/src/view.rs from view::<impl View for Digest>
+crates/om-ares/src/view.rs from view::<impl View for RunId>
+crates/om-ares/src/view.rs from view::<impl View for RunState>
+crates/om-ares/src/view.rs from view::<impl View for StartRun>
+crates/om-ares/src/view.rs from view::<impl View for EventSource>
+crates/om-ares/src/view.rs from view::<impl View for EventBody>
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>
+crates/om-ares/src/view.rs from view::<impl View for LogName>
+## om-ares::view::to_json
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::sse
+crates/om-ares/src/serve.rs from serve::json
+crates/om-ares/src/serve.rs from serve::replayed
+## om-ares::view::from_json
+crates/om-ares/src/app.rs from app
+crates/om-ares/src/app.rs from app::digest
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::head_file
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::hex_id
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::seated
+## om-ares::view::Digest
+crates/om-ares/src/acts.rs from acts
+crates/om-ares/src/acts.rs from acts::Added x3
+crates/om-ares/src/acts.rs from acts::NewRun x3
+crates/om-ares/src/acts.rs from acts::Replayed x2
+crates/om-ares/src/acts.rs from acts::NewStart x4
+crates/om-ares/src/acts.rs from acts::Started x4
+crates/om-ares/src/acts.rs from acts::Seated x2
+crates/om-ares/src/acts.rs from acts::How::Closed x2
+crates/om-ares/src/acts.rs from acts::<impl Started>::folder
+crates/om-ares/src/acts.rs from acts::Ended
+crates/om-ares/src/acts.rs from acts::run_id x3
+crates/om-ares/src/acts.rs from acts::decode x10
+crates/om-ares/src/acts.rs from acts::<impl Read>::taken
+crates/om-ares/src/acts.rs from acts::<impl Acts>::is_new x2
+crates/om-ares/src/acts.rs from acts::<impl Acts>::seat x2
+crates/om-ares/src/app.rs from app
+crates/om-ares/src/app.rs from app::App
+crates/om-ares/src/app.rs from app::digest
+crates/om-ares/src/app.rs from app::<impl App>::read x3
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::digest_in x2
+crates/om-ares/src/events.rs from events::frame_digest
+crates/om-ares/src/events.rs from events::Verified x2
+crates/om-ares/src/events.rs from events::verify x3
+crates/om-ares/src/events.rs from events::EventsLog
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create
+crates/om-ares/src/events.rs from events::<impl EventsLog>::head
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/main.rs from runs
+crates/om-ares/src/plans.rs from plans
+crates/om-ares/src/plans.rs from plans::Plan
+crates/om-ares/src/plans.rs from plans::Library
+crates/om-ares/src/plans.rs from plans::digest_of x2
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+crates/om-ares/src/plans.rs from plans::<impl Library>::plan
+crates/om-ares/src/plans.rs from plans::<impl Library>::program
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Shown
+crates/om-ares/src/record.rs from record::loop_event x2
+crates/om-ares/src/record.rs from record::end
+crates/om-ares/src/record.rs from record::head_file
+crates/om-ares/src/record.rs from record::seat_view x2
+crates/om-ares/src/record.rs from record::Record x3
+crates/om-ares/src/record.rs from record::agent_status x2
+crates/om-ares/src/record.rs from record::digests x2
+crates/om-ares/src/record.rs from record::of_loop
+crates/om-ares/src/record.rs from record::Walk
+crates/om-ares/src/record.rs from record::walk x4
+crates/om-ares/src/record.rs from record::of_coordinated
+crates/om-ares/src/record.rs from record::Filled
+crates/om-ares/src/record.rs from record::record_end
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::Entries
+crates/om-ares/src/seat.rs from seat::entries x2
+crates/om-ares/src/seat.rs from seat::agents_of x2
+crates/om-ares/src/seat.rs from seat::Named
+crates/om-ares/src/seat.rs from seat::open_of x3
+crates/om-ares/src/seat.rs from seat::Taken::Sent x2
+crates/om-ares/src/seat.rs from seat::found x2
+crates/om-ares/src/seat.rs from seat::taken
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Run x2
+crates/om-ares/src/serve.rs from serve::facts_sheet
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::app
+crates/om-ares/src/serve.rs from serve::<impl Edge>::put x3
+crates/om-ares/src/serve.rs from serve::named_act
+crates/om-ares/src/serve.rs from serve::replayed x2
+crates/om-ares/src/serve.rs from serve::started x3
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-ares/src/serve.rs from serve::receipt x2
+crates/om-ares/src/start.rs from start::tests
+crates/om-ares/src/view.rs from view::<impl std::fmt::Display for Digest>
+crates/om-ares/src/view.rs from view::<impl View for Digest>
+crates/om-ares/src/view.rs from view::<impl View for Digest>::read x2
+crates/om-ares/src/view.rs from view::RunSummary x2
+crates/om-ares/src/view.rs from view::RunState::Closed
+crates/om-ares/src/view.rs from view::AgentStatus
+crates/om-ares/src/view.rs from view::OpenProposal x2
+crates/om-ares/src/view.rs from view::SentNudge x2
+crates/om-ares/src/view.rs from view::StartRun
+crates/om-ares/src/view.rs from view::EventBody::LoopEntry
+crates/om-ares/src/view.rs from view::EventBody::EngineCall x2
+crates/om-ares/src/view.rs from view::EventBody::SeatAct
+crates/om-ares/src/view.rs from view::EventBody::End
+crates/om-ares/src/view.rs from view::RunEvent
+crates/om-ares/src/view.rs from view::SeatAct::Order
+crates/om-ares/src/view.rs from view::SeatAct::Answer
+crates/om-ares/src/view.rs from view::SeatReceipt x2
+crates/om-ares/src/view.rs from view::ReceiptView x3
+crates/om-ares/src/view.rs from view::FactsSheet
+crates/om-ares/src/view.rs from view::PlanRow
+crates/om-ares/src/view.rs from view::EdgeInfo
+## om-ares::view::RunId
+crates/om-ares/src/acts.rs from acts
+crates/om-ares/src/acts.rs from acts::Added
+crates/om-ares/src/acts.rs from acts::Replayed
+crates/om-ares/src/acts.rs from acts::Started
+crates/om-ares/src/acts.rs from acts::Seated
+crates/om-ares/src/acts.rs from acts::Ended
+crates/om-ares/src/acts.rs from acts::run_id x2
+crates/om-ares/src/acts.rs from acts::start_id x2
+crates/om-ares/src/acts.rs from acts::decode
+crates/om-ares/src/acts.rs from acts::started
+crates/om-ares/src/acts.rs from acts::<impl Read>::taken
+crates/om-ares/src/acts.rs from acts::<impl Acts>::seat
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Run
+crates/om-ares/src/serve.rs from serve::<impl Edge>::run_of
+crates/om-ares/src/serve.rs from serve::Page
+crates/om-ares/src/start.rs from start::tests
+crates/om-ares/src/view.rs from view::<impl View for RunId>
+crates/om-ares/src/view.rs from view::<impl View for RunId>::read x2
+crates/om-ares/src/view.rs from view::RunSummary
+crates/om-ares/src/view.rs from view::RunList
+crates/om-ares/src/view.rs from view::ReceiptView
+crates/om-ares/src/view.rs from view::ReplayVerdict
+## om-ares::view::RunSummary
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Run>::summary x2
+crates/om-ares/src/view.rs from view::RunStatus
+crates/om-ares/src/view.rs from view::RunList
+## om-ares::view::RunState
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Run>::summary
+crates/om-ares/src/serve.rs from serve::unclosed x6
+crates/om-ares/src/serve.rs from serve::closed x2
+crates/om-ares/src/serve.rs from serve::list
+crates/om-ares/src/view.rs from view::RunSummary
+crates/om-ares/src/view.rs from view::<impl View for RunState>
+crates/om-ares/src/view.rs from view::<impl View for RunState>::write x6
+crates/om-ares/src/view.rs from view::<impl View for RunState>::read x6
+## om-ares::view::StopBy
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::unclosed x2
+crates/om-ares/src/view.rs from view::RunState::Stopped
+## om-ares::view::AgentStatus
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Record
+crates/om-ares/src/record.rs from record::agent_status x2
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::coordinated
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::agents
+crates/om-ares/src/seat.rs from seat::agents_of x3
+crates/om-ares/src/view.rs from view::RunStatus
+## om-ares::view::OpenProposal
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::asks
+crates/om-ares/src/seat.rs from seat::open_of x3
+crates/om-ares/src/view.rs from view::RunStatus
+## om-ares::view::SentNudge
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::asks
+crates/om-ares/src/seat.rs from seat::open_of x2
+crates/om-ares/src/view.rs from view::RunStatus
+## om-ares::view::RunStatus
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::status
+crates/om-ares/src/serve.rs from serve::under_way x2
+## om-ares::view::RunList
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::list
+## om-ares::view::StartRun
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/view.rs from view::<impl View for StartRun>
+crates/om-ares/src/view.rs from view::<impl View for StartRun>::read x2
+## om-ares::view::EventSource
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::own_rule
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Shown
+crates/om-ares/src/record.rs from record::loop_event
+crates/om-ares/src/record.rs from record::end
+crates/om-ares/src/record.rs from record::of_loop x2
+crates/om-ares/src/record.rs from record::walk x3
+crates/om-ares/src/record.rs from record::of_coordinated x2
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::beside
+crates/om-ares/src/replay.rs from replay::replay x3
+crates/om-ares/src/view.rs from view::<impl View for EventSource>
+crates/om-ares/src/view.rs from view::<impl View for EventSource>::write x7
+crates/om-ares/src/view.rs from view::<impl View for EventSource>::read x7
+crates/om-ares/src/view.rs from view::RunEvent
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from as_coordinated x4
+## om-ares::view::EventBody
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::own_rule x4
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::<impl EventsLog>::open
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append x3
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Shown
+crates/om-ares/src/record.rs from record::loop_event
+crates/om-ares/src/record.rs from record::end
+crates/om-ares/src/record.rs from record::walk x2
+crates/om-ares/src/record.rs from record::stands x2
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::beside x3
+crates/om-ares/src/view.rs from view::<impl View for EventBody>
+crates/om-ares/src/view.rs from view::<impl View for EventBody>::write x7
+crates/om-ares/src/view.rs from view::<impl View for EventBody>::read x7
+crates/om-ares/src/view.rs from view::RunEvent
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from as_coordinated x6
+## om-ares::view::RunEvent
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::own_rule
+crates/om-ares/src/events.rs from events::Verified
+crates/om-ares/src/events.rs from events::verify
+crates/om-ares/src/events.rs from events::after x2
+crates/om-ares/src/events.rs from events::<impl EventsLog>::append x2
+crates/om-ares/src/live.rs from live
+crates/om-ares/src/live.rs from live::Shown
+crates/om-ares/src/live.rs from live::<impl Feed>::add
+crates/om-ares/src/live.rs from live::<impl Feed>::close
+crates/om-ares/src/live.rs from live::<impl Feed>::events
+crates/om-ares/src/live.rs from live::<impl Following>::poll_next
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::stands
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::Loaded
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Answer::Events
+crates/om-ares/src/serve.rs from serve::sse
+## om-ares::view::SeatAct
+crates/om-ares/src/events.rs from events::tests
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::seat_view x5
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::act x6
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-ares/src/view.rs from view::EventBody::SeatAct
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>::write x5
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>::read x5
+crates/om-report/src/lib.rs from as_coordinated x6
+## om-ares::view::SeatVerdict
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::seat_view x3
+crates/om-ares/src/seat.rs from seat
+crates/om-ares/src/seat.rs from seat::act x4
+crates/om-ares/src/view.rs from view::SeatAct::Answer
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>::write x4
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>::read x4
+## om-ares::view::SeatReceipt
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::seated
+## om-ares::view::LogName
+crates/om-ares/src/record.rs from record
+crates/om-ares/src/record.rs from record::Record
+crates/om-ares/src/record.rs from record::of_loop
+crates/om-ares/src/record.rs from record::of_coordinated x2
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::receipt
+crates/om-ares/src/view.rs from view::<impl View for LogName>
+crates/om-ares/src/view.rs from view::<impl View for LogName>::write x7
+crates/om-ares/src/view.rs from view::<impl View for LogName>::read x7
+crates/om-ares/src/view.rs from view::ReceiptView
+## om-ares::view::ReceiptView
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::receipt
+## om-ares::view::LegVerdict
+crates/om-ares/src/acts.rs from acts
+crates/om-ares/src/acts.rs from acts::Replayed
+crates/om-ares/src/acts.rs from acts::VERDICTS x4
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::leg x3
+crates/om-ares/src/replay.rs from replay::not_run
+crates/om-ares/src/replay.rs from replay::verdict x6
+crates/om-ares/src/view.rs from view::ReplayLeg
+crates/om-ares/src/view.rs from view::ReplayVerdict
+## om-ares::view::ReplayLeg
+crates/om-ares/src/replay.rs from replay
+crates/om-ares/src/replay.rs from replay::leg x2
+crates/om-ares/src/replay.rs from replay::not_run x2
+crates/om-ares/src/replay.rs from replay::verdict
+crates/om-ares/src/replay.rs from replay::beside
+crates/om-ares/src/replay.rs from replay::coordinated
+crates/om-ares/src/replay.rs from replay::replay
+crates/om-ares/src/view.rs from view::ReplayVerdict
+## om-ares::view::ReplayVerdict
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::replayed
+## om-ares::view::FactsSheet
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Edge
+crates/om-ares/src/serve.rs from serve::facts_sheet x2
+## om-ares::view::Method
+crates/om-ares/src/routes.rs from routes
+crates/om-ares/src/routes.rs from routes::ROUTES x13
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::named x5
+crates/om-ares/src/serve.rs from serve::page
+crates/om-ares/src/serve.rs from serve::answer x13
+crates/om-ares/src/view.rs from view::RouteRow
+## om-ares::view::RouteRow
+crates/om-ares/src/routes.rs from routes
+crates/om-ares/src/routes.rs from routes::rows x2
+crates/om-ares/src/view.rs from view::EdgeInfo
+## om-ares::view::Limits
+crates/om-ares/src/routes.rs from routes
+crates/om-ares/src/routes.rs from routes::limits x2
+crates/om-ares/src/view.rs from view::EdgeInfo
+## om-ares::view::PlanRow
+crates/om-ares/src/plans.rs from plans
+crates/om-ares/src/plans.rs from plans::<impl Library>::rows x2
+crates/om-ares/src/view.rs from view::EdgeInfo
+## om-ares::view::EdgeInfo
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::answer
+## om-ares::view::EdgeError
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl From<Failed> for Response<Answer>>::from
