@@ -258,8 +258,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # its own log (mlx.rs, reference.rs, 6 lines). The count is 25,951.
 # GPU throughput mode: 25950 -> 26150 for opt-in MLX batch sizing and intel, including CLI and memory-boundary tests.
 # Both merged, 2026-12-28: 26200. The count is 26,110.
+# 26200 -> 26300 with packet GDN-ONE, 2026-12-29: `--recurrence` for serve and verify-run (mlx.rs, main.rs).
+# 26300 -> 26500 the same day: the kernel served by default, with its own row and pin, and read from a run's record.
 [om-server]
-src_lines = 26200
+src_lines = 26500
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

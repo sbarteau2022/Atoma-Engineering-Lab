@@ -12,7 +12,9 @@ on:
     paths:
       - .github/workflows/paged-suite.yml
       - native/rt/rt_mlx_model_executor.cpp
+      - native/rt/rt_gdn_one.h
       - native/rt/rt_paged_sdpa.cpp
+      - native/rt/tests/test_mlx_gdn_one.cpp
       - native/rt/tests/test_mlx_model_executor.cpp
       - native/rt/tests/run_paged_sdpa_tests.sh
       - native/rt/tests/test_paged_sdpa.cpp
@@ -55,11 +57,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/paged"
           native/rt/tests/run_paged_sdpa_tests.sh "$OM_MLX_ROOT" "$RUNNER_TEMP/Qwen3.5-0.8B-8bit/model.safetensors" 2>&1 | tee "$RUNNER_TEMP/paged/suite.txt"
 
-      - name: The executor's suite
+      - name: The one-token recurrence kernel's suite, and the executor's
         if: always()
         run: |
           set -o pipefail
-          native/rt/tests/run_tests.sh test_mlx_model_executor 2>&1 | tee "$RUNNER_TEMP/paged/executor.txt"
+          native/rt/tests/run_tests.sh test_mlx_gdn_one test_mlx_model_executor 2>&1 | tee "$RUNNER_TEMP/paged/executor.txt"
 
       - name: Keep the record
         if: always()

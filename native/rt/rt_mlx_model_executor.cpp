@@ -52,6 +52,7 @@
 #include "rt_sampling.h"
 #include "rt_tops.h"
 #include "rt_qmv_rows.h"
+#include "rt_gdn_one.h"
 #include "rt_sha256.h"
 
 #include <mlx/mlx.h>
@@ -461,8 +462,16 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.math is not a known value")
                                       .kv("got", st.math)
                                       .kv("known", "0=LIBRARY,1=PINNED,2=EXACT,3=FIXED"));
-    if (st.reserved != 0)
-        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.reserved is not 0").kv("got", st.reserved));
+    if (st.gd_token != RT_MLX_GD_LIBRARY && st.gd_token != RT_MLX_GD_ONE_TOKEN)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.gd_token is not a known value")
+                                      .kv("got", st.gd_token)
+                                      .kv("known", "0=LIBRARY,1=ONE_TOKEN"));
+    if (st.gd_token == RT_MLX_GD_ONE_TOKEN && st.math == RT_MATH_FIXED)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.gd_token = ONE_TOKEN with math = FIXED, whose recurrence "
+                                       "is its own"));
+    if (st.gd_token == RT_MLX_GD_ONE_TOKEN && !rt::kMlxMetal)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: settings.gd_token = ONE_TOKEN is a Metal kernel, and this build has "
+                                  "another device"));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.ignored_prefixes is NULL")
                                       .kv("ignored_prefix_count", st.ignored_prefix_count));
@@ -503,7 +512,7 @@ rt_mlx_settings default_mlx_settings() {
     st.moe_path = RT_MLX_MOE_DECODE_FAST;
     st.profile = 0;
     st.math = RT_MATH_LIBRARY;
-    st.reserved = 0;
+    st.gd_token = RT_MLX_GD_LIBRARY;
     st.ignored_prefix_count = 0;
     st.ignored_prefixes = nullptr;
     return st;
@@ -527,6 +536,7 @@ public:
             require_silu("gd_gate_activation", cv.gd_gate_activation);
         }
         attn_read_ = st.attn_read;
+        gd_one_ = st.gd_token == RT_MLX_GD_ONE_TOKEN;
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
         // Packet FX-5a: RT_MATH_FIXED is known here because it sizes the pools (rt_abi.h, rt_mlx_settings.math).
         fixed_ = st.math == RT_MATH_FIXED;
@@ -635,6 +645,7 @@ public:
                                      .kv("attn_read", attn_read_)
                                      .kv("need", rows_read));
         warm_compiled();
+        if (gd_one_) check_gd_one();
         take_kernel_answer();
         if (rows_) {
             // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
@@ -1546,10 +1557,12 @@ private:
         std::vector<mx::array> convs;         // the conv window after row r
     };
     // The recurrence: its output, then the state after its last token. On CUDA a single token runs the kernel of a pass's
-    // tokens (packet ROWS-CUDA), several run MLX's, as elsewhere.
+    // tokens (packet ROWS-CUDA), several run MLX's, as elsewhere. Every update of one token comes through here, whatever
+    // runs beside it, so gd_one_ changes all of them or none.
     std::vector<mx::array> recur(const GdInputs& in, const mx::array& state) const {
         if constexpr (rt::kMlxCuda)
             if (in.q.shape(1) == 1 && cuda_recurs()) return rt::cuda_gdn_rows(in.q, in.k, in.v, in.g, in.beta, state, *s_);
+        if (gd_one_ && in.q.shape(1) == 1) return rt::gdn_one(in.q, in.k, in.v, in.g, in.beta, state, *s_);
         return mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
     }
     bool cuda_recurs() const {
@@ -3433,6 +3446,36 @@ private:
         return mx::astype(mx::array(v.data(), shape, mx::float32), type, *s_);
     }
 
+    // Packet GDN-ONE: rt_gdn_one.h is the recurrence MLX's kernel computes. Its sums are in another order, so on fixed inputs
+    // the two are held to 1 % of the largest value and not to equal bits; the pin and parity judge the bits.
+    void check_gd_one() const {
+        if (std::none_of(layers_.begin(), layers_.end(), [](const auto& l) { return l.kind == RT_LAYER_GATED_DELTA; }))
+            fail(RT_UNSUPPORTED, Diag("mlx executor: settings.gd_token = ONE_TOKEN, and the model has no gated-delta layer"));
+        const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                  Dv = int(cfg_.gd_value_dim);
+        if (!rt::gdn_one_takes(Hk, Hv, Dk, Dv))
+            fail(RT_UNSUPPORTED, Diag("mlx executor: settings.gd_token = ONE_TOKEN has no kernel for this model's shapes")
+                                     .kv("key_heads", Hk).kv("value_heads", Hv).kv("key_dim", Dk).kv("value_dim", Dv));
+        uint32_t at = 0;
+        const auto in = [&](const mx::Shape& shape, mx::Dtype type) {
+            return mx::divide(fixed_input(at, shape, type), mx::array(16.0f, type), *s_);
+        };
+        const int n = kQmvRowsMax;
+        const auto q = in({n, 1, Hk, Dk}, mx::bfloat16), k = in({n, 1, Hk, Dk}, mx::bfloat16),
+                   v = in({n, 1, Hv, Dv}, mx::bfloat16), beta = mx::abs(in({n, 1, Hv}, mx::bfloat16), *s_),
+                   g = mx::abs(in({n, 1, Hv}, mx::float32), *s_), state = in({n, Hv, Dv, Dk}, mx::float32);
+        const auto ours = rt::gdn_one(q, k, v, g, beta, state, *s_);
+        const auto theirs = mx::fast::gated_delta_update(q, k, v, g, beta, state, std::nullopt, *s_);
+        for (size_t i : {0, 1}) {
+            const auto a = mx::astype(ours[i], mx::float32, *s_), b = mx::astype(theirs[i], mx::float32, *s_);
+            const float off = mx::max(mx::abs(mx::subtract(a, b, *s_), *s_), *s_).item<float>(),
+                        size = mx::max(mx::abs(b, *s_), *s_).item<float>();
+            if (!(size > 0 && off <= 0.01f * size))
+                fail(RT_UNSUPPORTED, Diag("mlx executor: the one-token recurrence is over 1 % from MLX's on fixed inputs")
+                                         .kv("of", i ? "state" : "output").kv("off", off).kv("largest", size));
+        }
+    }
+
     // rt_engine_kernel_answer. The inputs are multiples of 1/128 from a fixed integer sequence, exact in bfloat16; the
     // state is not zero, since from a zero state both kernels give the same bits for one token.
     void take_kernel_answer() {
@@ -3630,6 +3673,7 @@ private:
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
     // Settings (rt_mlx_settings), fixed at construction.
     uint32_t attn_read_ = 0;
+    bool gd_one_ = false;
     bool moe_general_ = false;
     bool profile_ = false;
     // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the three after it: a step runs on

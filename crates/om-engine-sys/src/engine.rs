@@ -254,6 +254,19 @@ pub enum TestArm {
     Verify = abi::RT_MLX_ARM_VERIFY,
 }
 
+/// The kernel of a gated-delta update of one token (`rt_mlx_settings.gd_token`,
+/// packet GDN-ONE): each decode step, each row of a pass and of a verify pass.
+/// A prompt's longer pieces run MLX's kernel under both. `OneToken` is
+/// Metal's `native/rt/rt_gdn_one.h`; its bits are not MLX's, and a row's are
+/// the same whatever runs beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Recurrence {
+    #[default]
+    Library = abi::RT_MLX_GD_LIBRARY,
+    OneToken = abi::RT_MLX_GD_ONE_TOKEN,
+}
+
 /// The typed form of `rt_mlx_settings`: every switch the MLX executor has.
 /// There is no default: a caller states each one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,6 +276,7 @@ pub struct MlxSettings {
     /// One timing line per sequence step on stderr. Not a measurement.
     pub profile: bool,
     pub test_arm: TestArm,
+    pub recurrence: Recurrence,
     /// The math the engine is created with (ABI v4, packet FX-5a). `Fixed`
     /// is taken only here; `Library`, `Pinned` and `Exact` may still be
     /// changed by `set_math` before the first step.
@@ -1778,7 +1792,7 @@ impl Engine {
             })?,
             test_arm: settings.test_arm as u32,
             math: settings.math as u32,
-            reserved: 0,
+            gd_token: settings.recurrence as u32,
             ignored_prefixes: if pointers.is_empty() {
                 std::ptr::null()
             } else {

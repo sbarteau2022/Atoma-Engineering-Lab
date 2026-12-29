@@ -13,7 +13,9 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::Dtype;
-use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, TestArm, PAGED_DECODE_BUILT};
+use om_engine_sys::engine::{
+    AttnRead, Math, MlxSettings, MoePath, Recurrence, TestArm, PAGED_DECODE_BUILT,
+};
 use std::path::Path;
 
 /// `n` ids of a committed PR-MLX-3 text.
@@ -26,6 +28,17 @@ pub fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect()
+}
+
+/// The kernel `om-server` serves by default: packet GDN-ONE's on Metal, MLX's
+/// elsewhere. `OM_RECURRENCE=library|one-token` runs a test with the other.
+fn recurrence() -> Recurrence {
+    match std::env::var("OM_RECURRENCE").as_deref() {
+        Err(_) if PAGED_DECODE_BUILT => Recurrence::OneToken,
+        Err(_) | Ok("library") => Recurrence::Library,
+        Ok("one-token") => Recurrence::OneToken,
+        Ok(v) => panic!("OM_RECURRENCE={v}: need library or one-token"),
+    }
 }
 
 pub fn attach(dir: &Path) -> (EngineSpec, Identity) {
@@ -74,6 +87,7 @@ pub fn attach(dir: &Path) -> (EngineSpec, Identity) {
                 moe_path: MoePath::DecodeFast,
                 profile: false,
                 test_arm: TestArm::Off,
+                recurrence: recurrence(),
                 math: Math::Library,
                 ignored_prefixes: vec!["vision_tower.".to_string()],
             },

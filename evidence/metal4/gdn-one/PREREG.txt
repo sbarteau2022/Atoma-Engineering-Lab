@@ -1,0 +1,51 @@
+PACKET GDN-ONE: the recurrence of one token by a kernel of one token. 2026-12-29, before any run of it.
+Provenance: written in this repository.
+
+Why. PR-GDN-M1 (../gdn-m1/RESULTS.txt): the engine pins MLX's gated-delta kernel of eight tokens a tile for the whole
+process, so a decode step does eight tokens' arithmetic for one. mlx-lm's packed kernel cut to one token took the pass
+to 0.870 of today's at 8 streams on both checkpoints and to 0.856 and 0.926 at 4. At 1 stream the hosted M1 gave no
+reading, twice (RESULTS-1.txt). The kernel is built now, off by default, so that its bits can be judged while the
+owner decides on that last timing. PR-GDN-M1's own rule stands: it is served by default only if it is no slower at 1.
+
+What is built
+  native/rt/rt_gdn_one.h, rt_mlx_settings.gd_token, `om_engine_sys::engine::Recurrence`, and
+  `om-server serve|verify-run --recurrence library|one-token`. The default is `library`, whose graph is unchanged.
+  One kernel at every width. Every gated-delta update of the engine goes through one function (`recur`): the step of
+  one sequence, the rows of a pass, a verify pass's rows and their replay. The choice there is made by the setting and by
+  the number of tokens in the call, never by how many sequences run. The start check that holds each of 2 to 8 rows
+  to the same row alone, bit for bit, runs with it as it runs with MLX's.
+  A prompt's pieces keep MLX's kernel, but for a last piece of one token, which is a function of the request alone.
+  Refused by name: with fixed-point math, off Metal, on a model with no gated-delta layer or other shapes, and if its answer
+  on fixed inputs is over 1 % from MLX's.
+  The served start refuses it: its known answer is not the pinned one (H-KERNEL-PIN-01). That is meant, until a row of
+  §9 judges it.
+
+What is run (.github/workflows/gdn-one.yml, GitHub's hosted M1 under the M1's name, both checkpoints)
+  Part A  PR-MLX-3 as frozen: its thirteen cases, reference program, judge, bounds and calibration, with the served
+          feeds of 256: paged-decode-256-one and paged-decode-256-turns-one, twice each (A and B).
+  Part B  eight prompts of about 1,000 tokens and 128 new tokens each, every one alone, then the first 2, 3, 4, 5, 6, 7 and 8
+          together, a step run ahead as served (scripts/bench/alone_together.py).
+
+Hypotheses
+  G1  paged-decode-256-one passes on both checkpoints, old cases and held-out prompts alone. 90 %.
+  G2  paged-decode-256-turns-one passes the same way. 90 %.
+  G3  A and B are equal in each. 97 %.
+  G4  Part B: every reply equals its own alone, at each of the seven widths, on both checkpoints. 97 %.
+  G5  The known answers of the two checkpoints differ from the pinned ones. 99 %. If one is equal, the new kernel did
+      not run, and nothing above counts.
+
+Decision written before the run
+  G1 to G5 hold: the kernel is correct by this repository's own standard, on this hosted machine. It stays off. It becomes
+  the default, with its two known answers and a row of §9, only when 1 stream on a real M1 is no slower on both
+  checkpoints (../gdn-m1/PREREG-1.txt: median round at most 1.00), or when the owner decides without that number.
+  G1 or G2 fails: it is not served, and the failing gate and case are read before anything else is tried. No bound moves.
+  G4 fails: a reply would depend on its neighbours. The kernel is taken out.
+  G3 fails: the run is not deterministic; the cause is found first.
+Not covered: speed (PR-GDN-M1's), prompts over 1,024 ids in Part A, other models, a real M1, and the kernel together with
+the row kernels of PR 326.
+
+Added 2026-12-29 03:15Z, before any result of Part A or B was read
+  Part C  native/rt/tests/test_mlx_gdn_one.cpp on the hosted M1 (paged-suite.yml): each of 2 to 16 rows has the bits of its
+          sequence alone, on values spread over many powers of two; output within 1 % and state within 1e-5 of MLX's
+          largest value; calls the kernel is not cut for are refused. The gate also compiles its text now, as every kernel's.
+  G6  Part C passes. 95 %. A differing row reads as G4's failure.

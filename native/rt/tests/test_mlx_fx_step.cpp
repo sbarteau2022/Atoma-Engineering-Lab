@@ -794,12 +794,12 @@ RT_TEST(creation_refuses_by_name_what_fx5a_does_not_build) {
         o.w.moe_intermediate = 64;
         refused(o, RT_UNSUPPORTED, "MoE");
     }
-    {  // an unknown math, a reserved word
+    {  // an unknown math, a recurrence kernel fixed math does not run
         Open o(shard(), 9);
         refused(o, RT_INVALID_ARGUMENT, "settings.math is not a known value");
         Open r(shard(), RT_MATH_FIXED);
-        r.st.reserved = 1;
-        refused(r, RT_INVALID_ARGUMENT, "settings.reserved is not 0");
+        r.st.gd_token = RT_MLX_GD_ONE_TOKEN;
+        refused(r, RT_INVALID_ARGUMENT, "ONE_TOKEN with math = FIXED");
     }
 }
 

@@ -508,7 +508,7 @@ pub(crate) fn write_manifest(
 }
 
 /// The activation a run directory records, `None` when it has no such file.
-fn recorded_activation(dir: &Path) -> Result<Option<Activation>, OmError> {
+pub fn recorded_activation(dir: &Path) -> Result<Option<Activation>, OmError> {
     match fs::read(dir.join(FILE_ACTIVATION)) {
         Ok(bytes) => Activation::decode(&bytes)
             .map(Some)

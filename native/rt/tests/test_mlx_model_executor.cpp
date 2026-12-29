@@ -175,6 +175,9 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 2; }), RT_INVALID_ARGUMENT, "test_arm", "got=2");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 3; }), RT_INVALID_ARGUMENT, "test_arm", "got=3");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 257; }), RT_INVALID_ARGUMENT, "test_arm", "got=257");
+    REFUSES(with([](rt_mlx_settings& s) { s.gd_token = 2; }), RT_INVALID_ARGUMENT, "gd_token", "got=2");
+    if (!rt::kMlxMetal)
+        REFUSES(with([](rt_mlx_settings& s) { s.gd_token = RT_MLX_GD_ONE_TOKEN; }), RT_UNSUPPORTED, "gd_token", "Metal");
     REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
             "NULL");
     static const char* const empty[] = {""};

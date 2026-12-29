@@ -1,0 +1,9 @@
+8 requests alone, 8 different replies
+2 together: 2 of 2 replies are the reply alone
+3 together: 3 of 3 replies are the reply alone
+4 together: 4 of 4 replies are the reply alone
+5 together: 5 of 5 replies are the reply alone
+6 together: 6 of 6 replies are the reply alone
+7 together: 7 of 7 replies are the reply alone
+8 together: 8 of 8 replies are the reply alone
+SAME

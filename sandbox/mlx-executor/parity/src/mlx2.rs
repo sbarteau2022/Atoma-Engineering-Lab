@@ -5,7 +5,7 @@
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
-//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns> <commit hex>
+//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns|paged-decode-256-one|paged-decode-256-turns-one> <commit hex>
 //!          [--only <case>]
 //!          [ignored prefix ...]
 //!
@@ -53,7 +53,9 @@
 use super::{hex, stop, Runner, Seq, PAGE_TOKENS};
 use om_dag::{next_turn_cut, turn_edges};
 use om_discover::discover;
-use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
+use om_engine_sys::engine::{
+    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Recurrence, StepPlan,
+};
 use om_ir::text::{Span, SpanKind};
 use sandbox_mlx_executor_parity_files::{
     free_run, joint_run, read_cases, Case, Head, Rows, Run, FED, JOINT,
@@ -223,7 +225,7 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns> <commit hex> \
+                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns|paged-decode-256-one|paged-decode-256-turns-one> <commit hex> \
                          [--only <case>] \
                          [ignored prefix ...]";
     if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
@@ -255,6 +257,9 @@ pub fn main(args: &[String]) -> ! {
         // Packet PIECE-256: the same two feeds at the piece the owner named for the default.
         "paged-decode-256" => (AttnRead::PagedDecode, pieces(256, usize::MAX)),
         "paged-decode-256-turns" => (AttnRead::PagedDecode, pieces(256, 300)),
+        // Packet GDN-ONE: the served feeds with the one-token recurrence kernel.
+        "paged-decode-256-one" => (AttnRead::PagedDecode, pieces(256, usize::MAX)),
+        "paged-decode-256-turns-one" => (AttnRead::PagedDecode, pieces(256, 300)),
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let commit = &args[6];
@@ -308,6 +313,11 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: om_engine_sys::engine::TestArm::Off,
+        recurrence: if args[5].ends_with("-one") {
+            Recurrence::OneToken
+        } else {
+            Recurrence::Library
+        },
         math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
@@ -325,6 +335,11 @@ pub fn main(args: &[String]) -> ! {
         },
     )
     .unwrap_or_else(|e| stop(&e.to_string()));
+    // What a proof row pins (H-KERNEL-PIN-01).
+    let answer = engine
+        .kernel_answer()
+        .unwrap_or_else(|e| stop(&e.to_string()));
+    eprintln!("parity mlx2: kernel_answer={}", hex(&answer));
     let mut run = Runner {
         engine,
         vocab,
