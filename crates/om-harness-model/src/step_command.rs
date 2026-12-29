@@ -60,7 +60,7 @@ impl Past {
         // and no closed record; it is refused by name, not by a missing file.
         let recovered = !dir.join("loop.head").exists()
             && dir.join("loop.partial.head").exists()
-            && fs::read_to_string(dir.join("run.txt"))
+            && crate::tree::read_record_text(&dir.join("run.txt"))
                 .is_ok_and(|t| t.lines().next() == Some(crate::journal::RECOVERED_OUTCOME));
         if recovered {
             return Err(format!(
@@ -191,7 +191,7 @@ impl Past {
             return Err("sent by the run this one was started from".to_string());
         };
         let name = format!("{n:03}-request.json");
-        let body = fs::read(self.dir.join("transcript").join(&name))
+        let body = crate::tree::read_record(&self.dir.join("transcript").join(&name))
             .map_err(|e| format!("transcript/{name} cannot be read: {e}"))?;
         let root = om_json::parse(&body).map_err(|e| format!("transcript/{name}: {e}"))?;
         let model = root.get("model").and_then(|m| m.value.as_str());

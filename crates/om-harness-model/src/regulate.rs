@@ -398,7 +398,7 @@ pub fn verify_acting(
     let default = options.first().map_or(0, |o| o.value);
     let costs = priced(&past, ResetCost::of(plan, window), &options)?;
     let want = decision(LoopPoint::Trigger, default, &costs)?;
-    let bytes = fs::read(run_dir.join(REGULATOR_LOG))
+    let bytes = crate::tree::read_record(&run_dir.join(REGULATOR_LOG))
         .map_err(|e| refuse("cannot read", format!("{REGULATOR_LOG}: {e}")))?;
     let head = entries.iter().rev().find_map(|k| match k {
         EntryKind::Governed { receipt, .. } => Some(*receipt),
@@ -446,8 +446,8 @@ fn verify_verdicts(
     governed: &[(u32, LoopPoint, u16, u16, Digest32)],
 ) -> Result<GovernedCheck, OmError> {
     let path = run_dir.join(REGULATOR_LOG);
-    let bytes =
-        fs::read(&path).map_err(|e| refuse("cannot read", format!("{}: {e}", path.display())))?;
+    let bytes = crate::tree::read_record(&path)
+        .map_err(|e| refuse("cannot read", format!("{}: {e}", path.display())))?;
     let head = governed.last().map_or(Digest32::ZERO, |g| g.4);
     let log = RegulatorLog::decode_verified(&bytes, head)?;
     if log.receipts().len() != governed.len() {

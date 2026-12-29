@@ -326,6 +326,7 @@ use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
 };
+use crate::tree::{read_named, read_record, read_record_text, read_what};
 use crate::workspace::DirWorkspace;
 use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
@@ -1407,7 +1408,7 @@ fn write_merged(
 
 /// What a finished child's `run.txt` says.
 fn run_txt_line(dir: &Path, key: &str) -> Option<String> {
-    let text = fs::read_to_string(dir.join("run.txt")).ok()?;
+    let text = read_record_text(&dir.join("run.txt")).ok()?;
     text.lines()
         .find_map(|l| l.strip_prefix(&format!("{key}: ")))
         .map(str::to_string)
@@ -1421,7 +1422,7 @@ pub const SAID_AT_START: [&str; 2] = ["shell-network: ", "control-files: "];
 /// program as the speaker (a refused option is said before the usage text),
 /// or its last line.
 fn last_line(path: &Path) -> String {
-    fs::read_to_string(path)
+    read_record_text(path)
         .ok()
         .and_then(|t| {
             let mut lines = t.lines().rev().filter(|l| !l.trim().is_empty());
@@ -1462,7 +1463,7 @@ pub fn run_content(log: &LoopLog) -> Digest32 {
 
 /// The child's log head, read back and verified, and its run content.
 fn child_head(run: &Path) -> Result<(Digest32, Digest32), String> {
-    let text = fs::read_to_string(run.join("loop.head"))
+    let text = read_record_text(&run.join("loop.head"))
         .map_err(|e| format!("the child left no loop.head: {e}"))?;
     let head = digest_from_hex(text.trim())
         .ok_or_else(|| "the child's loop.head is not a digest".to_string())?;
@@ -1539,7 +1540,7 @@ impl Judge<'_> {
                 Some((head, content)),
             );
         }
-        let plan = match fs::read(run.join("plan.bin")) {
+        let plan = match read_record(&run.join("plan.bin")) {
             Ok(b) => sha256(&b),
             Err(e) => {
                 return fail(
@@ -2634,7 +2635,7 @@ fn carried_tree(
     submission: Digest32,
 ) -> Result<(Vec<u8>, Manifest, PathBuf), String> {
     let (bodies, _) = parse_record(
-        &fs::read(dir.join("dispatch.record"))
+        &read_record(&dir.join("dispatch.record"))
             .map_err(|e| format!("cannot read the earlier attempt's record: {e}"))?,
     )?;
     let plan = Body::parse(&bodies[0]);
@@ -2705,7 +2706,7 @@ fn relative_from(from: &Path, target: &Path) -> PathBuf {
 /// The earlier attempt of the attempt at `dir`: its `previous.path`, a
 /// path relative to the directory that holds `dir` (record version 2).
 fn previous_dir(dir: &Path) -> Result<PathBuf, String> {
-    let bytes = fs::read(dir.join("previous.path")).map_err(|e| {
+    let bytes = read_record(&dir.join("previous.path")).map_err(|e| {
         format!(
             "the attempt at {} names an earlier attempt and has no previous.path: {e}",
             dir.display()
@@ -2757,10 +2758,10 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
 /// ends, even when a `previous.path` leads back to a later attempt or to
 /// itself.
 fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
-    let text = fs::read(dir.join("dispatch.record"))
+    let text = read_record(&dir.join("dispatch.record"))
         .map_err(|e| format!("cannot read dispatch.record: {e}"))?;
     let (coordinated, bodies, head) = parse_record_of(&text)?;
-    let head_text = fs::read_to_string(dir.join("dispatch.head"))
+    let head_text = read_record_text(&dir.join("dispatch.head"))
         .map_err(|e| format!("cannot read dispatch.head: {e}"))?;
     if digest_from_hex(head_text.trim()) != Some(head) {
         return Err(format!(
@@ -2783,21 +2784,21 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         }
     }
     // The plan files.
-    let d_bytes = fs::read(dir.join("plan/decomposition.txt"))
+    let d_bytes = read_record(&dir.join("plan/decomposition.txt"))
         .map_err(|e| format!("cannot read plan/decomposition.txt: {e}"))?;
     let d = Decomposition::parse(&d_bytes).map_err(|e| e.to_string())?;
     if d.digest() != plan.digest("decomposition")? {
         return Err("plan/decomposition.txt is not the plan's decomposition".to_string());
     }
     let base = Manifest::parse(
-        &fs::read(dir.join("plan/base.manifest"))
+        &read_record(&dir.join("plan/base.manifest"))
             .map_err(|e| format!("cannot read plan/base.manifest: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
     if base.digest() != plan.digest("base")? {
         return Err("plan/base.manifest is not the plan's base".to_string());
     }
-    let t_bytes = fs::read(dir.join("plan/template.txt"))
+    let t_bytes = read_record(&dir.join("plan/template.txt"))
         .map_err(|e| format!("cannot read plan/template.txt: {e}"))?;
     if sha256(&t_bytes) != plan.digest("template")? {
         return Err("plan/template.txt is not the plan's template".to_string());
@@ -2868,13 +2869,13 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
                 if !run.is_dir() {
                     return Err(at("the child's run directory is missing".to_string()));
                 }
-                let held = fs::read_to_string(run.join("loop.head"))
+                let held = read_record_text(&run.join("loop.head"))
                     .map_err(|e| at(format!("cannot read loop.head: {e}")))?;
                 let head = digest_from_hex(held.trim())
                     .ok_or_else(|| at("the child's loop.head is not a digest".to_string()))?;
                 let log = LoopLog::read_verified(&run.join("loop.log"), head)
                     .map_err(|e| at(format!("the child's record does not verify: {e}")))?;
-                let plan_bytes = fs::read(run.join("plan.bin"))
+                let plan_bytes = read_record(&run.join("plan.bin"))
                     .map_err(|e| at(format!("cannot read plan.bin: {e}")))?;
                 if sha256(&plan_bytes) != b.digest("plan").map_err(at)? {
                     return Err(at(
@@ -3002,8 +3003,8 @@ fn verify_coordinator(
             "the entry before the merge of a version 3 record is not the coordinator".to_string(),
         );
     }
-    let bytes =
-        fs::read(dir.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let bytes = read_record(&dir.join(COORD_FILE))
+        .map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     if sha256(&bytes) != file || entry.digest("file").map_err(at)? != file {
         return Err(at(format!("{COORD_FILE} is not the plan's policy file")));
     }
@@ -3019,7 +3020,7 @@ fn verify_coordinator(
         ));
     }
     let head = entry.digest("head").map_err(at)?;
-    let held = fs::read_to_string(dir.join(COORD_HEAD))
+    let held = read_record_text(&dir.join(COORD_HEAD))
         .map_err(|e| at(format!("cannot read {COORD_HEAD}: {e}")))?;
     if digest_from_hex(held.trim()) != Some(head) {
         return Err(at(format!("{COORD_HEAD} is not the recorded head {head}")));
@@ -3130,15 +3131,11 @@ fn usage(why: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
-}
-
 /// The earlier attempt's facts for `--retry-failed`.
 fn earlier(prev: &Path) -> Result<Start, String> {
     let verified = verify(prev)
         .map_err(|e| format!("--retry-failed: {} does not verify: {e}", prev.display()))?;
-    let (bodies, _) = parse_record(&read(&prev.join("dispatch.record"), "record")?)?;
+    let (bodies, _) = parse_record(&read_what(&prev.join("dispatch.record"), "record")?)?;
     let plan = Body::parse(&bodies[0]);
     let scope = Scope::from_body(&plan)?;
     let mut approaches: Vec<(String, Digest32)> = Vec::new();
@@ -3208,8 +3205,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
     Ok(Start {
         attempt: verified.attempt + 1,
         previous: Some((verified.head, prev_canon)),
-        decomposition_bytes: read(&prev.join("plan/decomposition.txt"), "decomposition")?,
-        template_bytes: read(&prev.join("plan/template.txt"), "template")?,
+        decomposition_bytes: read_what(&prev.join("plan/decomposition.txt"), "decomposition")?,
+        template_bytes: read_what(&prev.join("plan/template.txt"), "template")?,
         scope,
         earlier: fates,
         again: None,
@@ -3235,8 +3232,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// 10 s it is refused too, before the journal is cut or written.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
-    let bytes =
-        fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let bytes = read_record(&out.join(COORD_FILE))
+        .map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     let mut dc = parse_dispatch_coord(&bytes).map_err(at)?;
     if dc.needs_past_runs() {
         dc.bind_past_runs(coord_sources::read_kept(out).map_err(at)?)
@@ -3545,8 +3542,8 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 Ok(Start {
                     attempt: 1,
                     previous: None,
-                    decomposition_bytes: read(&decomposition, "decomposition")?,
-                    template_bytes: read(&template, "run template")?,
+                    decomposition_bytes: read_named(&decomposition, "decomposition")?,
+                    template_bytes: read_named(&template, "run template")?,
                     scope: Scope::new(commit, declared, no_defaults)?,
                     earlier: Vec::new(),
                     again: None,
@@ -3561,7 +3558,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             }
             earlier(prev).and_then(|mut s| {
                 if let Some(t) = &template {
-                    s.template_bytes = read(t, "run template")?;
+                    s.template_bytes = read_named(t, "run template")?;
                 }
                 Ok(s)
             })
@@ -3581,12 +3578,12 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     }
     let coord = match coord {
         None => policy,
-        Some(path) => match read(&path, "coordinator policy file")
+        Some(path) => match read_named(&path, "coordinator policy file")
             .and_then(|b| parse_dispatch_coord(&b).map(|dc| (b, dc)))
             .and_then(|(b, mut dc)| {
                 // Finding 4: the past runs of `envelope past`.
                 match (&past_runs, dc.envelope_from.is_some()) {
-                    (Some(p), true) => dc.bind_past_runs(read(p, "past-runs file")?)?,
+                    (Some(p), true) => dc.bind_past_runs(read_named(p, "past-runs file")?)?,
                     (None, true) => {
                         return Err("the coordinator policy's envelope is `past`: give the file with --past-runs FILE".to_string())
                     }
@@ -3673,10 +3670,13 @@ pub(crate) struct Landing {
 /// Verifies OUT (the whole of [`verify`]) and reads what integration needs.
 pub(crate) fn landing(out: &Path) -> Result<Landing, String> {
     let v = verify(out)?;
-    let (bodies, _) = parse_record(&read(&out.join("dispatch.record"), "record")?)?;
+    let (bodies, _) = parse_record(&read_what(&out.join("dispatch.record"), "record")?)?;
     let scope = Scope::from_body(&Body::parse(&bodies[0]))?;
-    let base = Manifest::parse(&read(&out.join("plan/base.manifest"), "base manifest")?)
-        .map_err(|e| e.to_string())?;
+    let base = Manifest::parse(&read_what(
+        &out.join("plan/base.manifest"),
+        "base manifest",
+    )?)
+    .map_err(|e| e.to_string())?;
     let merged = if v.merge == "merged" {
         Some(scope.manifest(&out.join("merged"))?)
     } else {

@@ -332,7 +332,7 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
 pub(crate) fn sealed_run(dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), String> {
     let read = |name: &str| {
         let path = dir.join(name);
-        fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+        crate::tree::read_record(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
     };
     let plan = LoopPlan::decode(&read("plan.bin")?)
         .map_err(|e| format!("plan.bin does not decode: {e}"))?;
@@ -1081,9 +1081,7 @@ pub fn arms_command(args: &[String]) -> ExitCode {
     if repo.is_some() && task_set.is_none() {
         return usage("--repo needs --task-set: it is the repository of the set's commit sources");
     }
-    let read = |p: &Path, what: &str| {
-        fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
-    };
+    use crate::tree::read_named as read;
     let set = match &task_set {
         None => Ok(None),
         Some(p) => read(p, "task set").map(|b| Some((p.clone(), b))),

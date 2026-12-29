@@ -300,18 +300,19 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
 /// the files as they stand; the freeze commit and the history of the
 /// freeze file are `om-freeze verify`'s (the repository's gate).
 pub fn frozen_block(root: &Path, id: &str) -> Result<(String, Governed), String> {
-    let doc = fs::read_to_string(root.join(om_prereg::DOCUMENT)).map_err(|e| {
+    let doc = crate::tree::read_record_text(&root.join(om_prereg::DOCUMENT)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
             root.join(om_prereg::DOCUMENT).display()
         )
     })?;
-    let freeze = fs::read_to_string(root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
-        format!(
-            "cannot read {}: {e}",
-            root.join(om_prereg::FREEZE_FILE).display()
-        )
-    })?;
+    let freeze =
+        crate::tree::read_record_text(&root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
+            format!(
+                "cannot read {}: {e}",
+                root.join(om_prereg::FREEZE_FILE).display()
+            )
+        })?;
     let entries = om_prereg::parse_freeze(&freeze)?;
     let block = om_prereg::block(&doc, id)?;
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
@@ -395,7 +396,7 @@ pub(crate) fn head_file(
     file: &Path,
 ) -> std::io::Result<Option<HeadFile>> {
     let before = &bodies[..bodies.len().saturating_sub(1)];
-    let text = match fs::read_to_string(file) {
+    let text = match crate::tree::read_record_text(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && before.is_empty() => {
             return Ok(Some(HeadFile::Behind))
         }
@@ -457,7 +458,7 @@ fn read_to_write(out: &Path) -> Result<Vec<String>, String> {
 /// The entries, the last one's digest, and what the head file says.
 fn read_record(out: &Path) -> Result<(Vec<String>, Digest32, HeadFile), String> {
     let g = gdir(out);
-    let text = fs::read(g.join("govern.record")).map_err(|e| {
+    let text = crate::tree::read_record(&g.join("govern.record")).map_err(|e| {
         format!(
             "{} is not a governed dispatch: cannot read {DIR}/govern.record: {e}",
             out.display()
@@ -772,7 +773,7 @@ fn stored_claim(out: &Path, body: &str) -> Result<Claim, String> {
     if kind(body)? != "claim" {
         return Err("the governed record's first entry is not the claim".to_string());
     }
-    let block = fs::read_to_string(gdir(out).join("prereg.txt"))
+    let block = crate::tree::read_record_text(&gdir(out).join("prereg.txt"))
         .map_err(|e| format!("cannot read {DIR}/prereg.txt: {e}"))?;
     let governed = parse_governed_block(&block)?;
     let claim = Claim {
@@ -1172,7 +1173,8 @@ pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
             meta.len()
         ));
     }
-    fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    crate::tree::read_file(path, MAX_FILE)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)]) -> String {
@@ -1424,7 +1426,8 @@ fn apply(
         }
         let from = source.join(rel(&e.path));
         let to = into.join(rel(&e.path));
-        let bytes = fs::read(&from).map_err(|x| format!("cannot read {}: {x}", from.display()))?;
+        let bytes = crate::tree::read_record(&from)
+            .map_err(|x| format!("cannot read {}: {x}", from.display()))?;
         if sha256(&bytes) != e.content {
             return Err(format!(
                 "{} is not the bytes its tree names",

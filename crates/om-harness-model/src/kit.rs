@@ -298,7 +298,7 @@ fn kit_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
             meta.len()
         ));
     }
-    fs::read(&path).map_err(|e| format!("cannot read {rel}: {e}"))
+    crate::tree::read_file(&path, MAX_KIT_FILE).map_err(|e| format!("cannot read {rel}: {e}"))
 }
 
 /// Reads and checks a kit directory: `skills/` and `tools/` only (and
@@ -480,7 +480,7 @@ fn read_bodies(kit: &Path) -> Result<Vec<String>, String> {
 
 /// The entries, and what the head file says.
 fn read_record(kit: &Path) -> Result<(Vec<String>, HeadFile), String> {
-    let text = fs::read(record_path(kit)).map_err(|e| {
+    let text = crate::tree::read_record(&record_path(kit)).map_err(|e| {
         format!(
             "{} is not a kit: cannot read kit.record: {e} (start one with `om-loop kit init`)",
             kit.display()
@@ -933,7 +933,7 @@ pub(crate) fn init_tree(kit: &Path, tree: &Tree) -> Result<Digest32, String> {
 }
 
 fn run_file(run_out: &Path) -> Result<(Digest32, String), String> {
-    let text = fs::read_to_string(run_out.join(RUN_FILE)).map_err(|e| {
+    let text = crate::tree::read_record_text(&run_out.join(RUN_FILE)).map_err(|e| {
         format!(
             "{} is not a run with a kit: cannot read {RUN_FILE}: {e}",
             run_out.display()
@@ -984,7 +984,7 @@ pub fn propose(kit: &Path, run_out: &Path, author: &str) -> Result<String, Strin
     if l.proposals.iter().any(|p| p.digest == digest) {
         return Err(format!("the proposal {digest} is already recorded"));
     }
-    let run_log = match fs::read_to_string(run_out.join("loop.head")) {
+    let run_log = match crate::tree::read_record_text(&run_out.join("loop.head")) {
         Ok(h) => digest_from_hex(h.trim())
             .ok_or_else(|| "the run's loop.head is not a digest".to_string())?
             .to_string(),
@@ -1307,7 +1307,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
     let mut n = 0;
     for b in l.bodies.iter().filter(|b| kind(b) == Ok("review")) {
         let fd = digest_line(b, "review-file")?;
-        let bytes = fs::read(kit.join("reviews").join(format!("{fd}.txt")))
+        let bytes = crate::tree::read_record(&kit.join("reviews").join(format!("{fd}.txt")))
             .map_err(|e| format!("the review {fd}: {e}"))?;
         if sha256(&bytes) != fd {
             return Err(format!(
@@ -1336,7 +1336,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         {
             let hex = line.rsplit(' ').next().unwrap_or("");
             let d = digest_from_hex(hex).ok_or_else(|| format!("{hex:?} is not a digest"))?;
-            let e = fs::read(kit.join("evidence").join(hex))
+            let e = crate::tree::read_record(&kit.join("evidence").join(hex))
                 .map_err(|err| format!("the evidence {hex}: {err}"))?;
             if sha256(&e) != d {
                 return Err(format!(
@@ -1347,7 +1347,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         n += 1;
     }
     for (t, b) in l.trials.iter().map(|t| (t, &l.bodies[t.at])) {
-        let bytes = fs::read(kit.join("evidence").join(t.file.to_string()))
+        let bytes = crate::tree::read_record(&kit.join("evidence").join(t.file.to_string()))
             .map_err(|e| format!("the trial receipt {}: {e}", t.file))?;
         if sha256(&bytes) != t.file {
             return Err(format!(

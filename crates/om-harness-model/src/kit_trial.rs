@@ -818,9 +818,7 @@ pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::
     let (Some(runner), Some(template), Some(set), Some(out)) = (runner, template, set, out) else {
         return usage("--runner, --template, --task-set and --out are required");
     };
-    let read = |p: &PathBuf, what: &str| {
-        fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
-    };
+    use crate::tree::read_named as read;
     let req = match (read(&template, "template"), read(&set, "task set")) {
         (Ok(t), Ok(s)) => TrialRequest {
             kit: PathBuf::from(kit),

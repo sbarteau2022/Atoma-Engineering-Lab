@@ -206,7 +206,7 @@ impl AnswererEndpoint {
 
 /// Reads the kept past-runs file under OUT.
 pub fn read_kept(out: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(out.join(PAST_RUNS_FILE))
+    crate::tree::read_record(&out.join(PAST_RUNS_FILE))
         .map_err(|e| format!("cannot read {PAST_RUNS_FILE}: {e}"))
 }
 

@@ -216,6 +216,32 @@ impl Place {
     }
 }
 
+/// Most bytes of a file of a run, a dispatch, a governed record or a kit that
+/// is read whole: many times the largest recorded file.
+pub const MAX_RECORD: u64 = 128 << 20;
+
+/// [`read_file`] up to [`MAX_RECORD`].
+pub fn read_record(path: &Path) -> io::Result<Vec<u8>> {
+    read_file(path, MAX_RECORD)
+}
+
+/// [`read_record`] of a text.
+pub fn read_record_text(path: &Path) -> io::Result<String> {
+    String::from_utf8(read_record(path)?).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))
+}
+
+/// [`read_record`] of the `what` at `path`, with its refusal in words.
+pub fn read_what(path: &Path, what: &str) -> Result<Vec<u8>, String> {
+    read_record(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
+}
+
+/// [`read_what`] of a file someone names, so a link to it is followed.
+pub fn read_named(path: &Path, what: &str) -> Result<Vec<u8>, String> {
+    fs::canonicalize(path)
+        .and_then(|p| read_record(&p))
+        .map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
+}
+
 /// The contents of the regular file at `path`, which is no longer than a copy
 /// of a workspace may be.
 pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
@@ -1008,5 +1034,28 @@ mod tests {
         mode(0o755);
         assert_eq!(sizes.unwrap(), u64::from(searched));
         assert_eq!(tree.unwrap(), !searched);
+    }
+
+    /// A recorded file is read through no link and from no pipe or device; a
+    /// file someone names may be a link to one.
+    #[test]
+    fn a_recorded_file_is_regular_and_a_named_one_may_be_a_link() {
+        let d = tmp("record");
+        fs::write(d.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink("f", d.join("l")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", d.join("z")).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(d.join("p")).status();
+        assert!(made.unwrap().success());
+        assert_eq!(read_what(&d.join("f"), "record").unwrap(), b"x");
+        assert_eq!(read_named(&d.join("l"), "record").unwrap(), b"x");
+        for (name, kind) in [("l", "a link"), ("p", "a pipe")] {
+            let e = read_what(&d.join(name), "record").unwrap_err();
+            assert!(e.contains("not a regular file") && e.contains(kind), "{e}");
+        }
+        for name in ["z", "p"] {
+            let e = read_named(&d.join(name), "record").unwrap_err();
+            assert!(e.contains("not a regular file"), "{e}");
+        }
+        let _ = remove(&d);
     }
 }
