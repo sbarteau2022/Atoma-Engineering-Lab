@@ -1,6 +1,6 @@
 # om-harness-model: SITREP
 
-Crate audit, set G. Written 2026-12-29 on `e5ce33f2`, before any fix. Decisions and results go into ONE_MIND §3.3.2; this note is the working brief.
+Crate audit, set G. Written 2026-12-29 on `e5ce33f2`, before any fix; the second half of the reading added the same day. Decisions and results go into ONE_MIND §3.3.2; this note is the working brief.
 Call graph: `graph.txt` beside this file (its head line names `bf1cc8ba`, fixed in the script that writes it). Predictions: `evidence/crate-audit/om-harness-model/PREREG.txt`.
 
 **Goal.** The edge of the agent loop: `om-loop`, which speaks to a model server over HTTP, runs the tool calls in a work folder, holds the
@@ -20,15 +20,47 @@ is opened again.
 | MDL-4 | low | The chain of a record ("entry N PREV LEN") is read and written twice: in `dispatch.rs` and in `govern.rs`, which kit uses. The two readers check numbers in different ways. `lines` and `one` are written twice (govern, kit) | written per feature |
 | MDL-5 | low | `wire::parse_arguments` and `turns_file::write_turns` have no user but tests. `MAX_REPLY_BODY` is public and re-exported and nothing outside the crate names it | left over |
 | MDL-6 | low | `past_runs.rs` and `record_lines.rs` write a new file by hand where om-private has the rule. No fault found: one holds digests and counts, the other lies in a private folder | written before the shared one |
+| MDL-7 | low | `om-loop template check` refuses a template that gives `--code` or `--graph-depth` ("needs --workspace"), a coordinated plan too, whose children are given a workspace. `om-loop dispatch` accepts both options. Run: the binary on a template with each option; a coordinated test plan with `arg --code` added, which the app edge then refused to serve | `template check` reads the options as a run of their own, with no workspace |
+| MDL-8 | low | Reading the handback of a run whose `store` folder is gone makes an empty one in that run folder and says the store "does not hold its handback". Run: a governed dispatch in a temporary test, the folder renamed, then `handback::of_run` | `DirStore::open` where `open_recorded` exists; four other readers check `is_dir` by hand before `open` |
+| MDL-9 | low | The usage text of `om-loop` names neither `--mcp-url`, `--mcp-key-env` nor `--pack`. Run: the binary with no argument | the text is written by hand beside the option loop |
+| MDL-10 | low | The doc comment of `record_lines::mcp_confinement` stands on the constant above it. `acp::within` has no caller. `Args.tap` is always `Some` and `Args.hooks` always true | left over |
 
 Some further items are reported outside the repository until they are fixed.
 
 **Math.** Two uses of floating point: the seconds of a run written into the campaign receipt, and the seconds in one message of a work
 plan. Nothing in this crate decides or compares with either. Search was for `f32`, `f64` and `as_secs_f`.
-**Size.** 39,609 lines of a limit of 39,700. The reductions found so far are small: MDL-4 about 80 lines, MDL-5 about 15. No large piece of
-dead code was found in what was read. For room, two cuts make no cycle: `http`, `port`, `wire` and `stream` (2,654 lines) use each other and
-nothing else of the crate, and om-ple already uses two of them; `acp` (2,149 lines) uses nothing of the crate and only `main.rs` uses it.
-A cut moves lines and removes none, and needs a row in the crate limits.
+**Size.** 39,609 lines of a limit of 39,700. All source files have now been read. No module and no large branch is dead. The crate is large
+because each command has its own reader, printer and ledger. What can come out with no change of output, as estimates from reading (not
+measured by doing it):
+
+| What is written more than once, or not needed | About |
+|---|---|
+| Record chain reader and writer: `dispatch.rs`, `govern.rs` (MDL-4) | 80 |
+| Opening a finished run folder (head, plan, log, store): `arms`, `enrol`, `context_command`, `step_command`, `handback`, twice in `dispatch` | 55 |
+| The `--workspace` options read by the same match arms: `code_command`, `slice_plan`, `slice_command`, `dispatch` | 50 |
+| The rules of a review and of an accept: `govern::judge` and `review_body`, `kit::judge` and `review_body` | 50 |
+| Writing a tree out: `copy_tree`, `write_merged` (`dispatch`), `apply` (`govern`) | 25 |
+| Line rules shared by gate file, template and task set, with the same error texts | 20 |
+| Refusals in `run_in` and `template_refusals` that `parse_args` has already made | 12 |
+| MDL-5 and MDL-10 (two functions only tests call would move to the tests) | 30 |
+
+That is about 320 lines, under 1 %. Three items of the table touch `main.rs` or `dispatch.rs` in part; a move of code there is told to the
+other thread first. For more room, two cuts make no cycle: `http`, `port`, `wire` and `stream` (2,654 lines) use each other and nothing else
+of the crate; `acp` (2,149 lines) uses nothing of the crate and only `main.rs` uses it. A cut moves lines and removes none, and is not part
+of this pass (decided).
+
+**Old plans, checked against `evidence/`.** `arms` is used by the recorded runs of PR-COORD-1 (`evidence/harness/coord1/`) and by a drafted
+follow-up in ONE_MIND. `kit trial` is required by `kit apply`. `past-runs --paper` is asked for by `scripts/bench/governor_acting.sh`.
+`--hooks` and `--whole-replies` are documented as taken and changing nothing, and templates under `evidence/` may give them, so they stay.
+`--archive-trigger-permille` and `--archive-keep-turns` (and the `recall` tool they declare) appear in tests and in no recorded command line;
+removing the two options is a question below, not a deletion.
+
+**Tests.** 58 files, 31,053 lines. Read: the lines of each file before its first test (about 6,600), which hold the helpers. No test body.
+`common/mod.rs` already holds `task_file`, `hex`, `write`, `read_run`, `refused`, `ok` and `om_loop_unlimited`, and files still define their
+own. Written more than once: the scripted-call line (`json_call` 7 files, `call` 6), `om_loop` (8 definitions), `s` (5), `offered` (3),
+`copy_dir` (3), `copy_tree` (3), the copy of a recorded run (`context`, `enrol`, `recorded_runs`), the text of a review and of a dispatch
+template (3 and 4), the constant of a commit. Identical bodies alone are 215 lines; one shared module could take about 250 to 300. No test is
+named for removal: no two functions have the same body but helpers, and the test bodies were not compared by what they assert.
 
 **Kept, with the reason.**
 - The jail of the shell tool, and the gate command and tool server running without it: decided, ONE_MIND §3.9.
@@ -37,12 +69,8 @@ A cut moves lines and removes none, and needs a row in the crate limits.
 - A usage function per command: each prints its own text.
 
 **Open questions for the owner.**
-1. `om_memory::Memory::withdraw` takes entries back by their receipt and no command calls it. Add a command (some 60 lines, to be paid for),
-   or leave withdrawing to a library caller?
-2. Is one of the two cuts above wanted, or does the limit move with the next feature?
+1. `om_memory::Memory::withdraw` takes entries back by their receipt and no command calls it. A command stays out of this pass (decided).
+   Should one be added later, or does withdrawing stay with a library caller?
+2. Are the two archive options still wanted beside the reset options, which the command line refuses to combine with them?
 
-**Read so far.** Whole or nearly whole: shell, http, wire, stream, port, tree, workspace, memory, work_recall, mcp_http, work_tool, work_run.
-In part: meter, dispatch, govern, kit, gate, acp, handback, main, journal, record_lines, past_runs, steps, slice_command, turns_file,
-task_set, step_command. Not read: arms, aggregate, call_command, campaign (but for its float), code_command, context_command, coord_run,
-coord_sources, dispatch/plan, dispatch/again, enrol, kit_pack, kit_trial, regulate, slice_plan, work_core, clock,
-and the tests but for two heads. This report does not cover what was not read.
+**Read.** Every file under `src/`, whole. Of the tests, the part of each file before its first test; no test body.
