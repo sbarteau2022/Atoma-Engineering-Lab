@@ -173,7 +173,8 @@ listed! {
         MlxQmm = 6, "mlx-qmm";
         /// `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`, packet S-7c), which the
         /// executor's `linear_rows` runs on Metal: every row summed as MLX's
-        /// vector kernel sums it alone, the matrix read once for all rows. Off
+        /// vector kernel sums it alone, the matrix read once for all rows; some
+        /// counts of rows take its form in `native/rt/rt_qmv_rows_few.h`. Off
         /// Metal, and with the exact product, `linear_rows` runs MLX's own
         /// product instead.
         RtQmvRows = 7, "rt-qmv-rows";

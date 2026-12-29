@@ -273,13 +273,15 @@ const NORM_WEIGHTS: WeightAccept = WeightAccept::DenseCheckedAtLoad {
             (663-672)",
 };
 
-/// `rt_qmv_rows` against MLX's vector kernel.
+/// `rt_qmv_rows`, and `rt_qmv_rows_few` for the counts of rows it takes
+/// (`qmv_rows_few_held`), against MLX's vector kernel.
 const ROWS_AS_QMV: Family = Family::EqualTo {
     variant: KernelVariant::MlxQmv,
     evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
                factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
                single steps at M = 2, 4, 8, 16); the text rebuilt since (b6880a8a) gave \
-               MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117)",
+               MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117), and so did \
+               native/rt/rt_qmv_rows_few.h on a hosted one (evidence/metal4/rows-few)",
 };
 
 /// The served MLX entries' common fields; each row below overrides what is
@@ -503,7 +505,9 @@ pub const VARIANTS: &[Entry] = &[
     },
     // Two or more decode rows of one token each: `rt_qmv_rows`, a pass of up
     // to `kQmvRowsMax` = 8 rows (K-LIN-3) in one launch; since 2026-12-21 a
-    // thread's state does not grow with the rows (H-ROWS-SPILL).
+    // thread's state does not grow with the rows (H-ROWS-SPILL). Passes of 2,
+    // 3, 4 and 8 rows at 4 bits and of 8 at 8 bits run its form for few rows,
+    // `rt_qmv_rows_few`, with the same bits (packet ROWS-FEW).
     Entry {
         variant: KernelVariant::RtQmvRows,
         family: ROWS_AS_QMV,
