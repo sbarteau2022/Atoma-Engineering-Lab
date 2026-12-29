@@ -1,0 +1,24 @@
+PR-SPILL-STEP, results. 2026-12-28. Provenance: written in this repository. GitHub Actions run 52333675837, hosted M1, both jobs whole, read once
+together. The logs' lines are run/8bit.txt and run/4bit.txt; run/read.py prints run/out.txt. Medians of 8 rounds.
+
+  first token of a prompt that comes again, ms                                the load that evicts it, ssd over lost
+  ids, width     main's store   writer thread   read again in 512   thread/main    main    thread
+   512  8bit         1448            495               494             0.34        1.58     1.03
+   512  4bit         1418            505               489             0.36        1.61     1.06
+  1024  8bit         2174            743               966             0.34        1.72     1.05
+  1024  4bit         2558            824               956             0.32        1.82     1.06
+  2048  8bit         4622           2045              1934             0.44        1.83     1.12
+  2048  4bit         4432           2044              1926             0.46        1.91     1.07
+
+Read by the lines of PREREG.txt
+  T1 holds: the tokens of ssd are the same with both stores and in every round, and all 24 records replay.
+  T2 holds: 0.32 to 0.46 at 1,024 and 2,048.
+  T3 holds: at most 1.12.
+  T4 fails: 1.06 at 2,048 on both, the line was 0.5. The SSD is still no faster than reading the prompt again.
+So the writer thread is proposed to main, SSD stays off by default, and the next proposal is which states are worth writing.
+
+Also seen, not a line. At 4 bits and 1,024 ids read512 ends in another 16th token than the arms with reuse, with both stores: PR-REUSE-M1 found the
+same, and the arms with reuse read in pieces of 64. The restore itself is 53 to 172 ms of the first token; what the rest is was not measured.
+Changed after the run: the row of the index is written at its full length before the digest is known, or the index grew with the updates and
+moved the budget (a test failed about once in 25 runs; 200 of 200 pass since), and one test waits for the writer before it counts files.
+Limits. A virtual GPU with 3 cores and a cloud disk. One stream asks at a time.
