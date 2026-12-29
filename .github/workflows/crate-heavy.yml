@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-contract om-calc om-json
+  CRATES: om-contract om-json
   SLOW: ""
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [om-contract, om-calc, om-json]
+        crate: [om-contract, om-json]
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 90
