@@ -1107,16 +1107,7 @@ pub fn arms_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match arms(&req) {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop arms: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as("om-loop arms", arms(&req))
 }
 
 #[cfg(test)]

@@ -1035,18 +1035,8 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
 
 /// The subcommand.
 pub fn past_runs_command(rest: &[String]) -> ExitCode {
-    match run(rest) {
-        Ok(lines) => {
-            for l in lines {
-                println!("{l}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("om-loop past-runs: {e}");
-            ExitCode::from(1)
-        }
-    }
+    let said = run(rest).map(|lines| lines.iter().map(|l| format!("{l}\n")).collect());
+    crate::slice_command::finish_as("om-loop past-runs", said)
 }
 
 #[cfg(test)]

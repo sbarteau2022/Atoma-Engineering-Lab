@@ -778,16 +778,6 @@ pub fn enrol_at_close(run_dir: &Path, mind: &Path) -> Result<Vec<String>, String
 
 /// `om-loop mind enrol ...`.
 pub fn enrol_command(rest: &[String]) -> ExitCode {
-    match run(rest) {
-        Ok(lines) => {
-            for l in lines {
-                println!("{l}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop mind enrol: {why}");
-            ExitCode::from(1)
-        }
-    }
+    let said = run(rest).map(|lines| lines.iter().map(|l| format!("{l}\n")).collect());
+    crate::slice_command::finish_as("om-loop mind enrol", said)
 }

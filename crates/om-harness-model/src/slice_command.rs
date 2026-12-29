@@ -355,13 +355,18 @@ pub fn merge_trees(
 }
 
 fn finish(result: Result<String, String>) -> ExitCode {
+    finish_as("om-loop", result)
+}
+
+/// A command's end: its text printed, or `who` and why it failed.
+pub(crate) fn finish_as(who: &str, result: Result<String, String>) -> ExitCode {
     match result {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("om-loop: {why}");
+            eprintln!("{who}: {why}");
             ExitCode::from(1)
         }
     }

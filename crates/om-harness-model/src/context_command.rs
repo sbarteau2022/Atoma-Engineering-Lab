@@ -117,14 +117,8 @@ pub fn context_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match context(Path::new(run), depth) {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop: context {run}: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as(
+        "om-loop",
+        context(Path::new(run), depth).map_err(|why| format!("context {run}: {why}")),
+    )
 }

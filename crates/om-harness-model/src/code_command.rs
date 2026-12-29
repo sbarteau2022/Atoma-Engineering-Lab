@@ -548,16 +548,7 @@ pub fn code_command(args: &[String]) -> ExitCode {
             seams_report(&code, &symbols, None)
         }
     })();
-    match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as("om-loop", result)
 }
 
 #[cfg(test)]
