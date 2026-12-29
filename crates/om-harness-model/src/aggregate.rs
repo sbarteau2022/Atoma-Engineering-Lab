@@ -52,6 +52,10 @@ const PREFIX: &str = "automatic aggregation: ";
 /// The program that compiles a report (crate `om-report`).
 pub const PROGRAM: &str = "om-report";
 
+/// The price list an automatic report is priced by, when it stands beside
+/// `om-report` (packet ENERGY-1).
+pub const PRICES: &str = "om-prices.txt";
+
 /// What follows a record's folder name in its report's folder name.
 pub const SUFFIX: &str = ".report";
 
@@ -119,12 +123,19 @@ fn compile_into(program: &Path, run: &Path, out: &Path) -> Result<String, String
             program.display()
         ));
     }
-    let done = Command::new(program)
-        .env_clear()
+    let mut cmd = Command::new(program);
+    cmd.env_clear()
         .arg("compile")
         .arg(run)
         .arg("--out")
-        .arg(out)
+        .arg(out);
+    // Packet ENERGY-1: a price list beside the programs prices every
+    // automatic report; without one the cost is absent with that reason.
+    let prices = program.with_file_name(PRICES);
+    if prices.is_file() {
+        cmd.arg("--prices").arg(&prices);
+    }
+    let done = cmd
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{PREFIX}cannot start {}: {e}", program.display()))?;
