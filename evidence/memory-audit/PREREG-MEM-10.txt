@@ -17,6 +17,8 @@ First a throwaway switch in the scheduler, read by the simulation only (`om-reus
 
 Runs. Corpus c1, --no-think --replies, 4 GB, the folder with room for all, a state every 16, 32 and 64 pages, and again with --piece 512. G in 1, 8, 16, 32,
 64, ends. Dev first, G chosen there; held read once.
+The same six cases again without --no-think, reported beside the others and not predicted: there a template drops a reply's thoughts and the next prompt
+parts from this one before its end, which is the case the rule can lose on.
 Price, from the M1 numbers above: 30 ms for each state written, 62 ms for each page of 64 tokens computed (2,016 ms for 32). Net = 62 x pages resumed
 - 30 x states written. Pages written cost the same under every G to a few per cent and are reported, not priced.
 
