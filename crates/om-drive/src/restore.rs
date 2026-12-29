@@ -26,9 +26,11 @@
 //! thread and returns; until the file is there the store keeps them in memory
 //! and a restore takes them from there, so what a caller sees does not depend
 //! on how far the writer is. At most [`UNWRITTEN_MOST`] bytes wait: a spill
-//! beyond that waits for the writer. A write that failed is refused by name at
-//! the next call. No file is synced, because none is read after its run: a
-//! start removes them all.
+//! beyond that waits for the writer. The first write that failed is refused by
+//! name at the next call and at every call after it, none of which waits for
+//! the writer; [`RestoreStore::close`] waits for the last file and returns the
+//! error of a write no call came after. No file is synced, because none is read
+//! after its run: a start removes them all.
 //!
 //! A restore from a file checks the bytes against the digest this store took when it
 //! wrote them. A file that no longer holds them is refused by name: the
@@ -189,11 +191,15 @@ fn digest_of(bytes: &[u8]) -> [u8; 32] {
 fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    uncached(&f)?;
-    f.write_all(bytes)?;
-    drop(f);
-    std::fs::rename(&tmp, path)
+    let whole = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        uncached(&f)?;
+        f.write_all(bytes)?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    };
+    // What a full disk took of it is given back.
+    whole().inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
 /// The page files of one run's spilled checkpoints and pages, and their
@@ -212,6 +218,10 @@ pub struct RestoreStore {
     /// What the writer has not said it wrote, and its bytes.
     waiting: BTreeMap<Key, Arc<Vec<u8>>>,
     unwritten: u64,
+    /// The first write that failed, and whether a call has returned it. The
+    /// store takes and gives nothing after it.
+    failed: Option<String>,
+    told: bool,
     /// The wall times of the last spills and restores ([`TIMES_KEPT`]).
     times: VecDeque<IoTime>,
     /// Files written and read, and bytes moved, since open.
@@ -410,6 +420,8 @@ impl RestoreStore {
             writer: Writer::start()?,
             waiting: BTreeMap::new(),
             unwritten: 0,
+            failed: None,
+            told: false,
             times: VecDeque::new(),
             stats: RestoreStats {
                 cleared,
@@ -444,50 +456,100 @@ impl RestoreStore {
         self.spill_kind(Kind::Page, hash, bytes.into())
     }
 
-    /// One answer of the writer. None: it has ended.
-    fn written(&mut self, said: Option<(Key, Result<[u8; 32], String>)>) -> Result<(), OmError> {
-        let Some((key, out)) = said else {
-            return Err(refuse(
-                SITE,
-                "the writer of restore points ended early",
-                self.dir.display(),
-            ));
-        };
-        let digest = out.map_err(|e| refuse(SITE, "cannot write a restore point", e))?;
+    /// Keeps the first failure: what follows it is its consequence.
+    fn fail(&mut self, e: OmError) {
+        self.failed.get_or_insert(match e {
+            OmError::Refused(why) => why,
+            other => other.to_string(),
+        });
+    }
+
+    /// The writer has ended: nothing that waits for it will be written.
+    fn ended(&mut self) {
+        self.waiting.clear();
+        self.unwritten = 0;
+        self.fail(refuse(
+            SITE,
+            "the writer of restore points ended early",
+            self.dir.display(),
+        ));
+    }
+
+    /// One answer of the writer. The bytes wait no longer, whatever it says.
+    fn written(&mut self, key: Key, out: Result<[u8; 32], String>) {
         if let Some(bytes) = self.waiting.remove(&key) {
             self.unwritten -= bytes.len() as u64;
         }
+        let digest = match out {
+            Ok(d) => d,
+            Err(e) => {
+                if let Some((_, len)) = self.files.remove(&key) {
+                    self.held -= len;
+                }
+                return self.fail(refuse(SITE, "cannot write a restore point", e));
+            }
+        };
         if let Some(file) = self.files.get_mut(&key) {
             file.0 = Some(digest);
         }
-        self.db
-            .execute(
-                &format!(
-                    "UPDATE {} SET sha256 = ?2 WHERE block_hash = ?1",
-                    key.0.table()
-                ),
-                params![hex(&key.1), hex(&digest)],
-            )
-            .map_err(|e| sql(e, "cannot write the restore index"))?;
-        Ok(())
+        let row = self.db.execute(
+            &format!(
+                "UPDATE {} SET sha256 = ?2 WHERE block_hash = ?1",
+                key.0.table()
+            ),
+            params![hex(&key.1), hex(&digest)],
+        );
+        if let Err(e) = row {
+            self.fail(sql(e, "cannot write the restore index"));
+        }
     }
 
     /// Takes what the writer has said so far, and then waits for it as long
-    /// as `more` says.
+    /// as `more` says. After a failure it returns that one and never waits.
     fn settle(&mut self, more: impl Fn(&RestoreStore) -> bool) -> Result<(), OmError> {
-        while let Ok(said) = self.writer.done.try_recv() {
-            self.written(Some(said))?;
+        while self.failed.is_none() {
+            let Ok((key, out)) = self.writer.done.try_recv() else {
+                break;
+            };
+            self.written(key, out);
         }
-        while more(self) {
-            let said = self.writer.done.recv().ok();
-            self.written(said)?;
+        while self.failed.is_none() && more(self) {
+            match self.writer.done.recv() {
+                Ok((key, out)) => self.written(key, out),
+                Err(_) => self.ended(),
+            }
         }
-        Ok(())
+        self.sound()
+    }
+
+    fn sound(&mut self) -> Result<(), OmError> {
+        let Some(why) = &self.failed else {
+            return Ok(());
+        };
+        self.told = true;
+        Err(OmError::Refused(why.clone()))
     }
 
     /// Waits until every file is written.
     pub fn flush(&mut self) -> Result<(), OmError> {
         self.settle(|s| !s.waiting.is_empty())
+    }
+
+    /// Waits until every file is written, ends the writer, and returns the
+    /// first write that failed. A run calls this at its end: a write no call
+    /// came after is answered here and nowhere else.
+    pub fn close(&mut self) -> Result<(), OmError> {
+        let out = self.flush();
+        self.end_writer();
+        out
+    }
+
+    fn end_writer(&mut self) {
+        self.writer.jobs = None;
+        if let Some(t) = self.writer.thread.take() {
+            // One that panicked left files unanswered: `settle` says so.
+            let _ = t.join();
+        }
     }
 
     /// The bytes that wait for the writer, by what it has said so far.
@@ -531,7 +593,8 @@ impl RestoreStore {
             .as_ref()
             .map(|j| j.send(Job { key, path, bytes }));
         if !matches!(sent, Some(Ok(()))) {
-            return self.written(None);
+            self.ended();
+            return self.sound();
         }
         let old = self.files.insert(key, (None, len));
         self.held = self.held - old.map_or(0, |o| o.1) + len;
@@ -741,12 +804,14 @@ impl RestoreStore {
 }
 
 /// Every file handed over is written before the folder's lock goes: a later
-/// store must find whole files to clear, not one being written.
+/// store must find whole files to clear, not one being written. A failure no
+/// call has returned (the run ended without [`RestoreStore::close`]) goes to
+/// standard error, the only place left.
 impl Drop for RestoreStore {
     fn drop(&mut self) {
-        self.writer.jobs = None;
-        if let Some(t) = self.writer.thread.take() {
-            let _ = t.join();
+        let told = self.told;
+        if let (Err(e), false) = (self.close(), told) {
+            eprintln!("om-drive: {e}");
         }
     }
 }
@@ -822,15 +887,96 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_write_that_failed_is_refused_by_name_at_a_later_call() {
-        let dir = tmp();
-        let mut s = RestoreStore::open(&dir).unwrap();
+    /// Runs `f` on a thread of its own: a call that waits for an answer that
+    /// never comes fails the test instead of holding it.
+    fn in_time(f: impl FnOnce() + Send + 'static) {
+        let (say, done) = channel();
+        let t = std::thread::spawn(move || {
+            f();
+            let _ = say.send(());
+        });
+        match done.recv_timeout(std::time::Duration::from_secs(60)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("a call never returned"),
+            _ => t.join().unwrap(),
+        }
+    }
+
+    /// A store in `dir` that cannot write the file of block `[1; 32]`: a
+    /// folder has its name.
+    fn blocked(dir: &Path) -> RestoreStore {
+        let s = RestoreStore::open(dir).unwrap();
         std::fs::create_dir(dir.join(format!("{}.snap", hex(&[1; 32])))).unwrap();
-        s.spill(&[1; 32], [1; 64]).unwrap();
-        let e = s.flush().unwrap_err().to_string();
-        assert!(e.contains("cannot write a restore point"), "{e}");
-        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    #[test]
+    fn after_a_failed_write_every_call_returns_its_error_and_none_waits() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = blocked(&dir);
+            s.spill(&[1; 32], [1; 64]).unwrap();
+            s.spill(&[2; 32], [2; 32]).unwrap();
+            let first = s.flush().unwrap_err().to_string();
+            assert!(first.contains("cannot write a restore point"), "{first}");
+            assert!(first.contains(&hex(&[1; 32])), "{first}");
+            let again = [
+                s.flush(),
+                s.spill(&[1; 32], [1; 64]),
+                s.spill(&[3; 32], vec![3; UNWRITTEN_MOST as usize]),
+                s.restore(&[1; 32], 64).map(|_| ()),
+                s.remove(Kind::Snapshot, &[1; 32]),
+                s.rows().map(|_| ()),
+                s.close(),
+            ];
+            for e in again {
+                assert_eq!(e.unwrap_err().to_string(), first);
+            }
+            // The file that is not there is not counted, nor its bytes held.
+            assert!(!s.waiting.contains_key(&(Kind::Snapshot, [1; 32])));
+            assert!(s.held_bytes() <= 32 && s.unwritten_bytes() <= 32);
+            assert!(!dir.join(format!("{}.snap.tmp", hex(&[1; 32]))).exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn a_writer_that_ended_early_is_refused_and_not_waited_for() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.writer.jobs = None;
+            s.writer.thread.take().unwrap().join().unwrap();
+            let first = s.spill(&[1; 32], [1; 64]).unwrap_err().to_string();
+            assert!(first.contains("ended early"), "{first}");
+            assert_eq!(s.flush().unwrap_err().to_string(), first);
+            assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+            assert_eq!(s.close().unwrap_err().to_string(), first);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn closing_waits_for_the_last_write_and_returns_its_error() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = blocked(&dir);
+            s.spill(&[2; 32], [2; 32]).unwrap();
+            s.spill(&[1; 32], [1; 64]).unwrap();
+            let e = s.close().unwrap_err().to_string();
+            assert!(e.contains("cannot write a restore point"), "{e}");
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.spill(&[2; 32], [2; 32]).unwrap();
+            s.close().unwrap();
+            assert!(dir.join(format!("{}.snap", hex(&[2; 32]))).exists());
+            // Closed is closed: nothing more is taken, and nothing waits.
+            s.close().unwrap();
+            let e = s.spill(&[3; 32], [3; 32]).unwrap_err().to_string();
+            assert!(e.contains("ended early"), "{e}");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Packet MEM-2. A dropped file leaves the folder, the index and the

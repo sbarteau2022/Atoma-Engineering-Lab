@@ -380,6 +380,74 @@ fn the_service_refuses_restore_points_on_a_run_that_does_not_spill() {
     assert!(e.to_string().contains("does not spill"), "{e}");
 }
 
+/// The last write of a run fails and no call to the store comes after it: the
+/// end of the run says so. The record is written all the same, and replays.
+#[test]
+fn a_last_write_that_fails_is_returned_at_the_end_of_the_run() {
+    let f = Fixture::new(true);
+    // `finish`, of a run in which the file of `block` cannot be written.
+    let run = |dir: &Dir, block: Option<String>| {
+        let points = dir.file("points");
+        let mut d = Driver::open(shape_cfg(&f, 1, true), &f.spec, f.identity.clone()).unwrap();
+        d.attach_restore_points(&points).unwrap();
+        if let Some(name) = block {
+            std::fs::create_dir(points.join(name)).unwrap();
+        }
+        d.submit(request(1, prompt(3, 17), 6)).unwrap();
+        to_idle(&mut d);
+        d.submit(request(2, prompt(5, 17), 6)).unwrap();
+        d.submit(request(3, prompt(7, 17), 6)).unwrap();
+        to_idle(&mut d);
+        d.finish(&dir.file("run"))
+    };
+    let last = |dir: &Dir| {
+        let (log, digest) = om_drive::ledger::read_decision_log(&dir.file("run")).unwrap();
+        let hash = log
+            .receipts()
+            .iter()
+            .rev()
+            .find_map(|r| match &r.body().decision {
+                om_sched::Decision::SnapshotSpilled { hash, .. } => Some(om_ir::digest::hex(hash)),
+                _ => None,
+            });
+        (hash.expect("nothing was spilled"), digest)
+    };
+    let sound = Dir::new("restore-late-sound");
+    run(&sound, None).unwrap();
+    let (hash, _) = last(&sound);
+
+    let failed = Dir::new("restore-late-failed");
+    let e = run(&failed, Some(format!("{hash}.snap"))).unwrap_err();
+    let e = e.to_string();
+    assert!(e.contains("cannot write a restore point"), "{e}");
+    assert!(e.contains(&hash) && e.contains("run=\"written in"), "{e}");
+    let (same, digest) = last(&failed);
+    assert_eq!(same, hash);
+    verify_run(&failed.file("run"), digest, &f.spec, None).unwrap();
+
+    // A service that writes no record says so too.
+    let dir = Dir::new("restore-late-service");
+    let points = dir.file("points");
+    let svc = om_drive::Service::spawn_with_restore(
+        shape_cfg(&f, 1, true),
+        f.spec.clone(),
+        f.identity.clone(),
+        8,
+        Some(points.clone()),
+    )
+    .unwrap();
+    std::fs::create_dir(points.join(format!("{hash}.snap"))).unwrap();
+    let h = svc.handle();
+    h.submit(submit_spec(prompt(3, 17))).unwrap().collect();
+    let two = [5, 7].map(|i| h.submit(submit_spec(prompt(i, 17))).unwrap());
+    for s in two {
+        s.collect();
+    }
+    let e = svc.shutdown(om_drive::ShutdownMode::Drain, None);
+    let e = e.unwrap_err().to_string();
+    assert!(e.contains("cannot write a restore point"), "{e}");
+}
+
 /// Twelve prompts of 17 tokens, asked twice over, one at a time.
 fn rounds(f: &Fixture, depth: u32, name: &str, room: Option<om_drive::restore::Room>) -> Rounds {
     let cfg = pressure_cfg(f, depth, room.is_some(), Pressure::Pages);
