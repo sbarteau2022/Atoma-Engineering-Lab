@@ -1,5 +1,6 @@
-# The engine's pass with a recurrence kernel for one token and with matrices grouped, on a hosted Apple GPU
-# (PR-GDN-M1, evidence/metal4/gdn-m1/PREREG.txt). By hand, or when this file changes on the thread's branch.
+# The engine's pass with a recurrence kernel for one token, on a hosted Apple GPU: 1 stream, nine rounds (PR-GDN-M1,
+# evidence/metal4/gdn-m1/PREREG-1.txt). Mode `gdn` was run 52406171710: 1, 4 and 8 streams, and the matrices grouped.
+# By hand, or when this file changes on the thread's branch.
 # Not a merge check. The prompts of every arm are the same token ids.
 name: step-gdn
 
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   gdn:
-    name: one-token recurrence and grouped matrices, ${{ matrix.width }} (M1)
+    name: one-token recurrence at 1 stream, ${{ matrix.width }} (M1)
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 90
@@ -65,12 +66,12 @@ jobs:
           WIDTH: ${{ matrix.width }}
         run: |
           PY="$RUNNER_TEMP/mlx-lm/bin/python" MODEL="$RUNNER_TEMP/Qwen3.5-0.8B-$WIDTH" \
-            CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/step_inproc.sh gdn "$RUNNER_TEMP/share/out"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/step_inproc.sh gdn1 "$RUNNER_TEMP/share/out"
 
       - name: Keep the run
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gdn-${{ matrix.width }}
+          name: gdn1-${{ matrix.width }}
           path: ${{ runner.temp }}/share
           retention-days: 30
