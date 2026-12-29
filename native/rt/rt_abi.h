@@ -857,6 +857,16 @@ int32_t rt_snapshot_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_leas
  * thread, one at a time for one lease. */
 int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* bytes, uint32_t count, rt_error* err);
 void rt_state_lease_free(rt_state_lease* lease); /* NULL does nothing; any thread */
+/* Packet STATE-ADD, ONE_MIND.md 8.4.25. What the last step that wrote an
+ * unpinned snapshot added to the state: the bytes the executor computed the
+ * state after the step from, besides the state before it. *out is NULL, with
+ * RT_OK, when that is not known: the snapshot's last write was not a step of
+ * one query token and no drafts, or the executor does not say. Read and freed
+ * as any lease; its parts together are the update, whose length is the
+ * executor's and not the snapshot's. Added without a struct change, so
+ * RT_ABI_VERSION stays 3. */
+int32_t rt_snapshot_update_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
+                                 rt_error* err);
 
 int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err);
 
@@ -883,6 +893,10 @@ int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err);
  * when the step did not capture that ref. */
 int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index,
                         uint32_t generation, void* out, uint64_t bytes, rt_error* err);
+/* rt_snapshot_update_lease for a snapshot_out of a collected ticket, as the
+ * step left it. RT_UNKNOWN_TICKET and RT_INVALID_ARGUMENT as rt_capture_read. */
+int32_t rt_capture_update_lease(rt_engine* engine, uint64_t ticket, rt_snapshot_ref snap, rt_state_lease** out,
+                                uint32_t* parts, rt_error* err);
 /* Drops a collected ticket's capture. RT_UNKNOWN_TICKET when it holds none. */
 int32_t rt_capture_release(rt_engine* engine, uint64_t ticket, rt_error* err);
 

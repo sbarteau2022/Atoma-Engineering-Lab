@@ -17,12 +17,15 @@
 
 #include <mlx/mlx.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <future>
 #include <string>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // The sequences of these tests that run their single-token steps alone, through the program. Sequences 3 and 4 share
@@ -302,6 +305,121 @@ RT_TEST(the_program_replays_itself_and_keeps_the_lazy_tokens) {
     std::fprintf(stderr, "  step program: programs=%llu steps=%llu traces=%llu stacked=%llu\n",
                  (unsigned long long)cd.programs, (unsigned long long)cd.steps, (unsigned long long)cd.traces,
                  (unsigned long long)cd.stacked);
+    std::remove(shard.c_str());
+}
+
+// What the last step added to a snapshot's state (packet STATE-ADD), empty when the engine does not say.
+std::vector<uint8_t> added_to(rt_engine* e, rt_snapshot_ref snap) {
+    rt_state_lease* lease = nullptr;
+    uint32_t parts = 0;
+    rt_error err{};
+    if (rt_snapshot_update_lease(e, snap, &lease, &parts, &err) != RT_OK) die("rt_snapshot_update_lease", err);
+    std::vector<uint8_t> out;
+    if (!lease) return out;
+    std::vector<const void*> data(parts);
+    std::vector<uint64_t> bytes(parts);
+    if (rt_state_lease_read(lease, data.data(), bytes.data(), parts, &err) != RT_OK) die("rt_state_lease_read", err);
+    for (uint32_t i = 0; i < parts; ++i) {
+        const auto* b = static_cast<const uint8_t*>(data[i]);
+        out.insert(out.end(), b, b + bytes[i]);
+    }
+    rt_state_lease_free(lease);
+    return out;
+}
+
+std::vector<float> state_of(rt_engine* e, rt_snapshot_ref snap) {
+    std::vector<float> out(kStateBytes / 4);
+    rt_error err{};
+    if (rt_snapshot_read_raw(e, snap, out.data(), kStateBytes, &err) != RT_OK) die("rt_snapshot_read_raw", err);
+    return out;
+}
+
+// The largest distance between a step's state and the state made again from the state before it and what the step says
+// it added: the convolution's window moved on by the new row, and the recurrence S = g S, S += beta (v - S k) k'.
+float distance_to_rebuilt(const std::vector<float>& before, const std::vector<uint8_t>& added,
+                          const std::vector<float>& after) {
+    constexpr size_t kSt = size_t(kHv) * kDv * kDk, kK = kHk * kDk, kV = kHv * kDv;
+    CHECK(added.size() == 2 * (kCd + kK + kV + kHv) + 4 * kHv);  // bfloat16, but for g
+    size_t at = 0;
+    const auto next = [&](size_t bytes) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, added.data() + at, bytes);
+        at += bytes;
+        if (bytes == 2) bits <<= 16;  // bfloat16
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    std::vector<float> want(before);
+    std::copy(before.begin() + kSt + kCd, before.end(), want.begin() + kSt);
+    for (size_t i = 0; i < kCd; ++i) want[kSt + (kConv - 2) * kCd + i] = next(2);
+    std::vector<float> k(kK), v(kV), g(kHv), beta(kHv);
+    for (float& x : k) x = next(2);
+    for (float& x : v) x = next(2);
+    for (float& x : g) x = next(4);
+    for (float& x : beta) x = next(2);
+    CHECK(at == added.size());
+    for (size_t h = 0; h < kHv; ++h)
+        for (size_t d = 0; d < kDv; ++d) {
+            float* row = &want[(h * kDv + d) * kDk];
+            const float* key = &k[(h * kHk / kHv) * kDk];
+            float seen = 0;
+            for (size_t j = 0; j < kDk; ++j) seen += (row[j] *= g[h]) * key[j];
+            for (size_t j = 0; j < kDk; ++j) row[j] += beta[h] * (v[h * kDv + d] - seen) * key[j];
+        }
+    for (size_t i = kSt; i < want.size(); ++i) CHECK(want[i] == after[i]);
+    float most = 0;
+    for (size_t i = 0; i < kSt; ++i) most = std::max(most, std::abs(want[i] - after[i]));
+    return most;
+}
+
+// Packet STATE-ADD. A step of one token says what it added to the state, and that with the state before it is the state
+// after it: in a pass of its own, as a row of a pass, and through the step program. A prompt does not say.
+RT_TEST(a_step_of_one_token_says_what_it_added_to_the_state) {
+    const std::string shard = write_checkpoint(11);
+    std::vector<std::vector<std::vector<uint8_t>>> all;  // by run, then step, sequence 1's
+    for (const auto& [mode, ids] : std::vector<std::pair<uint32_t, std::vector<uint64_t>>>{
+             {RT_STEP_PROGRAM_OFF, {1}}, {RT_STEP_PROGRAM_OFF, {1, 2}}, {RT_STEP_PROGRAM_COMPILED, {1}}}) {
+        Open o(shard);
+        Driver d(o.model, kPageTokens, o.factory());
+        rt_error err{};
+        if (rt_engine_set_step_program(d.engine(), mode, &err) != RT_OK) die("rt_engine_set_step_program", err);
+        std::vector<Seq> seqs;
+        for (uint64_t id : ids) {
+            Seq s;
+            s.id = id;
+            s.next = prompt(id * 7919, 7, kVocab);
+            s.sample.kind = RT_SAMPLE_GREEDY;
+            seqs.push_back(s);
+        }
+        StepBuf b;
+        d.build(b, seqs, 1, 0);
+        d.run(b, rt_collect);
+        d.advance(b, seqs);
+        for (const Seq& s : seqs) CHECK(added_to(d.engine(), s.snap).empty());
+        all.emplace_back();
+        for (uint64_t step = 0; step < 12; ++step) {
+            std::vector<std::vector<float>> before;
+            for (const Seq& s : seqs) before.push_back(state_of(d.engine(), s.snap));
+            d.build(b, seqs, step + 2, 0);
+            d.run(b, rt_collect);
+            d.advance(b, seqs);
+            for (size_t i = 0; i < seqs.size(); ++i) {
+                const std::vector<uint8_t> added = added_to(d.engine(), seqs[i].snap);
+                CHECK(!added.empty() && added.size() < kStateBytes / 8);
+                if (added.empty()) return;
+                const float off = distance_to_rebuilt(before[i], added, state_of(d.engine(), seqs[i].snap));
+                CHECK(off < 1e-3f);
+                CHECK(added == added_to(d.engine(), seqs[i].snap));  // reading the state took nothing
+                if (i == 0) all.back().push_back(added);
+            }
+        }
+    }
+    CHECK(all[0] == all[1]);  // alone, and as a row
+#if defined(__APPLE__)
+    CHECK(all[0] == all[2]);  // off Apple a fused kernel's last bits differ by host, as above
+#endif
+    CHECK(all[0][0] != all[0][1]);
     std::remove(shard.c_str());
 }
 

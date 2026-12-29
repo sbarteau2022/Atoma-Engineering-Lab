@@ -973,6 +973,7 @@ RT_TEST(not_ready_and_pinned_pages_busy) {
         rt_state_lease* lease = nullptr;
         uint32_t parts = 0;
         CHECK(rt_snapshot_lease(e, p.b.snap_out, &lease, &parts, &err) == RT_BUSY);
+        CHECK(rt_snapshot_update_lease(e, p.b.snap_out, &lease, &parts, &err) == RT_BUSY);
         CHECK(lease == nullptr);
     }
     // t1's pages were unpinned before its callback ran.
@@ -1411,6 +1412,95 @@ RT_TEST(step_capture_holds_what_a_live_read_gives) {
     CHECK(rt_capture_release(e, t, &err) == RT_UNKNOWN_TICKET);
     CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, p.a.pages[0].index, p.a.pages[0].generation, cap.data(),
                           cap.size(), &err) == RT_UNKNOWN_TICKET);
+    rt_engine_destroy(e);
+}
+
+// Packet STATE-ADD. A step of one token says what it added to the state, live and captured alike; a prompt's does not,
+// nor does a state that something else wrote since.
+RT_TEST(a_step_says_what_it_added_until_its_state_is_replaced) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_error err{};
+    CHECK(rt_engine_set_capture(e, 1, &err) == RT_OK);
+    rt_engine_caps c{};
+    CHECK(rt_engine_describe(e, &c, &err) == RT_OK);
+    const auto bytes_of = [&](int32_t status, rt_state_lease* lease, uint32_t parts) {
+        std::vector<uint8_t> out;
+        CHECK(status == RT_OK);
+        if (!lease) return out;
+        CHECK(parts == 1);
+        const void* data = nullptr;
+        uint64_t n = 0;
+        CHECK(rt_state_lease_read(lease, &data, &n, 1, &err) == RT_OK);
+        out.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
+        rt_state_lease_free(lease);
+        return out;
+    };
+    const auto live = [&](rt_snapshot_ref s) {
+        rt_state_lease* lease = nullptr;
+        uint32_t parts = 0;
+        const int32_t status = rt_snapshot_update_lease(e, s, &lease, &parts, &err);
+        return bytes_of(status, lease, parts);
+    };
+    const auto captured = [&](uint64_t t, rt_snapshot_ref s) {
+        rt_state_lease* lease = nullptr;
+        uint32_t parts = 0;
+        const int32_t status = rt_capture_update_lease(e, t, s, &lease, &parts, &err);
+        return bytes_of(status, lease, parts);
+    };
+    const auto step = [&](SeqIn& s, uint64_t id) {
+        PlanBuf b;
+        build(b, {s}, id);
+        uint64_t t = 0;
+        CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+        CHECK(wait_done(w, t));
+        ResultBuf r;
+        CHECK(collect_into(e, t, 1, r) == RT_OK);
+        return t;
+    };
+    Prefill p = make_prefill(e, false);
+    const uint64_t t1 = step(p.a, 1);
+    CHECK(live(p.a.snap_out).empty());
+    CHECK(captured(t1, p.a.snap_out).empty());
+
+    SeqIn one = p.a;
+    one.context_len = uint32_t(p.a.query.size());
+    one.query = {7};
+    one.snap_in = p.a.snap_out;
+    one.snap_out = alloc_snap(e);
+    const uint64_t t2 = step(one, 2);
+    const std::vector<uint8_t> added = live(one.snap_out);
+    CHECK(added.size() == c.snapshot_bytes);  // the reference model's state is a sum over all its floats
+    CHECK(captured(t2, one.snap_out) == added);
+    std::vector<uint8_t> state(c.snapshot_bytes);
+    CHECK(rt_snapshot_read_raw(e, one.snap_out, state.data(), state.size(), &err) == RT_OK);
+    CHECK(state != added);
+    CHECK(live(one.snap_out) == added);  // a read changes nothing
+
+    rt_state_lease* held = nullptr;
+    uint32_t parts = 0;
+    CHECK(rt_snapshot_update_lease(e, one.snap_out, &held, &parts, &err) == RT_OK);
+    CHECK(held != nullptr);
+    CHECK(rt_snapshot_write_raw(e, one.snap_out, state.data(), state.size(), &err) == RT_OK);
+    CHECK(live(one.snap_out).empty());
+    CHECK(captured(t2, one.snap_out) == added);  // as the step left it
+    CHECK(bytes_of(RT_OK, held, parts) == added);
+    rt_state_lease* none = nullptr;
+    CHECK(rt_capture_update_lease(e, t2, p.a.snap_out, &none, &parts, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_capture_release(e, t2, &err) == RT_OK);
+    CHECK(rt_capture_update_lease(e, t2, one.snap_out, &none, &parts, &err) == RT_UNKNOWN_TICKET);
+    CHECK(none == nullptr);
+
+    // A slot taken again starts without one.
+    SeqIn two = one;
+    two.snap_out = alloc_snap(e);
+    step(two, 3);
+    CHECK(!live(two.snap_out).empty());
+    CHECK(rt_snapshot_free(e, &two.snap_out, 1, &err) == RT_OK);
+    const rt_snapshot_ref again = alloc_snap(e);
+    CHECK(again.index != two.snap_out.index || live(again).empty());
     rt_engine_destroy(e);
 }
 

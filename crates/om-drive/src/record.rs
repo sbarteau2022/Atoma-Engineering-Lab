@@ -39,7 +39,8 @@
 //! | `engine_receipt` | `receipt_sha256` of the report |
 //! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them, and so is a page restored from disk); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
 //! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture) |
-//! | `state_after` | the plan's `snapshot_out` as the step left it (leased from the engine, else a copy, at pipeline depth 2 from the step's capture), digested on the writer's threads; `Value(None)` without one |
+//! | `state_after` | what the step added to the state (`Added`, packet STATE-ADD), where the engine says it: after a step of one query token and no drafts; else the whole of the plan's `snapshot_out` as the step left it (`Whole`). Either is leased from the engine, else a copy (at pipeline depth 2 from the step's capture), and digested on the writer's threads; `Value(None)` without a snapshot. A log that began under an older state scheme records `Whole` always |
+//! | `state_at_end` | the whole state after the attempt's last recorded step, kept here until the attempt closes; the log fills it itself when that step is `Whole` |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
 //! | `band` | for a run that binds kernels (`StepKernels`), the band of the executor pass the sequence ran in (`PassRule`); else `NotReported(NoKernelRegistry)` |
 //! | `kernels` | the bound variants of that band, filled by the log (K-R3); a run that binds none writes version 1 steps, as before |
@@ -59,7 +60,7 @@
 
 use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
-use crate::writer::{LogWriter, State};
+use crate::writer::{LogWriter, Prove, State};
 use om_core::ir::{
     NotReportedReason, PageRef, Reported, RequestMeasured, RowOutput, SamplingRule, StepMeasured,
     StopReason,
@@ -268,6 +269,9 @@ struct Open {
     /// Tokens of this attempt known so far: its prompt and what it generated.
     known: u32,
     opened_at: Instant,
+    /// The whole state after the last step recorded, when that step's receipt
+    /// proves only what it added: the attempt's receipt proves the rest.
+    state: Option<State>,
 }
 
 struct Live {
@@ -466,6 +470,7 @@ impl Recorder {
             prompt_len,
             known: prompt_len,
             opened_at: Instant::now(),
+            state: None,
         });
         Ok(())
     }
@@ -604,6 +609,16 @@ impl Recorder {
             pages.push(Some(read));
         }
         Ok(PreRead { pages })
+    }
+
+    /// A buffer for a copy of the state after a step of `id`: the one that
+    /// holds the state this step replaces, else one the writer gave back.
+    fn state_buffer(&mut self, id: u64) -> Vec<u8> {
+        let open = self.live.get_mut(&id).and_then(|l| l.open.as_mut());
+        match open.and_then(|o| o.state.take()) {
+            Some(State::Copied(bytes)) => bytes,
+            Some(State::Leased(_)) | None => self.log.buffer(),
+        }
     }
 
     fn open_of(&self, id: u64) -> Option<&Open> {
@@ -805,12 +820,12 @@ impl Recorder {
                 let state = match (lease, &report.capture) {
                     (Some(lease), _) => State::Leased(lease),
                     (None, None) => {
-                        let mut bytes = self.log.buffer();
+                        let mut bytes = self.state_buffer(id);
                         engine.read_snapshot_into(snap, &mut bytes)?;
                         State::Copied(bytes)
                     }
                     (None, Some(c)) => {
-                        let mut bytes = self.log.buffer();
+                        let mut bytes = self.state_buffer(id);
                         let copy = c.snapshot(snap).ok_or_else(|| {
                             refuse(
                                 "drive.record",
@@ -823,7 +838,21 @@ impl Recorder {
                         State::Copied(bytes)
                     }
                 };
-                Some(state)
+                let added = match (self.log.states(), &report.capture) {
+                    (StateScheme::Whole | StateScheme::Leaves, _) => None,
+                    (StateScheme::Added, None) => engine.lease_update(snap)?.map(State::Leased),
+                    (StateScheme::Added, Some(c)) => {
+                        c.update(snap).map(|b| State::Copied(b.to_vec()))
+                    }
+                };
+                let (prove, keep) = match added {
+                    Some(added) => (Prove::Added(added), Some(state)),
+                    None => (Prove::Whole(state), None),
+                };
+                if let Some(o) = self.live.get_mut(&id).and_then(|l| l.open.as_mut()) {
+                    o.state = keep;
+                }
+                Some(prove)
             } else {
                 None
             };
@@ -935,11 +964,13 @@ impl Recorder {
             pages_published: Vec::new(),
             snapshots_published: Vec::new(),
             kv_bytes_read: Reported::NotReported(NotReportedReason::NoKvByteCounter),
+            // The writer's, from the state sent with it.
+            state_at_end: None,
         };
         let measured = RequestMeasured {
             total_wall_ns: u64::try_from(o.opened_at.elapsed().as_nanos()).unwrap_or(u64::MAX),
         };
-        self.log.finish(o.core_id, close, measured)?;
+        self.log.finish(o.core_id, close, o.state, measured)?;
         Ok(())
     }
 
