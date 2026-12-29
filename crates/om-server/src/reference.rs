@@ -228,6 +228,8 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
     SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: None,
+        resume_value: false,
+        byte_budget: None,
         page_tokens: PAGE_TOKENS,
         page_count: cfg.pages,
         snapshot_count: if has_recurrent {

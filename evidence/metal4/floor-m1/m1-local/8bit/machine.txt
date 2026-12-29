@@ -1,0 +1,33 @@
+commit=40f85523a2bddc3892cd28e206dbf6d235a54a7d850ad9d5255c7dbf9a9bfc42
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Apple M1
+MacBookAir10,1
+8589934592
+8
+mlx 0.32.5 mlx-lm 0.32.2
+python=/Users/alexbutkovich/baselines/mlx-lm/bin/python model=~/models/Qwen3.5-0.8B-8bit (model.safetensors sha256 checked against the brief)
+MLX_METAL_GPU_ARCH unset (real M1). CARGO_TARGET_DIR on the internal disk.
+MARK: swap used was over 1 GB before this job (see reading below); other programs were holding memory.
+rc=1 seconds=178
+== before job floor-8bit 2026-12-28T05:09:13Z
+vm.swapusage: total = 8192.00M  used = 7531.06M  free = 660.94M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; finishing charge; (no estimate) present: true
+Processes: 498 total, 3 running, 495 sleeping, 3604 threads 
+2026/12/27 23:09:13
+Load Avg: 3.63, 4.43, 4.32 
+CPU usage: 3.77% user, 13.20% sys, 83.1% idle 
+SharedLibs: 279M resident, 45M data, 45M linkedit.
+MemRegions: 430343 total, 2527M resident, 103M private, 658M shared.
+PhysMem: 6609M used (1524M wired, 1203M compressor), 1027M unused.
+VM: 260T vsize, 57G framework vsize, 3980381(0) swapins, 5818749(0) swapouts.
+Networks: packets: 10221747/8688M in, 5509789/3014M out.
+Disks: 90552303/1845G read, 18008893/326G written.
+
+PID    COMMAND          %CPU TIME     #TH   #WQ   #PORTS MEM   PURG  CMPRS PGRP  PPID  STATE    BOOSTS       %CPU_ME %CPU_OTHRS UID FAULTS   COW     MSGSENT   MSGRECV   SYSBSD    SYSMACH   CSW        PAGEINS IDLEW    POWER INSTRS CYCLES JETPRI USER                  #MREGS RPRVT VPRVT VSIZE KPRVT KSHRD
+91863  agy              0.0  01:48.98 33    1     101    2062M 0B    2040M 91863 91840 sleeping *0[1]        0.00000 0.00000    501 6006036  187891  7689      1477      3197267   2660      1807648    59633   24109    0.0   0      0      180    alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  
+83729  com.apple.Virtua 0.0  02:38.95 17    1     85     1244M 0B    2116M 83729 1     sleeping *1820[3]     0.00000 0.00000    501 1647956  86      64379     64137     2539652   66589     1614792    3682    13471    0.0   0      0      40     alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  
+81930  Claude Helper (R 0.0  72:34.91 24    1     308    1167M 0B    226M  81902 81902 sleeping *0[2371681]  0.00000 0.00000    501 20198998 1212641 9599755   6524796   16658590  20659739  9941648    102524  29296    0.0   0      0      180    alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  
+Job C stopped at mlxlm-cap-r1: RuntimeError: [METAL] Command buffer execution failed: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory). No summary.txt: the script exits before its read. Not retried, not patched.

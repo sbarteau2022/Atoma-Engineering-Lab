@@ -132,6 +132,32 @@ pub(super) fn validate_open(
             [u64::from(cfg.has_recurrent), u64::from(cfg.prefix_cache), 0],
         ));
     }
+    if cfg.resume_value && (!cfg.has_recurrent || !cfg.prefix_cache || cfg.prompt_end_states) {
+        return Err(Refusal::new(
+            RefusalKind::ConfigResumeValue,
+            0,
+            [
+                u64::from(cfg.has_recurrent),
+                u64::from(cfg.prefix_cache),
+                u64::from(cfg.prompt_end_states),
+            ],
+        ));
+    }
+    if let Some(b) = cfg.byte_budget {
+        // A running sequence holds its own two states and the cached one it
+        // resumed from.
+        let least = u64::from(cfg.max_running)
+            .saturating_mul(3)
+            .saturating_mul(b.state_bytes)
+            .saturating_add(b.page_bytes);
+        if !cfg.resume_value || b.page_bytes == 0 || b.state_bytes == 0 || b.bytes < least {
+            return Err(Refusal::new(
+                RefusalKind::ConfigByteBudget,
+                0,
+                [b.bytes, b.page_bytes, b.state_bytes],
+            ));
+        }
+    }
     if cfg.has_recurrent && snapshots.len() < 2 {
         return Err(Refusal::new(
             RefusalKind::ConfigRecurrentSnapshots,

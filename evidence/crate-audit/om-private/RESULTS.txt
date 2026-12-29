@@ -1,0 +1,54 @@
+om-private: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 27b130ec. Times on a cloud machine of 4 CPUs.
+
+STATUS: one independent review of the three crates 11 to 13 was finished (review-1.txt). What was fixed after it was checked by tests and
+planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  FAILS by its wording. While another process swapped a folder and a link, 60 s for each entry point (probe/swap.rs): 0 modes changed at the
+    link's target, 0 bytes of it handed out, 0 writes of the crate's own there. But a file the CALLER writes by name after an Ok does land there,
+    if the swap comes in between (counted: 80,229 after keep, 18,191 after keep_empty, 2,062 after own). Only the same user can do that to a folder
+    under a parent no other account may write, and the crate's doc says so. What the prediction found is a real one, fixed (PRI-7): 6,165 of 34,260
+    Ok answers left the record under a parent another account could write; 0 of 73,588 now.
+A2  HOLDS. The same answers on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-private: 44 tests on each).
+A3  HOLDS. On 27b130ec 55 of 189 faults not noticed (29 %; 24 % without the code for systems that are not Unix).
+A4  HOLDS, one half of it by reading. On the hosted M1 (macOS 27.0.1) a file made in a folder with an inheritable list has that list: the crate as
+    it is now refuses the file for it (access_lists::what_is_made_under_an_inherited_list_ends_closed_or_refused). That the crate of 27b130ec
+    calls such a file closed was read, not run: it asked for the mode alone.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+PRI-1   on macOS an access list can open what the mode calls closed   the list is read; keep takes it off, the others refuse
+PRI-2   on a system that is not Unix every check answers yes          the crate does not compile there
+PRI-3   random bytes come from a device file                          from the system call both systems have (getentropy)
+PRI-4   owner, kind, second names and mode are asked in four places   one owner check
+PRI-5   one source file of 1,421 lines                                four files by job
+PRI-7   the way to a new folder was looked at before it was made      looked at again after, on the folder that was made
+PRI-8   on Linux a list on a folder ABOVE could let another account   refused, by name
+        rename the record away
+PRI-6 (a parent that a group may write is taken) is a stated choice.
+
+NEW REFUSAL, so that nobody is surprised: PRI-8. A run folder under a parent whose access list lets a named account write is refused now.
+
+SIZE: src 1,421 lines on main, 1,450 now (its unit tests included).
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none), and
+the answers are the same on x86-64, ARM64 and big-endian s390x (A2).
+
+TESTS: 44 pass as root and as an ordinary user. Apple M1: of the 42 there on b309af44, 41 passed. The
+one that failed was the test's own mistake: a list that lets everyone read lets the owner open the folder too, whatever its mode says, and the
+test expected a refusal. The crate had closed the folder, as it should. The test is corrected; its next run on an M1 is recorded in PR 322.
+
+PLANTED FAULTS (GitHub, as an ordinary user)
+First run, after the fixes: 217, of which 53 were not noticed. 13 of them are the macOS code, which a Linux machine cannot run. Then tests were
+written, and two conditions that decided nothing were taken out.
+Now: 207, 31 not noticed, none out of time. Each was looked at:
+  14  macOS code. Linux does not compile it; the M1 runs its tests, with no faults planted there.
+   5  what the crate answers on a system that is not Linux.
+   4  owners outside a user namespace (folder.rs 236 to 241). Making a namespace needs root here; run as root, the tests notice all four.
+   5  | changed to ^ between flags that share no bit: the same number.
+   3  no test makes the case: another process making the folder between the look and the making, an open that fails for something else than
+      its rights, and a file system that keeps no modes.
+
+NOT DONE: on macOS the lists of folders above are not read. NFSv4 and CIFS lists are not read. No network file system was tried.

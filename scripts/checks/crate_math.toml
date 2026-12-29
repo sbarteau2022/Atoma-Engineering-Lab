@@ -27,3 +27,17 @@
 "w.f32(s.sample.top_p);" = "kept as bits, never computed with"
 "temperature: r.f32(\"\")?," = "kept as bits, never computed with"
 "top_p: r.f32(\"\")?," = "kept as bits, never computed with"
+
+# No float at all in these.
+[om-private]
+
+[om-edge]
+
+[om-gate]
+
+[om-hosted]
+
+[om-seal]
+
+[om-harness-mcp]
+".parse::<f64>()" = "a manifest's number read by the standard library's correctly rounded reader for the checker, never computed with here"

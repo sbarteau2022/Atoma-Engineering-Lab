@@ -298,6 +298,18 @@ impl SchedulerCore {
     /// round is one decision record with an outcome per victim, and why the
     /// round ended (finding F12).
     pub(super) fn evict_pages(&mut self, need: usize, class: u8) -> Result<(), Refusal> {
+        // Packet MEM-8: under a budget, what costs no resumable page first,
+        // and after the leaves the bytes of the slots they gave back.
+        let want = self.free_pages.len() + need;
+        let first = self.pages_from_bytes(need, false)?;
+        self.evict_leaves(need - first, class)?;
+        if self.cfg.byte_budget.is_some() && self.free_pages.len() < want {
+            self.pages_from_bytes(want - self.free_pages.len(), false)?;
+        }
+        Ok(())
+    }
+
+    fn evict_leaves(&mut self, need: usize, class: u8) -> Result<(), Refusal> {
         let mut left = need;
         while left > 0 {
             let candidates: Vec<PageMeta> = self
@@ -310,6 +322,7 @@ impl SchedulerCore {
                 })
                 .filter_map(|(_, p)| self.meta.get(&pkey(p)).copied())
                 .collect();
+            let candidates = self.unresumable_first(candidates);
             if candidates.is_empty() {
                 self.pending.push(Decision::Evicted {
                     need: left as u32,
@@ -596,41 +609,23 @@ impl SchedulerCore {
         need: usize,
         keep: Option<&BlockHash>,
     ) -> Result<(), Refusal> {
-        let mut idle: Vec<(u64, BlockHash)> = self
-            .snap_cache
-            .iter()
-            .filter(|(h, c)| c.users == 0 && Some(*h) != keep)
-            .map(|(h, c)| (c.last_access, *h))
-            .collect();
-        idle.sort();
-        let mut evicted = Vec::new();
-        for (_, h) in idle.into_iter().take(need) {
-            let c = self
-                .snap_cache
-                .remove(&h)
-                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, 0, 0))?;
-            self.free_snaps.insert(skey(c.snap));
-            self.stats.evicted_snapshots += 1;
-            if self.cfg.spill_snapshots
-                && self.disk_takes_one()
-                && !self.spilled.contains(&h)
-                && !self.spill_pending.contains_key(&h)
-            {
-                // Stage OFF. The slot is free from here on, so the driver
-                // copies it out before any step this input planned runs.
-                self.disk.asked = true;
-                self.spill_pending.insert(h, false);
-                self.io.push(IoAction::SpillSnapshot {
-                    hash: h,
-                    snap: c.snap,
-                });
-            }
-            evicted.push(h);
+        // Packet MEM-8: under a budget, bytes not in use come first.
+        let need = need - self.slots_from_bytes(need);
+        if need == 0 {
+            return Ok(());
         }
-        self.pending.push(Decision::SnapshotsEvicted {
-            need: need as u32,
-            evicted,
-        });
-        Ok(())
+        let victims: Vec<BlockHash> = if self.cfg.resume_value {
+            self.states_given_up(need, keep, false)
+        } else {
+            let mut idle: Vec<(u64, BlockHash)> = self
+                .snap_cache
+                .iter()
+                .filter(|(h, c)| c.users == 0 && Some(*h) != keep)
+                .map(|(h, c)| (c.last_access, *h))
+                .collect();
+            idle.sort();
+            idle.into_iter().take(need).map(|(_, h)| h).collect()
+        };
+        self.drop_states(need, victims)
     }
 }

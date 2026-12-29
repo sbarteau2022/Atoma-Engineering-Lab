@@ -5,6 +5,7 @@
 //! has the one loop.
 
 use std::future::Future;
+use std::io::{stderr, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ pub async fn accept(
 ) {
     let places = Arc::new(Semaphore::new(most as usize));
     tokio::pin!(shutdown);
+    // The accept error that lasts now; empty while connections are taken.
+    let mut failing = String::new();
     loop {
         let place = async {
             let place = places.clone().acquire_owned().await;
@@ -36,16 +39,25 @@ pub async fn accept(
         tokio::select! {
             (place, accepted) = place => match accepted {
                 Ok((stream, _peer)) => {
+                    if !failing.is_empty() {
+                        failing.clear();
+                        let _ = writeln!(stderr(), "{who}: accepting again");
+                    }
                     // Events are small writes; do not let Nagle hold them back.
                     if let Err(e) = stream.set_nodelay(true) {
-                        eprintln!("{who}: set_nodelay failed: {e}");
+                        let _ = writeln!(stderr(), "{who}: set_nodelay failed: {e}");
                     }
                     take(stream, place);
                 }
                 // Per-connection accept errors (reset before accept, fd
                 // pressure) must not stop the listener.
                 Err(e) => {
-                    eprintln!("{who}: accept failed: {e}");
+                    let line = format!("{who}: accept failed: {e}");
+                    if failing != line {
+                        // Not `eprintln!`, which panics when nobody reads.
+                        let _ = writeln!(stderr(), "{line}");
+                        failing = line;
+                    }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             },

@@ -1,16 +1,11 @@
 //! The seal's signature list (packet SEAL, signatures), entry by entry: each
 //! algorithm of ONE_MIND.md §8.4.48.1 signs and checks with a key made here,
 //! at the table's length, and every edit or mismatch is refused by name.
-//! The whole seal with its two sides is `om-harness-model`'s `seal_e2e`.
+//! The whole seal with its two sides is in `tests/seal.rs`.
 //!
 //! Provenance: written in this repository (packet SEAL, 2026-12-24).
 
-use om_ir::digest::Digest32;
-use om_seal::auth::{
-    check, keygen, message, signature_len, ALG_ECDSA_P256_SHA256, ALG_ECDSA_P384_SHA384,
-    ALG_ED25519, ALG_HMAC_SHA256, ALG_ML_DSA_65,
-};
-use om_seal::{Signer, TrustedKey};
+use super::*;
 
 const SIGNATURE_ALGS: [u16; 4] = [
     ALG_ECDSA_P256_SHA256,
@@ -30,7 +25,7 @@ fn refused<T: std::fmt::Debug>(r: Result<T, om_ir::OmError>) -> String {
 #[test]
 fn each_algorithm_signs_at_the_tables_length_and_its_signature_holds_only_where_it_was_made() {
     assert_eq!(
-        [1, 2, 3, 4, 16].map(signature_len),
+        [1, 2, 3, 4, 16].map(|a| algorithm(a).ok().map(|x| x.signature_len)),
         [Some(64), Some(64), Some(3309), Some(96), Some(32)]
     );
     for alg in SIGNATURE_ALGS {
@@ -40,7 +35,11 @@ fn each_algorithm_signs_at_the_tables_length_and_its_signature_holds_only_where_
         assert_eq!(signer.key_id, trusted.key_id, "alg {alg}");
         let e = signer.sign(body(1)).unwrap();
         assert_eq!((e.alg, e.key_id), (alg, signer.key_id));
-        assert_eq!(Some(e.bytes.len()), signature_len(alg), "alg {alg}");
+        assert_eq!(
+            Some(e.bytes.len()),
+            algorithm(alg).ok().map(|x| x.signature_len),
+            "alg {alg}"
+        );
         check(&e, body(1), std::slice::from_ref(&trusted)).unwrap();
 
         // Another body, a flipped byte, another key of the same algorithm.
@@ -114,7 +113,7 @@ fn an_hmac_entry_is_keyed_by_a_name_and_never_by_its_secret() {
     ));
     assert!(m.contains("does not hold"), "{m}");
     // The secret is never printed.
-    assert!(!format!("{t:?}").contains(&om_ir::digest::hex(&secret)));
+    assert!(!format!("{t:?}").contains(&hex(&secret)));
     // A short secret, a missing or empty name, a name on a public key.
     let m = refused(Signer::load(ALG_HMAC_SHA256, &secret[..31], Some("a")));
     assert!(m.contains("shorter than the hash's output"), "{m}");
@@ -136,7 +135,7 @@ fn numbers_outside_the_table_and_keys_of_another_algorithm_are_refused() {
         assert!(m.contains("not in §8.4.48.1's table"), "{alg}: {m}");
         let m = refused(TrustedKey::public(alg, &[1; 32]));
         assert!(m.contains("not in §8.4.48.1's table"), "{alg}: {m}");
-        let e = om_seal::AuthEntry {
+        let e = AuthEntry {
             alg,
             key_id: [0; 32],
             bytes: vec![0; 64],
@@ -181,4 +180,30 @@ fn the_message_binds_the_algorithm_the_key_and_the_body() {
     h.update([1u8; 32]);
     h.update([1u8; 32]);
     assert_eq!(m, <[u8; 32]>::from(h.finalize()));
+}
+
+#[test]
+fn a_key_is_shown_by_number_name_and_id_and_a_secret_is_overwritten() {
+    let names = [1, 2, 3, 4, 16].map(|a| alg_name(a).unwrap());
+    let table = [
+        "ECDSA P-256 SHA-256",
+        "Ed25519",
+        "ML-DSA-65",
+        "ECDSA P-384 SHA-384",
+        "HMAC-SHA-256",
+    ];
+    assert_eq!(names, table);
+
+    let mut secret = [0x5a; 40];
+    let trusted = TrustedKey::hmac("team", &secret).unwrap();
+    let signer = Signer::load(ALG_HMAC_SHA256, &secret, Some("team")).unwrap();
+    let id = hex(&trusted.key_id);
+    for (shown, what) in [
+        (format!("{trusted:?}"), "TrustedKey"),
+        (format!("{signer:?}"), "Signer"),
+    ] {
+        assert_eq!(shown, format!("{what}(alg=16 HMAC-SHA-256, key_id={id})"));
+    }
+    wipe(&mut secret);
+    assert_eq!(secret, [0; 40]);
 }

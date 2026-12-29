@@ -411,7 +411,7 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
         ));
     }
     check_depth(cfg)?;
-    if cfg.width_seeds.is_some() && cfg.sched_policy != SchedPolicy::FcfsLaneWidth {
+    if cfg.width_seeds.is_some() && cfg.sched_policy.width_rule().is_none() {
         return Err(refuse(
             "drive.open",
             "width seeds are read by the width policy only",
@@ -651,14 +651,16 @@ impl Pipeline {
             match cfg.sched_policy {
                 SchedPolicy::FcfsLazyLru => Inner::Lru,
                 SchedPolicy::FcfsReuse => Inner::Reuse,
-                SchedPolicy::FcfsLane | SchedPolicy::FcfsLaneWidth => Inner::Lane,
+                SchedPolicy::FcfsLane
+                | SchedPolicy::FcfsLaneWidth
+                | SchedPolicy::FcfsLaneWidthV3 => Inner::Lane,
             },
         );
         let mut policy: Box<dyn om_sched::Policy> = match lane {
             Some(l) => Box::new(DraftingPolicy::new(regulated, Rc::clone(&shared), l)),
             None => Box::new(regulated),
         };
-        if cfg.sched_policy == SchedPolicy::FcfsLaneWidth {
+        if let Some(rule) = cfg.sched_policy.width_rule() {
             // Packet SC-4: the width point over the whole of the above.
             policy = Box::new(crate::width::WidthPolicy::over(
                 policy,
@@ -666,6 +668,7 @@ impl Pipeline {
                 cfg.sched.max_running,
                 Rc::clone(&shared),
                 cfg.width_seeds.as_ref(),
+                rule,
             )?);
         }
         let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;

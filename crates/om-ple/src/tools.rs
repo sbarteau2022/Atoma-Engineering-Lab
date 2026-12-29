@@ -197,6 +197,7 @@ enum Kind {
     Survey,
     CertifyGivens,
     FileGivens,
+    SecondRoute,
 }
 
 /// The tools of an agent: the lead's (`role` is `None`), or a subagent's. No
@@ -226,6 +227,20 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
             if apps {
                 out.extend([Kind::McpFind, Kind::McpCall]);
             }
+            return out;
+        }
+        // Nor is one who works the task again shown the work, or the
+        // applications in which it was done.
+        Some(Role::Second) => {
+            let mut out = vec![
+                Kind::Read,
+                Kind::Write,
+                Kind::Edit,
+                Kind::Calc,
+                Kind::RunProgram,
+            ];
+            out.extend(readers.then_some(Kind::Document));
+            out.extend(images.then_some(Kind::View));
             return out;
         }
         // Whoever signs writes in its own scratch folder only.
@@ -498,6 +513,11 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             "Certify the givens of the master report before anything is built on them. A script finds each quote in its source; then the auditor finds each value again from the sources, told what to find and not what you found, and the script compares. Needed before delegate, and again for each given that is new or changed.",
             vec![minutes("The time it may take. At most two thirds of your own time left is given.")],
         ),
+        Kind::SecondRoute => (
+            "second_route",
+            "Have the whole task worked again by an engineer who gets the task and its files and sees nothing of your work, and wait for it. A script then compares its values with those in your JSON files and lists what differs, with its report of the inputs it used. It can be used once: call it when a first complete version stands, with time left to settle what differs.",
+            vec![minutes("The time it may take. At most three fifths of your own time left is given.")],
+        ),
         Kind::FileGivens => (
             "file_givens",
             "File what you read: one reading for each given of your report, all in one call. The quote of each is looked up in its document; one that is not there is refused.",
@@ -687,13 +707,16 @@ impl PleTools {
             watch,
         } = seat;
         let subagents = desk.settings.subagents;
-        let kinds = kinds(
+        let mut kinds = kinds(
             packet.as_ref().map(|p| p.role),
             subagents > 0,
             images,
             desk.settings.readers.is_some(),
             !mcp.is_empty(),
         );
+        if packet.is_none() && crate::second::wanted(&desk) {
+            kinds.push(Kind::SecondRoute);
+        }
         let mut offers = Vec::new();
         for kind in kinds {
             let offer = offer(kind, &limits, subagents, packet.as_ref());
@@ -743,7 +766,11 @@ impl PleTools {
         self.offers
             .iter()
             .map(|(_, kind, _)| match kind {
-                Kind::Delegate | Kind::SignOff | Kind::Team | Kind::CertifyGivens => 86_400_000,
+                Kind::Delegate
+                | Kind::SignOff
+                | Kind::Team
+                | Kind::CertifyGivens
+                | Kind::SecondRoute => 86_400_000,
                 Kind::Survey => one.max(SURVEY_WALL.as_millis() as u64 + 300_000),
                 _ => one,
             })
@@ -1173,6 +1200,7 @@ impl PleTools {
                 Role::Signer(seat) => Ok((packet, seat)),
                 Role::Engineer => Err("an engineer signs nothing".to_string()),
                 Role::Reader => Err("a reading is filed, not signed".to_string()),
+                Role::Second => Err("the second route signs nothing".to_string()),
             },
             None => Err("the principal engineer signs nothing".to_string()),
         }
@@ -1528,6 +1556,7 @@ impl PleTools {
                 self.session.deadline.unwrap_or(self.ends),
             ),
             Call::CertifyGivens(minutes) => certify::certify(&self.desk, minutes, self.ends),
+            Call::SecondRoute(minutes) => crate::second::work(&self.desk, minutes, self.ends),
             Call::FileGivens(readings) => self.file_givens(readings),
             Call::Find(path, contains) => self.find(path, contains),
             Call::Document(path) => self.document(path),

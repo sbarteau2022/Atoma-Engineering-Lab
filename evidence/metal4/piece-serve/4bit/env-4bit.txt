@@ -1,0 +1,9 @@
+commit=1fddcb586594787881b5c011d54bfd7de551573210ea65c6427696e16284fb59
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+mlx 0.32.5 mlx-lm 0.32.2 {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}

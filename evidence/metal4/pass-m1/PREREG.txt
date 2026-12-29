@@ -1,0 +1,59 @@
+PR-PASS-M1: the engine's 8-stream pass by part, with nothing hidden behind the next step. 2026-12-28, before any run.
+Provenance: written in this repository.
+
+Seen (evidence/metal4/record-m1/RESULTS.txt; evidence/metal4/out-m1/RESULTS.txt; evidence/m1/rowsprof, gpubusy)
+  The served step at 8 streams is 54 to 62 ms on the hosted M1 and mlx-lm's 23 to 32. The engine starts step N + 1
+  before it answers step N (enqueue_ahead), so its `exec` clock under-reports and the driver's record of N is hidden
+  behind the GPU. Taking the record away buys nothing. The gap is inside the pass.
+  PR-OUT-M1 found a "floor" of 37.9 ms at 8 streams with the arithmetic left out. That arm left the GPU nothing to do,
+  so the record's 22 to 27 ms of hashing was no longer hidden. Its floor is therefore not known to be the engine's.
+  The engine has had its own clocks of a pass since ROWS-PROF-M1 (2026-12-22, `RT_PROFILE`): build, encode (MLX encodes
+  a pass's Metal commands on the calling thread and blocks there when ten command buffers are in flight), wait,
+  write-back, the thread's CPU time, and the graph's nodes. They were read once, at 4 streams, on the owner's M1,
+  before the recurrence, attention and state residency were made one call a layer: encode 23 ms, wait 11 ms,
+  write-back 2.8 ms, host CPU 6 ms, 2,446 nodes (326 a stream). Nobody has read them at 8 streams or since.
+
+Read before this was written
+  1. build_rows (rt_mlx_model_executor.cpp) builds one graph for all rows: the matrices through the row kernel, one
+     attention launch for all streams on Metal, one recurrence call a layer. What is still one node a stream: the
+     slices that give each stream its K/V rows, state, token and finite flag.
+  2. With no step run ahead, run_rows calls async_eval, eval and synchronize: the call returns when the GPU is done,
+     so build + encode + wait + write-back is the pass and nothing of the next step is in it.
+  3. The bench's test took the overlap as fixed. It now reads OM_STEP_OVERLAP and OM_STEP_PROFILE
+     (crates/om-drive/tests/mlx_residency.rs, step_stream); nothing served changes.
+
+What is run (scripts/bench/step_inproc.sh pass; .github/workflows/step-pass.yml)
+  ours-served   the step as served (a step run ahead)
+  ours-alone    no step run ahead
+  ours-bare     no step run ahead and the state not read (the floor patch's `nolease`): the pass with almost no record
+  mlxlm-served  mlx-lm's BatchGenerator on the same ids
+  Three runs an arm by turns, prompts of 4,000 bytes, 160 tokens, 1, 4 and 8 streams, pieces of 64, depth 1. Then
+  ours-served and ours-bare once more with the engine's own line on (it counts nodes, so those times are read for the
+  split only). Reader: scripts/bench/step_pass_read.py. GitHub's hosted M1 (3 cores), both checkpoints. Ratios within
+  the runner only.
+
+Hypotheses at 8 streams, each on both checkpoints, with what kills each
+  P1  ours-alone is at least 1.25 of ours-served. 70 %. The step ahead hides the record's 22 to 27 ms. Under 1.10:
+      the overlap buys little and PR-RECORD-M1's explanation is wrong.
+  P2  ours-bare is 0.90 to 1.10 of ours-served. 60 %. The served step is the pass. Under 0.80: the step ahead costs
+      the pass something (two passes share the GPU) and the overlap is tested for 8 streams by itself next.
+  P3  In ours-bare's split the host's CPU time is at most 0.30 of build + encode + wait + write-back. 65 %. The pass
+      waits for the GPU. At 0.50 or more the host is the limit and the next packet is the encode, not a kernel.
+  P4  The graph grows by at most 80 nodes a stream between 4 and 8 streams. 60 %. Over 200: launches a stream are
+      still there and are batched first.
+  P5  Write-back is at most 4 ms. 70 %. Over 8 ms: the host copy of K/V rows is a part of the gap by itself.
+  P6  The split's sum is 0.85 to 1.05 of ours-bare's step. 65 %. Under 0.85: time is outside the engine's call even
+      with the state unread, and the driver's stages are read again with no step ahead.
+  P7  ours-bare grows by at least 4 ms a stream from 4 to 8 streams and mlx-lm by at most 2. 75 %. This is the gap
+      restated on the pass alone; it fails only if the pass is not where the gap is.
+
+What each outcome decides
+  P3 and P4 hold: the gap is GPU time of the kernels at 8 rows. Next is the GPU's own time by kernel (Metal's command
+  buffer start and end, scripts/bench/bus_meter.mm), starting with the row kernel against MLX's product in the step.
+  P3 fails: the encode is cut (fewer, larger command buffers; nodes that need no launch).
+  P4 fails: the per-stream nodes are counted by kind (rt_count_graph_nodes has the histogram) and batched.
+  P2 fails low: the step ahead is switched by width, by measurement, under the default rule.
+
+Not shown by this run: a real M1 (8 cores, a different GPU clock), time by kernel, PR-OUT-M1's arms redone without
+the record (scripts/bench/step_out.patch no longer applies to the executor since the draft lane's merge and is not
+refreshed here; rows_share.patch and rows_tile.patch likewise).

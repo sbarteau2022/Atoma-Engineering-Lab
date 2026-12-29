@@ -1,0 +1,17 @@
+=== building 1 suites, 3 compilers at a time
+=== test_mlx_model_executor
+PASS another_library_than_the_built_one_is_refused
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS a_matrix_the_row_kernel_does_not_take_is_refused_by_name
+PASS a_gated_delta_state_of_more_than_64_bits_is_refused
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+10 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_model_executor
+  MLX kernel suites not run (no CUDA on this machine): test_mlx_cuda_rows

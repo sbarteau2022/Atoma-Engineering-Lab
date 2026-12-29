@@ -27,6 +27,7 @@ pub(super) enum Call<'a> {
     SignOff(Vec<Seat>, u64),
     Survey(Vec<String>),
     CertifyGivens(u64),
+    SecondRoute(u64),
     FileGivens(Vec<Reading>),
     Graph(&'a str, &'a str),
     Integrate(&'a str),
@@ -138,6 +139,7 @@ impl<'a> Envelope<'a> {
             ),
             Kind::Survey => Call::Survey(strings("also")?),
             Kind::CertifyGivens => Call::CertifyGivens(minutes()?),
+            Kind::SecondRoute => Call::SecondRoute(minutes()?),
             Kind::FileGivens => Call::FileGivens(
                 f.list("readings")?
                     .iter()

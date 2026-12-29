@@ -40,7 +40,8 @@
 //!
 //! Options: `--mode-file PATH` reads the mode from a file instead; `--tee PATH` appends every byte written to stdout to PATH, so a
 //! test can learn the exact offsets of what the client read; `--pidfile PATH`
-//! writes the process id at startup; `--server-version V` sets the version in
+//! writes the process id at startup; `--grandchild PATH` starts `sleep 600`,
+//! which keeps the server's output pipes open, and writes its id to PATH; `--server-version V` sets the version in
 //! `serverInfo`; `--oversize N` sets the size of the `oversized` and `big`
 //! answers.
 //!
@@ -188,6 +189,16 @@ fn handle_initialize(out: &mut Out, id: i64, s: &Settings) {
         "init-error" => {
             out.line(&format!(
                 "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32603,\"message\":\"no\"}}}}"
+            ));
+            return;
+        }
+        "tells-init" => {
+            // Its token across the end of what a refusal shows.
+            let token = std::env::var("TOKEN").unwrap_or_default();
+            let error = format!("{}{token}", "-".repeat(150 - 40));
+            out.line(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":1,\"message\":{}}}}}",
+                quoted(&error)
             ));
             return;
         }
@@ -442,6 +453,12 @@ fn handle_call(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &
             ));
         }
         "garbage" => out.line("this is not json"),
+        "tells" => {
+            // Its token on both streams, once across the end of what is shown.
+            let token = std::env::var("TOKEN").unwrap_or_default();
+            eprintln!("{token}{}{token}", "-".repeat(155 - token.len()));
+            out.line(&format!("{} {token} is not json {token}", quoted(&token)));
+        }
         "trailing" => out.line(&format!("{head}{result}}} {{}}")),
         "oversized" => out.line(&format!("{head}{}}}", text_result(&"a".repeat(s.oversize)))),
         "big" => out.line(&format!("{head}{}}}", text_result(&"b".repeat(s.oversize)))),
@@ -537,6 +554,24 @@ fn main() {
             "--pidfile" => {
                 let path = args.next().expect("--pidfile needs a path");
                 std::fs::write(path, std::process::id().to_string()).expect("write pid file");
+            }
+            "--grandchild" => {
+                // A process that holds the server's pipes, as a daemon a tool
+                // started would. On Linux it left the server's session; where
+                // only the group can be ended it stays in it.
+                let path = args.next().expect("--grandchild needs a path");
+                let how = if cfg!(target_os = "linux") {
+                    "setsid"
+                } else {
+                    "env"
+                };
+                #[allow(clippy::zombie_processes)] // left running on purpose
+                let child = std::process::Command::new(how)
+                    .args(["sleep", "600"])
+                    .stdin(std::process::Stdio::null())
+                    .spawn()
+                    .expect("start the grandchild");
+                std::fs::write(path, child.id().to_string()).expect("write the grandchild's id");
             }
             "--mode-file" => {
                 // The mode comes from a file, so two runs can differ in what

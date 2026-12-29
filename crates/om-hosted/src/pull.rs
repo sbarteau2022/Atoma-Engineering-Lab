@@ -30,23 +30,19 @@
 //! This is the commit path `om-loop --memory` uses (`om_memory::Memory::commit`);
 //! a later run recalls the entries from the same shard.
 
-use crate::entry::{hex, identity_of, LibraryHit, PointId, Reader};
+use crate::entry::{hex, identity_of, point, put_str, string, LibraryHit, PointId};
 use crate::library::LibraryAnswer;
 use om_harness::sha256;
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 
-pub const PULL_MAGIC: &[u8; 4] = b"ompl";
-pub const PULL_VERSION: u16 = 1;
+const PULL_MAGIC: &[u8; 4] = b"ompl";
+const PULL_VERSION: u16 = 1;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("om-hosted pull: {what} ({detail})"))
-}
-
-fn put_str(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
 }
 
 /// The canonical bytes of a pull. See the module docs.
@@ -77,58 +73,46 @@ pub fn encode(a: &LibraryAnswer) -> Vec<u8> {
     o
 }
 
-fn digest_at(r: &mut Reader<'_>) -> Result<Digest32, OmError> {
-    let mut d = [0u8; 32];
-    d.copy_from_slice(r.take(32)?);
-    Ok(Digest32(d))
-}
-
-fn point_at(r: &mut Reader<'_>) -> Result<PointId, OmError> {
-    let mut p = [0u8; 16];
-    p.copy_from_slice(r.take(16)?);
-    Ok(PointId(p))
-}
-
 /// Reads [`encode`]'s bytes, checking every hit.
-pub fn decode(bytes: &[u8]) -> Result<LibraryAnswer, OmError> {
-    let mut r = Reader { b: bytes, at: 0 };
-    if r.take(4)? != PULL_MAGIC {
+fn decode(bytes: &[u8]) -> Result<LibraryAnswer, OmError> {
+    let mut r = Reader::new(bytes, 0, "om-hosted pull");
+    if r.take(4, "magic")? != PULL_MAGIC {
         return Err(refuse("the bytes are not a pull record", "magic"));
     }
-    let v = u16::from_le_bytes(r.take(2)?.try_into().unwrap_or_default());
+    let v = r.u16("version")?;
     if v != PULL_VERSION {
         return Err(refuse(
             "the pull record is of another version and is not read",
             format!("found_version={v}, supported_version={PULL_VERSION}"),
         ));
     }
-    let library = digest_at(&mut r)?;
-    let query = r.string()?;
-    let k = r.u32()?;
-    let n = r.u32()?;
+    let library = r.digest("library")?;
+    let query = string(&mut r, "query")?;
+    let k = r.u32("k")?;
+    let n = r.u32("hits")?;
     let mut hits = Vec::new();
     for _ in 0..n {
-        let point = point_at(&mut r)?;
-        let entry = digest_at(&mut r)?;
-        let receipt = digest_at(&mut r)?;
-        let source = r.string()?;
-        let date_read = String::from_utf8(r.take(10)?.to_vec())
+        let id = point(&mut r, "point")?;
+        let entry = r.digest("entry")?;
+        let receipt = r.digest("receipt")?;
+        let source = string(&mut r, "source")?;
+        let date_read = String::from_utf8(r.take(10, "date")?.to_vec())
             .map_err(|_| refuse("a date is not UTF-8", "field=date"))?;
-        let text = r.string()?;
-        let m = r.u32()?;
+        let text = string(&mut r, "text")?;
+        let m = r.u32("supersedes")?;
         let mut supersedes = Vec::new();
         for _ in 0..m {
-            supersedes.push(point_at(&mut r)?);
+            supersedes.push(point(&mut r, "supersedes")?);
         }
         let computed = identity_of(&source, &text);
-        if computed != entry || PointId::of(computed) != point || receipt == Digest32::ZERO {
+        if computed != entry || PointId::of(computed) != id || receipt == Digest32::ZERO {
             return Err(refuse(
                 "a hit in the record does not hash to its entry and id, or has no receipt",
-                format!("point={}", point.text()),
+                format!("point={}", id.text()),
             ));
         }
         hits.push(LibraryHit {
-            point,
+            point: id,
             entry,
             source,
             date_read,
@@ -137,17 +121,12 @@ pub fn decode(bytes: &[u8]) -> Result<LibraryAnswer, OmError> {
             supersedes,
         });
     }
-    let s = r.u32()?;
+    let gone = r.u32("superseded")?;
     let mut superseded = Vec::new();
-    for _ in 0..s {
-        superseded.push(point_at(&mut r)?);
+    for _ in 0..gone {
+        superseded.push(point(&mut r, "superseded")?);
     }
-    if r.at != bytes.len() {
-        return Err(refuse(
-            "bytes after the pull record",
-            format!("at={}", r.at),
-        ));
-    }
+    r.finish("pull record")?;
     Ok(LibraryAnswer {
         library,
         query,
@@ -157,9 +136,8 @@ pub fn decode(bytes: &[u8]) -> Result<LibraryAnswer, OmError> {
     })
 }
 
-/// The file a pull of digest `d` is kept in under `dir`.
-pub fn record_path(dir: &Path, d: &Digest32) -> PathBuf {
-    dir.join(format!("pull-{}.bin", hex(d)))
+fn record_name(d: &Digest32) -> String {
+    format!("pull-{}.bin", hex(d))
 }
 
 /// Keeps `answer` in `dir` by digest; answers the digest (the pull's
@@ -167,36 +145,13 @@ pub fn record_path(dir: &Path, d: &Digest32) -> PathBuf {
 pub fn record(dir: &Path, answer: &LibraryAnswer) -> Result<(Digest32, PathBuf), OmError> {
     let bytes = encode(answer);
     let d = sha256(&bytes);
-    std::fs::create_dir_all(dir).map_err(|e| {
-        refuse(
-            "cannot make the record folder",
-            format!("dir={}, error=\"{e}\"", dir.display()),
-        )
-    })?;
-    let path = record_path(dir, &d);
-    if path.exists() {
-        let have = std::fs::read(&path).map_err(|e| {
+    let path = dir.join(record_name(&d));
+    crate::own::folder(dir)
+        .and_then(|()| crate::own::keep_bytes(&path, &bytes))
+        .map_err(|why| {
             refuse(
-                "cannot read a pull record",
-                format!("path={}, error=\"{e}\"", path.display()),
-            )
-        })?;
-        if have != bytes {
-            return Err(refuse(
-                "a pull record of this name holds other bytes",
-                format!("path={}", path.display()),
-            ));
-        }
-        return Ok((d, path));
-    }
-    let tmp = dir.join(format!(".pull-{}.tmp", hex(&d)));
-    std::fs::write(&tmp, &bytes)
-        .and_then(|()| std::fs::File::open(&tmp)?.sync_all())
-        .and_then(|()| std::fs::rename(&tmp, &path))
-        .map_err(|e| {
-            refuse(
-                "cannot write a pull record",
-                format!("path={}, error=\"{e}\"", path.display()),
+                "cannot keep a pull record",
+                format!("path={}, {why}", path.display()),
             )
         })?;
     Ok((d, path))
@@ -212,7 +167,7 @@ pub fn read_record(path: &Path) -> Result<(Digest32, LibraryAnswer), OmError> {
     })?;
     let d = sha256(&bytes);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if name != format!("pull-{}.bin", hex(&d)) {
+    if name != record_name(&d) {
         return Err(refuse(
             "a pull record's bytes do not hash to its name",
             format!("path={}, computed={}", path.display(), hex(&d)),
@@ -287,8 +242,14 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].receipt(), d);
         assert!(entries[0].sources().contains(&a.hits[0].entry));
-        // A record changed on disk is refused.
+        // It is the owner's alone, and one cut short by a crash is written anew.
+        let mode = std::os::unix::fs::MetadataExt::mode(&path.metadata().unwrap());
+        assert_eq!(mode & 0o777, 0o600);
         let mut bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..20]).unwrap();
+        record(&dir, &a).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // A record changed on disk is refused.
         let at = bytes.len() - 30;
         bytes[at] ^= 1;
         std::fs::write(&path, &bytes).unwrap();

@@ -1,6 +1,6 @@
 //! `om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N]
 //! [--from-stride N] [--to-stride N] [--disk] [--replies] [--no-think]
-//! [--decoded] [--piece N]`: what the scheduler resumes when pages and recurrent
+//! [--decoded] [--piece N] [--valued] [--shared]`: what the scheduler resumes when pages and recurrent
 //! states share N GB, for each distance between states (packet MEM-4,
 //! evidence/memory-audit/PREREG-MEM-4.txt).
 //!
@@ -13,7 +13,9 @@
 //! ([`without_thoughts`]); `--decoded` caches the pages decoding wrote, the
 //! rule before packet MEM-7 (evidence/memory-audit/PREREG-MEM-7.txt).
 //! `--piece N` ends pieces at every N tokens and at spans, with a state at
-//! each; a distance then only splits the bytes into pages and slots. The
+//! each; a distance then only splits the bytes into pages and slots, as it
+//! does under `--valued` (packet MEM-8, PREREG-MEM-8.txt), which allows a
+//! state at every page and gives them up by what resumes from them. The
 //! sessions of a split, or `--in-turn` of them at a time, each send their next
 //! prompt once a round, at most [`RUNNING`] running at once.
 
@@ -24,7 +26,7 @@ use om_sched::abi::{PageRef, SnapRef};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::{IoAction, Lane, SchedStats};
 use om_sched::{
-    FcfsLazyLru, InputEvent, Output, PrefixIndex, Refusal, Request, RequestSampling,
+    ByteBudget, FcfsLazyLru, InputEvent, Output, PrefixIndex, Refusal, Request, RequestSampling,
     SchedulerConfig, SchedulerCore, StepResult,
 };
 use std::collections::BTreeMap;
@@ -59,6 +61,10 @@ struct Rule {
     replies: bool,
     decoded: bool,
     piece: Option<u32>,
+    /// Packet MEM-8: a state at every page, given up by what resumes from it.
+    valued: bool,
+    /// Packet MEM-8: one budget of bytes over both pools, with `valued`.
+    shared: bool,
 }
 
 struct Arm {
@@ -66,6 +72,8 @@ struct Arm {
     stride: u32,
     snapshots: u32,
     pages: u32,
+    /// The bytes both pools share, when they do.
+    budget: Option<u64>,
 }
 
 /// The scheduler and the files it asked for: `written` counts pages and states.
@@ -98,6 +106,12 @@ fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: arm.rule.piece,
+        resume_value: arm.rule.valued,
+        byte_budget: arm.budget.map(|bytes| ByteBudget {
+            bytes,
+            page_bytes: PAGE_BYTES,
+            state_bytes: STATE_BYTES,
+        }),
         page_tokens: PAGE,
         page_count: arm.pages,
         snapshot_count: arm.snapshots,
@@ -116,7 +130,11 @@ fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
         } else {
             PrefixIndex::Dag
         },
-        checkpoint_stride: Some(arm.rule.piece.map_or(arm.stride, |_| 1)),
+        checkpoint_stride: Some(if arm.rule.piece.is_some() || arm.rule.valued {
+            1
+        } else {
+            arm.stride
+        }),
     }
 }
 
@@ -245,12 +263,23 @@ fn run(
 fn arm(budget: u64, each: u64, rule: Rule) -> Arm {
     let running = u64::from(2 * RUNNING);
     let left = budget.saturating_sub(running * STATE_BYTES);
+    if rule.shared {
+        // Ceilings: either pool could take all the bytes.
+        return Arm {
+            rule,
+            stride: 1,
+            snapshots: (budget / STATE_BYTES) as u32,
+            pages: (left / PAGE_BYTES) as u32,
+            budget: Some(budget),
+        };
+    }
     let pages = left * each / (each * PAGE_BYTES + STATE_BYTES);
     Arm {
         rule,
         stride: each as u32,
         snapshots: (running + pages / each) as u32,
         pages: pages as u32,
+        budget: None,
     }
 }
 
@@ -349,6 +378,8 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
         replies: flag("--replies"),
         decoded: flag("--decoded"),
         piece: opt(args, "--piece").and_then(|n| n.parse().ok()),
+        valued: flag("--valued") || flag("--shared"),
+        shared: flag("--shared"),
     };
     let turn: Option<usize> = opt(args, "--in-turn").and_then(|n| n.parse().ok());
     for split in [Split::Dev, Split::Held] {
@@ -441,6 +472,7 @@ mod tests {
             stride: 1,
             snapshots: 12,
             pages: 20,
+            budget: None,
         };
         let (stats, _) = run(&a, None, &[&[&s]]).unwrap();
         assert_eq!(resumed(260, &stats), 128);
@@ -461,6 +493,7 @@ mod tests {
             stride: 1,
             snapshots: 12,
             pages: 20,
+            budget: None,
         };
         assert!(!config(&a, false).prompt_end_states);
     }
@@ -505,10 +538,12 @@ mod tests {
                     replies,
                     decoded,
                     piece,
+                    ..Rule::default()
                 },
                 stride: 1,
                 snapshots: 60,
                 pages: 60,
+                budget: None,
             };
             resumed(1350, &run(&a, None, &[&[&s]]).unwrap().0)
         };
@@ -517,6 +552,20 @@ mod tests {
         assert_eq!(resumed_by(true, false, None), 192 + 448);
         // Pieces of 512 end at each prompt's last page edge too.
         assert_eq!(resumed_by(true, false, Some(512)), 192 + 448);
+        // Packet MEM-8: the same under one budget of bytes, where no split
+        // is chosen and the scheduler moves the bytes.
+        let rule = Rule {
+            replies: true,
+            valued: true,
+            shared: true,
+            ..Rule::default()
+        };
+        let a = arm(60 * PAGE_BYTES + 60 * STATE_BYTES, 1, rule);
+        assert!(a.budget.is_some());
+        assert_eq!(
+            resumed(1350, &run(&a, None, &[&[&s]]).unwrap().0),
+            192 + 448
+        );
     }
 
     #[test]
@@ -527,6 +576,7 @@ mod tests {
             stride: 1,
             snapshots: 12,
             pages: 2,
+            budget: None,
         };
         assert!(run(&a, None, &[&[&s]]).is_err());
     }

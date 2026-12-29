@@ -5,15 +5,22 @@
 //! Provenance: written in this repository (packets SEC-1, HARDEN-1, GATE),
 //! moved here from `om-server` on 2026-12-25 (packet EDGE-2).
 
+use std::io::{stderr, Write};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use hyper::header::{HeaderName, HeaderValue, RETRY_AFTER, WWW_AUTHENTICATE};
 use hyper::{Request, StatusCode};
 use om_gate::origin::{judge, HostPolicy, Refusal};
-use om_gate::{Admitted, Checked, DenyCause, Gate, Route};
+use om_gate::{Admitted, DenyCause, Gate, Route};
 
 use crate::request::{other_transfer_coding, seen, shown};
 
 /// The number of the decision's frame in the gate's log.
 pub const AUTH_SEQ: &str = "x-om-auth-seq";
+
+/// Whether it was said that the gate cannot decide: a fault that lasts is one
+/// line, however many ask.
+static SAID: AtomicBool = AtomicBool::new(false);
 
 /// Why a request goes no further.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,37 +82,43 @@ pub fn admit<C: Route, B>(
     class: C,
     req: Request<B>,
 ) -> Result<Admitted<C, Request<B>>, Box<Denied>> {
-    let recorded = match gate.check(class, shown(&req), std::time::Instant::now()) {
-        Ok(Checked::Recorded(r)) => r,
-        // Over the rate at which callers with no right credential are
-        // recorded: a public route is served, the rest is answered at once.
-        Ok(Checked::Spared(spared)) => {
-            return spared.pass(req).map_err(|_| {
-                let mut denied = Denied::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "refusals_over_rate",
-                    format!(
-                        "edge.auth: refused and not recorded: more requests without a right \
-                         credential arrive than this server records ({} a second)",
-                        gate.rate().per_second
-                    ),
-                );
-                denied
-                    .headers
-                    .push((RETRY_AFTER, HeaderValue::from_static("1")));
-                Box::new(denied)
-            })
-        }
-        Err(e) => {
-            return Err(Box::new(Denied::new(
+    let checked = gate
+        .check(class, shown(&req), std::time::Instant::now())
+        .map_err(|e| {
+            // The error may hold the machine's own words; the caller has shown
+            // nothing yet and is told the outcome alone.
+            if !SAID.swap(true, Relaxed) {
+                let _ = writeln!(stderr(), "{e}");
+            }
+            Box::new(Denied::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "auth_log",
-                e.to_string(),
-            )))
-        }
-    };
-    let (seq, _) = recorded.decision();
-    recorded.pass(req).map_err(|cause| {
+                "edge.auth: the sign-in could not be recorded, so nothing is admitted".into(),
+            ))
+        })?;
+    let decision = checked.decision();
+    if decision.is_some() {
+        // Written again. An answer with no frame does not show that.
+        SAID.store(false, Relaxed);
+    }
+    checked.pass(req).map_err(|cause| {
+        // No frame: over the rate at which callers with no right credential
+        // are recorded, the refusal is answered at once.
+        let Some((seq, _)) = decision else {
+            let mut denied = Denied::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "refusals_over_rate",
+                format!(
+                    "edge.auth: refused and not recorded: more requests without a right \
+                     credential arrive than this server records ({} a second)",
+                    gate.rate().per_second
+                ),
+            );
+            denied
+                .headers
+                .push((RETRY_AFTER, HeaderValue::from_static("1")));
+            return Box::new(denied);
+        };
         // Who they are is known and is not the question (RFC 9110, 15.5.4).
         let (status, code) = match cause {
             DenyCause::RoleMayNot => (StatusCode::FORBIDDEN, "forbidden"),

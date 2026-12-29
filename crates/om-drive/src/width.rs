@@ -25,6 +25,16 @@
 //! stays what it was. Everything it reads is in the input log, so a replay
 //! makes the same answers.
 //!
+//! Rows run (packet WIDTH-ROWS, version 4,
+//! `evidence/sched/width-rows/PREREG.txt`). Version 3 recorded any step
+//! planned under the answer, whatever rows it ran: with one request alive
+//! widths 1, 2 and 4 all got the one-row cost, the lowest id led the tie,
+//! and width 1 then kept later requests out of the step. Version 4 records
+//! a step only when it ran as many rows as the answer, and while the
+//! answer is wider than the sequences there are, the controller's chosen
+//! width is in force. Version 3 is kept, under its own digest, for the
+//! replay of what it recorded ([`WidthRule::PlannedWidth`]).
+//!
 //! Seed costs (packet INT-4). [`WidthSeeds`] are widths an earlier run
 //! measured ([`crate::run::width_costs`]). They are part of the rules text,
 //! so part of the policy's digest, and the run directory holds them
@@ -64,7 +74,38 @@ pub const WIDTH_POLICY_NAME: &str = "fcfs-lane+width";
 /// Version 3 (packet INT-7): the cost is read from decode steps only.
 /// Version 2 filed a prompt chunk under the same rows as a decode token,
 /// which on the T4 put 488 to 534 ms a row beside 46 (sway-run1).
-pub const WIDTH_POLICY_VERSION: u32 = 3;
+/// Version 4 (packet WIDTH-ROWS): a step is an answer's cost only when it
+/// ran as many rows as the answer. Version 3 filed a one-row step under
+/// width 4 when one request was alive.
+pub const WIDTH_POLICY_VERSION: u32 = 4;
+
+/// Which rule files a measured step under an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidthRule {
+    /// Version 4: the step was planned under the answer and ran as many
+    /// rows. Every run a flag starts.
+    RowsRun,
+    /// Version 3: the step was planned under the answer. Only for the
+    /// replay of a record made under it.
+    PlannedWidth,
+}
+
+impl WidthRule {
+    /// The policy version whose rule this is.
+    pub fn version(self) -> u32 {
+        match self {
+            WidthRule::RowsRun => WIDTH_POLICY_VERSION,
+            WidthRule::PlannedWidth => 3,
+        }
+    }
+
+    fn own_rules(self) -> &'static str {
+        match self {
+            WidthRule::RowsRun => WIDTH_OWN_RULES,
+            WidthRule::PlannedWidth => WIDTH_OWN_RULES_3,
+        }
+    }
+}
 
 /// SV-8's tuning, as its own tests state it (`om-regulator/tests/selection.rs`).
 pub const WIDTH_HYSTERESIS: u16 = 50;
@@ -79,6 +120,15 @@ pub const WIDTH_RNG_SEED: u64 = 1;
 
 /// What the width policy states before the wrapped policy's rules.
 pub const WIDTH_OWN_RULES: &str = "\
+width: the most sequences that may run and be in one step, asked once per step request before admission; \
+it is SV-8's selection controller (om-regulator selection version 4, width vocabulary, dwell ceiling max(stale_after, cool-down)) over the candidates 1, 2, 4, ... below max_running and max_running, \
+tuning hysteresis 50/1000, cool-down 16, stale after 64, window 8, exploration none, rng seed 1, no seed costs; \
+a candidate's cost is a measured decode step's logged encode_ns over its rows, in nanoseconds per row (a decode step holds one query token a sequence and no draft; a prompt chunk or a verify pass is not read), recorded against the width the controller last answered when the step was planned under it and ran exactly that many rows (a step of fewer rows is no width's cost), one per answer; \
+until a step is measured the answer stays, and while it is wider than the sequences running and waiting the width in force is the controller's chosen width; \
+every other point is the wrapped policy's, whose rules are: ";
+
+/// Version 3's words, as its records bind them.
+const WIDTH_OWN_RULES_3: &str = "\
 width: the most sequences that may run and be in one step, asked once per step request before admission; \
 it is SV-8's selection controller (om-regulator selection version 4, width vocabulary, dwell ceiling max(stale_after, cool-down)) over the candidates 1, 2, 4, ... below max_running and max_running, \
 tuning hysteresis 50/1000, cool-down 16, stale after 64, window 8, exploration none, rng seed 1, no seed costs; \
@@ -174,12 +224,15 @@ impl WidthSeeds {
 
 /// The rules of the width policy over a wrapped policy with `inner` rules.
 pub fn width_rules(inner: &str, seeds: Option<&WidthSeeds>) -> String {
+    width_rules_of(WidthRule::RowsRun, inner, seeds)
+}
+
+/// [`width_rules`] under `rule`.
+pub fn width_rules_of(rule: WidthRule, inner: &str, seeds: Option<&WidthSeeds>) -> String {
+    let own = rule.own_rules();
     match seeds {
-        None => format!("{WIDTH_OWN_RULES}{inner}"),
-        Some(s) => format!(
-            "{}{inner}",
-            WIDTH_OWN_RULES.replacen(UNSEEDED, &s.words(), 1)
-        ),
+        None => format!("{own}{inner}"),
+        Some(s) => format!("{}{inner}", own.replacen(UNSEEDED, &s.words(), 1)),
     }
 }
 
@@ -210,6 +263,7 @@ fn interned(text: String) -> &'static str {
 }
 
 struct State {
+    rule: WidthRule,
     controller: Controller,
     /// The width answered and not yet measured.
     pending: Option<u32>,
@@ -235,6 +289,7 @@ impl WidthPolicy {
         max_running: u32,
         shared: Rc<RefCell<Shared>>,
         seeds: Option<&WidthSeeds>,
+        rule: WidthRule,
     ) -> Result<WidthPolicy, OmError> {
         let tuning = Tuning::new(
             ExplorationShare::NONE,
@@ -252,11 +307,12 @@ impl WidthPolicy {
         )?;
         // `Policy::rules` answers a `&'static str`: the text is built once
         // per distinct text and kept for the process.
-        let rules = interned(width_rules(inner.rules(), seeds));
+        let rules = interned(width_rules_of(rule, inner.rules(), seeds));
         Ok(WidthPolicy {
             inner,
             rules,
             state: RefCell::new(State {
+                rule,
                 controller,
                 pending: None,
                 answer: max_running.max(1),
@@ -266,7 +322,9 @@ impl WidthPolicy {
     }
 
     fn answer(&self, view: &WidthView<'_>) -> Result<u32, OmError> {
-        self.state.borrow_mut().answer(view.observed)
+        self.state
+            .borrow_mut()
+            .answer(view.observed, view.running.saturating_add(view.waiting))
     }
 }
 
@@ -274,9 +332,13 @@ impl State {
     /// Records each observation made under the pending answer (one per
     /// answer), then decides the next when none is pending. The controller's
     /// receipts are not kept: a replay of the run writes them again.
-    fn answer(&mut self, observed: &[WidthObservation]) -> Result<u32, OmError> {
+    /// `there` is the sequences running and waiting.
+    fn answer(&mut self, observed: &[WidthObservation], there: u32) -> Result<u32, OmError> {
+        let rows_run = self.rule == WidthRule::RowsRun;
         for o in observed {
-            if self.pending == Some(o.plan_width) {
+            // Version 4: a step of fewer rows than the answer is not the
+            // answer's cost.
+            if self.pending == Some(o.plan_width) && !(rows_run && o.rows != o.plan_width) {
                 self.controller.record(o.ns_per_row)?;
                 self.controller.drop_receipts();
                 self.pending = None;
@@ -289,6 +351,11 @@ impl State {
             self.pending = Some(w);
             self.answer = w;
         }
+        // Version 4: an answer wider than the sequences there are cannot
+        // be measured, so what is measured decides until they are there.
+        if rows_run && self.pending.is_some_and(|w| w > there) {
+            return Ok(u32::from(self.controller.chosen().0));
+        }
         Ok(self.answer)
     }
 }
@@ -297,7 +364,7 @@ impl Policy for WidthPolicy {
     fn id(&self) -> PolicyId {
         PolicyId {
             name: WIDTH_POLICY_NAME,
-            version: WIDTH_POLICY_VERSION,
+            version: self.state.borrow().rule.version(),
         }
     }
 
@@ -377,6 +444,10 @@ mod tests {
     }
 
     fn state(max_running: u32) -> State {
+        state_under(WidthRule::RowsRun, max_running)
+    }
+
+    fn state_under(rule: WidthRule, max_running: u32) -> State {
         let reg = crate::config::regulator_policy(
             om_regulator::ir::regulator::Mode::Off,
             max_running,
@@ -392,6 +463,7 @@ mod tests {
         )
         .unwrap();
         State {
+            rule,
             controller: Controller::new_widths(
                 &reg,
                 &width_candidates(max_running),
@@ -408,9 +480,75 @@ mod tests {
     fn seen(plan_width: u32, ns_per_row: u64) -> WidthObservation {
         WidthObservation {
             plan_width,
-            rows: 1,
+            rows: plan_width,
             ns_per_row,
         }
+    }
+
+    /// PR-WIDTH-ROWS W1, W2. One request is alive for the first asks, then
+    /// four. Each step runs min(width in force, alive) rows at the test's
+    /// own cost a row, which falls as rows rise. Answers the width the last
+    /// ask left in force.
+    fn alone_then_four(rule: WidthRule) -> (u32, Vec<u32>) {
+        let cost = |rows: u32| [0, 400, 250, 0, 150][rows as usize];
+        let mut st = state_under(rule, 4);
+        let mut observed: Vec<WidthObservation> = Vec::new();
+        let mut asked = Vec::new();
+        for ask in 0..200 {
+            let alive = if ask < 12 { 1 } else { 4 };
+            let width = st.answer(&observed, alive).unwrap();
+            asked.push(width);
+            let rows = width.min(alive);
+            observed = vec![WidthObservation {
+                plan_width: width,
+                rows,
+                ns_per_row: cost(rows),
+            }];
+        }
+        println!("PR-WIDTH-ROWS {rule:?}: asks {asked:?}");
+        (*asked.last().unwrap(), asked)
+    }
+
+    /// W1: version 3 files the one-row steps under widths 2 and 4, the tie
+    /// goes to width 1, and it never leaves.
+    #[test]
+    fn version_3_stays_at_one_after_a_request_ran_alone() {
+        let (last, asked) = alone_then_four(WidthRule::PlannedWidth);
+        assert_eq!(last, 1, "{asked:?}");
+        assert!(asked[3..].iter().all(|&w| w == 1), "{asked:?}");
+    }
+
+    /// W2: version 4 measures a width only on a step of that many rows, so
+    /// the four requests get their step.
+    #[test]
+    fn version_4_widens_when_the_requests_are_there() {
+        let (last, asked) = alone_then_four(WidthRule::RowsRun);
+        assert_eq!(last, 4, "{asked:?}");
+        // While one request is alive nothing wider than it is in force.
+        assert!(asked[..12].iter().all(|&w| w == 1), "{asked:?}");
+    }
+
+    /// A step that ran fewer rows than the pending answer is no width's
+    /// cost: nothing is recorded and the answer stays pending.
+    #[test]
+    fn a_step_of_fewer_rows_is_not_the_answers_cost() {
+        let mut st = state(4);
+        assert_eq!(st.answer(&[], 4).unwrap(), 1);
+        assert_eq!(st.answer(&[seen(1, 10)], 4).unwrap(), 2);
+        let short = WidthObservation {
+            plan_width: 2,
+            rows: 1,
+            ns_per_row: 10,
+        };
+        assert_eq!(st.answer(&[short], 4).unwrap(), 2);
+        assert_eq!(st.controller.ledger().len(), 1);
+        assert_eq!(st.pending, Some(2));
+        // Under version 3 the same step is recorded.
+        let mut old = state_under(WidthRule::PlannedWidth, 4);
+        assert_eq!(old.answer(&[], 4).unwrap(), 1);
+        assert_eq!(old.answer(&[seen(1, 10)], 4).unwrap(), 2);
+        let _ = old.answer(&[short], 4).unwrap();
+        assert_eq!(old.controller.ledger().len(), 2);
     }
 
     /// A step planned under another width than the pending answer (one
@@ -419,16 +557,16 @@ mod tests {
     #[test]
     fn only_a_step_planned_under_the_pending_answer_is_its_cost() {
         let mut st = state(4);
-        let first = st.answer(&[]).unwrap();
+        let first = st.answer(&[], 4).unwrap();
         let other = if first == 1 { 2 } else { 1 };
-        assert_eq!(st.answer(&[seen(other, 10)]).unwrap(), first);
+        assert_eq!(st.answer(&[seen(other, 10)], 4).unwrap(), first);
         assert!(st.controller.ledger().is_empty());
-        let next = st.answer(&[seen(first, 10)]).unwrap();
+        let next = st.answer(&[seen(first, 10)], 4).unwrap();
         assert_eq!(st.controller.ledger().len(), 1);
         assert_eq!(st.pending, Some(next));
         // One per answer: a second step under the same answer is not
         // recorded twice.
-        let _ = st.answer(&[seen(next, 10), seen(next, 11)]).unwrap();
+        let _ = st.answer(&[seen(next, 10), seen(next, 11)], 4).unwrap();
         assert_eq!(st.controller.ledger().len(), 2);
         // Packet MEM-5: counted, and none kept.
         assert!(st.controller.ledger().receipts().is_empty());
@@ -461,12 +599,13 @@ mod tests {
             4,
             Rc::clone(&shared),
             None,
+            WidthRule::RowsRun,
         )
         .unwrap();
         fn view(observed: &[WidthObservation]) -> WidthView<'_> {
             WidthView {
                 max_running: 4,
-                running: 0,
+                running: 4,
                 waiting: 0,
                 table: &[],
                 observed,
@@ -475,7 +614,7 @@ mod tests {
         let too_big_at = |plan_width| {
             [WidthObservation {
                 plan_width,
-                rows: 1,
+                rows: plan_width,
                 ns_per_row: MAX_COST + 1,
             }]
         };

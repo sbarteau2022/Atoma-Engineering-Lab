@@ -3,8 +3,6 @@
 //!
 //! Provenance: written in this repository. No source file is carried.
 
-#![cfg(unix)]
-
 use om_seal::auth::ALG_HMAC_SHA256;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;

@@ -1,0 +1,27 @@
+om-gate: predictions, written before they were measured.
+Written 2026-12-28 on 27b130ec (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (GAT-1 to GAT-7, so not predictions): crates/om-gate/.10x/notes/SITREP.md.
+If this layer fails, a caller reads or runs what its role does not open; om-seal and the server's own records still show what ran.
+
+LIST A. Checked before the fixes are merged.
+
+A1  No single changed bit of a log is accepted against the right head. Check: every bit of a log with every kind of frame, in turn.
+    Predicted: 0 accepted, 0 panics. Wrong with one of either.
+A2  Its pinned digests are the same on ARM64 and on a big-endian machine (scripts/verify/crate_bits.sh om-gate). Wrong with one difference.
+A3  The tests let at least one changed line in twenty pass unnoticed (cargo-mutants, before tests are added for it). Wrong if under 5 %.
+A4  `issue`, killed at any of its system calls, leaves the old file or the whole new one. Check: strace's fault injection, SIGKILL at each
+    call in turn. Predicted: 0 other states. Wrong with one.
+A5  With 256 principals a decision costs under 50 microseconds at the median, log write included (release build, a cloud machine).
+    Wrong at 50 or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries and abstracts only.
+
+B1  A token alone stops being enough at a local agent's port.                                                   (55 %, by end of 2028)
+    Pattern: no check, then a bearer token, then a key the caller proves it holds (RFC 9449), now proposed for MCP (SEP-1932).
+    The step not taken: the proof is in the decision's frame, so the log shows which key asked and not only which token.
+    Wrong if the MCP specification has no sender-constrained token profile by 31 Dec 2028.
+B2  The access log of a model server is a transparency log, with a signed head others keep.                     (35 %, by end of 2028)
+    Pattern: certificates, then packages, then any signed statement (SCITT, RFC 9943).
+    Wrong if no widely used model server or gateway ships it by 31 Dec 2028.

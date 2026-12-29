@@ -6,8 +6,9 @@
 use crate::decision::{DenyCause, Presented, Verdict, Who};
 use crate::principals::Principals;
 use crate::route::{Route, RouteMask, MAX_CLASSES};
-use crate::wire::{refused, sha256, Reader};
+use crate::wire::{bad, head, reader, refused, sha256, unknown};
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -16,13 +17,13 @@ pub const CREDENTIAL_TAG: &[u8; 21] = b"om-edge-credential-v1";
 pub const POLICY_MAGIC: &[u8; 14] = b"om-edge-policy";
 pub const POLICY_VERSION: u16 = 2;
 /// Shortest token a principal may have.
-pub const MIN_TOKEN_BYTES: usize = 32;
+pub(crate) const MIN_TOKEN_BYTES: usize = 32;
 /// Longest token, a principal's or shown.
-pub const MAX_TOKEN_BYTES: usize = 512;
+pub(crate) const MAX_TOKEN_BYTES: usize = 512;
 /// Longest name of a principal, an edge or a route class.
-pub const MAX_NAME_BYTES: usize = 32;
+pub(crate) const MAX_NAME_BYTES: usize = 32;
 /// The most principals of one edge. Each request is compared with every one.
-pub const MAX_PRINCIPALS: usize = 256;
+pub(crate) const MAX_PRINCIPALS: usize = 256;
 
 /// A printable character that is not a space.
 pub(crate) fn printable(b: &u8) -> bool {
@@ -139,7 +140,7 @@ pub struct Policy {
 impl Policy {
     /// The policy of the edge `C` for `principals`: public classes for
     /// everyone, every other class for the roles the edge opens it to.
-    pub fn of<C: Route>(principals: &Principals) -> Result<Policy, OmError> {
+    pub(crate) fn of<C: Route>(principals: &Principals) -> Result<Policy, OmError> {
         let of_role = |role| RouteMask::of::<C>(|c| !c.public() && c.opens_to(role));
         let mut all: Vec<_> = principals
             .iter()
@@ -151,7 +152,7 @@ impl Policy {
 
     /// The policy of an edge that serves everyone. Only the edge can say so:
     /// [`Route::NoGate`].
-    pub fn open_to_all<C: Route>(_said: &C::NoGate) -> Result<Policy, OmError> {
+    pub(crate) fn open_to_all<C: Route>(_said: &C::NoGate) -> Result<Policy, OmError> {
         Policy::made::<C>(RouteMask::of::<C>(|_| true), Vec::new()).checked()
     }
 
@@ -320,40 +321,39 @@ impl Policy {
     /// `base` is where `bytes` starts in its file.
     pub(crate) fn decode_at(bytes: &[u8], base: usize) -> Result<Policy, OmError> {
         fn name(r: &mut Reader<'_>, what: &str) -> Result<String, OmError> {
-            let at = r.at;
-            let len = usize::from(r.u8()?);
-            let text = r.take(len)?;
+            let at = r.at();
+            let len = usize::from(r.u8("name length")?);
+            let text = r.take(len, "name")?;
             match std::str::from_utf8(text) {
                 Ok(t) if is_name(text) => Ok(t.to_string()),
-                _ => Err(r.bad(&format!("no name for {what}"), at)),
+                _ => Err(bad(format_args!("no name for {what}"), at)),
             }
         }
-        let mut r = Reader::new(bytes, base);
-        r.magic(POLICY_MAGIC, "policy")?;
-        r.version(POLICY_VERSION, "policy")?;
+        let mut r = reader(bytes, base);
+        head(&mut r, POLICY_MAGIC, POLICY_VERSION, "policy")?;
         let edge = name(&mut r, "the edge")?;
-        let count = r.u8()?;
+        let count = r.u8("classes")?;
         let classes = (0..count)
             .map(|_| name(&mut r, "a route class"))
             .collect::<Result<Vec<_>, _>>()?;
-        let public = RouteMask(r.u16()?);
-        let count = r.u16()?;
+        let public = RouteMask(r.u16("public")?);
+        let count = r.u16("principals")?;
         let mut principals = Vec::new();
         for _ in 0..count {
-            let role = match r.u8()? {
+            let role = match r.u8("role")? {
                 1 => Role::Viewer,
                 2 => Role::Operator,
                 3 => Role::Owner,
-                _ => return Err(r.unknown_tag("role")),
+                _ => return Err(unknown(&r, "role")),
             };
             let p = Principal {
                 role,
                 name: name(&mut r, "a principal")?,
-                credential: CredentialDigest(r.digest()?),
+                credential: CredentialDigest(r.digest("credential")?),
             };
-            principals.push((Arc::new(p), RouteMask(r.u16()?)));
+            principals.push((Arc::new(p), RouteMask(r.u16("routes")?)));
         }
-        r.end("policy")?;
+        r.finish("policy")?;
         Policy {
             edge,
             classes,
@@ -364,13 +364,13 @@ impl Policy {
     }
 
     /// SHA-256 of [`Policy::encode`]. Every decision names it.
-    pub fn digest(&self) -> Digest32 {
+    pub(crate) fn digest(&self) -> Digest32 {
         sha256(&self.encode())
     }
 }
 
 /// The whole rule. Pure: no clock, no environment, no file. `route` is the
 /// class's tag; one the policy does not have opens to nobody.
-pub fn decide(policy: &Policy, route: u8, shown: &Presented) -> Verdict {
+pub(crate) fn decide(policy: &Policy, route: u8, shown: &Presented) -> Verdict {
     policy.judge(route, shown).0
 }

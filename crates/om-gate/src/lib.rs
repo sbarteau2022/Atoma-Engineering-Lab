@@ -6,9 +6,9 @@
 //! edge use one gate. No source file is carried from another repository.
 //!
 //! The first thing a request meets, once its framing and where it was sent
-//! have been looked at ([`origin`]), is one pure function, [`decide`], over
-//! three typed values: the [`Policy`], the class of the route ([`Route`],
-//! which each edge names for itself) and what the request [`Presented`]. The
+//! have been looked at ([`origin`]), is one pure function over three typed
+//! values: the [`Policy`], the class of the route ([`Route`], which each edge
+//! names for itself) and what the request showed. The
 //! verdict is appended to a chained log before anything acts on it: always for
 //! a principal and under an open policy, and for anyone else up to the rate
 //! below. Only an admission, or
@@ -72,6 +72,8 @@
 //! - A frame is written, not synced, before the answer. A crash can lose the
 //!   frames the operating system had not yet written.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 mod decision;
 mod gate;
 pub mod origin;
@@ -85,10 +87,8 @@ mod tests;
 pub mod verify;
 mod wire;
 
-pub use decision::{DecisionBody, DenyCause, Presented, Shown, Verdict, Who};
-pub use gate::{head_path, plain_name, Admitted, Checked, Gate, Recorded, RefusalRate, Spared};
-pub use policy::{
-    decide, CredentialDigest, Policy, Principal, Role, MAX_TOKEN_BYTES, MIN_TOKEN_BYTES,
-};
-pub use principals::{issue, Principals, TokenAt, FILE_HEADER, MAX_FILE_BYTES};
+pub use decision::{DecisionBody, DenyCause, Shown, Verdict, Who};
+pub use gate::{head_path, plain_name, Admitted, Checked, Gate, RefusalRate};
+pub use policy::{CredentialDigest, Policy, Principal, Role};
+pub use principals::{issue, Principals, TokenAt, FILE_HEADER};
 pub use route::Route;

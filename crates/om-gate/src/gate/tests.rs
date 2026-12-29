@@ -5,10 +5,14 @@
 //! and HARDEN-1; moved here from `om-server` by packet GATE).
 
 use super::*;
+use crate::decision::Presented;
 use crate::decision::MAX_DECISION_BYTES;
+use crate::policy::decide;
+use crate::policy::MAX_TOKEN_BYTES;
 use crate::testing::{bearer, file_of, for_all, gated, one, people, Class, Dir, TOKEN, VIEWER};
 use crate::verify::verify_log;
-use crate::{decide, CredentialDigest, Role, Who};
+use crate::{CredentialDigest, Role, Who};
+use std::fs::OpenOptions;
 
 /// The frames of a log that verifies to `head` by its own policy.
 fn count(bytes: &[u8], head: &Digest32) -> Result<u64, String> {
@@ -17,11 +21,14 @@ fn count(bytes: &[u8], head: &Digest32) -> Result<u64, String> {
 }
 
 /// One decision, which the log has room for whatever the rate.
-fn record(gate: &Gate<Class>, route: Class, shown: Shown<'_>) -> Result<Recorded<Class>, OmError> {
-    match gate.check(route, shown, std::time::Instant::now())? {
-        Checked::Recorded(r) => Ok(r),
-        Checked::Spared(_) => panic!("counted and not written"),
-    }
+fn record(gate: &Gate<Class>, route: Class, shown: Shown<'_>) -> Result<Checked<Class>, OmError> {
+    let checked = gate.check(route, shown, std::time::Instant::now())?;
+    assert!(checked.decision().is_some(), "counted and not written");
+    Ok(checked)
+}
+
+fn written_at(gate: &Gate<Class>, route: Class, shown: Shown<'_>, now: std::time::Instant) -> bool {
+    gate.check(route, shown, now).unwrap().decision().is_some()
 }
 
 fn fill(gate: &Gate<Class>) {
@@ -52,13 +59,6 @@ fn auth_log_verifies_and_every_changed_byte_is_refused() {
         std::fs::read_to_string(head_path(&path)).unwrap(),
         format!("{head}\n")
     );
-    for i in 0..bytes.len() {
-        for flip in [0x01, 0x80] {
-            let mut b = bytes.clone();
-            b[i] ^= flip;
-            assert!(count(&b, &head).is_err(), "byte {i} ^ {flip:#x}");
-        }
-    }
     for n in 0..bytes.len() {
         assert!(count(&bytes[..n], &head).is_err());
     }
@@ -103,7 +103,7 @@ fn auth_log_verifies_and_every_changed_byte_is_refused() {
         );
     }
     let e = count(&bytes[..bytes.len() - 5], &head).unwrap_err();
-    assert!(e.contains("frame 4: the input ends inside a field"), "{e}");
+    assert!(e.contains("frame 4: input ends inside a field"), "{e}");
     // A log of the version before this one is refused by its version, which is
     // said beside the one that is read.
     let at = LOG_MAGIC.len();
@@ -118,6 +118,42 @@ fn auth_log_verifies_and_every_changed_byte_is_refused() {
         header.len()
     );
     assert!(e.contains(&start), "{e}");
+}
+
+/// Every single bit of a log that holds every way to show a credential and
+/// every verdict, changed in turn: none verifies to the head.
+#[test]
+fn auth_log_no_single_changed_bit_verifies() {
+    let dir = Dir::new("bits");
+    let path = dir.0.join("auth.log");
+    let gate = Gate::<Class>::open(&people(), &path).unwrap();
+    let (right, viewer, wrong) = (bearer(TOKEN), bearer(VIEWER), bearer(b"not-it"));
+    let long = bearer(&[b'a'; MAX_TOKEN_BYTES + 1]);
+    for (route, shown) in [
+        (Class::Health, Shown::Absent),
+        (Class::Generate, Shown::One(&right)),
+        (Class::Generate, Shown::Absent),
+        (Class::Generate, Shown::Many),
+        (Class::Generate, Shown::One(&long)),
+        (Class::Generate, Shown::One(&wrong)),
+        (Class::Generate, Shown::One(&viewer)),
+    ] {
+        record(&gate, route, shown).unwrap();
+    }
+    let open = for_all(&dir.0.join("open.log")).unwrap();
+    record(&open, Class::Generate, Shown::Absent).unwrap();
+    for (gate, path) in [(&gate, &path), (&open, &dir.0.join("open.log"))] {
+        let (_, head) = gate.finish().unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        assert!(count(&bytes, &head).is_ok());
+        for i in 0..bytes.len() {
+            for bit in 0..8 {
+                bytes[i] ^= 1 << bit;
+                assert!(count(&bytes, &head).is_err(), "byte {i} bit {bit}");
+                bytes[i] ^= 1 << bit;
+            }
+        }
+    }
 }
 
 /// A log of a server that served everyone is not one of other principals.
@@ -173,7 +209,6 @@ fn auth_log_a_frame_rewritten_whole_breaks_the_chain() {
 
 /// R15, finding 7: a log that is removed, cut, added to or moved while the
 /// server runs.
-#[cfg(unix)]
 #[test]
 fn auth_a_log_taken_from_under_the_gate_is_noticed() {
     type Take = fn(&Path);
@@ -304,7 +339,6 @@ fn auth_log_is_written_once_and_for_its_owner() {
     let dir = Dir::new("once");
     let path = dir.0.join("auth.log");
     let gate = for_all(&path).unwrap();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
@@ -327,7 +361,6 @@ fn auth_log_is_written_once_and_for_its_owner() {
     // stood open is refused: `auth_log_is_refused_as_it_stands`).
     let empty = dir.0.join("empty.log");
     File::create(&empty).unwrap();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -341,7 +374,6 @@ fn auth_log_is_written_once_and_for_its_owner() {
 /// a new file at shutdown, and a link there let the server serve its
 /// whole run and end with no head. Control: with the link gone the same
 /// log opens.
-#[cfg(unix)]
 #[test]
 fn auth_log_head_name_holds_nothing_at_the_start_not_even_a_link_to_nowhere() {
     let dir = Dir::new("head-link");
@@ -378,7 +410,6 @@ fn auth_log_head_name_holds_nothing_at_the_start_not_even_a_link_to_nowhere() {
 /// because whoever opened it before the start would go on reading it.
 /// Control: an empty file closed to others is taken, and a name nothing
 /// stands at is made closed.
-#[cfg(unix)]
 #[test]
 fn auth_log_is_refused_as_it_stands() {
     use std::os::unix::fs::PermissionsExt;
@@ -428,7 +459,6 @@ fn auth_log_is_refused_as_it_stands() {
 /// closed a file that stood open. The gate does not take it. The rule
 /// has set its mode by then, which the refusal says. Control: a file
 /// that was closed, and one the rule makes, are handed back.
-#[cfg(unix)]
 #[test]
 fn auth_log_the_rule_had_to_close_is_not_taken() {
     use std::os::unix::fs::PermissionsExt;
@@ -460,7 +490,6 @@ fn auth_log_the_rule_had_to_close_is_not_taken() {
 /// new log served its run and ended with no head, which was looked for
 /// at `FILE/.head`. Control: the same three with the plain name, the
 /// first turn of the loop.
-#[cfg(unix)]
 #[test]
 fn auth_log_named_with_a_trailing_separator_is_the_same_log() {
     use std::os::unix::fs::PermissionsExt;
@@ -547,7 +576,6 @@ fn auth_log_named_with_a_trailing_separator_is_the_same_log() {
 /// the test's own folder is asked first, with a name of 255 bytes and
 /// one of 256 made there. Where 255 is not the limit the case cannot be
 /// made as written, and the test says so and returns.
-#[cfg(unix)]
 #[test]
 fn auth_log_whose_head_name_cannot_be_looked_at_is_refused_at_the_start() {
     let dir = Dir::new("head-name");
@@ -642,28 +670,26 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
             2 => (Class::Describe, Shown::Many),
             _ => (Class::Health, Shown::Absent),
         };
-        match gate.check(route, shown, t0).unwrap() {
-            Checked::Recorded(r) => {
-                assert_eq!(r.decision().0, written);
-                written += 1;
+        let checked = gate.check(route, shown, t0).unwrap();
+        if let Some((seq, _)) = checked.decision() {
+            assert_eq!(seq, written);
+            written += 1;
+            continue;
+        }
+        // A public route is served; anything else is refused.
+        match checked.pass(()) {
+            Ok(admitted) => {
+                assert_eq!(route, Class::Health);
+                assert_eq!(admitted.decision(), None);
+                spared.0 += 1;
             }
-            Checked::Spared(s) => {
-                // A public route is served; anything else is refused.
-                match s.pass(()) {
-                    Ok(admitted) => {
-                        assert_eq!(route, Class::Health);
-                        assert_eq!(admitted.decision(), None);
-                        spared.0 += 1;
-                    }
-                    Err(cause) => {
-                        assert_ne!(route, Class::Health);
-                        assert_eq!(
-                            Verdict::Deny(cause),
-                            decide(gate.policy(), tag_of(route).unwrap(), &presented(shown))
-                        );
-                        spared.1 += 1;
-                    }
-                }
+            Err(cause) => {
+                assert_ne!(route, Class::Health);
+                assert_eq!(
+                    Verdict::Deny(cause),
+                    decide(gate.policy(), tag_of(route).unwrap(), &presented(shown))
+                );
+                spared.1 += 1;
             }
         }
     }
@@ -674,13 +700,13 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
 
     // The operator is recorded while the rate has no room at all.
     for _ in 0..500 {
-        match gate.check(Class::Generate, Shown::One(&right), t0).unwrap() {
-            Checked::Recorded(r) => {
-                assert!(matches!(r.verdict, Verdict::Admit(Who::Principal(_))));
-                written += 1;
-            }
-            Checked::Spared(_) => panic!("the operator's admission was not written"),
-        }
+        let checked = gate.check(Class::Generate, Shown::One(&right), t0).unwrap();
+        assert!(
+            checked.decision().is_some(),
+            "the operator's admission was not written"
+        );
+        assert!(matches!(checked.verdict, Verdict::Admit(Who::Principal(_))));
+        written += 1;
     }
     assert_eq!(
         gate.unrecorded(),
@@ -691,13 +717,7 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
     // more, and a clock read backwards gives nothing.
     let after = |d: Duration, asks: u32| {
         (0..asks)
-            .filter(|_| {
-                let now = t0 + d;
-                matches!(
-                    gate.check(Class::Generate, Shown::Absent, now).unwrap(),
-                    Checked::Recorded(_)
-                )
-            })
+            .filter(|_| written_at(&gate, Class::Generate, Shown::Absent, t0 + d))
             .count() as u32
     };
     assert_eq!(after(Duration::from_millis(999), 100), 31);
@@ -735,12 +755,13 @@ fn auth_a_flood_faster_than_the_clock_counts_is_written_at_the_rate() {
         let mut written = 0u64;
         for n in 0..=asks {
             let now = t0 + Duration::from_micros(n * step_us);
-            match gate.check(Class::Generate, Shown::Absent, now).unwrap() {
-                Checked::Recorded(r) => {
-                    assert_eq!(r.decision().0, written);
+            let checked = gate.check(Class::Generate, Shown::Absent, now).unwrap();
+            match checked.decision() {
+                Some((seq, _)) => {
+                    assert_eq!(seq, written);
                     written += 1;
                 }
-                Checked::Spared(s) => assert!(s.pass(()).is_err()),
+                None => assert!(checked.pass(()).is_err()),
             }
         }
         // The burst, then the rate for the whole seconds that passed; the
@@ -778,12 +799,7 @@ fn auth_a_rate_of_nothing_is_refused_and_a_stated_one_is_kept() {
     assert_eq!(gate.rate(), rate);
     let now = std::time::Instant::now();
     let written = (0..10)
-        .filter(|_| {
-            matches!(
-                gate.check(Class::Generate, Shown::Absent, now).unwrap(),
-                Checked::Recorded(_)
-            )
-        })
+        .filter(|_| written_at(&gate, Class::Generate, Shown::Absent, now))
         .count();
     assert_eq!((written, gate.unrecorded()), (3, 7));
     let other = Dir::new("rate-stated");
@@ -800,7 +816,7 @@ fn auth_an_open_gate_writes_every_decision_at_any_rate() {
     let now = std::time::Instant::now();
     for i in 0..1000u64 {
         let got = gate.check(Class::Generate, Shown::Absent, now).unwrap();
-        assert!(matches!(got, Checked::Recorded(r) if r.decision().0 == i));
+        assert_eq!(got.decision().map(|(seq, _)| seq), Some(i));
     }
     assert_eq!(gate.unrecorded(), 0);
 }
@@ -808,7 +824,6 @@ fn auth_an_open_gate_writes_every_decision_at_any_rate() {
 /// Packet HARDEN-1. A log that is a link, a directory or a device is
 /// refused before anything is written: `/dev/null` would take every frame,
 /// keep none, and the gate would go on admitting.
-#[cfg(unix)]
 #[test]
 fn auth_log_is_a_file_of_its_own() {
     let dir = Dir::new("regular");
@@ -836,7 +851,6 @@ fn auth_log_is_a_file_of_its_own() {
 /// closed and taken before), and a file with a second name or of
 /// another account is refused, since whoever made it ready at the name
 /// could read who was refused and rewrite it.
-#[cfg(unix)]
 #[test]
 fn auth_log_is_this_accounts_own_and_closed_to_others() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -915,7 +929,6 @@ fn auth_admits_nothing_it_cannot_record() {
 /// back, so the log still ends at its head, and the gate goes on asking
 /// (a disk may be freed). The limit is the shell's `ulimit -f`, put on a
 /// child of this very test binary.
-#[cfg(unix)]
 #[test]
 fn auth_takes_back_a_frame_that_did_not_fit() {
     const LOG: &str = "OM_AUTH_TEST_LOG";
@@ -995,10 +1008,8 @@ fn gate_an_admission_names_its_principal_and_a_role_that_may_not_is_a_frame() {
     let ask = |route, token: Option<&[u8]>| {
         let field = token.map(bearer);
         let shown = field.as_deref().map_or(Shown::Absent, Shown::One);
-        match gate.check(route, shown, now).unwrap() {
-            Checked::Recorded(r) => (true, r.pass(route)),
-            Checked::Spared(s) => (false, s.pass(route)),
-        }
+        let checked = gate.check(route, shown, now).unwrap();
+        (checked.decision().is_some(), checked.pass(route))
     };
     // The one frame there is for callers with no right credential.
     assert!(matches!(
@@ -1059,4 +1070,125 @@ fn gate_a_class_that_is_not_listed_is_admitted_by_nothing() {
         );
         assert_eq!((gate.head().0, gate.unrecorded()), (0, 0));
     }
+}
+
+/// GAT-1. The head is made as the log is: closed to other accounts.
+#[test]
+fn auth_log_head_is_closed_to_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("head-mode");
+    let path = dir.0.join("auth.log");
+    for_all(&path).unwrap().finish().unwrap();
+    let head = std::fs::metadata(head_path(&path)).unwrap();
+    assert_eq!(head.permissions().mode() & 0o7777, 0o600);
+}
+
+/// A stop that cannot write the head still says it: the refusal is then the
+/// only place it stands.
+#[test]
+fn auth_a_head_that_cannot_be_written_is_said_in_the_refusal() {
+    let dir = Dir::new("head-taken");
+    let path = dir.0.join("auth.log");
+    let gate = for_all(&path).unwrap();
+    record(&gate, Class::Generate, Shown::Absent).unwrap();
+    std::fs::create_dir(head_path(&path)).unwrap();
+    let e = gate.finish().unwrap_err().to_string();
+    let had = format!("It had 1 decisions and ended at {}", gate.head().1);
+    assert!(e.contains("auth.log.head") && e.contains(&had), "{e}");
+}
+
+/// GAT-2. A log whose name in its folder cannot be synced is not written to:
+/// a power cut could lose the whole log. A folder that can be written and
+/// entered and not read is one that cannot be opened to be synced.
+#[test]
+fn auth_a_log_whose_folder_cannot_be_synced_opens_no_gate() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("unsynced");
+    let folder = dir.0.join("drop-box");
+    std::fs::create_dir(&folder).unwrap();
+    let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o300);
+    if File::open(&folder).is_ok() {
+        eprintln!(
+            "NOT CHECKED (root): a sign-in log whose folder cannot be synced opens no gate. Run \
+             as a user other than root."
+        );
+        return;
+    }
+    let got = gated(&folder.join("auth.log"));
+    mode(0o700);
+    let e = got.unwrap_err().to_string();
+    assert!(e.contains("cannot sync the log's folder"), "{e}");
+    // Nothing is left that the next start would refuse.
+    assert!(gated(&folder.join("auth.log")).is_ok());
+}
+
+/// A disk that fills inside the header leaves an empty file, which the next
+/// start takes, and not half a header, which it would refuse for good.
+#[test]
+fn auth_a_header_that_did_not_fit_is_taken_back() {
+    const LOG: &str = "OM_AUTH_TEST_HEADER_LOG";
+    let many = || {
+        let lines: Vec<_> = (0..64u32)
+            .map(|i| (format!("p{i}"), format!("token-{i}")))
+            .collect();
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|(name, token)| (Role::Viewer, name.as_str(), token.as_bytes()))
+            .collect();
+        Principals::parse(file_of(&lines).as_bytes()).unwrap()
+    };
+    if let Some(path) = std::env::var_os(LOG) {
+        let e = Gate::<Class>::open(&many(), Path::new(&path)).unwrap_err();
+        assert!(
+            e.to_string().contains("cannot write the log's header"),
+            "{e}"
+        );
+        return;
+    }
+    let dir = Dir::new("header-limit");
+    let path = dir.0.join("auth.log");
+    let out = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "gate::tests::auth_a_header_that_did_not_fit_is_taken_back",
+        ])
+        .env(LOG, &path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"");
+    assert!(Gate::<Class>::open(&many(), &path).is_ok());
+}
+
+/// Two starts that find the same empty log: the one that comes second is
+/// refused and writes nothing.
+#[test]
+fn auth_a_log_another_gate_holds_opens_no_gate() {
+    let dir = Dir::new("held");
+    let path = dir.0.join("auth.log");
+    let (first, _) = om_private::append_own(&path).unwrap();
+    first.try_lock().unwrap();
+    let e = gated(&path).unwrap_err().to_string();
+    assert!(e.contains("is another gate writing to it?"), "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"");
+    drop(first);
+    assert!(gated(&path).is_ok());
+}
+
+/// Two gates of one policy are two logs, so they are not one gate.
+#[test]
+fn gate_is_equal_to_itself_alone_and_shows_no_path() {
+    let dir = Dir::new("equal");
+    let (a, b) = (dir.0.join("a.log"), dir.0.join("b.log"));
+    let (a, b) = (gated(&a).unwrap(), gated(&b).unwrap());
+    assert_eq!(a, a);
+    assert_ne!(a, b);
+    let digest = a.policy().digest();
+    assert_eq!(
+        format!("{a:?}"),
+        format!("Gate {{ policy: {digest:?}, frames: 0 }}")
+    );
 }

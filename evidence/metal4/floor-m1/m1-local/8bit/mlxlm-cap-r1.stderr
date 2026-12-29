@@ -1,0 +1,18 @@
+OM_OUT arm=served
+Traceback (most recent call last):
+  File "/Users/alexbutkovich/dev/ledger-tree/scripts/bench/step_out_mlxlm.py", line 61, in <module>
+    runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows_share_inproc.py"), run_name="__main__")
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/alexbutkovich/dev/ledger-tree/scripts/bench/rows_share_inproc.py", line 38, in <module>
+    for r in batch.next_generated():
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/generate.py", line 1910, in next_generated
+    prompt_responses, generation_responses = self._next()
+                                             ^^^^^^^^^^^^
+  File "/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/generate.py", line 1886, in _next
+    self._prompt_batch.prompt(prompts)
+  File "/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/generate.py", line 1229, in prompt
+    mx.eval([c.state for c in self.prompt_cache])
+RuntimeError: [METAL] Command buffer execution failed: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory).

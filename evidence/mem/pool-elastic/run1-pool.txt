@@ -1,0 +1,33 @@
+round=1
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=9.0 over_base_mib=0.0
+POOL step=1_zeros_as_today charged_mib=393.1 over_base_mib=384.1
+POOL step=1_dropped charged_mib=9.0 over_base_mib=0.0
+POOL step=2_over_own_memory charged_mib=9.0 over_base_mib=0.0 no_copy=1
+POOL step=3_pages_written charged_mib=57.2 over_base_mib=48.3
+POOL step=4_device_read charged_mib=106.2 over_base_mib=97.3 value_ok=1
+POOL step=5_given_back charged_mib=82.2 over_base_mib=73.3 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=82.2 over_base_mib=73.3 value_ok=1
+POOL step=7_unmapped charged_mib=9.7 over_base_mib=0.8
+round=2
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=8.8 over_base_mib=0.0
+POOL step=1_zeros_as_today charged_mib=392.9 over_base_mib=384.1
+POOL step=1_dropped charged_mib=8.9 over_base_mib=0.0
+POOL step=2_over_own_memory charged_mib=8.9 over_base_mib=0.1 no_copy=1
+POOL step=3_pages_written charged_mib=57.1 over_base_mib=48.3
+POOL step=4_device_read charged_mib=106.0 over_base_mib=97.2 value_ok=1
+POOL step=5_given_back charged_mib=82.0 over_base_mib=73.2 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=82.0 over_base_mib=73.2 value_ok=1
+POOL step=7_unmapped charged_mib=9.5 over_base_mib=0.7
+round=3
+POOL device=gpu mlx=0.32.5 ceiling_pages=512 ceiling_mib=384.0 written=64 given_back=32 os_page=16384 page_bytes_whole_os_pages=1
+POOL step=base charged_mib=8.8 over_base_mib=0.0
+POOL step=1_zeros_as_today charged_mib=393.0 over_base_mib=384.2
+POOL step=1_dropped charged_mib=9.0 over_base_mib=0.1
+POOL step=2_over_own_memory charged_mib=9.0 over_base_mib=0.2 no_copy=1
+POOL step=3_pages_written charged_mib=57.2 over_base_mib=48.4
+POOL step=4_device_read charged_mib=106.1 over_base_mib=97.3 value_ok=1
+POOL step=5_given_back charged_mib=82.1 over_base_mib=73.3 madvise_refused=0
+POOL step=6_written_again_and_read charged_mib=82.1 over_base_mib=73.3 value_ok=1
+POOL step=7_unmapped charged_mib=9.6 over_base_mib=0.8

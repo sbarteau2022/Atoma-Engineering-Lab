@@ -1,0 +1,18 @@
+Width 4 against 8 with the same eight requests. Provenance: the owner's run and program (branch
+bench/atoma-gpu-width-abba, commit fb2fb26d, scripts/bench/gpu_width.rs there); this reading written in this repository.
+
+GitHub's hosted M1 (virtual), macOS 27.0.1, Actions run 52376657225, 2026-12-28 20:28Z (run.txt). In process, not the
+server. Eight prompts of 64 tokens submitted together, 128 tokens each, order 4 8 8 4 in one process, after a warm-up.
+The program asserts that every round gives the same tokens, at both widths; it passed on both checkpoints.
+
+                              4 bit               8 bit
+  tok/s at width 4            118.8, 101.8        111.2, 116.5
+  tok/s at width 8            129.2, 122.6        132.1, 124.2
+  mean, 8 over 4              1.141               1.126
+  first token, requests 1-4   0.33-0.34 s to 0.70-0.73 s      0.32-0.33 s to 0.71-0.81 s
+  first token, requests 5-8   4.8-5.7 s to 0.70-0.73 s        5.0-5.1 s to 0.71-0.81 s
+
+Every round at 8 is faster than every round at 4. The gain is two rounds an arm: read it as "faster", not as 14 %
+against 13 %. No preregistered bound was set for it. PR-PASS-M1 put the gain at 5 % on 4 bit and 22 % on 8 bit, from
+the time of a step alone; this run counts prefill and queueing too.
+Not shown: om-server itself, long prompts, a real M1, requests that arrive apart.

@@ -3,7 +3,8 @@
 //! Provenance: written in this repository (packets DELIV-1, 2026-12-25, and
 //! BRIGADE-PLE, 2026-12-27). No source file is carried.
 //!
-//! - The lead: every deliverable is there; then, for a lead with a brigade,
+//! - The lead: every deliverable is there, and the reader of its format opens
+//!   it as it is now ([`OPENED`]); then, for a lead with a brigade,
 //!   there is a master report, every deliverable came from a package of the
 //!   brigade, nothing certified is left out of the real folder, and the
 //!   auditor and QA have signed the files as they are now; and some number was
@@ -25,11 +26,12 @@ use crate::delegate::{
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
+use crate::second;
 use crate::session::Session;
 use crate::workspace;
-use om_harness::{VerifierPort, VerifyAnswer};
+use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +39,12 @@ use std::time::{Duration, Instant};
 pub const FINISH_GATE: &[u8] = b"finish_gate";
 /// How often the lead's finish is refused for one reason.
 pub const REFUSALS: u32 = 3;
+/// The formats whose reader is run on a deliverable at each finish. Three runs
+/// of 2026-12-28 wrote their file as text from a program of their own, never
+/// opened it, and said done. The grader could use none of the three, and the
+/// reader that stood beside the harness all the while opens none of them
+/// (ONE_MIND §8.4.82).
+const OPENED: [&str; 7] = ["csv", "docx", "dxf", "ifc", "pdf", "xlsm", "xlsx"];
 
 /// Reopen final bytes on every check. A truncated transfer says nothing
 /// about the original file. Never treat a signature as a full parse.
@@ -170,6 +178,11 @@ pub struct FinishGate {
     ends: Instant,
     /// How often each reason has refused it.
     refused: BTreeMap<&'static str, u32>,
+    /// What the reader said of each version of a deliverable it was run on:
+    /// path and SHA-256, and why it could not open it, if it could not.
+    opened: BTreeMap<String, Option<String>>,
+    /// The lines already logged about a deliverable no reader was run on.
+    told: BTreeSet<String>,
 }
 
 impl FinishGate {
@@ -179,7 +192,61 @@ impl FinishGate {
             packet,
             ends,
             refused: BTreeMap::new(),
+            opened: BTreeMap::new(),
+            told: BTreeSet::new(),
         }
+    }
+
+    /// Why the reader of its format cannot open `path` as it is now, if it
+    /// cannot. An `Err` is a check that could not be made, and says nothing of
+    /// the file.
+    fn open(&mut self, desk: &Desk, path: &str) -> Result<Option<String>, String> {
+        let installed = desk.settings.readers.as_ref();
+        let readers = installed.ok_or("the document readers are not installed")?;
+        let file = desk.session.read_whole(path).map_err(|e| e.to_string())?;
+        if file.truncated {
+            return Err(format!("it is {} bytes, too long to read", file.size));
+        }
+        let key = format!("{path} {}", sha256(&file.bytes));
+        if let Some(said) = self.opened.get(&key) {
+            return Ok(said.clone());
+        }
+        let number = desk
+            .documents
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = desk.records.join(format!("document-{number}"));
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ends = desk.session.deadline.unwrap_or(self.ends);
+        let read = readers.read(&dir, name, &file.bytes, ends);
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            desk.session.log(&format!("om-ple: {}: {e}", dir.display()));
+        }
+        let broken = read?.broken;
+        self.opened.insert(key, broken.clone());
+        Ok(broken)
+    }
+
+    /// The deliverables that the reader of their format cannot open, each with
+    /// the reader's words. What could not be checked is said in the log.
+    fn unopened(&mut self, desk: &Desk) -> Vec<String> {
+        let mut broken = Vec::new();
+        for path in &desk.deliverables {
+            let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            if !OPENED.contains(&ext.as_str()) {
+                continue;
+            }
+            match self.open(desk, path) {
+                Ok(None) => {}
+                Ok(Some(why)) => broken.push(format!("{path}: {why}")),
+                Err(e) => {
+                    let line = format!("om-ple: {path} was not opened with its reader: {e}");
+                    if self.told.insert(line.clone()) {
+                        desk.session.log(&line);
+                    }
+                }
+            }
+        }
+        broken
     }
 
     /// Says in the log and the record that a rule was let go.
@@ -226,6 +293,19 @@ impl FinishGate {
                     }
                     self.waive(&format!("with unresolved format findings: {why}"));
                 }
+                let unopened = self.unopened(&desk);
+                if !unopened.is_empty() {
+                    let why = unopened
+                        .iter()
+                        .take(5)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    if self.may("reader", REFUSALS) {
+                        return Some(format!("The task is not finished: the reader of its format cannot open {why}. A file that cannot be opened is likely to score nothing, whatever it holds. Read it with read_document, mend what the reader names, and call finish again. If another program you ran opens the file without fault, call finish again and say so in the summary."));
+                    }
+                    self.waive(&format!("though its reader cannot open {why}"));
+                }
             }
             Ok(missing) => {
                 let missing = missing.join(", ");
@@ -260,6 +340,9 @@ impl FinishGate {
                 }
             }
         }
+        if let Some(why) = self.second(&desk) {
+            return Some(why);
+        }
         let pending = open_lines(&desk, LEAD);
         if !pending.is_empty() && self.may("open calculations", 1) {
             return Some(format!("These calculations have no grounded second route: {}. Recheck the ones used in the answer from independent inputs. Exclude unused lines.", pending.join(", ")));
@@ -271,6 +354,34 @@ impl FinishGate {
             self.waive("with no line worked in the calculator");
         }
         None
+    }
+
+    /// What the second route still asks of the lead ([`crate::second`]).
+    fn second(&mut self, desk: &Desk) -> Option<String> {
+        if second::unworked(desk) {
+            if self.ends.saturating_duration_since(Instant::now()) < second::LEAST {
+                self.waive("for want of time, though no second route was worked");
+            } else if self.may("second route", REFUSALS) {
+                return Some("The task is not finished: nobody has worked it again without seeing your answer, and your own rechecks start from the inputs you read. Bring the files to a version you stand behind and call second_route.".to_string());
+            } else {
+                self.waive("though no second route was worked");
+            }
+            return None;
+        }
+        match second::differs(desk) {
+            Ok(None) => None,
+            Ok(Some(lines)) if self.may("differences", 1) => Some(format!(
+                "These values of your files still differ from the second route:\n{lines}Correct what you have not settled from the source. For each value of yours that stands, say in the summary which words of which source settle it; then call finish again. The final answer lists what differs."
+            )),
+            Ok(Some(_)) => {
+                self.waive("though values differ from the second route");
+                None
+            }
+            Err(e) => {
+                self.waive(&format!("with the second route uncompared: {e}"));
+                None
+            }
+        }
     }
 
     fn child(&mut self, packet: &Packet, summary: &[u8]) -> Result<(), String> {
@@ -314,6 +425,21 @@ impl FinishGate {
                     ));
                 }
                 Ok(())
+            }
+            Role::Second if packet.owns.is_empty() => Ok(()),
+            Role::Second => {
+                let unfit = workspace::unfit(&desk.session, packet)?;
+                let placed: Vec<String> = packet.owns.iter().map(|p| packet.place(p)).collect();
+                let broken = if unfit.is_empty() {
+                    formats(&desk.session, &placed).0
+                } else {
+                    unfit
+                };
+                if broken.is_empty() {
+                    return Ok(());
+                }
+                let broken = broken.join("; ").replace(&packet.root, "");
+                Err(format!("Your work is not handed in: {broken}"))
             }
             Role::Reader if desk.board.asked().is_empty() => Ok(()),
             Role::Reader => Err(format!(

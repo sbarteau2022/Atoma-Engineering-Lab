@@ -1,0 +1,223 @@
+Scoped call graph (typed IR DAG) for om-harness-mcp at 022af912, made by om-code link --rust-only and om-code seams.
+Whole graph digest f05994df. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-harness-mcp::engineering::verify_manifest_json
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::engineering
+## om-harness-mcp::engineering::EngineeringVerifier
+crates/om-harness-mcp/src/engineering.rs from engineering::<impl VerifierPort for EngineeringVerifier>
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-mcp::http::HTTP_IDENTITY_SCHEME
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+## om-harness-mcp::http::MAX_URL_BYTES
+crates/om-harness-mcp/src/http.rs from http::check_url
+## om-harness-mcp::http::MAX_SESSION_ID
+crates/om-harness-mcp/src/http.rs from http::session_id_ok
+## om-harness-mcp::http::HttpAnswer
+crates/om-harness-mcp/src/http.rs from http::<impl HttpAnswer>
+crates/om-harness-mcp/src/http.rs from http::HttpPost::post
+crates/om-harness-mcp/src/http.rs from http::<impl HttpWire>::status_fault
+crates/om-harness-mcp/src/http.rs from http::Posted::Answer
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>::post x2
+## om-harness-mcp::http::PostFault
+crates/om-harness-mcp/src/http.rs from http::HttpPost::post
+crates/om-harness-mcp/src/http.rs from http::HttpPost::delete
+crates/om-harness-mcp/src/http.rs from http::<impl HttpWire>::post x3
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>::post x3
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>::delete x2
+## om-harness-mcp::http::HttpPost
+crates/om-harness-mcp/src/http.rs from http::HttpWire
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>
+## om-harness-mcp::http::McpHttpConfig
+crates/om-harness-mcp/src/http.rs from http::<impl McpHttpConfig>
+crates/om-harness-mcp/src/http.rs from http::<impl McpHttpConfig>::new x2
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/examples/mcp_http_probe.rs from om-harness-model#example=mcp_http_probe (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+## om-harness-mcp::http::<impl McpHttpConfig>::new
+crates/om-harness-model/examples/mcp_http_probe.rs from main
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::http::check_url
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>::new
+## om-harness-mcp::http::SseEvent
+crates/om-harness-mcp/src/http.rs from http::sse_events x3
+## om-harness-mcp::http::sse_events
+crates/om-harness-mcp/src/http.rs from http::sse_messages
+crates/om-harness-model/src/stream.rs from stream::events
+crates/om-ple/src/stream.rs from stream::events
+## om-harness-mcp::http::sse_messages
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange
+## om-harness-mcp::http::<impl McpClient>::connect_http
+crates/om-harness-model/examples/mcp_http_probe.rs from main
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::offer::MAX_STRING_BYTES
+crates/om-harness-mcp/src/offer.rs from offer::tool_offer
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::schema
+## om-harness-mcp::offer::arg_value
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/offer.rs from offer::arg_value x2
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::decl
+crates/om-harness-model/src/wire.rs from wire
+crates/om-harness-model/src/wire.rs from wire::read_arguments
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-harness-mcp::offer::tool_offer
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::rpc::initialize_request
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::rpc::initialized_notification
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::rpc::tools_list_request
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::rpc::tools_call_request
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>::call
+## om-harness-mcp::rpc::check_arguments
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>::call
+## om-harness-mcp::rpc::Message
+crates/om-harness-mcp/src/http.rs from http
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange x4
+crates/om-harness-mcp/src/rpc.rs from rpc::classify x4
+crates/om-harness-mcp/src/stdio.rs from stdio
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl Session>::exchange x4
+## om-harness-mcp::rpc::classify
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl Session>::exchange
+## om-harness-mcp::stdio::PROTOCOL_REQUESTED
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::stdio::PROTOCOL_ACCEPTED
+crates/om-harness-mcp/src/http.rs from http
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::stdio::IDENTITY_SCHEME
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::start
+## om-harness-mcp::stdio::TOOLS_LIST_SCHEME
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::stdio::CLIENT_NAME
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+## om-harness-mcp::stdio::MIN_LINE_BYTES
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/stdio.rs from stdio::check_config
+## om-harness-mcp::stdio::MAX_LINE_BYTES
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/stdio.rs from stdio::check_config
+## om-harness-mcp::stdio::MAX_STARTUP_MILLIS
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/stdio.rs from stdio::check_config
+## om-harness-mcp::stdio::EnvFrom
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl EnvFrom>
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl EnvFrom>::read x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl std::fmt::Debug for EnvFrom>
+crates/om-harness-mcp/src/stdio.rs from stdio::McpConfig
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::stdio::<impl EnvFrom>::read
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-mcp::stdio::<impl EnvFrom>::key  (none)
+## om-harness-mcp::stdio::<impl EnvFrom>::from  (none)
+## om-harness-mcp::stdio::McpConfig
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpConfig>
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpConfig>::new x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl Session>::spawn
+crates/om-harness-mcp/src/stdio.rs from stdio::check_program
+crates/om-harness-mcp/src/stdio.rs from stdio::check_config
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::start
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+## om-harness-mcp::stdio::<impl McpConfig>::new
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::stdio::ListedTool
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/offer.rs from offer
+crates/om-harness-mcp/src/offer.rs from offer::tool_offer
+crates/om-harness-mcp/src/stdio.rs from stdio::McpClient
+crates/om-harness-mcp/src/stdio.rs from stdio::Handshake
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::listed_tools
+## om-harness-mcp::stdio::mcp_tool_id
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/offer.rs from offer::tests
+## om-harness-mcp::stdio::McpClient
+crates/om-harness-mcp/src/http.rs from http
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>
+crates/om-harness-mcp/src/http.rs from http::<impl McpClient>::connect_http
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::start x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::from_parts x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>
+crates/om-harness-mcp/src/turns.rs from turns
+crates/om-harness-mcp/src/turns.rs from turns::lock x2
+crates/om-harness-mcp/src/turns.rs from turns::McpShared
+crates/om-harness-mcp/src/turns.rs from turns::McpTurnPort
+crates/om-harness-mcp/src/turns.rs from turns::split
+crates/om-harness-model/examples/mcp_http_probe.rs from om-harness-model#example=mcp_http_probe (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+## om-harness-mcp::stdio::<impl McpClient>::start
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::stdio::<impl McpClient>::listed_tools  (none)
+## om-harness-mcp::stdio::<impl McpClient>::tool_id_of  (none)
+## om-harness-mcp::stdio::<impl McpClient>::server_name  (none)
+## om-harness-mcp::stdio::<impl McpClient>::server_version  (none)
+## om-harness-mcp::stdio::<impl McpClient>::protocol_version  (none)
+## om-harness-mcp::stdio::<impl McpClient>::tools_digest  (none)
+## om-harness-mcp::stdio::<impl McpClient>::ended  (none)
+## om-harness-mcp::stdio::file_sha256
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::turns::TURN_HEADER
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/turns.rs from turns::read_answer
+## om-harness-mcp::turns::TURNS_END
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/turns.rs from turns::read_answer
+## om-harness-mcp::turns::TURN_PORT_SCHEME
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/turns.rs from turns::split
+## om-harness-mcp::turns::McpShared
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/turns.rs from turns::<impl ToolTransport for McpShared>
+crates/om-harness-mcp/src/turns.rs from turns::split x2
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::turns::McpTurnPort
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-mcp/src/turns.rs from turns::<impl McpTurnPort>
+crates/om-harness-mcp/src/turns.rs from turns::split x2
+crates/om-harness-mcp/src/turns.rs from turns::<impl TurnPort for McpTurnPort>
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+crates/om-harness-model/src/main.rs from mcp_lines
+## om-harness-mcp::turns::<impl McpTurnPort>::tool_name  (none)
+## om-harness-mcp::turns::<impl McpTurnPort>::limits  (none)
+## om-harness-mcp::turns::split
+crates/om-harness-mcp/src/lib.rs from om-harness-mcp (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-mcp::turns::turn_arguments
+crates/om-harness-mcp/src/turns.rs from turns::<impl TurnPort for McpTurnPort>::next_turn
+## om-harness-mcp::turns::read_answer
+crates/om-harness-mcp/src/turns.rs from turns::<impl TurnPort for McpTurnPort>::next_turn

@@ -5,41 +5,51 @@
 //! source file is carried.
 //!
 //! ```text
-//! om-seal seal   --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE
-//! om-seal sign   --seal FILE --loop DIR --server DIR... --alg N --key FILE [--key-name NAME] --out FILE
-//! om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed|all:N,N...
+//! om-seal seal   --loop DIR [--server DIR...] [--unclosed-server DIR...] --out FILE
+//! om-seal sign   --seal FILE --loop DIR [--server DIR...] --alg N --key FILE [--key-name NAME] --out FILE
+//! om-seal verify --seal FILE --loop DIR [--server DIR...] --require unsigned|signed|all:N,N...
 //!                [--trust N:FILE...] [--trust-hmac NAME:FILE...]
-//! om-seal steps  --seal FILE --loop DIR --server DIR... --turn N
+//! om-seal steps  --seal FILE --loop DIR [--server DIR...] --turn N
 //! om-seal keygen --alg N --out FILE
 //! ```
 //!
 //! `--unclosed-server` names a server run that did not close (packet SYS):
 //! it is read to its last whole checkpoint. `sign`, `verify` and `steps` take
-//! it as `seal` does. Servers are matched to calls by
-//! record id, so the order of the two lists does not matter.
+//! it as `seal` does. They match the folders to the seal's records by record
+//! id, so their order does not matter; a record with no folder and a folder
+//! the seal does not name are refused.
 //!
 //! Signatures use the algorithm numbers of ONE_MIND.md §8.4.48.1: 1 ECDSA
 //! P-256 SHA-256, 2 Ed25519, 3 ML-DSA-65, 4 ECDSA P-384 SHA-384, 16
-//! HMAC-SHA-256. `sign` rebuilds the body from both sides before it signs.
-//! `--key` is a PKCS#8 file (an HMAC key's secret bytes for 16, with
-//! `--key-name`); `--trust N:FILE` is a public key's bytes as `keygen`
-//! writes them (`FILE.pub`); `--trust-hmac NAME:FILE` an HMAC key. Keys are
-//! read from files only, never from the environment, and `keygen` refuses to
-//! write into an existing file.
+//! HMAC-SHA-256. `sign` and `steps` rebuild the body from both sides before
+//! they act; `steps` checks no signature.
+//!
+//! Keys are read from files only, never from the environment. A secret
+//! (`--key`: a PKCS#8 file, or an HMAC key's bytes for 16 with `--key-name`;
+//! `--trust-hmac NAME:FILE`) must be this account's own file that no other
+//! can read or write, and the process that holds it is hidden from others of
+//! the account first. A public key (`--trust N:FILE`, as `keygen` writes
+//! `FILE.pub`) may be read by others: it must be a regular file of this
+//! account or root that neither group nor others can write. The directories
+//! above are not checked. Every file written is new, whole and
+//! durable or not there, and but for a public key its owner's alone.
 //!
 //! Exit 0 on success. 2 on an unknown subcommand or a command line that does
 //! not parse. 1 on everything else that fails, named on standard error: a
 //! refusal, an unreadable file, or an option the subcommand needs and did not
 //! get.
 
-use om_seal::auth::{alg_name, keygen, ALG_HMAC_SHA256};
+use om_seal::auth::{alg_name, keygen, wipe, ALG_HMAC_SHA256};
 use om_seal::{
-    build, sign, steps, verify_trusting, LoopRun, Requirement, Seal, ServerRun, Signer, TrustedKey,
+    build, read_file, sign, steps, verify, LoopRun, Requirement, Seal, ServerRun, Signer,
+    TrustedKey,
 };
+use std::io::Read as _;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-seal seal --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE\n       om-seal sign --seal FILE --loop DIR --server DIR... --alg N --key FILE [--key-name NAME] --out FILE\n       om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed|all:N,N... [--trust N:FILE...] [--trust-hmac NAME:FILE...]\n       om-seal steps --seal FILE --loop DIR --server DIR... --turn N\n       om-seal keygen --alg N --out FILE";
+const USAGE: &str = "usage: om-seal seal --loop DIR [--server DIR...] [--unclosed-server DIR...] --out FILE\n       om-seal sign --seal FILE --loop DIR [--server DIR...] --alg N --key FILE [--key-name NAME] --out FILE\n       om-seal verify --seal FILE --loop DIR [--server DIR...] --require unsigned|signed|all:N,N... [--trust N:FILE...] [--trust-hmac NAME:FILE...]\n       om-seal steps --seal FILE --loop DIR [--server DIR...] --turn N\n       om-seal keygen --alg N --out FILE";
 
 #[derive(Default)]
 struct Args {
@@ -62,49 +72,49 @@ fn alg_number(v: &str) -> Result<u16, String> {
         .map_err(|_| format!("an algorithm is a number of §8.4.48.1's table, not {v}"))
 }
 
+/// Sets an option that is given once.
+fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
+    match slot.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(format!("{flag} is given once")),
+    }
+}
+
+fn requirement(v: &str) -> Result<Requirement, String> {
+    Ok(match v {
+        "unsigned" => Requirement::Unsigned,
+        "signed" => Requirement::Signed,
+        v => {
+            let list = v.strip_prefix("all:").ok_or(format!(
+                "--require takes unsigned, signed or all:N,N..., not {v}"
+            ))?;
+            Requirement::All(list.split(',').map(alg_number).collect::<Result<_, _>>()?)
+        }
+    })
+}
+
 fn parse(rest: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
-            "--seal" => a.seal = Some(val()?.into()),
-            "--out" => a.out = Some(val()?.into()),
-            "--loop" => a.loop_dir = Some(val()?.into()),
+            "--seal" => once(&mut a.seal, flag, val()?.into())?,
+            "--out" => once(&mut a.out, flag, val()?.into())?,
+            "--loop" => once(&mut a.loop_dir, flag, val()?.into())?,
             "--server" => a.servers.push(val()?.into()),
             "--unclosed-server" => a.unclosed.push(val()?.into()),
-            "--require" => {
-                let v = val()?;
-                a.require = Some(match v.as_str() {
-                    "unsigned" => Requirement::Unsigned,
-                    "signed" => Requirement::Signed,
-                    v => match v.strip_prefix("all:") {
-                        Some(list) => Requirement::All(
-                            list.split(',').map(alg_number).collect::<Result<_, _>>()?,
-                        ),
-                        None => {
-                            return Err(format!(
-                                "--require takes unsigned, signed or all:N,N..., not {v}"
-                            ))
-                        }
-                    },
-                })
-            }
+            "--require" => once(&mut a.require, flag, requirement(&val()?)?)?,
             "--turn" => {
                 let v = val()?;
-                a.turn = Some(
-                    v.parse()
-                        .map_err(|_| format!("--turn takes a number, not {v}"))?,
-                )
+                let turn = v
+                    .parse()
+                    .map_err(|_| format!("--turn takes a number, not {v}"))?;
+                once(&mut a.turn, flag, turn)?
             }
-            "--alg" => {
-                if a.alg.is_some() {
-                    return Err("--alg is given once".into());
-                }
-                a.alg = Some(alg_number(&val()?)?)
-            }
-            "--key" => a.key = Some(val()?.into()),
-            "--key-name" => a.key_name = Some(val()?),
+            "--alg" => once(&mut a.alg, flag, alg_number(&val()?)?)?,
+            "--key" => once(&mut a.key, flag, val()?.into())?,
+            "--key-name" => once(&mut a.key_name, flag, val()?)?,
             "--trust" => {
                 let v = val()?;
                 let (n, f) = v
@@ -125,42 +135,84 @@ fn parse(rest: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|x| format!("cannot read {}: {x}", path.display()))
+/// More than a PKCS#8 key of any algorithm in the table, or an HMAC key.
+const MAX_SECRET_BYTES: usize = 16 * 1024;
+/// More than a public key of any algorithm in the table (ML-DSA-65: 1,952).
+const MAX_PUBLIC_KEY_BYTES: u64 = 4 * 1024;
+
+fn cannot_read(path: &Path, x: std::io::Error) -> String {
+    format!("cannot read {}: {x}", path.display())
 }
 
-fn cannot_write(path: &Path, x: std::io::Error) -> String {
-    format!("cannot write {}: {x}", path.display())
+/// A secret's bytes, to be overwritten by the caller.
+fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
+    om_private::read_own(path, MAX_SECRET_BYTES)
 }
 
-/// Writes a new file that is meant for others to read; refuses one that
-/// exists. A secret is written by [`om_private::write_new_own`].
+/// A public key a verifier trusts: nobody but this account or root can have
+/// written it.
+fn read_trusted(path: &Path) -> Result<Vec<u8>, String> {
+    let refused = |what: &str| format!("{}: {what}", path.display());
+    let file =
+        om_harness::open_to_read(path, MAX_PUBLIC_KEY_BYTES).map_err(|x| cannot_read(path, x))?;
+    let held = file.metadata().map_err(|x| cannot_read(path, x))?;
+    if held.mode() & 0o022 != 0 || (held.uid() != 0 && om_private::user() != Some(held.uid())) {
+        return Err(refused(
+            "another account could have written this trusted key: it must be this account's or root's, and not writable by group or others",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PUBLIC_KEY_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|x| cannot_read(path, x))?;
+    Ok(bytes)
+}
+
+/// Writes a new file, whole and durable or not there; refuses one that exists.
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .map_err(|x| cannot_write(path, x))
+    om_private::write_new_own(path, bytes)
+        .map_err(|x| format!("cannot write {}: {x}", path.display()))
+}
+
+/// Keeps other processes of this account out of a process that holds a
+/// secret.
+fn hide() -> Result<(), String> {
+    if !om_private::hide_from_other_processes()? {
+        eprintln!("om-seal: this system cannot hide this process's memory from other processes of this account");
+    }
+    Ok(())
 }
 
 fn keygen_cmd(a: Args) -> Result<(), String> {
     let alg = a.alg.ok_or("--alg is required")?;
     let out = a.out.ok_or("--out is required")?;
-    let (private, public) = keygen(alg).map_err(|e| e.to_string())?;
-    om_private::write_new_own(&out, &private).map_err(|x| cannot_write(&out, x))?;
+    let name = alg_name(alg).map_err(|e| e.to_string())?;
+    hide()?;
+    let (mut private, public) = keygen(alg).map_err(|e| e.to_string())?;
     if alg == ALG_HMAC_SHA256 {
+        let wrote = write_new(&out, &private);
+        wipe(&mut private);
+        wrote?;
         println!(
-            "key: alg={alg} {} secret={} (shared: whoever verifies holds it too; name it with --key-name)",
-            alg_name(alg),
+            "key: alg={alg} {name} secret={} (shared: whoever verifies holds it too; name it with --key-name)",
             out.display()
         );
     } else {
+        // The public key first: a failure after it takes it away again, so
+        // that nothing is left to refuse the next try.
         let pub_path = PathBuf::from(format!("{}.pub", out.display()));
-        write_new(&pub_path, &public)?;
+        let wrote = write_new(&pub_path, &public).and_then(|()| {
+            // Who verifies may be another account.
+            std::fs::set_permissions(&pub_path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|x| format!("cannot open {} to readers: {x}", pub_path.display()))
+                .and_then(|()| write_new(&out, &private))
+                // The first error is the one to report.
+                .inspect_err(|_| drop(std::fs::remove_file(&pub_path)))
+        });
+        wipe(&mut private);
+        wrote?;
         println!(
-            "key: alg={alg} {} private={} public={} key_id={}",
-            alg_name(alg),
+            "key: alg={alg} {name} private={} public={} key_id={}",
             out.display(),
             pub_path.display(),
             om_ir::digest::hex(&om_seal::auth::public_key_id(&public))
@@ -173,10 +225,10 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
     if cmd == "keygen" {
         return keygen_cmd(a);
     }
-    let loop_dir = a.loop_dir.clone().ok_or("--loop is required")?;
-    if a.servers.is_empty() && a.unclosed.is_empty() {
-        return Err("at least one --server or --unclosed-server is required".into());
+    if cmd == "sign" || !a.trust_hmac.is_empty() {
+        hide()?;
     }
+    let loop_dir = a.loop_dir.clone().ok_or("--loop is required")?;
     let e = |x: om_ir::OmError| x.to_string();
     let run = LoopRun::open(&loop_dir).map_err(e)?;
     let servers = a
@@ -208,13 +260,16 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
             let out = a.out.ok_or("--out is required")?;
             let alg = a.alg.ok_or("--alg is required")?;
             let key = a.key.ok_or("--key is required")?;
-            let signer = Signer::load(alg, &read(&key)?, a.key_name.as_deref()).map_err(e)?;
-            let signed = sign(&read(&path)?, &run, &servers, &signer).map_err(e)?;
+            let name = alg_name(alg).map_err(e)?;
+            let mut secret = read_secret(&key)?;
+            let signer = Signer::load(alg, &secret, a.key_name.as_deref());
+            wipe(&mut secret);
+            let signer = signer.map_err(e)?;
+            let signed = sign(&read_file(&path).map_err(e)?, &run, &servers, &signer).map_err(e)?;
             write_new(&out, &signed)?;
             let seal = Seal::decode(&signed).map_err(e)?;
             println!(
-                "signed: alg={alg} {} key_id={} body_digest={} signatures={}",
-                alg_name(alg),
+                "signed: alg={alg} {name} key_id={} body_digest={} signatures={}",
                 om_ir::digest::hex(&signer.key_id),
                 seal.body.digest(),
                 seal.auth.len()
@@ -227,13 +282,22 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
                 .ok_or("--require is required (unsigned, signed or all:N,N...)")?;
             let mut trusted = Vec::new();
             for (alg, f) in &a.trust {
-                trusted.push(TrustedKey::public(*alg, &read(f)?).map_err(e)?);
+                trusted.push(TrustedKey::public(*alg, &read_trusted(f)?).map_err(e)?);
             }
             for (name, f) in &a.trust_hmac {
-                trusted.push(TrustedKey::hmac(name, &read(f)?).map_err(e)?);
+                let mut secret = read_secret(f)?;
+                let key = TrustedKey::hmac(name, &secret);
+                wipe(&mut secret);
+                trusted.push(key.map_err(e)?);
             }
-            let v =
-                verify_trusting(&read(&path)?, &run, &servers, required, &trusted).map_err(e)?;
+            let v = verify(
+                &read_file(&path).map_err(e)?,
+                &run,
+                &servers,
+                required,
+                &trusted,
+            )
+            .map_err(e)?;
             println!(
                 "verified: calls={} served={} closed={} unclaimed={} signatures={} body_digest={}",
                 v.calls, v.served, v.closed, v.unclaimed, v.signatures, v.body_digest
@@ -243,10 +307,10 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
         "steps" => {
             let path = a.seal.ok_or("--seal is required")?;
             let turn = a.turn.ok_or("--turn is required")?;
-            let seal = Seal::decode(&read(&path)?).map_err(e)?;
-            for line in steps(&seal.body, &servers, turn) {
+            for line in steps(&read_file(&path).map_err(e)?, &run, &servers, turn).map_err(e)? {
                 println!("{line}");
             }
+            println!("not done here: checking the seal's signatures (om-seal verify)");
         }
         _ => unreachable!(),
     }

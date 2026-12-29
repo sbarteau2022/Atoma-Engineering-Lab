@@ -30,6 +30,7 @@ pub mod model;
 pub mod packet;
 pub mod plan;
 pub mod receipts;
+pub mod second;
 pub mod session;
 pub mod stream;
 pub mod team;
@@ -107,6 +108,7 @@ impl Server {
                 walled: OnceLock::new(),
                 meters: meter::Meters::default(),
                 team: Mutex::new(None),
+                second: Mutex::new(None),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));

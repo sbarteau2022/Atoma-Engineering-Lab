@@ -1,0 +1,509 @@
+Scoped call graph (typed IR DAG) for om-gate at 27b130ec, made by om-code link --rust-only and om-code seams.
+Whole graph digest a16bd5ef. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-gate::decision::DECISION_MAGIC
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at
+## om-gate::decision::DECISION_VERSION
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at
+## om-gate::decision::MAX_DECISION_BYTES
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode
+## om-gate::decision::Shown
+crates/om-edge/src/request.rs from request
+crates/om-edge/src/request.rs from request::shown x4
+crates/om-gate/src/decision.rs from decision::presented x5
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+crates/om-gate/src/lib.rs from om-gate (crate root)
+## om-gate::decision::Presented
+crates/om-gate/src/decision.rs from decision::presented x7
+crates/om-gate/src/decision.rs from decision::DecisionBody
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode x6
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at x5
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::judge x7
+crates/om-gate/src/policy.rs from policy::decide
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::visit_frames
+## om-gate::decision::presented
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+## om-gate::decision::Who
+crates/om-gate/src/decision.rs from decision::Verdict::Admit
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode x3
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at x2
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::judge x2
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::served_by x3
+## om-gate::decision::DenyCause
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit x2
+crates/om-edge/src/admit.rs from admit::challenge x7
+crates/om-gate/src/decision.rs from decision::<impl DenyCause>
+crates/om-gate/src/decision.rs from decision::<impl DenyCause>::ALL x6
+crates/om-gate/src/decision.rs from decision::<impl DenyCause>::words x6
+crates/om-gate/src/decision.rs from decision::Verdict::Deny
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Recorded<C>>::pass
+crates/om-gate/src/gate.rs from gate::Spared
+crates/om-gate/src/gate.rs from gate::<impl Spared<C>>::pass
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::judge x5
+## om-gate::decision::<impl DenyCause>::ALL
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at
+## om-gate::decision::<impl DenyCause>::words  (none)
+## om-gate::decision::Verdict
+crates/om-gate/src/decision.rs from decision::DecisionBody
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::encode x4
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at x3
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::Recorded
+crates/om-gate/src/gate.rs from gate::<impl Recorded<C>>::pass x3
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check x3
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::judge x5
+crates/om-gate/src/policy.rs from policy::decide
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::served_by x4
+## om-gate::decision::DecisionBody
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at x2
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::visit_frames
+crates/om-gate/src/verify.rs from verify::frame
+## om-gate::gate::LOG_MAGIC
+crates/om-gate/src/gate.rs from gate::log_header
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::visit_frames
+## om-gate::gate::LOG_VERSION
+crates/om-gate/src/gate.rs from gate::log_header
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::visit_frames
+## om-gate::gate::RefusalRate
+crates/om-gate/src/gate.rs from gate::<impl RefusalRate>
+crates/om-gate/src/gate.rs from gate::<impl RefusalRate>::STATED x2
+crates/om-gate/src/gate.rs from gate::Spare
+crates/om-gate/src/gate.rs from gate::<impl Spare>::full
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_at_rate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over_new_log
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::rate
+crates/om-gate/src/lib.rs from om-gate (crate root)
+## om-gate::gate::<impl RefusalRate>::STATED
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_to_all
+## om-gate::gate::Recorded
+crates/om-gate/src/gate.rs from gate::<impl Recorded<C>>
+crates/om-gate/src/gate.rs from gate::Checked::Recorded
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+crates/om-gate/src/lib.rs from om-gate (crate root)
+## om-gate::gate::<impl Recorded<C>>::decision  (none)
+## om-gate::gate::<impl Recorded<C>>::pass  (none)
+## om-gate::gate::Admitted
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::answer
+crates/om-ares/src/serve.rs from serve::caller
+crates/om-ares/src/serve.rs from serve::events
+crates/om-ares/src/serve.rs from serve::replayed
+crates/om-ares/src/serve.rs from serve::started
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit
+crates/om-gate/src/gate.rs from gate::<impl Recorded<C>>::pass x2
+crates/om-gate/src/gate.rs from gate::<impl Admitted<C,R>>
+crates/om-gate/src/gate.rs from gate::<impl Admitted<C,R>>::ungated x2
+crates/om-gate/src/gate.rs from gate::<impl Spared<C>>::pass x2
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-server/src/auth.rs from auth::Admitted
+## om-gate::gate::<impl Admitted<C, R>>::ungated  (not in the graph)
+## om-gate::gate::<impl Admitted<C, R>>::decision  (not in the graph)
+## om-gate::gate::<impl Admitted<C, R>>::principal  (not in the graph)
+## om-gate::gate::<impl Admitted<C, R>>::request  (not in the graph)
+## om-gate::gate::<impl Admitted<C, R>>::into_request  (not in the graph)
+## om-gate::gate::Checked
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit x3
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check x3
+crates/om-gate/src/lib.rs from om-gate (crate root)
+## om-gate::gate::Spared
+crates/om-gate/src/gate.rs from gate::Checked::Spared
+crates/om-gate/src/gate.rs from gate::<impl Spared<C>>
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::check
+crates/om-gate/src/lib.rs from om-gate (crate root)
+## om-gate::gate::<impl Spared<C>>::pass  (none)
+## om-gate::gate::Gate
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Edge
+crates/om-ares/src/serve.rs from serve::<impl Edge>::gate
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit
+crates/om-gate/src/gate.rs from gate::<impl fmt::Debug for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl PartialEq for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl PartialEq for Gate<C>>::eq
+crates/om-gate/src/gate.rs from gate::<impl Eq for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_at_rate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_to_all
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over_new_log
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over x2
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-server/src/auth.rs from auth::Gate
+## om-gate::gate::head_path
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over_new_log
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::finish
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from auth_verify
+## om-gate::gate::plain_name
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over_new_log
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::issue
+crates/om-gate/src/principals.rs from principals::add
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from auth_verify
+## om-gate::gate::<impl Gate<C>>::open
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+## om-gate::gate::<impl Gate<C>>::open_at_rate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open
+## om-gate::gate::<impl Gate<C>>::open_to_all  (none)
+## om-gate::gate::<impl Gate<C>>::policy  (none)
+## om-gate::gate::<impl Gate<C>>::path  (none)
+## om-gate::gate::<impl Gate<C>>::policy_digest  (none)
+## om-gate::gate::<impl Gate<C>>::check  (none)
+## om-gate::gate::<impl Gate<C>>::rate  (none)
+## om-gate::gate::<impl Gate<C>>::unrecorded  (none)
+## om-gate::gate::<impl Gate<C>>::head  (none)
+## om-gate::gate::<impl Gate<C>>::finish  (none)
+## om-gate::origin::MAX_HOST_NAME_BYTES
+crates/om-gate/src/origin.rs from origin::<impl HostPolicy>::allow
+crates/om-gate/src/origin.rs from origin::host_of
+## om-gate::origin::HostPolicy
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Config
+crates/om-ares/src/serve.rs from serve::Edge
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::meant_for_us
+crates/om-gate/src/origin.rs from origin::<impl HostPolicy>
+crates/om-gate/src/origin.rs from origin::<impl HostPolicy>::local
+crates/om-gate/src/origin.rs from origin::judge
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from AuthArgs
+crates/om-server/src/main.rs from run
+## om-gate::origin::NameRefusal
+crates/om-gate/src/origin.rs from origin::<impl fmt::Display for NameRefusal>
+crates/om-gate/src/origin.rs from origin::<impl fmt::Display for NameRefusal>::fmt x5
+crates/om-gate/src/origin.rs from origin::<impl HostPolicy>::allow x5
+## om-gate::origin::<impl HostPolicy>::local
+crates/om-ares/src/main.rs from served
+crates/om-server/src/http.rs from http::<impl Default for ServerConfig>::default
+crates/om-server/src/main.rs from main
+## om-gate::origin::<impl HostPolicy>::allow  (none)
+## om-gate::origin::<impl HostPolicy>::serve_a_page  (none)
+## om-gate::origin::<impl HostPolicy>::names  (none)
+## om-gate::origin::Field
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::events x4
+crates/om-ares/src/serve.rs from serve::body_of x2
+crates/om-edge/src/request.rs from request
+crates/om-edge/src/request.rs from request::other_transfer_coding x4
+crates/om-edge/src/request.rs from request::field x4
+crates/om-edge/src/request.rs from request::shown x4
+crates/om-gate/src/origin.rs from origin::Seen x3
+crates/om-gate/src/origin.rs from origin::judge x11
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::other_media_type x4
+crates/om-server/src/http.rs from http::media_type x2
+## om-gate::origin::Seen
+crates/om-edge/src/request.rs from request
+crates/om-edge/src/request.rs from request::seen x2
+crates/om-gate/src/origin.rs from origin::judge
+## om-gate::origin::Refusal
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::<impl Denied>::misdirected x6
+crates/om-gate/src/origin.rs from origin::<impl Refusal>
+crates/om-gate/src/origin.rs from origin::<impl Refusal>::code x9
+crates/om-gate/src/origin.rs from origin::<impl fmt::Display for Refusal>
+crates/om-gate/src/origin.rs from origin::<impl fmt::Display for Refusal>::fmt x11
+crates/om-gate/src/origin.rs from origin::judge x10
+## om-gate::origin::<impl Refusal>::code  (none)
+## om-gate::origin::judge
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::meant_for_us
+## om-gate::policy::CREDENTIAL_TAG
+crates/om-gate/src/policy.rs from policy::<impl CredentialDigest>::of
+## om-gate::policy::POLICY_MAGIC
+crates/om-gate/src/policy.rs from policy::<impl Policy>::encode
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at
+## om-gate::policy::POLICY_VERSION
+crates/om-gate/src/policy.rs from policy::<impl Policy>::encode
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at
+## om-gate::policy::MIN_TOKEN_BYTES
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::token_in
+## om-gate::policy::MAX_TOKEN_BYTES
+crates/om-gate/src/decision.rs from decision
+crates/om-gate/src/decision.rs from decision::presented
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::token_in x2
+## om-gate::policy::MAX_NAME_BYTES
+crates/om-gate/src/policy.rs from policy::is_name
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::MAX_FILE_BYTES
+## om-gate::policy::MAX_PRINCIPALS
+crates/om-gate/src/policy.rs from policy::<impl Policy>::checked
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::MAX_FILE_BYTES
+crates/om-gate/src/principals.rs from principals::room
+## om-gate::policy::CredentialDigest
+crates/om-ares/src/acts.rs from acts
+crates/om-gate/src/decision.rs from decision
+crates/om-gate/src/decision.rs from decision::Presented::Bearer
+crates/om-gate/src/decision.rs from decision::Who::Principal
+crates/om-gate/src/decision.rs from decision::<impl DecisionBody>::decode_at x2
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy::<impl CredentialDigest>
+crates/om-gate/src/policy.rs from policy::<impl CredentialDigest>::of x2
+crates/om-gate/src/policy.rs from policy::<impl PartialEq for CredentialDigest>
+crates/om-gate/src/policy.rs from policy::<impl PartialEq for CredentialDigest>::eq
+crates/om-gate/src/policy.rs from policy::Principal
+crates/om-gate/src/policy.rs from policy::<impl Principal>::new
+crates/om-gate/src/policy.rs from policy::<impl Principal>::credential
+crates/om-gate/src/policy.rs from policy::<impl Policy>::holder
+crates/om-gate/src/policy.rs from policy::<impl Policy>::principal
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::line_of
+crates/om-gate/src/principals.rs from principals::new_token
+crates/om-gate/src/principals.rs from principals::token_in
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+## om-gate::policy::<impl CredentialDigest>::of
+crates/om-ares/src/acts.rs from acts::plain_principal
+crates/om-gate/src/decision.rs from decision::presented
+crates/om-gate/src/principals.rs from principals::new_token
+crates/om-gate/src/principals.rs from principals::token_in
+crates/om-server/src/main.rs from open_relay
+## om-gate::policy::<impl CredentialDigest>::digest  (none)
+## om-gate::policy::Role
+crates/om-ares/src/acts.rs from acts
+crates/om-ares/src/acts.rs from acts::plain_principal
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>::opens_to x3
+crates/om-ares/src/serve.rs from serve::replayed
+crates/om-ares/src/serve.rs from serve::seated
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy::<impl Role>
+crates/om-gate/src/policy.rs from policy::<impl Role>::ALL x4
+crates/om-gate/src/policy.rs from policy::<impl Role>::word x4
+crates/om-gate/src/policy.rs from policy::<impl Role>::from_word
+crates/om-gate/src/policy.rs from policy::Principal
+crates/om-gate/src/policy.rs from policy::<impl Principal>::new
+crates/om-gate/src/policy.rs from policy::<impl Principal>::role
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at x3
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::issue
+crates/om-gate/src/principals.rs from principals::add
+crates/om-gate/src/route.rs from route
+crates/om-gate/src/route.rs from route::Route::opens_to
+crates/om-server/src/auth.rs from auth
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::opens_to x5
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::Served
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::may_read_memory x3
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from Command::AuthIssue
+crates/om-server/src/main.rs from auth_issue
+## om-gate::policy::<impl Role>::ALL
+crates/om-gate/src/policy.rs from policy::<impl Role>::from_word
+## om-gate::policy::<impl Role>::word  (none)
+## om-gate::policy::<impl Role>::from_word
+crates/om-gate/src/principals.rs from principals::line_of
+crates/om-server/src/main.rs from parse_auth_issue
+## om-gate::policy::Principal
+crates/om-ares/src/acts.rs from acts
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::caller
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::Recorded
+crates/om-gate/src/gate.rs from gate::Admitted
+crates/om-gate/src/gate.rs from gate::<impl Admitted<C,R>>::principal
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy::<impl Principal>
+crates/om-gate/src/policy.rs from policy::<impl Principal>::new x2
+crates/om-gate/src/policy.rs from policy::Policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::made
+crates/om-gate/src/policy.rs from policy::<impl Policy>::principals
+crates/om-gate/src/policy.rs from policy::<impl Policy>::table
+crates/om-gate/src/policy.rs from policy::<impl Policy>::holder
+crates/om-gate/src/policy.rs from policy::<impl Policy>::principal
+crates/om-gate/src/policy.rs from policy::<impl Policy>::judge
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at
+crates/om-gate/src/principals.rs from principals
+crates/om-gate/src/principals.rs from principals::Principals
+crates/om-gate/src/principals.rs from principals::<impl Principals>::iter
+crates/om-gate/src/principals.rs from principals::lines x2
+crates/om-gate/src/principals.rs from principals::line_of
+crates/om-gate/src/principals.rs from principals::room
+crates/om-gate/src/principals.rs from principals::admit x2
+crates/om-gate/src/principals.rs from principals::line
+## om-gate::policy::<impl Principal>::new
+crates/om-ares/src/acts.rs from acts::plain_principal
+crates/om-gate/src/principals.rs from principals::line_of
+crates/om-gate/src/principals.rs from principals::add
+## om-gate::policy::<impl Principal>::role  (none)
+## om-gate::policy::<impl Principal>::name  (none)
+## om-gate::policy::<impl Principal>::credential  (none)
+## om-gate::policy::Policy
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::Gate
+crates/om-gate/src/gate.rs from gate::log_header
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over_new_log
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::over
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::policy
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy::<impl Policy>
+crates/om-gate/src/policy.rs from policy::<impl Policy>::of
+crates/om-gate/src/policy.rs from policy::<impl Policy>::open_to_all
+crates/om-gate/src/policy.rs from policy::<impl Policy>::made x2
+crates/om-gate/src/policy.rs from policy::<impl Policy>::checked
+crates/om-gate/src/policy.rs from policy::<impl Policy>::decode_at x2
+crates/om-gate/src/policy.rs from policy::decide
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::Verified
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from policy_words
+## om-gate::policy::<impl Policy>::of
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_at_rate
+## om-gate::policy::<impl Policy>::open_to_all
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_to_all
+## om-gate::policy::<impl Policy>::is_open  (none)
+## om-gate::policy::<impl Policy>::edge  (none)
+## om-gate::policy::<impl Policy>::class  (none)
+## om-gate::policy::<impl Policy>::principals  (none)
+## om-gate::policy::<impl Policy>::table  (none)
+## om-gate::policy::<impl Policy>::principal  (none)
+## om-gate::policy::<impl Policy>::encode  (none)
+## om-gate::policy::<impl Policy>::digest  (none)
+## om-gate::policy::decide
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/verify.rs from verify::visit_frames
+## om-gate::principals::FILE_HEADER
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals::MAX_FILE_BYTES
+crates/om-gate/src/principals.rs from principals::lines
+## om-gate::principals::MAX_FILE_BYTES
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals::<impl Principals>::read
+crates/om-gate/src/principals.rs from principals::standing
+## om-gate::principals::Principals
+crates/om-ares/src/main.rs from om-ares#bin=om-ares (crate root)
+crates/om-ares/src/root.rs from root
+crates/om-ares/src/root.rs from root::add
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::Config
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>::open_at_rate
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::of
+crates/om-gate/src/policy.rs from policy::<impl Policy>::names
+crates/om-gate/src/principals.rs from principals::<impl Principals>
+crates/om-gate/src/principals.rs from principals::<impl Principals>::read
+crates/om-gate/src/principals.rs from principals::<impl Principals>::parse x2
+crates/om-gate/src/verify.rs from verify
+crates/om-gate/src/verify.rs from verify::verify_log
+crates/om-gate/src/verify.rs from verify::verify_frames
+crates/om-gate/src/verify.rs from verify::visit_frames
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::served_by
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from served_words
+## om-gate::principals::<impl Principals>::read
+crates/om-ares/src/main.rs from runs
+crates/om-ares/src/main.rs from served
+crates/om-server/src/main.rs from <impl AuthArgs>::open
+crates/om-server/src/main.rs from auth_verify
+## om-gate::principals::<impl Principals>::parse
+crates/om-gate/src/principals.rs from principals::<impl Principals>::read
+## om-gate::principals::<impl Principals>::iter  (none)
+## om-gate::principals::TokenAt
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/principals.rs from principals::issue x4
+crates/om-gate/src/principals.rs from principals::add x5
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from Command::AuthIssue
+crates/om-server/src/main.rs from parse_auth_issue x2
+crates/om-server/src/main.rs from auth_issue x3
+## om-gate::principals::issue
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-server/src/main.rs from auth_issue
+## om-gate::route::MAX_CLASSES
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::checked
+crates/om-gate/src/route.rs from route::<impl RouteMask>::of
+crates/om-gate/src/route.rs from route::<impl RouteMask>::first
+crates/om-gate/src/route.rs from route::<impl RouteMask>::holds
+## om-gate::route::Route
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl Route for Class>
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit
+crates/om-gate/src/gate.rs from gate
+crates/om-gate/src/gate.rs from gate::<impl Recorded<C>>
+crates/om-gate/src/gate.rs from gate::<impl Admitted<C,R>>
+crates/om-gate/src/gate.rs from gate::<impl Spared<C>>
+crates/om-gate/src/gate.rs from gate::<impl fmt::Debug for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl PartialEq for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl Eq for Gate<C>>
+crates/om-gate/src/gate.rs from gate::<impl Gate<C>>
+crates/om-gate/src/lib.rs from om-gate (crate root)
+crates/om-gate/src/policy.rs from policy
+crates/om-gate/src/policy.rs from policy::<impl Policy>::of
+crates/om-gate/src/policy.rs from policy::<impl Policy>::open_to_all
+crates/om-gate/src/policy.rs from policy::<impl Policy>::made
+crates/om-gate/src/route.rs from route::Route::ALL
+crates/om-gate/src/route.rs from route::tag_of
+crates/om-gate/src/route.rs from route::<impl RouteMask>::of
+crates/om-server/src/auth.rs from auth
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>
+crates/om-server/src/edge_log.rs from edge_log
+## om-gate::verify::Verified
+crates/om-gate/src/verify.rs from verify::verify_log
+crates/om-gate/src/verify.rs from verify::verify_frames
+crates/om-gate/src/verify.rs from verify::visit_frames x2
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from auth_verify
+crates/om-server/src/main.rs from verified_words
+## om-gate::verify::verify_log
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from auth_verify
+## om-gate::verify::verify_frames
+crates/om-gate/src/verify.rs from verify::verify_log
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from auth_verify
+## om-gate::verify::visit_frames
+crates/om-gate/src/verify.rs from verify::verify_frames
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::served_by

@@ -13,9 +13,10 @@ use crate::wire::{refused, sha256};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::marker::PhantomData;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,28 +41,32 @@ impl RefusalRate {
     };
 }
 
-/// A verdict that is in the log of a gate of the edge `C`. Only
-/// [`Gate::check`] makes one:
+/// What [`Gate::check`] decided about one request of the edge `C`. Only the
+/// gate makes one:
 ///
 /// ```compile_fail,E0451
-/// use om_gate::{Recorded, Route, Verdict, Who};
-/// fn forged<C: Route>(decision: (u64, om_ir::digest::Digest32)) -> Recorded<C> {
-///     Recorded { decision, verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
+/// use om_gate::{Checked, Route, Verdict, Who};
+/// fn forged<C: Route>() -> Checked<C> {
+///     Checked { decision: None, verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Recorded<C> {
-    /// The number and the digest of its frame.
-    decision: (u64, Digest32),
+/// Not `Clone`: one frame admits one request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Checked<C> {
+    /// The number and the digest of its frame. `None`: counted and not
+    /// written, which no decision about a principal is.
+    decision: Option<(u64, Digest32)>,
     verdict: Verdict,
     who: Option<Arc<Principal>>,
     edge: PhantomData<C>,
 }
 
-impl<C: Route> Recorded<C> {
+impl<C: Route> Checked<C> {
     /// The number and the digest of its frame in the log. The digest covers
-    /// every frame before it.
-    pub fn decision(&self) -> (u64, Digest32) {
+    /// every frame before it. `None`: no frame was written, because the
+    /// caller showed no right credential and more such requests arrive than
+    /// are recorded.
+    pub fn decision(&self) -> Option<(u64, Digest32)> {
         self.decision
     }
 
@@ -71,7 +76,7 @@ impl<C: Route> Recorded<C> {
         match self.verdict {
             Verdict::Admit(_) => Ok(Admitted {
                 request,
-                decision: Some(self.decision),
+                decision: self.decision,
                 who: self.who,
                 edge: PhantomData,
             }),
@@ -129,48 +134,6 @@ impl<C: Route, R> Admitted<C, R> {
 
     pub fn into_request(self) -> R {
         self.request
-    }
-}
-
-/// What [`Gate::check`] did with one request.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Checked<C> {
-    /// Decided, and the decision is in the log.
-    Recorded(Recorded<C>),
-    /// Decided, counted and not written: the caller showed no right
-    /// credential, and more such requests arrive than are recorded.
-    Spared(Spared<C>),
-}
-
-/// A decision that was counted and not written. Only [`Gate::check`] makes
-/// one, and it is never about a principal:
-///
-/// ```compile_fail,E0451
-/// use om_gate::{Route, Spared};
-/// fn forged<C: Route>() -> Spared<C> {
-///     Spared { refused: None, edge: Default::default() }
-/// }
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Spared<C> {
-    /// `None`: the route is public and the caller anonymous.
-    refused: Option<DenyCause>,
-    edge: PhantomData<C>,
-}
-
-impl<C: Route> Spared<C> {
-    /// The request, if the route is public. Refused, the request is dropped
-    /// here with its body unread.
-    pub fn pass<R>(self, request: R) -> Result<Admitted<C, R>, DenyCause> {
-        match self.refused {
-            None => Ok(Admitted {
-                request,
-                decision: None,
-                who: None,
-                edge: PhantomData,
-            }),
-            Some(cause) => Err(cause),
-        }
     }
 }
 
@@ -236,14 +199,9 @@ impl Log {
     /// long as its frames. A log that was removed or cut under the server
     /// takes writes without an error.
     fn stands(&self) -> bool {
-        let Ok(there) = self.file.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        let named = std::os::unix::fs::MetadataExt::nlink(&there) > 0;
-        #[cfg(not(unix))]
-        let named = true;
-        !there.is_file() || (named && there.len() == self.len)
+        self.file
+            .metadata()
+            .is_ok_and(|there| there.nlink() > 0 && there.len() == self.len)
     }
 }
 
@@ -346,16 +304,12 @@ fn log_name_is_free(log: &Path) -> Result<(), OmError> {
     if named.len() != 0 {
         return Err(not_empty(log));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let mode = named.mode() & 0o7777;
-        if mode & 0o077 != 0 && om_private::user() == Some(named.uid()) {
-            return Err(stood_open(
-                log,
-                format_args!("the file can be read or written by other accounts (mode {mode:04o})"),
-            ));
-        }
+    let mode = named.mode() & 0o7777;
+    if mode & 0o077 != 0 && om_private::user() == Some(named.uid()) {
+        return Err(stood_open(
+            log,
+            format_args!("the file can be read or written by other accounts (mode {mode:04o})"),
+        ));
     }
     Ok(())
 }
@@ -380,7 +334,8 @@ impl<C: Route> Gate<C> {
     /// The gate of the edge `C` for `principals`. `log` must not exist, or
     /// must be an empty file of this account's that no other account has a
     /// right on (mode 0600), and nothing may stand at the name of its head.
-    /// The name is taken plain ([`plain_name`]). The header is written and
+    /// The name is taken plain ([`plain_name`]). The log is locked for as long
+    /// as the gate lives; its header, and the folder that holds its name, are
     /// synced before this returns. Refusals are recorded at
     /// [`RefusalRate::STATED`].
     pub fn open(principals: &Principals, log: &Path) -> Result<Gate<C>, OmError> {
@@ -446,6 +401,10 @@ impl<C: Route> Gate<C> {
         // the one that is written.
         log_name_is_free(log)?;
         let mut file = open_own_log(log)?;
+        // Held as long as the gate is, so of two that open one empty log at
+        // the same time only one writes a header.
+        file.try_lock()
+            .map_err(|e| say("cannot be locked; is another gate writing to it?", e.into()))?;
         let there = file
             .metadata()
             .map_err(|e| say("cannot read the log's size", e))?;
@@ -453,9 +412,24 @@ impl<C: Route> Gate<C> {
             return Err(not_empty(log));
         }
         let header = log_header(&policy);
-        file.write_all(&header)
+        let kept = file
+            .write_all(&header)
             .and_then(|()| file.sync_all())
-            .map_err(|e| say("cannot write the log's header", e))?;
+            .map_err(|e| say("cannot write the log's header", e))
+            .and_then(|()| {
+                om_private::sync_parent(log).map_err(|e| say("cannot sync the log's folder", e))
+            });
+        if let Err(why) = kept {
+            // Half a header would be refused by every later start; an empty
+            // file is taken.
+            return Err(match file.set_len(0) {
+                Ok(()) => why,
+                Err(e) => say(
+                    &format!("{why}; the file could not be emptied: remove it"),
+                    e,
+                ),
+            });
+        }
         Ok(Gate::over(policy, log, file, &header, rate))
     }
 
@@ -495,8 +469,8 @@ impl<C: Route> Gate<C> {
     /// stands in the log for this request, and the caller admits nothing.
     /// A decision about a principal is always written, and so is every one
     /// under an open policy. One about a caller who showed no right credential
-    /// is written only while the rate has room at `now` ([`Checked::Spared`]
-    /// otherwise).
+    /// is written only while the rate has room at `now`; otherwise it is
+    /// counted, and its [`Checked::decision`] is `None`.
     pub fn check(
         &self,
         route: C,
@@ -528,13 +502,12 @@ impl<C: Route> Gate<C> {
         }
         if who.is_none() && !self.policy.is_open() && !log.spare.take(now) {
             log.unrecorded = log.unrecorded.saturating_add(1);
-            return Ok(Checked::Spared(Spared {
-                refused: match verdict {
-                    Verdict::Deny(cause) => Some(cause),
-                    Verdict::Admit(_) => None,
-                },
+            return Ok(Checked {
+                decision: None,
+                verdict,
+                who,
                 edge: PhantomData,
-            }));
+            });
         }
         let seq = log.frames;
         let next = seq
@@ -568,12 +541,12 @@ impl<C: Route> Gate<C> {
         log.len += frame.len() as u64;
         log.frames = next;
         log.head = digest;
-        Ok(Checked::Recorded(Recorded {
-            decision: (seq, digest),
+        Ok(Checked {
+            decision: Some((seq, digest)),
             verdict,
             who,
             edge: PhantomData,
-        }))
+        })
     }
 
     /// The rate at which decisions about callers with no right credential
@@ -596,50 +569,40 @@ impl<C: Route> Gate<C> {
         (log.frames, log.head)
     }
 
-    /// Shuts the gate, syncs the log and writes its head, in hex, beside it.
-    /// A request that still arrives is refused, so the head stays the last
-    /// decision's. A log that is no longer this gate's, or no longer stands
-    /// under its name (a rotation moves it), gets no head and is an error.
+    /// Shuts the gate, syncs the log and writes its head, in hex, to a new
+    /// file beside it (mode 0600, whole or not at all unless the process is
+    /// killed part way). A request that still arrives is refused, so the
+    /// head stays the last decision's. A log that is no longer this gate's,
+    /// or no longer stands under its name (a rotation moves it), gets no
+    /// head and is an error. Every error says the count and the head.
     pub fn finish(&self) -> Result<(u64, Digest32), OmError> {
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         log.shut = Some("the server is stopping and the log is closed");
-        let path = head_path(&self.path);
-        if !log.stands() || !same_file(&log.file, &self.path) {
-            return Err(refused(format_args!(
-                "{}: {NOT_OURS}, or moved; no head is written for it. It had {} decisions and \
-                 ended at {}",
-                self.path.display(),
+        let no_head = |at: &Path, why: &dyn fmt::Display| {
+            refused(format_args!(
+                "{}: {why}. It had {} decisions and ended at {}",
+                at.display(),
                 log.frames,
                 log.head
-            )));
+            ))
+        };
+        if !log.stands() || !same_file(&log.file, &self.path) {
+            let why = format!("{NOT_OURS}, or moved; no head is written for it");
+            return Err(no_head(&self.path, &why));
         }
-        let written = log.file.sync_all().and_then(|()| {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)?;
-            writeln!(f, "{}", log.head)?;
-            f.sync_all()
-        });
-        written.map_err(|e| refused(format_args!("{}: {e}", path.display())))?;
+        log.file.sync_all().map_err(|e| no_head(&self.path, &e))?;
+        let head = head_path(&self.path);
+        om_private::write_new_own(&head, format!("{}\n", log.head).as_bytes())
+            .map_err(|e| no_head(&head, &e))?;
         Ok((log.frames, log.head))
     }
 }
 
 /// Whether `path` names the open file.
 fn same_file(file: &File, path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let id = |m: std::fs::Metadata| (m.dev(), m.ino());
-        let there = std::fs::metadata(path).map(id).ok();
-        there.is_some() && there == file.metadata().map(id).ok()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = file;
-        path.exists()
-    }
+    let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+    let there = std::fs::metadata(path).map(id).ok();
+    there.is_some() && there == file.metadata().map(id).ok()
 }
 
 #[cfg(test)]

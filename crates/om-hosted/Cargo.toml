@@ -21,6 +21,8 @@ edge = ["om-memory/edge"]
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The queue, the cursor and the sent bodies are this account's own.
+om-private = { path = "../om-private" }
 # The strict JSON reader and writer of the harness's edge crates, shared so the
 # harness has one JSON implementation at its edges (ONE_MIND.md §3.2).
 om-json = { path = "../om-json" }

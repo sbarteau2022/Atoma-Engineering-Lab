@@ -1089,6 +1089,13 @@ const HEAD: [libc::sock_filter; 13] = [
     errno(libc::EPERM),
 ];
 
+#[cfg(not(target_arch = "s390x"))]
+const KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+/// libc has no name for it on s390x, where only the crates above are checked
+/// (`scripts/verify/crate_bits.sh`); no filter is set there.
+#[cfg(target_arch = "s390x")]
+const KEXEC_FILE_LOAD: libc::c_long = 381;
+
 /// The calls that administer a machine or watch the kernel at work, which no
 /// ordinary command makes: they fail with EPERM, what the kernel says itself
 /// to most of them from a process without capabilities, and are refused here
@@ -1131,7 +1138,7 @@ const ADMINISTRATION: [libc::c_long; if cfg!(target_arch = "x86_64") { 34 } else
     libc::SYS_finit_module,
     libc::SYS_delete_module,
     libc::SYS_kexec_load,
-    libc::SYS_kexec_file_load,
+    KEXEC_FILE_LOAD,
     // The machine's disks, clock and power.
     libc::SYS_quotactl,
     libc::SYS_quotactl_fd,

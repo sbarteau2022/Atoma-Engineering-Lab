@@ -1,0 +1,6 @@
+om-seal, independent review 1 (2026-12-28).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+One review looked at crates 11 to 13 together: evidence/crate-audit/om-private/review-1.txt.
+
+CERTIFIED: PR 322 at 022af912cca210d72822e32a5f1218c15acb299427b78c0b9115ab4dab6c5a07
+By Stewart, 2026-12-28, on a decision card in the project thread ("Certify, merge when checks pass").

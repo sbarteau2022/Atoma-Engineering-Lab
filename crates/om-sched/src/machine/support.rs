@@ -19,6 +19,8 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: None,
+        resume_value: false,
+        byte_budget: None,
         page_tokens: 4,
         page_count: 32,
         snapshot_count: 8,

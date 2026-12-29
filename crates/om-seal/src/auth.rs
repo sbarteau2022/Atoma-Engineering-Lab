@@ -39,15 +39,15 @@
 
 use aws_lc_rs::rand::SecureRandom;
 use aws_lc_rs::signature::{
-    EcdsaKeyPair, Ed25519KeyPair, KeyPair, PqdsaKeyPair, UnparsedPublicKey,
-    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED,
-    ECDSA_P384_SHA384_FIXED_SIGNING, ED25519, ML_DSA_65, ML_DSA_65_SIGNING,
+    EcdsaKeyPair, EcdsaSigningAlgorithm, Ed25519KeyPair, KeyPair, PqdsaKeyPair, UnparsedPublicKey,
+    VerificationAlgorithm, ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING,
+    ECDSA_P384_SHA384_FIXED, ECDSA_P384_SHA384_FIXED_SIGNING, ED25519, ML_DSA_65,
+    ML_DSA_65_SIGNING,
 };
-use om_ir::digest::Digest32;
+use om_ir::digest::{hex, Digest32};
 use om_ir::OmError;
-use sha2::{Digest, Sha256};
 
-use crate::AuthEntry;
+use crate::{sha, AuthEntry};
 
 pub const ALG_ECDSA_P256_SHA256: u16 = 1;
 pub const ALG_ED25519: u16 = 2;
@@ -57,37 +57,79 @@ pub const ALG_HMAC_SHA256: u16 = 16;
 
 const MESSAGE_DOMAIN: &[u8] = b"om-seal-auth-v1";
 /// The fewest bytes of an HMAC key: the hash's output (RFC 2104 section 3).
-pub const HMAC_MIN_KEY: usize = 32;
+const HMAC_MIN_KEY: usize = 32;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("seal.auth: {what} ({detail})"))
 }
 
-/// The signature length of a known algorithm; `None` for any other number.
-pub fn signature_len(alg: u16) -> Option<usize> {
-    match alg {
-        ALG_ECDSA_P256_SHA256 | ALG_ED25519 => Some(64),
-        ALG_ML_DSA_65 => Some(3309),
-        ALG_ECDSA_P384_SHA384 => Some(96),
-        ALG_HMAC_SHA256 => Some(32),
-        _ => None,
+/// What an algorithm number is made of.
+enum Primitive {
+    Ecdsa(
+        &'static dyn VerificationAlgorithm,
+        &'static EcdsaSigningAlgorithm,
+    ),
+    Ed25519,
+    MlDsa65,
+    Hmac,
+}
+
+impl Primitive {
+    /// What checks a public key's signature; `None` for HMAC.
+    fn verification(&self) -> Option<&'static dyn VerificationAlgorithm> {
+        match self {
+            Primitive::Ecdsa(v, _) => Some(*v),
+            Primitive::Ed25519 => Some(&ED25519),
+            Primitive::MlDsa65 => Some(&ML_DSA_65),
+            Primitive::Hmac => None,
+        }
     }
 }
 
-/// The algorithm's name as §8.4.48.1 gives it.
-pub fn alg_name(alg: u16) -> &'static str {
-    match alg {
-        ALG_ECDSA_P256_SHA256 => "ECDSA P-256 SHA-256",
-        ALG_ED25519 => "Ed25519",
-        ALG_ML_DSA_65 => "ML-DSA-65",
-        ALG_ECDSA_P384_SHA384 => "ECDSA P-384 SHA-384",
-        ALG_HMAC_SHA256 => "HMAC-SHA-256",
-        _ => "unknown",
-    }
+struct Algorithm {
+    number: u16,
+    /// As §8.4.48.1 gives it.
+    name: &'static str,
+    signature_len: usize,
+    primitive: Primitive,
 }
 
-fn known(alg: u16) -> Result<usize, OmError> {
-    signature_len(alg).ok_or_else(|| {
+/// The table of §8.4.48.1: a number that is not here is no algorithm.
+static ALGORITHMS: [Algorithm; 5] = [
+    Algorithm {
+        number: ALG_ECDSA_P256_SHA256,
+        name: "ECDSA P-256 SHA-256",
+        signature_len: 64,
+        primitive: Primitive::Ecdsa(&ECDSA_P256_SHA256_FIXED, &ECDSA_P256_SHA256_FIXED_SIGNING),
+    },
+    Algorithm {
+        number: ALG_ED25519,
+        name: "Ed25519",
+        signature_len: 64,
+        primitive: Primitive::Ed25519,
+    },
+    Algorithm {
+        number: ALG_ML_DSA_65,
+        name: "ML-DSA-65",
+        signature_len: 3309,
+        primitive: Primitive::MlDsa65,
+    },
+    Algorithm {
+        number: ALG_ECDSA_P384_SHA384,
+        name: "ECDSA P-384 SHA-384",
+        signature_len: 96,
+        primitive: Primitive::Ecdsa(&ECDSA_P384_SHA384_FIXED, &ECDSA_P384_SHA384_FIXED_SIGNING),
+    },
+    Algorithm {
+        number: ALG_HMAC_SHA256,
+        name: "HMAC-SHA-256",
+        signature_len: 32,
+        primitive: Primitive::Hmac,
+    },
+];
+
+fn algorithm(alg: u16) -> Result<&'static Algorithm, OmError> {
+    ALGORITHMS.iter().find(|a| a.number == alg).ok_or_else(|| {
         refuse(
             "an algorithm number that is not in §8.4.48.1's table; none is skipped",
             format!("alg={alg}"),
@@ -95,34 +137,39 @@ fn known(alg: u16) -> Result<usize, OmError> {
     })
 }
 
-fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    for p in parts {
-        h.update(p);
-    }
-    h.finalize().into()
+/// The algorithm's name; a number outside the table is refused.
+pub fn alg_name(alg: u16) -> Result<&'static str, OmError> {
+    algorithm(alg).map(|a| a.name)
+}
+
+/// Overwrites a secret the program holds. Copies the library made of it are
+/// the library's.
+pub fn wipe(secret: &mut [u8]) {
+    secret.fill(0);
+    // The bytes are read after the fill, so it is not optimised away.
+    std::hint::black_box(secret);
 }
 
 /// What an entry signs: SHA-256(`"om-seal-auth-v1"` 0x00 alg:u16le key_id
 /// body_digest).
-pub fn message(alg: u16, key_id: &[u8; 32], body: Digest32) -> [u8; 32] {
-    sha256(&[MESSAGE_DOMAIN, &[0], &alg.to_le_bytes(), key_id, &body.0])
+fn message(alg: u16, key_id: &[u8; 32], body: Digest32) -> [u8; 32] {
+    sha(&[MESSAGE_DOMAIN, &[0], &alg.to_le_bytes(), key_id, &body.0]).0
 }
 
 /// The `key_id` of a public key: SHA-256 of its bytes.
 pub fn public_key_id(public: &[u8]) -> [u8; 32] {
-    sha256(&[public])
+    sha(&[public]).0
 }
 
 /// The `key_id` of an HMAC key: SHA-256 of its name. Refuses an empty name.
-pub fn hmac_key_id(name: &str) -> Result<[u8; 32], OmError> {
+fn hmac_key_id(name: &str) -> Result<[u8; 32], OmError> {
     if name.is_empty() {
         return Err(refuse(
             "an HMAC key needs a name; its id is the name's digest",
             "name=\"\"",
         ));
     }
-    Ok(sha256(&[name.as_bytes()]))
+    Ok(sha(&[name.as_bytes()]).0)
 }
 
 /// A key a verifier trusts: a public key, or an HMAC key with its name.
@@ -133,16 +180,26 @@ pub struct TrustedKey {
     key: Vec<u8>,
 }
 
+/// A key's number, name and id, never its bytes: an HMAC key is a secret.
+fn debug_key(
+    f: &mut std::fmt::Formatter<'_>,
+    what: &str,
+    alg: u16,
+    key_id: &[u8; 32],
+) -> std::fmt::Result {
+    let name = alg_name(alg).map_err(|_| std::fmt::Error)?;
+    write!(f, "{what}(alg={alg} {name}, key_id={})", hex(key_id))
+}
+
 impl std::fmt::Debug for TrustedKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // An HMAC key is a secret: its bytes are never printed.
-        write!(
-            f,
-            "TrustedKey(alg={} {}, key_id={})",
-            self.alg,
-            alg_name(self.alg),
-            om_ir::digest::hex(&self.key_id)
-        )
+        debug_key(f, "TrustedKey", self.alg, &self.key_id)
+    }
+}
+
+impl Drop for TrustedKey {
+    fn drop(&mut self) {
+        wipe(&mut self.key);
     }
 }
 
@@ -151,28 +208,21 @@ impl TrustedKey {
     /// [`TrustedKey::hmac`]), an unknown number and a key the algorithm
     /// cannot parse.
     pub fn public(alg: u16, public: &[u8]) -> Result<TrustedKey, OmError> {
-        known(alg)?;
-        if alg == ALG_HMAC_SHA256 {
+        let a = algorithm(alg)?;
+        let Some(verification) = a.primitive.verification() else {
             return Err(refuse(
                 "an HMAC key is a shared secret, trusted by name with its bytes",
                 "alg=16",
             ));
-        }
-        // A key that does not parse is refused here, not at the first check.
-        let parsed = match alg {
-            ALG_ECDSA_P256_SHA256 => UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public)
-                .parse()
-                .is_ok(),
-            ALG_ECDSA_P384_SHA384 => UnparsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, public)
-                .parse()
-                .is_ok(),
-            ALG_ED25519 => UnparsedPublicKey::new(&ED25519, public).parse().is_ok(),
-            _ => UnparsedPublicKey::new(&ML_DSA_65, public).parse().is_ok(),
         };
-        if !parsed {
+        // A key that does not parse is refused here, not at the first check.
+        if UnparsedPublicKey::new(verification, public)
+            .parse()
+            .is_err()
+        {
             return Err(refuse(
                 "the public key does not parse for its algorithm",
-                format!("alg={alg} {}, bytes={}", alg_name(alg), public.len()),
+                format!("alg={alg} {}, bytes={}", a.name, public.len()),
             ));
         }
         Ok(TrustedKey {
@@ -211,6 +261,18 @@ enum Inner {
     Hmac(aws_lc_rs::hmac::Key),
 }
 
+impl Inner {
+    /// The public key's bytes; none for HMAC.
+    fn public(&self) -> &[u8] {
+        match self {
+            Inner::Ecdsa(k) => k.public_key().as_ref(),
+            Inner::Ed25519(k) => k.public_key().as_ref(),
+            Inner::MlDsa(k) => k.public_key().as_ref(),
+            Inner::Hmac(_) => &[],
+        }
+    }
+}
+
 /// A private key loaded to sign: its algorithm, its `key_id` and the key.
 pub struct Signer {
     pub alg: u16,
@@ -220,13 +282,7 @@ pub struct Signer {
 
 impl std::fmt::Debug for Signer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Signer(alg={} {}, key_id={})",
-            self.alg,
-            alg_name(self.alg),
-            om_ir::digest::hex(&self.key_id)
-        )
+        debug_key(f, "Signer", self.alg, &self.key_id)
     }
 }
 
@@ -236,43 +292,30 @@ impl Signer {
     /// unknown number, a document that is not a key of that algorithm, a
     /// short HMAC key, and a name given or missing where it does not belong.
     pub fn load(alg: u16, private: &[u8], name: Option<&str>) -> Result<Signer, OmError> {
-        known(alg)?;
+        let a = algorithm(alg)?;
         let rejected = |e: aws_lc_rs::error::KeyRejected| {
             refuse(
                 "the private key is not a PKCS#8 key of its algorithm",
-                format!("alg={alg} {}, why={e}", alg_name(alg)),
+                format!("alg={alg} {}, why={e}", a.name),
             )
         };
-        if alg != ALG_HMAC_SHA256 && name.is_some() {
+        if !matches!(a.primitive, Primitive::Hmac) && name.is_some() {
             return Err(refuse(
                 "a key name is for HMAC only; a public key's id is its digest",
                 format!("alg={alg}"),
             ));
         }
-        let (inner, public): (Inner, Vec<u8>) = match alg {
-            ALG_ECDSA_P256_SHA256 => {
-                let k = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, private)
-                    .map_err(rejected)?;
-                let p = k.public_key().as_ref().to_vec();
-                (Inner::Ecdsa(k), p)
+        let inner = match a.primitive {
+            Primitive::Ecdsa(_, signing) => {
+                Inner::Ecdsa(EcdsaKeyPair::from_pkcs8(signing, private).map_err(rejected)?)
             }
-            ALG_ECDSA_P384_SHA384 => {
-                let k = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, private)
-                    .map_err(rejected)?;
-                let p = k.public_key().as_ref().to_vec();
-                (Inner::Ecdsa(k), p)
+            Primitive::Ed25519 => {
+                Inner::Ed25519(Ed25519KeyPair::from_pkcs8(private).map_err(rejected)?)
             }
-            ALG_ED25519 => {
-                let k = Ed25519KeyPair::from_pkcs8(private).map_err(rejected)?;
-                let p = k.public_key().as_ref().to_vec();
-                (Inner::Ed25519(k), p)
-            }
-            ALG_ML_DSA_65 => {
-                let k = PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, private).map_err(rejected)?;
-                let p = k.public_key().as_ref().to_vec();
-                (Inner::MlDsa(k), p)
-            }
-            _ => {
+            Primitive::MlDsa65 => Inner::MlDsa(
+                PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, private).map_err(rejected)?,
+            ),
+            Primitive::Hmac => {
                 let name = name.ok_or_else(|| {
                     refuse(
                         "an HMAC key needs a name; its id is the name's digest",
@@ -280,10 +323,9 @@ impl Signer {
                     )
                 })?;
                 check_hmac_len(private)?;
-                let key_id = hmac_key_id(name)?;
                 return Ok(Signer {
                     alg,
-                    key_id,
+                    key_id: hmac_key_id(name)?,
                     inner: Inner::Hmac(aws_lc_rs::hmac::Key::new(
                         aws_lc_rs::hmac::HMAC_SHA256,
                         private,
@@ -293,7 +335,7 @@ impl Signer {
         };
         Ok(Signer {
             alg,
-            key_id: public_key_id(&public),
+            key_id: public_key_id(inner.public()),
             inner,
         })
     }
@@ -310,14 +352,14 @@ impl Signer {
                 .to_vec(),
             Inner::Ed25519(k) => k.sign(&m).as_ref().to_vec(),
             Inner::MlDsa(k) => {
-                let mut sig = vec![0u8; 3309];
+                let mut sig = vec![0u8; algorithm(self.alg)?.signature_len];
                 let n = k.sign(&m, &mut sig).map_err(failed)?;
                 sig.truncate(n);
                 sig
             }
             Inner::Hmac(k) => aws_lc_rs::hmac::sign(k, &m).as_ref().to_vec(),
         };
-        let want = known(self.alg)?;
+        let want = algorithm(self.alg)?.signature_len;
         if bytes.len() != want {
             return Err(refuse(
                 "the library's signature is not the table's length",
@@ -335,103 +377,70 @@ impl Signer {
 /// A new private key of `alg`, and what a verifier trusts it by: the public
 /// key's bytes for 1 to 4, nothing for HMAC (the secret itself is shared).
 pub fn keygen(alg: u16) -> Result<(Vec<u8>, Vec<u8>), OmError> {
-    known(alg)?;
+    let a = algorithm(alg)?;
     let failed = |_| refuse("the library could not make a key", format!("alg={alg}"));
     let rng = aws_lc_rs::rand::SystemRandom::new();
-    let private = match alg {
-        ALG_ECDSA_P256_SHA256 => {
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
-                .map_err(failed)?
-                .as_ref()
-                .to_vec()
-        }
-        ALG_ECDSA_P384_SHA384 => {
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &rng)
-                .map_err(failed)?
-                .as_ref()
-                .to_vec()
-        }
-        ALG_ED25519 => Ed25519KeyPair::generate_pkcs8(&rng)
+    let private = match a.primitive {
+        Primitive::Ecdsa(_, signing) => EcdsaKeyPair::generate_pkcs8(signing, &rng)
             .map_err(failed)?
             .as_ref()
             .to_vec(),
-        ALG_ML_DSA_65 => PqdsaKeyPair::generate(&ML_DSA_65_SIGNING)
+        Primitive::Ed25519 => Ed25519KeyPair::generate_pkcs8(&rng)
+            .map_err(failed)?
+            .as_ref()
+            .to_vec(),
+        Primitive::MlDsa65 => PqdsaKeyPair::generate(&ML_DSA_65_SIGNING)
             .map_err(failed)?
             .to_pkcs8v1()
             .map_err(failed)?
             .as_ref()
             .to_vec(),
-        _ => {
+        Primitive::Hmac => {
             let mut k = vec![0u8; HMAC_MIN_KEY];
             rng.fill(&mut k).map_err(failed)?;
             return Ok((k, Vec::new()));
         }
     };
-    let public = match alg {
-        ALG_ECDSA_P256_SHA256 => {
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &private)
-                .map(|k| k.public_key().as_ref().to_vec())
-        }
-        ALG_ECDSA_P384_SHA384 => {
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &private)
-                .map(|k| k.public_key().as_ref().to_vec())
-        }
-        ALG_ED25519 => {
-            Ed25519KeyPair::from_pkcs8(&private).map(|k| k.public_key().as_ref().to_vec())
-        }
-        _ => PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, &private)
-            .map(|k| k.public_key().as_ref().to_vec()),
-    }
-    .map_err(|e| {
-        refuse(
-            "a key just made does not load",
-            format!("alg={alg}, why={e}"),
-        )
-    })?;
+    let public = Signer::load(alg, &private, None)?.inner.public().to_vec();
     Ok((private, public))
 }
 
 /// Checks one entry over `body` against the keys the caller trusts. Refuses
 /// an unknown number, a length that is not the table's, a key the caller
 /// does not trust (by algorithm and id), and a signature that does not hold.
-pub fn check(entry: &AuthEntry, body: Digest32, trusted: &[TrustedKey]) -> Result<(), OmError> {
-    let want = known(entry.alg)?;
-    let id = om_ir::digest::hex(&entry.key_id);
-    if entry.bytes.len() != want {
+pub(crate) fn check(
+    entry: &AuthEntry,
+    body: Digest32,
+    trusted: &[TrustedKey],
+) -> Result<(), OmError> {
+    let a = algorithm(entry.alg)?;
+    let (alg, name) = (entry.alg, a.name);
+    let id = hex(&entry.key_id);
+    if entry.bytes.len() != a.signature_len {
         return Err(refuse(
             "a signature of another length than its algorithm's",
             format!(
-                "alg={} {}, bytes={}, table={want}",
-                entry.alg,
-                alg_name(entry.alg),
-                entry.bytes.len()
+                "alg={alg} {name}, bytes={}, table={}",
+                entry.bytes.len(),
+                a.signature_len
             ),
         ));
     }
     let key = trusted
         .iter()
-        .find(|k| k.alg == entry.alg && k.key_id == entry.key_id)
+        .find(|k| k.alg == alg && k.key_id == entry.key_id)
         .ok_or_else(|| {
             refuse(
                 "a signature by a key the caller does not trust; none is skipped",
-                format!("alg={} {}, key_id={id}", entry.alg, alg_name(entry.alg)),
+                format!("alg={alg} {name}, key_id={id}"),
             )
         })?;
-    let m = message(entry.alg, &entry.key_id, body);
-    let held = match entry.alg {
-        ALG_ECDSA_P256_SHA256 => UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key.key)
+    let m = message(alg, &entry.key_id, body);
+    let held = match a.primitive.verification() {
+        Some(v) => UnparsedPublicKey::new(v, &key.key)
             .verify(&m, &entry.bytes)
             .is_ok(),
-        ALG_ECDSA_P384_SHA384 => UnparsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, &key.key)
-            .verify(&m, &entry.bytes)
-            .is_ok(),
-        ALG_ED25519 => UnparsedPublicKey::new(&ED25519, &key.key)
-            .verify(&m, &entry.bytes)
-            .is_ok(),
-        ALG_ML_DSA_65 => UnparsedPublicKey::new(&ML_DSA_65, &key.key)
-            .verify(&m, &entry.bytes)
-            .is_ok(),
-        _ => aws_lc_rs::hmac::verify(
+        None => aws_lc_rs::hmac::verify(
             &aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &key.key),
             &m,
             &entry.bytes,
@@ -441,8 +450,11 @@ pub fn check(entry: &AuthEntry, body: Digest32, trusted: &[TrustedKey]) -> Resul
     if !held {
         return Err(refuse(
             "a signature that does not hold over this seal's body",
-            format!("alg={} {}, key_id={id}", entry.alg, alg_name(entry.alg)),
+            format!("alg={alg} {name}, key_id={id}"),
         ));
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

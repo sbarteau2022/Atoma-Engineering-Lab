@@ -9,10 +9,11 @@
 
 use crate::decision::{DecisionBody, Presented};
 use crate::gate::{LOG_MAGIC, LOG_VERSION};
-use crate::policy::Policy;
+use crate::policy::{decide, Policy};
 use crate::principals::Principals;
-use crate::wire::{refused, refused_in, sha256, Reader};
+use crate::wire::{bad, head, reader, refused, refused_in, sha256};
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 
 /// What a log that verified says.
@@ -62,25 +63,20 @@ pub fn visit_frames(
     given: Option<&Principals>,
     mut visit: impl FnMut(&DecisionBody, Digest32),
 ) -> Result<Verified, OmError> {
-    let mut r = Reader::new(bytes, 0);
-    r.magic(LOG_MAGIC, "log")?;
-    r.version(LOG_VERSION, "log")?;
-    let len = r.u32()? as usize;
-    let at = r.at;
-    let policy = Policy::decode_at(r.take(len)?, at)?;
+    let mut r = reader(bytes, 0);
+    head(&mut r, LOG_MAGIC, LOG_VERSION, "log")?;
+    let len = r.u32("policy length")? as usize;
+    let at = r.at();
+    let policy = Policy::decode_at(r.take(len, "policy")?, at)?;
     let digest = policy.digest();
-    let mut last = sha256(&bytes[..r.at]);
+    let mut last = sha256(&bytes[..r.at()]);
     let mut frames = 0;
-    while !r.done() {
-        let at = r.at;
+    while r.remaining() > 0 {
+        let at = r.at();
         let (d, named) = frame(&mut r, frames, policy.classes())?;
-        let bad = |what: &str| {
-            Err(refused(format_args!(
-                "frame {frames}: {what} (offset={at})"
-            )))
-        };
+        let no = |what: &str| Err(bad(format_args!("frame {frames}: {what}"), at));
         if d.seq != frames || d.prev != last {
-            return bad(match frames {
+            return no(match frames {
                 0 => {
                     "it does not follow the log's header: one of the two was changed, or \
                      it is not the first frame"
@@ -89,13 +85,13 @@ pub fn visit_frames(
             });
         }
         if d.policy != digest {
-            return bad("it was decided under another policy");
+            return no("it was decided under another policy");
         }
         if policy.is_public(d.route) != (d.shown == Presented::Unread) {
-            return bad("what it read does not fit its route");
+            return no("what it read does not fit its route");
         }
-        if crate::decide(&policy, d.route, &d.shown) != d.verdict {
-            return bad("its verdict is not what the policy decides");
+        if decide(&policy, d.route, &d.shown) != d.verdict {
+            return no("its verdict is not what the policy decides");
         }
         visit(&d, named);
         last = named;
@@ -124,14 +120,14 @@ fn frame(
     seq: u64,
     classes: usize,
 ) -> Result<(DecisionBody, Digest32), OmError> {
-    let start = r.at;
+    let start = r.at();
     let mut read = || {
-        let len = r.u32()? as usize;
-        let at = r.at;
-        let body = r.take(len)?;
-        let named = r.digest()?;
+        let len = r.u32("frame length")? as usize;
+        let at = r.at();
+        let body = r.take(len, "frame body")?;
+        let named = r.digest("frame digest")?;
         if sha256(body) != named {
-            return Err(r.bad("its digest is not its body's", start));
+            return Err(bad("its digest is not its body's", start));
         }
         Ok((DecisionBody::decode_at(body, at, classes)?, named))
     };

@@ -1,0 +1,34 @@
+om-edge: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 022af912. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 14 to 16 was finished (evidence/crate-audit/om-hosted/review-1.txt). What was fixed after it was
+checked by tests and planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. Every field at its least, its most and one past it, one connection of each protocol: 0 panics.
+A2  HOLDS. A sample of 28 faults in admit.rs, listen.rs and request.rs: all 28 passed the crate's own tests before the new ones.
+A3  HOLDS. 64 faults planted, none unnoticed.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+EDG-1   an accept that fails is said with a macro that panics when    written without a panic, and a fault that lasts is said once
+        nobody reads standard error: the listener ends
+EDG-2   the caller got the whole text of a gate log's fault: a path    the caller gets the fact, the operator the text
+EDG-3   admit, listen and request had no test of their own             they have
+EDG-4   the text spoke of om-server                                   of the crate
+EDG-5   three helpers and a macro column for one conversion            one conversion
+EDG-6   a header list limit of 1 byte passed the check and then no     the least is 1,024
+        HTTP/2 request was served
+EDG-7   a lasting log fault was said again after a refusal that        once for each time it starts
+        writes nothing (found by the review)
+
+BYTES: the limits' names and stated values, every status, code and header are as on main.
+SIZE: src 730 lines on main, 627 now.
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none).
+All 20 tests pass on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-edge).
+
+TESTS: 20 pass. It had 3 on main, all of the limits.
+LIMITS, stated: one header field and clocks of one millisecond pass the check; each serves, if narrowly.

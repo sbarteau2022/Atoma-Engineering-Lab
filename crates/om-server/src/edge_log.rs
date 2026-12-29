@@ -56,7 +56,7 @@
 //! number: no log of it was ever kept.
 //!
 //! The nonce is 32 bytes of the operating system's random source
-//! (`/dev/urandom`, which must open as a character device); a host without
+//! (`om_private::random_32`); a host without
 //! one refuses to start by name rather than invent an id. No key is derived
 //! from the id: it names a record, it proves nothing.
 //!

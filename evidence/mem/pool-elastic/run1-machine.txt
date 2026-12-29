@@ -1,0 +1,9 @@
+commit=8314927550ed06cb799972724edae3dc89230eb56ebf45656153868b4c3cfbe5
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+16384

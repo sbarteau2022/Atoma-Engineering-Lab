@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+om-jail = { path = "../om-jail" }
 om-json = { path = "../om-json" }
 sha2 = "0.10.9"
 
