@@ -41,21 +41,21 @@ def data_split(data, start, end):
     return result
 
 
-def examples(sessions):
-    table = Memory(V)
+def examples(sessions, vocab=V):
+    table = Memory(vocab)
     for corpus, sid, ids in sessions:
         if sid == 1:
-            table = Memory(V)
+            table = Memory(vocab)
         table.reset_session()
         for i in range(1, len(ids)):
-            x = ([V] * WINDOW + ids[:i])[-WINDOW:]
+            x = ([vocab] * WINDOW + ids[:i])[-WINDOW:]
             yield x, table.read(x), ids[i]
             table.observe(x, ids[i])
 
 
-def fit(kind, use_memory, args, train):
+def fit(kind, use_memory, args, train, vocab=V):
     torch.manual_seed(args.seed)
-    net = Model(V, kind, args.width, DEPTH)
+    net = Model(vocab, kind, args.width, DEPTH)
     opt = torch.optim.AdamW(net.parameters(), lr=0.002)
     tokens, memory, labels = train
     for _ in range(args.epochs):
@@ -72,8 +72,8 @@ def fit(kind, use_memory, args, train):
     return net.eval()
 
 
-def tensor_data(sessions):
-    xs, mem, ys = zip(*examples(sessions))
+def tensor_data(sessions, vocab=V):
+    xs, mem, ys = zip(*examples(sessions, vocab))
     return torch.tensor(xs), torch.stack(mem), torch.tensor(ys)
 
 
@@ -83,12 +83,13 @@ def nll(logits, y):
 
 @torch.inference_mode()
 def evaluate(net, sessions, arm, args, quotas=None):
+    vocab = net.embedding.num_embeddings - 1
     name, _, use_memory, adaptive, credit = arm
     results = []
     last = None
     for corpus, sid, ids in sessions:
         if last != corpus:
-            table = Memory(V)
+            table = Memory(vocab)
             last = corpus
         table.reset_session()
         before = table.evicted
@@ -98,7 +99,7 @@ def evaluate(net, sessions, arm, args, quotas=None):
         loss = credit_sum = 0.0
         clock = time.perf_counter_ns()
         for i in range(1, steps + 1):
-            prefix = ([V] * WINDOW + ids[:i])[-WINDOW:]
+            prefix = ([vocab] * WINDOW + ids[:i])[-WINDOW:]
             x = torch.tensor([prefix])
             m = table.read(prefix)[None] if use_memory else None
             h, early, gate = net.first(x, m)
