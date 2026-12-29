@@ -725,3 +725,65 @@ fn a_panic_in_a_search_is_a_refusal_and_the_shard_is_not_used_again() {
     let err = memory.len().unwrap_err();
     assert!(message(&err).contains("not used again"), "{err:?}");
 }
+
+#[test]
+fn ids_the_identity_and_the_memory_print_what_they_are() {
+    let dir = TempDir::new("printing");
+    let memory = open(dir.path()).unwrap();
+    let id = EntryId([0xab; 16]);
+    assert_eq!(id.to_string(), "ab".repeat(16));
+    assert_eq!(format!("{id:?}"), format!("EntryId({id})"));
+    let identity = memory.identity();
+    assert_eq!(format!("{identity:?}"), format!("Identity({identity})"));
+    assert_eq!(format!("{memory:?}"), format!("Memory({identity})"));
+    assert_eq!(om_memory::MAX_SUMMARY_BYTES, 65_536);
+}
+
+#[test]
+fn emptiness_and_a_small_shard_with_nothing_to_optimize_are_said() {
+    let dir = TempDir::new("empty-says");
+    let mut memory = open(dir.path()).unwrap();
+    assert!(memory.is_empty().unwrap());
+    memory.commit(&entry(1, 1)).unwrap();
+    assert!(!memory.is_empty().unwrap());
+    assert!(!memory.optimize().unwrap());
+}
+
+#[test]
+fn an_identity_record_that_cannot_be_read_is_not_taken_for_none() {
+    let dir = TempDir::new("identity-unreadable");
+    std::fs::create_dir_all(dir.path().join(IDENTITY_FILE)).unwrap();
+    let err = open(dir.path()).unwrap_err();
+    assert!(message(&err).contains("cannot be read"), "{err:?}");
+}
+
+/// The identity record is this build's and the shard under it is not.
+#[test]
+fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
+    use qdrant_edge::{EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, Modifier};
+    let sparse = |modifier: Option<Modifier>| {
+        let params = EdgeSparseVectorParamsBuilder::new();
+        match modifier {
+            Some(m) => params.modifier(m).build(),
+            None => params.build(),
+        }
+    };
+    let text = om_memory::TEXT_VECTOR;
+    let wrong = [
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(None))
+            .build(),
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(Some(Modifier::Idf)))
+            .sparse_vector("another", sparse(None))
+            .build(),
+    ];
+    for config in wrong {
+        let dir = TempDir::new("wrong-config");
+        drop(open(dir.path()).unwrap());
+        let shard = dir.path().join(SHARD_DIR);
+        std::fs::remove_dir_all(&shard).unwrap();
+        drop(EdgeShard::new(&shard, config).unwrap());
+        assert!(open(dir.path()).is_err());
+    }
+}
