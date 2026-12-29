@@ -4,9 +4,11 @@
 //! answer the frozen block PR-INF-1-M1 names to the loss of R-035). No source
 //! file is carried.
 //!
-//! A step's receipt holds the digest of the recurrent state after it, tens of
-//! megabytes on a hybrid model, and every receipt is chained to the one
-//! before. [`LogWriter`] takes that work off the thread that drives the
+//! A step's receipt proves the recurrent state after it: by the digest of what
+//! its one token added, where the engine says that, else by the digest of the
+//! whole state, tens of megabytes on a hybrid model, which is also what the
+//! receipt of a request ends with (packet STATE-ADD). Every receipt is chained
+//! to the one before. [`LogWriter`] takes that work off the thread that drives the
 //! engine: the driver takes a lease on the state's arrays (packet RES) or,
 //! where the engine has only the snapshot's own memory, which the next step may
 //! reuse, a copy of its bytes, and hands that over with the rest of the receipt.
@@ -27,7 +29,8 @@
 //!   writer falls behind, the driver waits for it, so the states in memory
 //!   are at most `QUEUE + 2`: those queued, one whose digest the writer waits
 //!   for and one in the driver's hands. A state being digested is one of
-//!   these.
+//!   these. The driver also keeps the state after the last step of each live
+//!   request whose step was proven by what it added, for the request's end.
 //! - **State buffers come back.** Once a state is digested its buffer is
 //!   returned and [`LogWriter::buffer`] hands it out again, so the driver's
 //!   copy lands in memory that is already mapped (no allocation, zero-fill or
@@ -37,12 +40,11 @@
 use crate::journal::{CheckpointParts, Journal};
 use crate::policy::refuse;
 use crate::run::{RunCounts, RunHeads, RunManifest};
-use om_core::ir::{Reported, RequestMeasured, StepMeasured};
+use om_core::ir::{Reported, RequestMeasured, StateProof, StepMeasured};
 use om_core::{
     CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StateScheme, StepDraft,
 };
 use om_engine_sys::engine::StateLease;
-use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -54,17 +56,26 @@ pub(crate) const QUEUE: usize = 4;
 /// Four is the queue: no more states than that wait at once for long.
 const DIGESTERS: usize = 4;
 
-/// The state after a step, in the driver's hands.
+/// The state after a step, or what the step added to it, in the driver's
+/// hands.
 pub(crate) enum State {
     Copied(Vec<u8>),
     Leased(StateLease),
 }
 
-/// A state to digest, and where its digest goes.
+/// What a step's receipt is to prove of the state.
+pub(crate) enum Prove {
+    /// All of it.
+    Whole(State),
+    /// What the step added to it.
+    Added(State),
+}
+
+/// Bytes to digest, and where the digest goes.
 struct Job {
-    state: State,
+    prove: Prove,
     scheme: StateScheme,
-    to: SyncSender<Result<Digest32, OmError>>,
+    to: SyncSender<Result<StateProof, OmError>>,
 }
 
 enum Op {
@@ -74,12 +85,15 @@ enum Op {
         draft: Box<StepDraft>,
         /// The digest of the state after the step, once a digester has it;
         /// the writer puts it in the draft. `None` leaves the draft as it is.
-        state: Option<Receiver<Result<Digest32, OmError>>>,
+        state: Option<Receiver<Result<StateProof, OmError>>>,
         measured: StepMeasured,
     },
     Finish {
         request: u64,
         close: RequestClose,
+        /// The digest of the whole state after the request's last step, put
+        /// in the close; `None` leaves the close as it is.
+        end: Option<Receiver<Result<StateProof, OmError>>>,
         measured: RequestMeasured,
     },
     /// A copy of the log once everything sent before this is in it.
@@ -114,21 +128,27 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
     loop {
         // The lock is held while waiting for a job and not while digesting.
         // It cannot be poisoned by a digest, only by a panic in `recv`.
-        let Ok(Ok(Job { state, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
+        let Ok(Ok(Job { prove, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
             return;
         };
         // The state goes back before its digest is out, so a driver that has
         // seen the step in the log finds the buffer.
-        let digest = match state {
-            State::Copied(bytes) => {
+        let digest = match prove {
+            Prove::Added(State::Copied(bytes)) => {
+                Ok(StateProof::Added(identity.tag_state_update(&[&bytes])))
+            }
+            Prove::Added(State::Leased(mut lease)) => lease
+                .parts()
+                .map(|parts| StateProof::Added(identity.tag_state_update(&parts))),
+            Prove::Whole(State::Copied(bytes)) => {
                 let digest = identity.tag_state_parts(scheme, &[&bytes]);
                 // Freed when the spares are full or the driver has gone.
                 let _ = spare.try_send(bytes);
-                Ok(digest)
+                Ok(StateProof::Whole(digest))
             }
-            State::Leased(mut lease) => lease
+            Prove::Whole(State::Leased(mut lease)) => lease
                 .parts()
-                .map(|parts| identity.tag_state_parts(scheme, &parts)),
+                .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
         };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
@@ -144,17 +164,32 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
             state,
             measured,
         } => {
-            if let Some(digest) = state {
-                let digest = digest.recv().map_err(|_| gone())??;
-                draft.state_after = Reported::Value(Some(digest));
+            if let Some(proof) = state {
+                let proof = proof.recv().map_err(|_| gone())??;
+                draft.state_after = Reported::Value(Some(proof));
             }
             log.record_step(request, *draft, measured).map(drop)
         }
         Op::Finish {
             request,
-            close,
+            mut close,
+            end,
             measured,
-        } => log.finish(request, close, measured).map(drop),
+        } => {
+            if let Some(proof) = end {
+                close.state_at_end = match proof.recv().map_err(|_| gone())?? {
+                    StateProof::Whole(digest) => Some(digest),
+                    StateProof::Added(_) => {
+                        return Err(refuse(
+                            "drive.record",
+                            "a request's end is proven by its whole state only",
+                            format!("request={request}"),
+                        ))
+                    }
+                };
+            }
+            log.finish(request, close, measured).map(drop)
+        }
         Op::Copy(to) => {
             // The caller may have gone; then nobody wants the copy.
             let _ = to.send(log.clone());
@@ -310,29 +345,29 @@ impl LogWriter {
         self.send(Op::Begin(open))
     }
 
+    /// How the log's receipts prove states.
+    pub fn states(&self) -> StateScheme {
+        self.states
+    }
+
+    /// Starts a digest now, while earlier steps are still queued.
+    fn digest(&self, prove: Prove) -> Result<Receiver<Result<StateProof, OmError>>, OmError> {
+        let (to, digest) = sync_channel(1);
+        let jobs = self.jobs.as_ref().ok_or_else(gone)?;
+        let scheme = self.states;
+        jobs.send(Job { prove, scheme, to }).map_err(|_| gone())?;
+        Ok(digest)
+    }
+
     pub fn step(
         &self,
         request: u64,
         draft: StepDraft,
-        state: Option<State>,
+        prove: Option<Prove>,
         measured: StepMeasured,
     ) -> Result<(), OmError> {
         self.ok()?;
-        // The digest starts now, while earlier steps are still queued.
-        let state = match state {
-            Some(state) => {
-                let (to, digest) = sync_channel(1);
-                let jobs = self.jobs.as_ref().ok_or_else(gone)?;
-                jobs.send(Job {
-                    state,
-                    scheme: self.states,
-                    to,
-                })
-                .map_err(|_| gone())?;
-                Some(digest)
-            }
-            None => None,
-        };
+        let state = prove.map(|p| self.digest(p)).transpose()?;
         self.send(Op::Step {
             request,
             draft: Box::new(draft),
@@ -341,15 +376,21 @@ impl LogWriter {
         })
     }
 
+    /// `end`: the state after the request's last step, when that step's receipt
+    /// proves only what it added.
     pub fn finish(
         &self,
         request: u64,
         close: RequestClose,
+        end: Option<State>,
         measured: RequestMeasured,
     ) -> Result<(), OmError> {
+        self.ok()?;
+        let end = end.map(|s| self.digest(Prove::Whole(s))).transpose()?;
         self.send(Op::Finish {
             request,
             close,
+            end,
             measured,
         })
     }
@@ -411,14 +452,12 @@ impl Drop for LogWriter {
 }
 
 #[cfg(test)]
-#[path = "../tests/common/mod.rs"]
-pub(crate) mod common;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_common as common;
     use om_core::ir::{NotReportedReason as Why, RowOutput, SamplingRule, StopReason};
     use om_engine_ir::ids::Phase;
+    use om_ir::digest::Digest32;
 
     fn identity() -> Identity {
         common::Fixture::new(true).identity
@@ -436,7 +475,7 @@ mod tests {
         }
     }
 
-    fn draft(position: u32, state_after: Reported<Option<Digest32>>) -> StepDraft {
+    fn draft(position: u32, state_after: Reported<Option<StateProof>>) -> StepDraft {
         StepDraft {
             phase: Phase::PrefillChunk,
             position_start: position,
@@ -473,6 +512,8 @@ mod tests {
             pages_published: Vec::new(),
             snapshots_published: Vec::new(),
             kv_bytes_read: Reported::NotReported(Why::NoKvByteCounter),
+            state_at_end: None,
+            page_at_end: None,
         }
     }
 
@@ -498,17 +539,21 @@ mod tests {
             w.step(
                 r,
                 draft(k / 2, Reported::Value(None)),
-                Some(State::Copied(bytes)),
+                Some(Prove::Whole(State::Copied(bytes))),
                 measured(),
             )
             .unwrap();
             plain
-                .record_step(r, draft(k / 2, Reported::Value(Some(tag))), measured())
+                .record_step(
+                    r,
+                    draft(k / 2, Reported::Value(Some(StateProof::Whole(tag)))),
+                    measured(),
+                )
                 .unwrap();
         }
         assert_eq!(w.copy().unwrap().head(), plain.head(), "mid-run");
         for r in [2, 1] {
-            w.finish(r, close(), END).unwrap();
+            w.finish(r, close(), None, END).unwrap();
             plain.finish(r, close(), END).unwrap();
         }
         let log = w.into_log().unwrap();
@@ -529,9 +574,13 @@ mod tests {
         let mut step = |k: u32, bytes: Vec<u8>| {
             let tag = id.tag_state_parts(Default::default(), &[&bytes]);
             plain
-                .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
+                .record_step(
+                    1,
+                    draft(k, Reported::Value(Some(StateProof::Whole(tag)))),
+                    measured(),
+                )
                 .unwrap();
-            let state = Some(State::Copied(bytes));
+            let state = Some(Prove::Whole(State::Copied(bytes)));
             w.step(1, draft(k, Reported::Value(None)), state, measured())
                 .unwrap();
         };
@@ -584,7 +633,7 @@ mod tests {
     #[test]
     fn a_refusal_of_the_last_operation_is_returned_at_the_end() {
         let w = LogWriter::open(identity(), None, StateScheme::default()).unwrap();
-        w.finish(5, close(), END).unwrap();
+        w.finish(5, close(), None, END).unwrap();
         let e = w.into_log().unwrap_err().to_string();
         assert!(e.contains("cannot be finished"), "{e}");
     }

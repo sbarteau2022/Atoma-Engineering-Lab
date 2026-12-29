@@ -8,7 +8,7 @@
 //!
 //! | Method and path | What it does |
 //! |---|---|
-//! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
+//! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended, or its run record takes no more |
 //! | `GET /v1/engine` | whether an engine is linked, the limits this server applies, and the working memory the engine needed beside its reserve |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see the private module `reply`); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded. On a relay the chat route is forwarded to the upstream instead (see [`crate::relay`]) |
@@ -130,6 +130,7 @@ use om_edge::listen::{accept, Framing};
 use om_edge::request::field;
 use om_engine_ir::substrate::Substrate;
 use om_gate::origin::{Field, HostPolicy};
+use om_gate::CredentialDigest;
 use om_gate::Role;
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
@@ -146,7 +147,7 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 type Body = BoxBody<Bytes, Infallible>;
 
 /// Limits and timeouts of the listener, all enforced, and the machine record.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ServerConfig {
     /// Largest request body accepted, in bytes (413 above it).
     pub max_body_bytes: usize,
@@ -410,14 +411,19 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
         "/healthz" => match *method {
             // Packet WAL-1 (audit B1 item 5): a server whose engine thread
             // has ended is not healthy, whatever the edge still answers.
-            Method::GET | Method::HEAD => match engine_stopped(state) {
+            // A record that takes no more is the same to a caller: nothing
+            // further is served.
+            Method::GET | Method::HEAD => match engine_stopped(state)
+                .map(|why| ("engine stopped", why))
+                .or_else(|| record_closed(state).map(|why| ("record closed", why.to_string())))
+            {
                 None => text(StatusCode::OK, "ok\n"),
-                Some(why) => {
+                Some((what, why)) => {
                     // Behind a gate this route alone is public, and a fault's
                     // words may name files: the cause is in GET /v1/engine.
                     let words = match &state.cfg.auth {
-                        Some(gate) if !gate.policy().is_open() => "engine stopped\n".into(),
-                        _ => format!("engine stopped: {why}\n"),
+                        Some(gate) if !gate.policy().is_open() => format!("{what}\n"),
+                        _ => format!("{what}: {why}\n"),
                     };
                     let mut resp = Response::new(Full::new(Bytes::from(words)).boxed());
                     *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
@@ -486,6 +492,13 @@ fn engine_stopped(state: &State) -> Option<String> {
         .engine
         .backend_info()
         .and_then(|b| b.liveness.stopped_why())
+}
+
+fn record_closed(state: &State) -> Option<&'static str> {
+    match &state.cfg.relay {
+        Some(relay) => relay.closed(),
+        None => state.engine.backend_info()?.liveness.record_closed(),
+    }
 }
 
 /// Whether a caller may read what the engine needed (packet AIN-8): the
@@ -580,6 +593,9 @@ fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
         info["engine"]["working_memory"] = memory_json(state.engine.memory(), may_read_memory);
+    }
+    if let Some(why) = record_closed(state) {
+        info["record_closed"] = why.into();
     }
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
@@ -709,6 +725,16 @@ fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
     }
 }
 
+/// Whose prefix cache the request reads and fills: its principal's own where
+/// the gate names more than one, so that the count of prompt tokens a reply
+/// says were cached tells nothing of another's prompts (ONE_MIND 3.9: a store
+/// serves one principal). `None`: there is one caller to keep it from nobody.
+fn cache_owner(state: &State, req: &Admitted<Request<Incoming>>) -> Option<CredentialDigest> {
+    let gate = state.cfg.auth.as_ref()?;
+    let many = gate.policy().principals().len() > 1;
+    req.principal().filter(|_| many).map(|p| p.credential())
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
 /// coded, too large, no room left in the body budget, too slow to arrive,
 /// unreadable, or not a JSON object.
@@ -813,6 +839,7 @@ async fn text_route(
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let gated = gated(&req);
+    let owner = cache_owner(state, &req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -836,9 +863,10 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra), asked).await;
+        let by = (asked, owner);
+        return run(state, prepared.request, prepared.stream, Some(extra), by).await;
     }
-    run_text(state, edge.clone(), prepared, asked).await
+    run_text(state, edge.clone(), prepared, (asked, owner)).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -879,7 +907,15 @@ async fn relay_route(
     });
     let relayed = match task.await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return relay_failure(StatusCode::INTERNAL_SERVER_ERROR, "relay_record", &e),
+        Ok(Err(e)) => {
+            // The words name files of the record: they stay here.
+            eprintln!("om-server: relay record: {e}");
+            return relay_failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relay_record",
+                "the exchange could not be recorded and is not answered; the server's error output says why",
+            );
+        }
         Err(e) => {
             return relay_failure(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -948,7 +984,7 @@ async fn run_text(
     state: &State,
     edge: Arc<TextEdge>,
     prepared: Prepared,
-    asked: Asked,
+    (asked, owner): (Asked, Option<CredentialDigest>),
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
@@ -968,7 +1004,7 @@ async fn run_text(
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, asked)
+            .try_submit_owned(request, cfg.event_buffer, asked, owner)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1044,6 +1080,7 @@ async fn run_text(
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
     let gated = gated(&req);
+    let owner = cache_owner(state, &req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -1102,7 +1139,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         lane,
         forced: None,
     };
-    run(state, request, stream, None, asked).await
+    run(state, request, stream, None, (asked, owner)).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -1113,14 +1150,14 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
-    asked: Asked,
+    (asked, owner): (Asked, Option<CredentialDigest>),
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, asked)
+            .try_submit_owned(request, cfg.event_buffer, asked, owner)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1418,8 +1455,86 @@ fn text(status: StatusCode, body: &'static str) -> Response<Body> {
 }
 
 #[cfg(test)]
+mod test_vocab;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every way of asking hands the engine the principal whose cache the
+    /// request is for, the text routes of a real engine among them.
+    #[tokio::test]
+    async fn every_generating_route_says_whose_cache_the_request_is_for() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tokens = [
+            "a-first-person-0123456789-0123456789-abcdef",
+            "a-third-person-0123456789-0123456789-abcdef",
+        ];
+        let mut file = format!("{}\n", om_gate::FILE_HEADER);
+        for (name, token) in ["alice", "carol"].iter().zip(tokens) {
+            let digest = om_gate::CredentialDigest::of(token.as_bytes()).digest();
+            file += &format!("operator {name} {digest}\n");
+        }
+        let who = om_gate::Principals::parse(file.as_bytes()).unwrap();
+        let dir = std::env::temp_dir().join(format!("om-server-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        om_private::keep(&dir).unwrap();
+        let gate = Gate::open(&who, &dir.join("auth.log")).unwrap();
+        let vocabulary = test_vocab::vocabulary();
+        let text = TextEdge::new(
+            om_transduce::compile(&vocabulary).unwrap(),
+            test_vocab::template(),
+            vec![259],
+        );
+        let cfg = ServerConfig {
+            auth: Some(Arc::new(gate)),
+            text: Some(Arc::new(text)),
+            ..ServerConfig::default()
+        };
+        let (engine, mut submitted) = EngineHandle::channel(8);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, engine, cfg, std::future::pending()));
+        for (route, body) in [
+            (
+                "/v1/generate",
+                r#"{"prompt_tokens":[1,2],"max_new_tokens":2}"#,
+            ),
+            (
+                "/v1/completions",
+                r#"{"prompt":"hi","temperature":0,"max_tokens":2}"#,
+            ),
+            (
+                "/v1/chat/completions",
+                r#"{"messages":[{"role":"user","content":"hi"}],"temperature":0,"max_tokens":2}"#,
+            ),
+        ] {
+            for token in tokens {
+                let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let request = format!(
+                    "POST {route} HTTP/1.1\r\nhost: {addr}\r\nconnection: close\r\n\
+                     authorization: Bearer {token}\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(request.as_bytes()).await.unwrap();
+                let wait = Duration::from_secs(20);
+                let sub = tokio::time::timeout(wait, submitted.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("{route}: nothing was submitted"))
+                    .unwrap();
+                let want = om_gate::CredentialDigest::of(token.as_bytes());
+                assert!(sub.owner == Some(want), "{route}");
+                drop(sub);
+                let mut answer = Vec::new();
+                tokio::time::timeout(wait, client.read_to_end(&mut answer))
+                    .await
+                    .unwrap_or_else(|_| panic!("{route}: the answer did not end"))
+                    .unwrap();
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_an_event_reports_is_a_typed_status_with_its_code_and_retry_hint() {

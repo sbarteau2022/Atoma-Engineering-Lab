@@ -1,0 +1,29 @@
+om-frontier: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+The faults already seen are not predictions: crates/om-frontier/.10x/notes/SITREP.md.
+If this layer fails, the owner's files are changed or lost by a run that reports success.
+
+LIST A. Checked before the fixes are merged.
+
+A1. Merging only the reviewed bytes, and refusing a target that changed under
+    the order, passes every test of tests/frontier.rs with none edited. Wrong if
+    one test must change.
+A2. The log of the killed-and-resumed test is byte for byte the same before and
+    after the fixes. Wrong if one byte differs.
+A3. Reading entries with om_ir::reader::Reader in place of codec::Dec keeps every
+    log byte and removes at least 40 lines. Wrong if a byte differs or fewer go.
+A4. An order in a target that holds a 100 MiB build folder takes over
+    200 MiB of memory today, because the tree is read into memory twice. Wrong if
+    the peak is under 200 MiB.
+
+LIST B. Where the field goes, two years out. Not checkable now. The sources were
+read as search-result summaries only, not as papers.
+
+B1. By the end of 2028 (55 %), harnesses that merge agent work will take only a
+    content-addressed set of reviewed files, with everything else a check writes
+    thrown away, because agents are reported to tamper with checkers (Terminal
+    Wrench, arXiv:2606.08960) and to satisfy visible tests while failing held-out
+    ones (SpecBench, arXiv:2605.21384). Wrong if the widely used open harnesses
+    still merge by reading a writable tree after its checks ran.

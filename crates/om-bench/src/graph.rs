@@ -15,6 +15,11 @@ use std::fmt;
 /// by the tool by name (all-pairs distances are held exactly)".
 pub const MAX_COMPONENT_NODES: usize = 8192;
 
+/// Most nodes an edge file may declare. A list is held for every declared
+/// node, so the count is bounded before any is made; the recorded graphs
+/// declare under a thousand.
+pub const MAX_FILE_NODES: usize = 1 << 20;
+
 /// A simple, undirected, unweighted graph, built from an edge file.
 #[derive(Debug)]
 pub struct Graph {
@@ -105,6 +110,8 @@ pub enum Refuse {
     ComponentTooSmallForQuadruple(usize),
     /// The declared node count is larger than a node id can name.
     NodeCountTooLarge(usize),
+    /// The declared node count is above [`MAX_FILE_NODES`].
+    NodeCountOverCeiling(usize),
 }
 
 impl fmt::Display for Refuse {
@@ -170,6 +177,12 @@ impl fmt::Display for Refuse {
                     limit = u32::MAX
                 )
             }
+            Refuse::NodeCountOverCeiling(n) => {
+                write!(
+                    f,
+                    "declared node count {n} is above the ceiling {MAX_FILE_NODES}"
+                )
+            }
         }
     }
 }
@@ -212,6 +225,9 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
     }
     if nodes == 0 {
         return Err(Refuse::ZeroNodes);
+    }
+    if nodes > MAX_FILE_NODES {
+        return Err(Refuse::NodeCountOverCeiling(nodes));
     }
     let mut adj: Vec<Vec<u32>> = vec![Vec::new(); nodes];
     let mut last: Option<(u32, u32)> = None;
@@ -262,6 +278,28 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
         edges_total,
         adj,
     })
+}
+
+/// Nodes of the largest connected component of `g`, without its distances.
+pub(crate) fn largest_component_size(g: &Graph) -> usize {
+    let mut seen = vec![false; g.nodes()];
+    let mut largest = 0;
+    for start in 0..g.nodes() {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        let (mut size, mut stack) = (0, vec![start]);
+        while let Some(u) = stack.pop() {
+            size += 1;
+            for &v in g.neighbours(u) {
+                if !std::mem::replace(&mut seen[v as usize], true) {
+                    stack.push(v as usize);
+                }
+            }
+        }
+        largest = largest.max(size);
+    }
+    largest
 }
 
 /// Build the largest connected component of `g` with its exact distance matrix.
@@ -407,9 +445,6 @@ fn parse_edge(line: &[u8]) -> Option<(u32, u32)> {
     let mut split = line.splitn(2, |&b| b == b' ');
     let left = split.next()?;
     let right = split.next()?;
-    if left.is_empty() || right.is_empty() {
-        return None;
-    }
     if right.contains(&b' ') {
         return None;
     }

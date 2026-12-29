@@ -1,0 +1,26 @@
+PR-STATE-ADD: what a step gains when its record proves only what the token added (packet STATE-ADD, ONE_MIND 8.4.25).
+2026-12-29, before any run on Metal. Provenance: written in this repository.
+
+Seen before (evidence/metal4/record-m1/RESULTS.txt, floor-m1)
+  At 8 streams on this runner the driver's `record` stage is 22 to 27 ms: 17 to 21 waiting for the states' digests, 4 to 5
+  reading and hashing the last pages. With no journal that is hidden behind the GPU's next pass (step 1.002 and 0.999
+  with the state unread). With a checkpoint at every step the digests' wait is not hidden: 0.848 and 0.910.
+  Seen also: later kernels made the pass shorter, so less of the record may be hidden now than then.
+
+What is run (scripts/bench/step_inproc.sh states, STREAMS="1 8"), GitHub's hosted M1 (3 cores), 8-bit and 4-bit
+  main     the commit before the packet
+  leaves   this tree, recording as main does (Driver::record_states_as)
+  added    this tree as it is
+  each plain and with a journal at every step; prompts of 4,000 bytes, 160 tokens, depth 1, pieces of 64; four rounds by
+  turns after one that is not read. The step is the median gap between tokens after the 32nd.
+
+Hypotheses, 8 streams, `added` over `main`, both checkpoints
+  A1  with a journal the step is at most 0.95. 75 %. Over 0.98 at either: the packet does not pay where it should.
+  A2  with no journal the step is 0.93 to 1.01. 70 %. Over 1.03: it costs more than it saves there.
+  A3  `record` in the journaled runs' times log falls to at most 6 ms. 80 %.
+  A4  at 1 stream the step is at most 1.02, plain and journaled. 80 %.
+  A5  `leaves` over `main` is 0.97 to 1.03 in all cells: saying what was added costs nothing by itself. 75 %.
+  A6  every request gives the same tokens in the three arms. 97 %. One that does not kills the packet.
+Decision: the owner has decided what a step proves; this says what it is worth. The pull request goes up with the numbers
+  whichever way they fall. If A2 or A4 fails high it says so first.
+Not shown by this: the server's HTTP path, a real M1, depth 2, the time of the whole check at a reply's end.

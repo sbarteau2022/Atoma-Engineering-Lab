@@ -320,6 +320,9 @@ mod tests {
         let ours = file(&p, 1);
         assert_eq!(ours.seeds(4).unwrap(), None);
         assert!(!p.exists());
+        // Only "no such file" is an empty store; a bare name is in this folder.
+        says(file(&d.0, 1).seeds(4), "cannot read the file");
+        file(Path::new("bare-name"), 1);
 
         let mut other = file(&p, 2).load().unwrap();
         other.insert_width(merged(None, &run(1, 10, 1))).unwrap();

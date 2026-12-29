@@ -21,8 +21,8 @@
 //!
 //! On top of it, [`TransducerProgram::render_chat`] renders typed chat
 //! messages with a typed [`om_ir::text::Template`] and cuts the ids into typed
-//! spans (the tool list, each turn, each tool call and each tool result), each
-//! with its identity ([`span_identity`]); the
+//! spans (the tool list, each turn, each tool call and each tool result),
+//! which [`span_identities`] names; the
 //! parity of text and ids with the reference's `apply_chat_template` is
 //! `tests/template_parity.rs`. Whatever the template carries and the build
 //! does not (images, videos, the thinking switch, content as a list) is
@@ -35,11 +35,15 @@
 //!
 //! Nothing is dropped or replaced: input that is not UTF-8, an id outside the
 //! vocabulary, and id bytes that are not UTF-8 are each a refusal that names
-//! the offset or the id.
+//! the offset or the id. So [`compile`] refuses a vocabulary that could break
+//! this: a merge whose result does not spell its pair, and an added token
+//! whose content is not UTF-8.
 //!
 //! Provenance: ours. The split, byte-pair and added-token behaviour follow
 //! the Hugging Face `tokenizers` library, which is the parity reference
 //! (`sandbox/tokenizer/reference/`), not a dependency.
+
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 mod bpe;
 mod chat;
@@ -53,7 +57,7 @@ pub use chat::{jinja_trim, render_text, Cut, RenderedText, Transduced};
 pub use egress::{Egress, EgressReceipt, EgressState};
 pub use ingress::{AddedMatch, Ingress, IngressReceipt};
 pub use program::{compile, TransducerProgram, COMPILER_VERSION, PROGRAM_DIGEST_SCHEME};
-pub use span::{span_identities, span_identity, SPAN_IDENTITY_TAG};
+pub use span::{span_identities, span_identity};
 
 use om_ir::OmError;
 

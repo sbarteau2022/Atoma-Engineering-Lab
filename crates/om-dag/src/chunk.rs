@@ -26,7 +26,7 @@
 use om_ir::text::Span;
 
 /// The end of the prefill chunk that starts at `at`, for a sequence of
-/// `total` ids. `chunk` is above 0 ([`crate::Dag::new`] refuses 0).
+/// `total` ids. `chunk` is above 0 (the scheduler refuses 0 when it opens).
 pub fn next_cut(at: u32, total: u32, chunk: u32) -> u32 {
     (at / chunk + 1).saturating_mul(chunk).min(total)
 }

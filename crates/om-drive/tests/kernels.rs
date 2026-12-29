@@ -16,7 +16,7 @@ mod common;
 
 use common::*;
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
-use om_core::{CoreLog, Entry, KernelBinding};
+use om_core::{CoreLog, Entry, KernelBinding, StateScheme};
 use om_drive::run::FILE_CORE;
 use om_drive::{verify_run, DraftLane, DraftLength, Driver, EngineSpec, RunRecord};
 use om_engine_ir::ids::{OperationId, Phase, VariantId};
@@ -104,7 +104,12 @@ fn run(f: &Fixture, shape: Shape, dir: &Dir) -> RunRecord {
 }
 
 fn run_with(f: &Fixture, cfg: om_drive::DriveConfig, dir: &Dir) -> RunRecord {
+    run_as(f, cfg, dir, StateScheme::default())
+}
+
+fn run_as(f: &Fixture, cfg: om_drive::DriveConfig, dir: &Dir, states: StateScheme) -> RunRecord {
     let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.record_states_as(states).unwrap();
     d.set_page_digest_check(true);
     for r in workload() {
         d.submit(r).unwrap();
@@ -352,7 +357,8 @@ fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
         let dir = Dir::new("kernels-unbound");
         let mut cfg = drive_config(&f, Shape::small(), Mode::Shadow);
         cfg.sched.prompt_end_states = prompt_end_states;
-        let rec = run_with(&f, cfg, &dir);
+        // The pins are older than the proof of what a step added.
+        let rec = run_as(&f, cfg, &dir, StateScheme::Leaves);
         let log = core_log(&rec);
         assert!(log.kernels().is_none());
         for e in log.entries() {

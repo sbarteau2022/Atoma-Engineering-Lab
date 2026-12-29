@@ -1,0 +1,30 @@
+om-freeze: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions (PREREG.txt) on f031097f.
+
+STATUS: one independent review was made of the first fixes, for om-frontier, om-bench and om-freeze together: 26 findings, 3 of them high, all in
+the SITREP of their crate. What was fixed after it was checked by tests that failed before, not by a second reviewer.
+
+PREDICTIONS (list A)
+A1  HELD for the first fixes. After the review the scan reads files without an ending, and two of the repository's lacked a Provenance line:
+    they have it now (om-task's page.js, a Dockerfile of a made-up task).
+A2  WRONG. The shared reader was to remove 80 lines; src grew by 95.
+A3  HOLDS. Under 40 lines, and no manifest of the workspace is refused.
+A4  WRONG at first, `check prov syn` took 17 % longer; after the lexer skips what starts nothing it is faster than before.
+List B is a forecast to the end of 2028 and stands open.
+
+TESTS: 249 passed. All eight checks pass on this repository; `verify` takes 14 s with its 26 entries.
+SIZE: src 5,160 lines before, 6,769 now, 1,141 more than after the fixes, nearly all of it test tables.
+MATH CERTIFICATE: no float; the crate denies it (scripts/checks/crate_math.toml lists none). The 27 tests of its library pass on
+ARM64 and on big-endian s390x (crate_bits.sh om-freeze --lib).
+PLANTED FAULTS: on GitHub, 328 of 1,514 went unnoticed. Each gate got a table of small sources with the verdict it must give.
+Checked here on those that were left, 5 go unnoticed and one more only makes a test hang. Of the 5: three change nothing (a lower
+bound on a slice end that is always met, twice, and the same for a search position); two differ only for a match guard that holds `<`,
+where the arm was read on past its comma: a guard with `<` in it blanked the arms after it. Fixed after
+that count, with a test. Not run again: the faults the first run had already noticed.
+LIMITS, stated: one reason phrase excuses every path of its Evidence cell. Markdown is looked for at the root and under crates/. Files under
+harness/ and parity/ of a copy are held to nothing. The cfg reading decides only what the words alone decide.
+
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): all 249 tests pass.
+
+CERTIFIED: PR 335 at 5390a291aa7673c330ee9be7d3d4340cd643af8c102b31cdc0d1c6949b0e49d6
+    by the owner, 2026-12-29 (decision card in the project thread: "Certify, merge when checks pass").

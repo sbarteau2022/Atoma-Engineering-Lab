@@ -30,7 +30,8 @@
 //!   none.
 //! - The principals of one server share its engine and its stores. Roles
 //!   separate what may be asked, not what an answer or the time it takes may
-//!   tell of another's.
+//!   tell of another's. Cached prompt prefixes are the exception: each is
+//!   reused by the principal that filled it and by no other (finding SRV-1).
 
 use om_gate::{Role, Route};
 use om_ir::OmError;

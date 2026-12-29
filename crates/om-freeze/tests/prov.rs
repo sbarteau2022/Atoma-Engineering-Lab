@@ -303,6 +303,7 @@ fn the_checkers_own_word_list_file_is_the_only_one_allowed_to_hold_the_words() {
 fn target_and_dot_git_directories_are_not_source() {
     let scratch = Scratch::new("skip");
     let r = scratch.root();
+    common::ignore_target(r);
     write_file(r, "crates/c/target/debug/build.rs", RS_NO_PROV);
     write_file(r, "crates/c/.git/hook.sh", "true\n");
     let findings = scan(r);

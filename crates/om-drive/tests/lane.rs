@@ -280,6 +280,8 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
         };
         let fed = om_drive::ledger::feed_log(&log, params).unwrap();
         assert!(!fed.is_empty());
+        // So short a run states no surprise a ratio is made of: all are held.
+        assert!(fed.iter().all(|s| s.ratio_steps() == 0));
         assert_eq!(
             fed.iter().map(|s| s.receipts.len()).sum::<usize>(),
             series.len(),
@@ -469,11 +471,13 @@ fn the_pools_decide_the_length_in_acting_and_change_no_token() {
             LaneTables::rebuild(&log, d.input_log().unwrap()).unwrap(),
             live
         );
+        let drafts = drafts(&d);
         let dir = Dir::new(&format!("lane-pools-{mode:?}"));
         let rec = d.finish(&dir.file("run")).unwrap();
         om_drive::verify_run(&rec.dir, rec.digest, &with, None).unwrap();
         let e = om_drive::verify_run(&rec.dir, rec.digest, &spec(None), None);
         assert!(e.unwrap_err().to_string().contains("scheduler policy"));
+        attributed(&read_logs(&rec), &store, &sessions, &reqs, &plain, &drafts);
         chosen.push(taken);
     }
     // Replies that end at a stop token, inside a right offer and inside a
@@ -751,7 +755,9 @@ fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them
             assert!(said.source.starts_with("not measured"), "{}", said.source);
         } else if dear.is_some() {
             assert_eq!(said.value, "off", "{at:?}");
-            assert!(said.source.contains("costs more than 0"), "{}", said.source);
+            // On a slow machine no pass may be worth its price in any case.
+            let why = ["costs more than 0", "no pass costs less"];
+            assert!(why.iter().any(|w| said.source.contains(w)), "{said:?}");
         } else {
             assert!(said.source.starts_with("measured when"), "{}", said.source);
             let prices = said.value.strip_prefix("counted ");
@@ -1285,4 +1291,135 @@ fn a_drafted_runs_costs_by_kind_are_read_from_its_logs_and_equal_the_cores() {
         widths.iter().map(|c| (c.rows, c.count)).collect::<Vec<_>>(),
         decode
     );
+}
+
+/// Every admitted recall draft of a written run is attributed to a stream of
+/// the store, and a reply, a store or a rule that is not the run's is refused
+/// by what is wrong with it.
+fn attributed(
+    logs: &Logs,
+    store: &Store,
+    sessions: &[Vec<u32>],
+    reqs: &[Request],
+    replies: &BTreeMap<u64, Vec<u32>>,
+    drafts: &[(u64, u32, u8)],
+) {
+    use om_drive::recall_source::recall_sources;
+    let ask = |store: &Store, rule: Rule, replies: &BTreeMap<u64, Vec<u32>>| {
+        recall_sources(&logs.regulator, &logs.inputs, store, rule, replies)
+            .map_err(|e| e.to_string())
+    };
+    let found = ask(store, Rule::Freq, replies).unwrap();
+    let said: Vec<_> = found
+        .iter()
+        .map(|s| (s.seq, s.prefix_len, s.drafted))
+        .collect();
+    assert!(!said.is_empty());
+    assert_eq!(said, drafts);
+    // The last draft of one request, and the reply cut to the context it was
+    // drafted at, then one token short of it.
+    let last = found.iter().rev().find(|s| s.seq == found[0].seq).unwrap();
+    let prompt = reqs.iter().find(|r| r.id == last.seq).unwrap().prompt.len();
+    let cut = |by: usize| {
+        let mut r = replies.clone();
+        r.get_mut(&last.seq)
+            .unwrap()
+            .truncate(last.prefix_len as usize - prompt - by);
+        ask(store, Rule::Freq, &r)
+    };
+    assert_eq!(cut(0).unwrap(), found);
+    assert!(cut(1).unwrap_err().contains("context is longer"));
+    let mut altered = replies.clone();
+    altered.get_mut(&last.seq).unwrap()[0] ^= 1;
+    let mut lacking = replies.clone();
+    lacking.remove(&last.seq);
+    let other = Store::build(CARD_PARAMS, &sessions[..1]).unwrap();
+    // A store that recalls something else after the first draft's context.
+    let first = &found[0];
+    let asked = &reqs.iter().find(|r| r.id == first.seq).unwrap().prompt;
+    let mut elsewhere: Vec<u32> = asked.iter().chain(&replies[&first.seq]).copied().collect();
+    elsewhere.truncate(first.prefix_len as usize);
+    elsewhere.extend([7_777; 16]);
+    let elsewhere = Store::build(CARD_PARAMS, &[elsewhere]).unwrap();
+    let table = [
+        (ask(store, Rule::Scope, replies), "a scope read's cursor"),
+        (
+            ask(store, Rule::Freq, &altered),
+            "not the context the receipt binds",
+        ),
+        (ask(store, Rule::Freq, &lacking), "no generated tokens"),
+        (
+            ask(&other, Rule::Freq, replies),
+            "store or rule than the run's",
+        ),
+        (
+            ask(&elsewhere, Rule::Freq, replies),
+            "the store's read is not the draft",
+        ),
+    ];
+    for (got, want) in table {
+        let e = got.unwrap_err();
+        assert!(e.contains(want), "{want}: {e}");
+    }
+}
+
+/// What a draft lane may be: each rule alone, at its boundary.
+#[test]
+fn a_draft_lane_is_refused_by_each_of_its_rules_alone() {
+    use om_ir::q32::Q32_31;
+    let store = Arc::new(Store::build(CARD_PARAMS, &[vec![1, 2, 3, 4, 5, 6]]).unwrap());
+    let prices = |n: u8| {
+        vec![Price {
+            length: n,
+            hundredths: 100 + 50 * u32::from(n),
+        }]
+    };
+    let recall = |rule, pools| {
+        DraftSource::Recall(RecallLane {
+            store: Arc::clone(&store),
+            rule,
+            pools,
+        })
+    };
+    let counted = || {
+        DraftSource::Counted(CountedLane {
+            prices: prices(3),
+            after: 0,
+        })
+    };
+    let pools = |n| recall(Rule::Freq, Some(prices(n)));
+    use DraftLength::{Fixed, MatchLength};
+    let (none, zero, less) = (None, Some(Q32_31::ZERO), Some(Q32_31(-1)));
+    let table = [
+        (MatchLength, counted(), none, true),
+        (Fixed(3), counted(), none, false),
+        (MatchLength, counted(), zero, false),
+        (Fixed(3), pools(3), none, true),
+        (Fixed(3), pools(4), none, false),
+        (MatchLength, pools(3), none, true),
+        (MatchLength, pools(3), zero, false),
+        (
+            MatchLength,
+            recall(Rule::Scope, Some(prices(3))),
+            none,
+            false,
+        ),
+        (MatchLength, DraftSource::Session, zero, true),
+        (MatchLength, DraftSource::Session, less, false),
+        (Fixed(1), DraftSource::Session, none, true),
+        (Fixed(16), DraftSource::Session, none, true),
+        (Fixed(0), DraftSource::Session, none, false),
+        (Fixed(17), DraftSource::Session, none, false),
+    ];
+    // What a server drafts with unasked has a price above which it does not.
+    let cheap = DraftLane::counted_where_cheap().source;
+    assert!(matches!(cheap, DraftSource::CountedAtOpen(Some(_))));
+    for (n, (length, source, efe_beta, taken)) in table.into_iter().enumerate() {
+        let lane = DraftLane {
+            length,
+            source,
+            efe_beta,
+        };
+        assert_eq!(lane.check().is_ok(), taken, "row {n}: {:?}", lane.check());
+    }
 }

@@ -17,10 +17,16 @@ surreal = ["dep:om-private", "dep:surrealdb", "dep:tokio", "surrealdb/kv-surreal
 # A home on a SurrealDB server over WebSocket (the canonical home of §3.5.1).
 # Without it a home must be another embedded store (`surrealkv://`).
 surreal-ws = ["surreal", "surrealdb/protocol-ws", "surrealdb/rustls"]
+# The one statement hook the tests damage a store with. Only the crate's own
+# tests turn it on.
+fault-hooks = []
 
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-private = { path = "../om-private", optional = true }
 sha2 = "0.10.9"
 surrealdb = { version = "=4.1.2", default-features = false, optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+
+[dev-dependencies]
+om-mind = { path = ".", features = ["fault-hooks"] }

@@ -686,3 +686,29 @@ fn a_node_count_past_u32_is_refused_before_allocation() {
     let text = Refuse::NodeCountTooLarge(4_294_967_296).to_string();
     assert!(text.contains("4294967295"), "{text}");
 }
+
+#[test]
+fn a_node_count_that_no_graph_of_this_tool_has_is_refused_before_it_is_held() {
+    for nodes in [1u64 << 24, 4_294_967_295] {
+        let file = format!("om-edges 1\nnodes {nodes}\n");
+        let e = parse_edge_file(file.as_bytes()).expect_err("held a list for every node");
+        assert!(e.to_string().contains("above the ceiling"), "{e}");
+    }
+}
+
+/// The published test vectors of SplitMix64 for seed zero: every sampled
+/// figure depends on this stream.
+#[test]
+fn the_draw_is_splitmix64() {
+    let mut rng = SplitMix64::new(0);
+    assert_eq!(rng.next_u64(), 0xe220_a839_7b1d_cdaf);
+    assert_eq!(rng.next_u64(), 0x6e78_9e6a_a1b9_65f4);
+    assert_eq!(rng.next_u64(), 0x06c4_5d18_8009_454f);
+}
+
+#[test]
+fn a_file_at_the_node_ceiling_is_read() {
+    let ceiling = om_bench::graph::MAX_FILE_NODES;
+    assert!(om_bench::graph::parse_edge_file(&edge_file(ceiling, &[])).is_ok());
+    assert!(om_bench::graph::parse_edge_file(&edge_file(ceiling + 1, &[])).is_err());
+}

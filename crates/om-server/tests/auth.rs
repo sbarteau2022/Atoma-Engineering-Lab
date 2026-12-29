@@ -1883,7 +1883,12 @@ async fn auth_the_request_log_names_the_decision_that_let_each_request_in() {
     let edge = read_edge_log(&run.0).unwrap();
     assert_eq!(edge.frames.len(), let_in.len());
     for (ticket, decision) in &let_in {
-        let named = edge.by_ticket(*ticket).unwrap().gated;
+        let named = edge
+            .frames
+            .iter()
+            .find(|f| f.ticket == *ticket)
+            .unwrap()
+            .gated;
         assert!(matches!(named, Gated::Decided { seq, .. } if seq == *decision));
     }
 

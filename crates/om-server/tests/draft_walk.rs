@@ -34,6 +34,7 @@ fn a_walk_moves_on_by_the_accepted_tokens_plus_one() {
     // Positions 0, 3, 4: the offer at 1 is never asked for.
     let w = walk(&offers(&[2, 9, 0, 0, 1, 0]));
     assert_eq!((w.steps, w.accepted), (3, 3));
+    assert_eq!((w.drafts, w.drafted), (2, 3));
     assert_eq!(w.hits, [0, 4]);
     // An offer that reaches the reply's end ends the walk.
     assert_eq!(walk(&offers(&[3, 0, 0])).steps, 1);
@@ -49,6 +50,12 @@ fn both_takes_the_longer_offer_at_each_position() {
         both.iter().map(|o| o.accepted).collect::<Vec<_>>(),
         [2, 0, 4]
     );
+    // On a tie the first drafter's offer stands, with what it drafted.
+    let first = [Offer {
+        drafted: 5,
+        ..offers(&[1])[0]
+    }];
+    assert_eq!(longer(&first, &offers(&[1])), first);
 }
 
 #[test]
@@ -101,7 +108,11 @@ fn a_reply_with_reasoning_is_forced_after_a_prompt_that_leaves_it_open() {
     assert_eq!(f.reply, ids("hm|yo;"));
     for blank in ["", " \n"] {
         let e = text.forced_reply(request, &reply(blank)).unwrap_err();
-        assert!(e.to_string().contains("cannot be forced"), "{e}");
+        let e = e.to_string();
+        assert!(e.contains("cannot be forced"), "{e}");
+        // The first token that differs is the one that opens the answer.
+        let first = format!("first_difference={}", f.prompt.len() - 2);
+        assert!(e.contains(&first), "{e}");
     }
 }
 

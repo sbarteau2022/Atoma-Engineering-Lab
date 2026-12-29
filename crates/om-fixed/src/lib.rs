@@ -12,5 +12,6 @@
 //! cordic's pi-unit functions, named in radians. No torus constant lives here.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod cordic;

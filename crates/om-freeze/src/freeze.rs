@@ -48,23 +48,6 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     Err(format!("no {DOCUMENT} found from {}", start.display()))
 }
 
-/// Walk up from the crate directory to the workspace root whose `Cargo.toml`
-/// mentions `crates/om-freeze`.
-pub fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
-    }
-}
-
 /// Recompute every entry against the text. Fails on an empty freeze file,
 /// a changed block, a missing or unterminated block, repeated markers, or a
 /// second entry for one id. It does not look at git; [`verify_root`] does.
@@ -95,8 +78,21 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
     let freeze = crate::files::read_text(&path)?;
     let entries = parse_freeze(&freeze)?;
     let n = verify_text(&doc, &freeze)?;
+    if crate::doc::git_is_shallow(root)? {
+        return Err(
+            "verify reads the history of HEAD and this clone is shallow; fetch the full history"
+                .into(),
+        );
+    }
     check_no_removed_entries(root, &entries)?;
     for entry in entries {
+        let ancestor = ["merge-base", "--is-ancestor", &entry.commit, "HEAD"];
+        git(root, &ancestor).map_err(|e| {
+            format!(
+                "entry {}: its commit {} is not in the history of HEAD ({e})",
+                entry.id, entry.commit
+            )
+        })?;
         let then = document_at(root, &entry.commit)?;
         let body = block(&then, &entry.id)
             .map_err(|e| format!("{e} at the recorded commit {}", entry.commit))?;
@@ -112,31 +108,43 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
 }
 
 fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String> {
+    // Every version of the file that any commit made, side branches and
+    // merges included. One command lists them, and each is read once.
     let stdout = git(
         root,
-        &["log", "--first-parent", "--format=%H", "--", FREEZE_FILE],
+        &[
+            "log",
+            "--full-history",
+            "-m",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--format=%H",
+            "--",
+            FREEZE_FILE,
+        ],
     )?;
     let log_text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
-    let mut commits: Vec<String> = log_text
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    if let Some(last) = commits.first().cloned() {
-        let parent_spec = format!("{last}~1");
-        if let Some(parent) = rev_parse_optional(root, &parent_spec)? {
-            if !commits.contains(&parent) {
-                commits.push(parent);
-            }
+    let mut versions: Vec<(&str, &str)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut commit = "";
+    for line in log_text.lines().filter(|l| !l.is_empty()) {
+        let Some(change) = line.strip_prefix(':') else {
+            commit = line;
+            continue;
+        };
+        // `mode mode old new status`; an object of zeros is no file.
+        let new = change.split_whitespace().nth(3).unwrap_or("");
+        if new.bytes().any(|b| b != b'0') && seen.insert(new) {
+            versions.push((commit, new));
         }
     }
     let current_map: std::collections::BTreeMap<&str, &Entry> =
         current.iter().map(|e| (e.id.as_str(), e)).collect();
-    for commit in commits {
-        let Some(old_freeze) = freeze_at_optional(root, &commit)? else {
-            continue;
-        };
+    for (commit, object) in versions {
+        let bytes = git(root, &["cat-file", "blob", object])?;
+        let old_freeze = String::from_utf8(bytes)
+            .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))?;
         let old_entries =
             parse_freeze(&old_freeze).map_err(|e| format!("{FREEZE_FILE} at {commit}: {e}"))?;
         for old in old_entries {
@@ -146,51 +154,17 @@ fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String
                     old.id
                 ));
             };
-            if now.sha256 != old.sha256 || now.commit != old.commit {
+            if **now != old {
                 return Err(format!(
-                    "changed entry {}: recorded in {FREEZE_FILE} at {commit} as {} at {}, now {} at {}",
-                    old.id, old.sha256, old.commit, now.sha256, now.commit
+                    "changed entry {}: recorded in {FREEZE_FILE} at {commit} as `{}`, now `{}`",
+                    old.id,
+                    old.line(),
+                    now.line()
                 ));
             }
         }
     }
     Ok(())
-}
-
-fn rev_parse_optional(root: &Path, spec: &str) -> Result<Option<String>, String> {
-    let rev = format!("{spec}^{{commit}}");
-    let out = Command::new("git")
-        .arg("--no-pager")
-        .args(["rev-parse", "--verify", "--quiet", &rev])
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .map_err(|e| format!("git rev-parse {spec}: {e}"))?;
-    if !out.status.success() {
-        return Ok(None);
-    }
-    let sha = String::from_utf8(out.stdout)
-        .map_err(|e| format!("git rev-parse {spec}: {e}"))?
-        .trim()
-        .to_string();
-    check_commit(&sha)?;
-    Ok(Some(sha))
-}
-
-fn freeze_at_optional(root: &Path, commit: &str) -> Result<Option<String>, String> {
-    check_commit(commit)?;
-    let listed = git(root, &["ls-tree", "--name-only", commit, "--", FREEZE_FILE])?;
-    let listed = String::from_utf8(listed).map_err(|e| format!("git ls-tree {commit}: {e}"))?;
-    if listed.trim() != FREEZE_FILE {
-        return Ok(None);
-    }
-    let spec = format!("{commit}:{FREEZE_FILE}");
-    let bytes = git(root, &["show", &spec])?;
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))
 }
 
 /// Append one id. Writes nothing when the block does not state it is frozen,
@@ -290,33 +264,6 @@ pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, St
     found.ok_or_else(|| format!("no commit of {DOCUMENT} holds the block {id} as it is now"))
 }
 
-/// Oldest commit that changed the number of times this id's BEGIN marker
-/// appears in `ONE_MIND.md`.
-pub fn introducing_commit(root: &Path, id: &str) -> Result<String, String> {
-    check_id(id)?;
-    let marker = format!("<!-- PREREG:{id}:BEGIN -->");
-    let stdout = git(
-        root,
-        &[
-            "log",
-            "--reverse",
-            "--format=%H",
-            "-S",
-            &marker,
-            "--",
-            DOCUMENT,
-        ],
-    )?;
-    let text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
-    let commit = text
-        .lines()
-        .next()
-        .ok_or_else(|| format!("no commit adds the block markers for {id}"))?
-        .trim();
-    check_commit(commit)?;
-    Ok(commit.to_string())
-}
-
 /// The text of `ONE_MIND.md` as committed at `commit`, not the working tree.
 pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     check_commit(commit)?;
@@ -325,15 +272,32 @@ pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("{DOCUMENT} at {commit} is not UTF-8: {e}"))
 }
 
+/// `git` in `root`, deaf to the variables that would point it elsewhere, and
+/// reading the history as it was written: no replaced objects, no grafts.
+pub(crate) fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut git = Command::new("git");
+    git.arg("--no-pager").args(args).current_dir(root);
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+    ] {
+        git.env_remove(var);
+    }
+    git.env("GIT_NO_REPLACE_OBJECTS", "1");
+    git.env("GIT_GRAFT_FILE", "/dev/null");
+    git
+}
+
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let shown = args.join(" ");
-    let out = Command::new("git")
-        .arg("--no-pager")
-        .args(args)
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    let out = git_command(root, args)
         .output()
         .map_err(|e| format!("git {shown}: {e}"))?;
     if !out.status.success() {
@@ -356,7 +320,7 @@ pub fn utc_date() -> Result<String, String> {
 /// Gregorian date of a Unix timestamp, UTC. Howard Hinnant's `civil_from_days`.
 fn civil_from_unix(secs: u64) -> String {
     let z = (secs / 86_400) as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z / 146_097;
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
     let mut y = yoe as i64 + era * 400;
@@ -389,5 +353,18 @@ mod tests {
         assert_eq!(civil_from_unix(1_709_164_800), "2024-02-29");
         assert_eq!(civil_from_unix(1_709_251_200), "2024-03-01");
         assert_eq!(civil_from_unix(1_797_206_400), "2026-12-14");
+        assert_eq!(civil_from_unix(94608000), "1972-12-31");
+        assert_eq!(civil_from_unix(946598400), "1999-12-31");
+        assert_eq!(civil_from_unix(951782400), "2000-02-29");
+        assert_eq!(civil_from_unix(951868800), "2000-03-01");
+        assert_eq!(civil_from_unix(978220800), "2000-12-31");
+        assert_eq!(civil_from_unix(978307200), "2001-01-01");
+        assert_eq!(civil_from_unix(4007750400), "2096-12-31");
+        assert_eq!(civil_from_unix(4107456000), "2100-02-28");
+        assert_eq!(civil_from_unix(4107542400), "2100-03-01");
+        assert_eq!(civil_from_unix(13569379200), "2399-12-31");
+        assert_eq!(civil_from_unix(13574563200), "2400-02-29");
+        assert_eq!(civil_from_unix(13601001600), "2400-12-31");
+        assert_eq!(civil_from_unix(13601088000), "2401-01-01");
     }
 }

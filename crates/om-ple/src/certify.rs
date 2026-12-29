@@ -304,7 +304,7 @@ fn judge(desk: &Desk, claims: &[Claim]) -> Result<Vec<Given>, String> {
             desk.board.stand(&given.name, standing.clone())?;
         }
         if !standing.certified() {
-            left.push(Given { standing, ..given });
+            left.push(given);
         }
     }
     Ok(left)
@@ -536,4 +536,351 @@ pub fn unsettled(desk: &Desk) -> Option<String> {
             left.join(", ")
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::givens::{Standing, Stated};
+    use crate::stand::{self, Stand};
+    use crate::workspace::Opening;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Duration;
+
+    /// Readers that print `said` whatever they are given.
+    fn readers(stand: &mut Stand, said: &str) {
+        let python = stand.folder.join("reader.sh");
+        std::fs::write(&python, format!("#!/bin/sh\necho '{said}'\n")).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let folder = stand.folder.clone();
+        stand.change().settings.readers = Some(crate::documents::Readers { python, folder });
+    }
+
+    fn given(json: &str) -> Given {
+        let text = format!(r#"{{"name": "q", "what": "w", {json}}}"#);
+        Given::read(&om_json::parse(text.as_bytes()).unwrap()).unwrap()
+    }
+
+    /// A workbook the lead keeps: the line q = 2 m, rechecked, and r = 2 m,
+    /// with no second route.
+    fn book(stand: &Stand, agent: &str) {
+        let mut book = om_calc::Book::new();
+        let mut text = String::new();
+        for line in [
+            r#"{"given":"a","value":"1","unit":"m","source":"brief"}"#,
+            r#"{"line":"q","formula":"2*a","unit":"m"}"#,
+            r#"{"recheck":"q","formula":"sqrt(2*a*2*a)"}"#,
+            r#"{"line":"r","formula":"a + a","unit":"m"}"#,
+        ] {
+            let node = om_json::parse(line.as_bytes()).unwrap();
+            let entry = om_calc::Entry::from_json(&node, line.as_bytes()).unwrap();
+            let shown = book.add(&entry).unwrap();
+            text.push_str(&entry.to_json(&shown));
+            text.push('\n');
+        }
+        stand.desk.board.book(agent, "/app/calc", &text);
+    }
+
+    /// The survey reads the project's own files: none that was asked for, that
+    /// this run wrote, that no reader takes, or that comes back cut.
+    #[test]
+    fn the_survey_reads_the_projects_files_and_names_the_rest() {
+        let mut stand = stand::desk("Size it.");
+        readers(&mut stand, "{}");
+        let basis = stand.file("basis.md", b"2 m\n");
+        let large = stand.file("table.csv", &[b'1'; 9_000]);
+        let second = stand.file("zone.csv", &[b'2'; 9_000]);
+        let photo = stand.file("photo.png", b"x");
+        let cut = stand.file("cut-log.txt", b"x");
+        let asked = stand.file("out.csv", b"x");
+        let opening = Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let written = stand.file("mine.txt", b"x");
+        stand.change().opening = opening;
+        stand.change().deliverables = vec![asked.clone()];
+        let ends = Instant::now() + Duration::from_secs(60);
+        let out = survey(&stand.desk, std::slice::from_ref(&basis), ends).unwrap();
+        let under = |head: &str| {
+            let (_, rest) = out.split_once(&format!("\n## {head}")).unwrap_or_default();
+            rest.split("\n\n").next().unwrap_or_default().to_string()
+        };
+        let (read, left) = (under("Read"), under("Not read by the survey"));
+        assert_eq!(read.matches(&basis).count(), 1, "{out}");
+        assert!(read.contains(&large) && read.contains(&second), "{out}");
+        assert!(left.contains(&photo) && left.contains(&cut), "{out}");
+        assert!(!read.contains(&asked) && !left.contains(&asked), "{out}");
+        assert!(!read.contains(&written) && under("Written").contains(&written));
+        assert!(stand.desk.board.surveyed().contains(&basis));
+    }
+
+    #[test]
+    fn a_survey_takes_sixty_files_and_names_the_others() {
+        let mut stand = stand::desk("Size it.");
+        readers(&mut stand, "{}");
+        for n in 0..SURVEY_FILES + 1 {
+            stand.file(&format!("f{n:02}.txt"), b"x");
+        }
+        let ends = Instant::now() + Duration::from_secs(60);
+        survey(&stand.desk, &[], ends).unwrap();
+        assert_eq!(stand.desk.board.surveyed().len(), SURVEY_FILES);
+    }
+
+    #[test]
+    fn a_survey_takes_no_more_bytes_than_its_bound() {
+        let mut stand = stand::desk("Size it.");
+        readers(&mut stand, "{}");
+        // A frame of the evaluator's carries at most 32 MiB.
+        let part = vec![b'1'; SURVEY_BYTES / 4];
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            stand.file(name, &part);
+        }
+        stand.file("e.txt", b"x");
+        let ends = Instant::now() + Duration::from_secs(300);
+        let out = survey(&stand.desk, &[], ends).unwrap();
+        assert_eq!(stand.desk.board.surveyed().len(), 4, "{out}");
+        assert!(out.contains("e.txt"), "{out}");
+    }
+
+    /// A quote is looked for in the document it names; only what cannot be
+    /// looked into is left to those who read it.
+    #[test]
+    fn a_quote_that_is_not_in_its_document_is_refused() {
+        let mut stand = stand::desk("Take 4 m.");
+        stand.file("basis.md", b"depth 2 m\n");
+        stand.file("empty.md", b"");
+        stand.file("binary.dat", b"\xff\x00 depth");
+        let opening = Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        stand.file("mine.md", b"depth 3 m\n");
+        stand.change().opening = opening;
+        let cases = [
+            ("basis.md", "depth 2 m", "2", true),
+            ("basis.md", "depth 3 m", "3", false),
+            ("basis.md", "depth 2 m", "5", false),
+            ("empty.md", "depth 3 m", "3", true),
+            ("binary.dat", "depth 3 m", "3", true),
+            ("gone.md", "depth 3 m", "3", false),
+            ("mine.md", "depth 3 m", "3", false),
+            (BRIEF, "Take 4 m", "4", true),
+            (BRIEF, "Take 5 m", "5", false),
+            (STANDARD, "of 3", "3", true),
+        ];
+        let mut sources = Sources::new(&stand.desk);
+        for (document, quote, value, shown) in cases {
+            let said = sources.show(document, quote, value);
+            assert_eq!(said.is_ok(), shown, "{document} {quote} {value}: {said:?}");
+        }
+        // A reader says whether what it gave is all of the file.
+        for (said, whole) in [
+            (r#"{"lines":[{"text":"depth 2 m"}]}"#, true),
+            (
+                r#"{"lines":[{"text":"depth 2 m"}],"unread":[{"reason":"a picture"}]}"#,
+                false,
+            ),
+            ("not json", true),
+        ] {
+            readers(&mut stand, said);
+            let mut sources = Sources::new(&stand.desk);
+            assert_eq!(sources.show("basis.md", "depth 2 m", "2"), Ok(()), "{said}");
+            let other = sources.show("basis.md", "depth 9 m", "9");
+            assert_eq!(other.is_ok(), !whole, "{said}: {other:?}");
+        }
+    }
+
+    /// What must hold before the auditor is given a value: it answers the
+    /// claim it names, says why where it differs, and a value of the workbook
+    /// is that line's, rechecked.
+    #[test]
+    fn a_given_that_does_not_hold_up_is_not_given_to_the_auditor() {
+        let stand = stand::desk("Take 4 m.");
+        book(&stand, LEAD);
+        let claim = |id: &str, value: &str, against: bool| {
+            let other = Stated {
+                value: "9".to_string(),
+                unit: "m".to_string(),
+                document: "basis.md".to_string(),
+                revision: String::new(),
+                place: "1".to_string(),
+                text: "9 m".to_string(),
+                loose: false,
+            };
+            Claim {
+                id: id.to_string(),
+                quote: format!("{value} m"),
+                sentence: String::new(),
+                value: value.to_string(),
+                unit: "m".to_string(),
+                same: Vec::new(),
+                others: if against { vec![other] } else { Vec::new() },
+            }
+        };
+        let claims = [claim("C1", "4", false), claim("C2", "4", true)];
+        let brief =
+            r#""value": "4", "unit": "m", "document": "brief", "place": "1", "quote": "Take 4 m""#;
+        let other =
+            r#""value": "5", "unit": "m", "document": "standard", "place": "1", "quote": "5 m""#;
+        let calc = |place: &str, value: &str| {
+            format!(r#""value": "{value}", "unit": "m", "document": "calc", "place": "{place}""#)
+        };
+        for (json, claims, held) in [
+            (brief.to_string(), &claims[..], true),
+            (format!(r#"{brief}, "claim": "C1""#), &claims, true),
+            (format!(r#"{brief}, "claim": "C7""#), &claims, false),
+            (format!(r#"{brief}, "claim": "C7""#), &[], true),
+            (format!(r#"{brief}, "claim": "C2""#), &claims, false),
+            (
+                format!(r#"{brief}, "claim": "C2", "because": "b""#),
+                &claims,
+                true,
+            ),
+            (format!(r#"{other}, "claim": "C1""#), &claims, false),
+            (
+                format!(r#"{other}, "claim": "C1", "because": "b""#),
+                &claims,
+                true,
+            ),
+            (calc("q", "2"), &[], true),
+            // As written down: within half a part in a hundred of the line.
+            (calc("q", "2.01"), &[], true),
+            (calc("q", "2.02"), &[], false),
+            (calc("r", "2"), &[], false),
+            (calc("s", "2"), &[], false),
+        ] {
+            let given = given(&json);
+            let said = prove(&mut Sources::new(&stand.desk), &given, claims);
+            assert_eq!(said.is_ok(), held, "{json}: {said:?}");
+        }
+        let other = stand::desk("t");
+        book(&other, "pumps");
+        let given = given(&calc("q", "2"));
+        assert!(prove(&mut Sources::new(&other.desk), &given, &[]).is_err());
+    }
+
+    const REPORT: &str = r#"{"objective": "o", "environment": "e",
+        "requirements": [{"id": "R1", "text": "a", "check": "c"}],
+        "givens": [{"name": "depth", "what": "w", "value": "2", "unit": "m",
+                "document": "basis.md", "place": "1", "quote": "depth 2 m"},
+            {"name": "load", "what": "w", "value": "5", "unit": "kPa", "document": "brief",
+                "place": "1", "quote": "5 kPa"}]}"#;
+
+    /// One call files every given that was asked for, each once, and each with
+    /// a quote that is there.
+    #[test]
+    fn the_auditor_files_what_it_was_asked_and_nothing_else() {
+        let stand = stand::desk("Take 5 kPa.");
+        stand.file("basis.md", b"depth 2 m\n");
+        let packet = stand.packet(GIVENS, Role::Reader, &[], "");
+        let reading = |name: &str, value: &str, quote: &str, document: &str| Reading {
+            name: name.to_string(),
+            value: value.to_string(),
+            unit: "m".to_string(),
+            document: document.to_string(),
+            place: "1".to_string(),
+            quote: quote.to_string(),
+            ..Reading::default()
+        };
+        let depth = reading("depth", "2", "depth 2 m", "basis.md");
+        let load = reading("load", "", "", "");
+        assert!(file(&stand.desk, &packet, vec![depth.clone()]).is_err());
+        stand.desk.board.ask(vec!["depth".into(), "load".into()]);
+        for refused in [
+            vec![depth.clone()],
+            vec![depth.clone(), depth.clone()],
+            vec![depth.clone(), load.clone(), reading("x", "", "", "")],
+            vec![reading("depth", "3", "depth 3 m", "basis.md"), load.clone()],
+            // Read in no file, and nothing said of what a file states.
+            vec![reading("depth", "2", "2", STANDARD), load.clone()],
+        ] {
+            assert!(
+                file(&stand.desk, &packet, refused.clone()).is_err(),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(stand.desk.board.asked().len(), 2);
+        file(&stand.desk, &packet, vec![depth, load]).unwrap();
+        assert!(stand.desk.board.asked().is_empty());
+        assert_eq!(stand.desk.board.readings("depth").0.len(), 1);
+    }
+
+    #[test]
+    fn packages_may_not_rest_on_a_given_that_is_not_certified() {
+        let stand = stand::desk("t");
+        assert_eq!(unsettled(&stand.desk), None);
+        stand.report(REPORT);
+        assert_eq!(unsettled(&stand.desk), None);
+        stand.package(
+            "p",
+            &[],
+            &["R1"],
+            crate::board::State::Certified("s".into()),
+        );
+        let mut package = stand.desk.board.package("p").unwrap();
+        package.givens = vec!["depth".to_string()];
+        stand.desk.board.put("p", package).unwrap();
+        assert!(unsettled(&stand.desk).unwrap().contains("depth"));
+        stand
+            .desk
+            .board
+            .stand("depth", Standing::Confirmed)
+            .unwrap();
+        assert_eq!(unsettled(&stand.desk), None);
+    }
+
+    /// The whole way: the auditor is asked, reads a copy that holds the
+    /// project's files and none of this run's, and the givens stand or fall.
+    #[test]
+    fn the_auditor_reads_the_givens_and_they_stand_as_it_read_them() {
+        let _one = stand::alone(GIVENS);
+        let mut stand = stand::desk("Take 5 kPa. Size it.");
+        stand.file("basis.md", b"depth 2 m\n");
+        let outside = stand.folder.join("ref.md").display().to_string();
+        std::fs::write(&outside, b"depth 2 m\n").unwrap();
+        let opening = Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        stand.change().opening = opening;
+        std::thread::sleep(Duration::from_millis(20));
+        let notes = stand.file("notes.md", b"mine\n");
+        stand.report(REPORT);
+        // A file of another folder that the survey read is given to him too.
+        readers(&mut stand, "{}");
+        let first = Instant::now() + Duration::from_secs(60);
+        survey(&stand.desk, std::slice::from_ref(&outside), first).unwrap();
+        let readings = r#"{"readings": [
+            {"name": "depth", "value": "2", "unit": "m", "document": "basis.md",
+                "place": "1", "quote": "depth 2 m"},
+            {"name": "load", "value": "2", "unit": "kPa", "document": "basis.md",
+                "place": "1", "quote": "depth 2 m", "doubts": "d"}]}"#;
+        let again = r#"{"readings": [{"name": "load", "value": "2", "unit": "kPa",
+            "document": "basis.md", "place": "1", "quote": "depth 2 m", "doubts": "d"}]}"#;
+        let asked = stand::model(&mut stand, move |n, _| match n {
+            0 => ("file_givens", readings.to_string()),
+            2 => ("file_givens", again.to_string()),
+            _ => ("finish", stand::FINISH.to_string()),
+        });
+        let soon = Instant::now() + LEAST_TO_SIGN - Duration::from_secs(5);
+        assert!(certify(&stand.desk, 5, soon).is_err());
+        assert!(asked.lock().unwrap().is_empty());
+
+        let ends = Instant::now() + LEAST_TO_SIGN * 4;
+        let why = certify(&stand.desk, 5, ends);
+        let why = why.unwrap_err();
+        assert!(why.contains("NOT CERTIFIED: 1 of 2"), "{why}");
+        assert!(why.contains("reading 1 of the auditor: 2"), "{why}");
+        let givens = stand.desk.board.sitrep().unwrap().givens;
+        assert_eq!(givens[0].standing, Standing::Confirmed);
+        assert!(matches!(givens[1].standing, Standing::Disputed(_)));
+        assert!(stand.desk.board.asked().is_empty());
+        let root = Packet::root_of(&Packet::agent_of(GIVENS, Role::Reader));
+        assert!(std::path::Path::new(&format!("{root}{}/basis.md", stand.app())).exists());
+        assert!(!std::path::Path::new(&format!("{root}{notes}")).exists());
+        assert!(std::path::Path::new(&format!("{root}{outside}")).exists());
+        let _ = std::fs::remove_dir_all(root);
+        // A given is read twice; after that the auditor is not asked again.
+        for _ in 0..2 {
+            let why = certify(&stand.desk, 5, ends).unwrap_err();
+            assert!(why.contains("reading 2 of the auditor"), "{why}");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 4);
+        let root = Packet::root_of(&Packet::name_of(GIVENS, Role::Reader, 2));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

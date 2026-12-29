@@ -1,0 +1,17 @@
+Night review 2026-12-29: the full suite on main.
+Provenance: written in this repository by the nightly review run, from GitHub Actions runs of .github/workflows/gate.yml.
+
+1 AM scheduled run: did not fire tonight (the last scheduled run, 52346054799, was created 2026-12-28T17:19Z on 27b130ec, red only
+  because the job "Metal kernels compile (Apple's compiler)" was cancelled for want of a macOS runner; every other job green).
+Before any merge: dispatched by hand on main 63cf4f1705c90228f81d961614a49210c85b9b75d89a5e828a2ae6fddcbc45ce
+  run 52480913415, https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52480913415: success, all 12 jobs.
+  Rust workspace job: 5,077 tests passed, 0 failed, in 319 test binaries (counts summed from the job's log).
+Merged tonight, one at a time, each on the main the last produced, main's gate green after each:
+  PR 324 -> 21ddfca3 (run 52486825926 success), PR 330 -> 5309340c (run 52489444140 success), PR 326 -> f75f6df9.
+After the last merge: dispatched on main 4e993297732843e94d993481177bfdc250624a139e410e846a975a8ec951f72f (fold-log commit after 326)
+  run 52492982676, https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52492982676: success, all 12 jobs.
+  Rust workspace job: 5,091 tests passed, 0 failed, in 319 test binaries.
+What the workflow does not run: read in gate.yml. Both halves of native/rt/tests/run_tests.sh run (portable, and MLX CPU with every
+  MLX suite the CPU library takes, test_mlx_fx_step included), unoptimized on dispatch and schedule. Nothing was left to run in session.
+  The Metal kernel suites (test_qmv_rows, test_paged_decode, test_mlx_gdn_one) need Metal: not measured on Metal.
+No integration failure: nothing to bisect.

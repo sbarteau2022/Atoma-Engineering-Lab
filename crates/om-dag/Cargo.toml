@@ -12,4 +12,3 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-transduce = { path = "../om-transduce" }
-sha2 = "0.10.9"

@@ -234,7 +234,7 @@ impl TextEdge {
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let lane = lane_of(b.lane)?;
                 let usage = usage_chunk(b.stream, b.stream_options)?;
-                let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
+                let run = self.program.render_plain(b.prompt.as_bytes())?;
                 (
                     run.ids,
                     run.spans,
@@ -252,7 +252,7 @@ impl TextEdge {
                 let lane = lane_of(b.lane.take())?;
                 let usage = usage_chunk(b.stream, b.stream_options.take())?;
                 let (request, tools) = b.to_request()?;
-                let run = self.program.render_chat(&self.template, &request, b"")?;
+                let run = self.program.render_chat(&self.template, &request)?;
                 (
                     run.ids,
                     run.spans,
@@ -296,6 +296,36 @@ impl TextEdge {
         })
     }
 
+    /// Refuses a scope store's byte `table` that is not this tokenizer's, read
+    /// from `dir`, naming the first id that differs: the scope key reads a
+    /// context's text through the table, so another tokenizer's table would
+    /// type the wrong text.
+    pub fn check_table(
+        &self,
+        table: Option<&om_torus::recall_store::Pieces>,
+        dir: &Path,
+    ) -> Result<(), String> {
+        let program = self.program();
+        let table = table.ok_or("--recall-rule scope: the store has no byte table")?;
+        if table.len() != program.id_count() {
+            return Err(format!(
+                "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
+                table.len(),
+                dir.display(),
+                program.id_count()
+            ));
+        }
+        for id in 0..table.len() as u32 {
+            if table.get(id) != program.bytes_of(id) {
+                return Err(format!(
+                    "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
+                    dir.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The ids that end a reply.
     pub fn stop_tokens(&self) -> &[TokenId] {
         &self.stop_tokens
@@ -326,7 +356,7 @@ impl TextEdge {
             .then(|| opened_to_think(&self.template))
             .transpose()?;
         let template = open.as_ref().unwrap_or(&self.template);
-        let prompt = self.program.render_chat(template, &asked, b"")?;
+        let prompt = self.program.render_chat(template, &asked)?;
         // The request's own bytes are read again, not re-serialized: the tool
         // list renders as the client wrote it, key order included.
         let mut body: ChatBody = parse(request)?;
@@ -336,7 +366,7 @@ impl TextEdge {
         body.messages.push(turn);
         let (mut answered, _) = body.to_request()?;
         answered.add_generation_prompt = false;
-        let full = self.program.render_chat(&self.template, &answered, b"")?;
+        let full = self.program.render_chat(&self.template, &answered)?;
         let n = prompt.ids.len();
         if full.ids.len() <= n || full.ids[..n] != prompt.ids[..] {
             let at = full

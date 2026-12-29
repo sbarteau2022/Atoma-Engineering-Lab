@@ -66,7 +66,7 @@
 //! | `plan_id` | the plan id the caller assigned |
 //! | `engine_receipt` | **from the engine**: `rt_step_result.receipt_sha256` |
 //! | `pages_appended` | **from the engine**: the bytes of the pages the step's rows landed in, read after it, tagged under the identity |
-//! | `state_after` | **from the engine**: the plan's `snapshot_out` after the step, tagged under the identity; `Value(None)` without one |
+//! | `state_after` | **from the engine**: what the step added to the plan's `snapshot_out` where the engine keeps it (a one-token step), else that snapshot whole, tagged under the identity; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for them |
 //! | `pages_read` | derived: the sequence's context pages as they are before the step; the engine does not report which pages a kernel touched |
 //! | `band` | for a run that binds kernels, the band of the executor pass the sequence ran in; else `NotReported(NoKernelRegistry)` |

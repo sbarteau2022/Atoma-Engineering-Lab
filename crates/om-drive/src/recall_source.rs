@@ -4,9 +4,8 @@
 //! Provenance: written in this repository, 2026-12-24. No source file is
 //! carried.
 //!
-//! Lane R's receipt chain (`om_torus::recall_store::Chain`) lives with the
-//! live lane and is not written to the run. The run's record does bind what
-//! the attribution needs: the regulator's `Propose` receipt binds the
+//! Lane R keeps no receipt of a read. The run's record binds what the
+//! attribution needs: the regulator's `Propose` receipt binds the
 //! draft's context by its page chain hash and length and the draft's tokens
 //! by the digest of the proposal; the input log holds each request's prompt
 //! and salt; the lane's rules, in the run's policy, name the store by its

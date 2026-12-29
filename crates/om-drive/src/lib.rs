@@ -83,6 +83,7 @@
 //!   costs); a replay checks that everything else follows from them.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod activation;
 pub mod config;
@@ -100,6 +101,8 @@ pub mod recall_source;
 pub mod record;
 pub mod restore;
 pub mod run;
+#[cfg(test)]
+mod test_common;
 pub mod width;
 mod writer;
 

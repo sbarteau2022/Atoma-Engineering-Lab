@@ -1,0 +1,34 @@
+om-pmath: what was seen, what was removed, and what the predictions became. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f031097f.
+
+STATUS: the Rust crate is removed (owner, 2026-12-27: om-fixed has superseded it). One independent review was finished; its points on this crate
+were fixed after it and checked by the commands below, not by a second reviewer.
+
+WHAT IT WAS. Crate 21 of the sweep (packet T-S1c): float32 exp, log, log1p, recip, div, rsqrt, sigmoid, silu and softplus from correctly rounded
+operations only, the Rust twin of native/rt/rt_pmath.h. No Cargo.toml named it but the workspace list. Its only users were its own tests.
+The C++ header rt_pmath.h and rt_pmath_mlx.h are another thing and stay: --math pinned serves them, --math exact is built from them and
+--math fixed takes its launch helpers from them. native/rt/pmath_digests.txt is also read by the C++ and Metal tests.
+
+SEEN BEFORE THE REMOVAL
+Id      What
+PM-1    superseded and unwired: no crate and no served path used it
+PM-2    div was in no digest, so the two divs were held together by nothing
+PM-3    the crate's head said ONE_MIND 3.4.5.3 records an exhaustive run of the error; the errors there are over the sweep
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. All 2^32 inputs, eight functions, Rust against rt_pmath.h built with -O3 -march=native -ffp-contract=fast: the same bits (every NaN
+    as one pattern). 2^30 random pairs of div besides: the same.
+A2  WRONG for softplus. Largest error over all inputs, in units of the last place: exp 0.94, log 0.86, log1p 1.44, recip 0.50, rsqrt 0.85,
+    sigmoid 2.78, silu 3.68, softplus 2.11, where the bound asserted over the sweep is 2.
+A3  HOLDS as far as it was checked: the workspace loads, no manifest, script, workflow or check names the crate, and test_pmath passes with
+    the eight old digests unchanged. The whole workspace was not built and no MLX, Metal or CUDA suite was run.
+List B is a forecast to the end of 2028 and stands open.
+
+WHERE IT WENT. The bounds on the error and the special values are asserted by native/rt/tests/test_pmath.cpp. div has a digest of its own, a new
+line in pmath_digests.txt that the old Rust div gives too.
+
+LOST: a second implementation in another language. The digests are now the C++ header's own answers: they still catch a change of bits or a
+compiler's contraction, and no longer a fault the two would have shown by differing. Also lost, the one check of this math that needed no C++
+build. No served mode and no recorded result is lost.
+
+MATH CERTIFICATE: none; the crate is gone.

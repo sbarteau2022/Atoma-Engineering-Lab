@@ -1,2 +1,5 @@
 om-json: the independent review of crates 17 to 19 is one text, evidence/crate-audit/om-calc/review-1.txt.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+CERTIFIED: PR 329 at 742e52b574ce599bf94e0c1002eea061f7eda10b79045e56ac34d98c1d560bc9
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").

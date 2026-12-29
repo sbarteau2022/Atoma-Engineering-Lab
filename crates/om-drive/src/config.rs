@@ -193,7 +193,6 @@ impl SchedPolicy {
         }
     }
 
-    /// The policy [`SchedPolicy::name`] names, `None` for any other text.
     /// The width rule of a policy that answers the width point.
     pub fn width_rule(self) -> Option<crate::width::WidthRule> {
         match self {
@@ -203,6 +202,7 @@ impl SchedPolicy {
         }
     }
 
+    /// The policy [`SchedPolicy::name`] names, `None` for any other text.
     pub fn from_name(name: &str) -> Option<SchedPolicy> {
         SchedPolicy::ALL.into_iter().find(|p| p.name() == name)
     }

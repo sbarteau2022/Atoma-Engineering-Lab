@@ -46,6 +46,10 @@ struct HeldState {
 };
 #endif
 
+// Packet STATE-ADD, ONE_MIND.md 8.4.25. What the one token of a step added to the recurrent state: the bytes the state
+// after the step was computed from, besides the state before it. In the order and types of the executor that made them.
+using StateUpdate = std::vector<uint8_t>;
+
 class SnapshotStore {
 public:
     SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool use_bf16 = false);
@@ -83,6 +87,7 @@ public:
     // the pool array itself: the step program, whose traced input is the pool and a row number (packet T-S1a).
     void settle_row(rt_snapshot_ref snap);
     void set_residency(bool on);
+    bool residency() const { return residency_; }
     struct StateCounts {
         uint64_t held = 0;     // slots holding arrays now
         uint64_t kept = 0;     // states put in a slot as arrays
@@ -91,6 +96,11 @@ public:
     };
     // Any thread: the executor may be holding states meanwhile.
     StateCounts state_counts() const { return {held_, kept_, settled_, leased_}; }
+    // Packet STATE-ADD. Says what the step that just wrote slot `index` added to it. Called after the contents are
+    // written; any later write of the slot, and freeing it, forgets the update.
+    void set_update(uint32_t index, StateUpdate update);
+    // Null when the last write of the slot was not a step of one token, or its executor does not say.
+    std::shared_ptr<const StateUpdate> update(rt_snapshot_ref snap) const { return checked(snap).update; }
     // Packet SV-7, ONE_MIND.md §8.4.9. See PagePool::commit_open_digests.
     void commit_open_digests(const std::vector<rt_snapshot_ref>& pinned);
     // Content checking (packet SV-7, ONE_MIND.md §8.4.9) is off until the
@@ -166,6 +176,7 @@ private:
         bool digest_recorded = false;
         uint64_t tag_write = 0;  // number of the last tagged write; never falls, so no nonce repeats (SV-7b)
         ContentTag content_tag{};
+        std::shared_ptr<const StateUpdate> update;  // packet STATE-ADD; null: the contents came another way
 #ifdef RT_HAVE_MLX_EXECUTOR
         std::shared_ptr<const HeldState> held;  // packet RES; not null: the row's bytes are stale
 #else
@@ -176,8 +187,10 @@ private:
     const Slot& checked(rt_snapshot_ref snap) const;
     // Packet RES. Writes a held slot's row and lets its arrays go. Before anything that uses the row's bytes.
     void settle(uint32_t index);
-    // The slot's contents are about to be replaced or given up.
+    // Drops the arrays a slot holds; its contents are the row from here on.
     void let_go(Slot& slot);
+    // The slot's contents are about to be replaced or given up.
+    void replaced(Slot& slot);
     // Packet SV-7, ONE_MIND.md §8.4.9.
     uint64_t slot_bytes_len() const;
     const uint8_t* slot_bytes(uint32_t index) const;

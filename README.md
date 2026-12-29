@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=57 prereg=26 crates=43 -->
+<!-- readme-facts: ledger=57 prereg=26 crates=42 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -99,7 +99,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 43 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 42 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -124,7 +124,6 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-engine-sys` | engine | the binding to `native/rt` over the C ABI |
 | `om-fixed` | engine | Q32.31 arithmetic and CORDIC |
 | `om-intel` | engine | hardware, model facts and operator statement to an activation; kernel registry and selection |
-| `om-pmath` | engine | pinned float32 math, twin of `native/rt/rt_pmath.h` |
 | `om-regulator` | engine | the free-energy regulator outside the model: shadow or acting decisions as chained receipts |
 | `om-sched` | engine | deterministic scheduler core: three policies, chained decision records |
 | `om-server` | engine | the process edge: HTTP/1.1, h2c, TLS 1.3, token and OpenAI-shaped routes, relay to an API model |

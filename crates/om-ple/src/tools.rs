@@ -130,7 +130,7 @@ impl ImageShelf {
             .unwrap_or_default()
     }
 
-    fn put(&self, media: &str, bytes: &[u8]) -> String {
+    pub(crate) fn put(&self, media: &str, bytes: &[u8]) -> String {
         let key = sha256(bytes).to_string();
         let image = Image {
             media: media.to_string(),
@@ -148,7 +148,7 @@ impl ImageShelf {
 }
 
 /// The line of a tool result that stands for a picture on the shelf.
-fn image_line(key: &str, media: &str, len: usize) -> String {
+pub(crate) fn image_line(key: &str, media: &str, len: usize) -> String {
     format!("{IMAGE_LINE}{key} type={media} bytes={len}]")
 }
 
@@ -1030,10 +1030,18 @@ impl PleTools {
             return Err("the old text is empty".to_string());
         }
         let text = self.text_file(path)?;
-        match text.matches(old).count() {
+        // Every place it begins at, those that overlap too.
+        let (mut places, mut from) = (0, 0);
+        while let Some(at) = text[from..].find(old) {
+            places += 1;
+            from += at;
+            from += text[from..].chars().next().map_or(1, char::len_utf8);
+        }
+        match places {
             1 => {
                 self.write(path, &text.replacen(old, new, 1))?;
-                let line = text.split(old).next().unwrap_or("").lines().count().max(1);
+                let before = text.split(old).next().unwrap_or("");
+                let line = before.matches('\n').count() + 1;
                 Ok(format!("edited {path} near line {line}"))
             }
             0 => Err(format!("the old text does not occur in {path}")),
@@ -1092,12 +1100,26 @@ impl PleTools {
             .lines()
             .map(|l| l.strip_prefix(root).unwrap_or(l))
             .collect();
+        // As the command tool says it.
+        let mut how = String::new();
+        if ran.exit_code != 0 {
+            let _ = write!(how, " exit_code={}", ran.exit_code);
+        }
+        if ran.timed_out {
+            how.push_str(" (stopped after 120 s: the search is not complete)");
+        }
+        if ran.truncated {
+            how.push_str(" (the middle of a long output was cut)");
+        }
         if lines.is_empty() {
-            return Err(format!("nothing found in {whole}"));
+            return Err(format!("nothing found in {whole}{how}"));
         }
         let more = lines.len() > FOUND_LINES;
         lines.truncate(FOUND_LINES);
         let mut out = lines.join("\n");
+        if !how.is_empty() {
+            let _ = write!(out, "\n[{}]", how.trim_start());
+        }
         if more {
             let _ = write!(out, "\n[more than {FOUND_LINES}; ask for a narrower path]");
         }
@@ -1673,6 +1695,24 @@ impl ToolTransport for PleTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::State;
+    use crate::stand::{self, Stand};
+    use std::time::Duration;
+
+    /// The graph of the run is offered to a subagent and to a root that has a
+    /// team, to no one alone.
+    #[test]
+    fn the_graph_is_offered_where_there_is_a_team() {
+        for (role, team, offered) in [
+            (None, false, false),
+            (None, true, true),
+            (Some(Role::Engineer), false, true),
+            (Some(Role::Engineer), true, true),
+        ] {
+            let kinds = super::kinds(role, team, false, false, false);
+            assert_eq!(kinds.contains(&Kind::Graph), offered, "{role:?} {team}");
+        }
+    }
 
     #[test]
     fn only_the_lead_has_a_shell_and_each_role_only_its_own_tools() {
@@ -1713,5 +1753,348 @@ mod tests {
                 && !solo.contains(&Kind::Graph)
                 && solo.contains(&Kind::Bash)
         );
+    }
+
+    /// The tools of one agent over a stand: the lead's where `packet` is none.
+    fn tools(stand: &Stand, packet: Option<Packet>, ends: Duration) -> PleTools {
+        let desk = stand.desk.clone();
+        let session = desk.session.clone();
+        let limits = desk.task.limits;
+        let seat = For {
+            images: true,
+            ends: Instant::now() + ends,
+            packet,
+            desk: desk.clone(),
+            watch: None,
+        };
+        PleTools::new(session, limits, &stand.app(), Vec::new(), seat).unwrap()
+    }
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// What the lead of a brigade is refused, and how often.
+    #[test]
+    fn the_lead_is_held_to_the_brigades_way_of_working() {
+        let mut stand = stand::desk("t");
+        let out = format!("{}/out.csv", stand.app());
+        stand.change().deliverables = vec![out.clone()];
+        let write = Call::Write("out.csv", "x");
+        let edit = Call::Edit("out.csv", "a", "b");
+        let other = Call::Write("notes.md", "x");
+        let bash = Call::Bash("ls", None);
+        let read = Call::Read("a", None, None);
+        let sign = Call::SignOff(Vec::new(), 5);
+
+        // Alone, without a brigade, nothing is held.
+        let mut solo = tools(&stand, None, HOUR);
+        solo.calls = GRACE;
+        assert_eq!(solo.hold(&write), None);
+        drop(solo);
+        stand.change().settings.subagents = 2;
+
+        // No report: after the first calls, nothing is changed or run.
+        let mut lead = tools(&stand, None, HOUR);
+        lead.calls = GRACE - 1;
+        assert_eq!(lead.hold(&other), None);
+        for call in [&other, &edit, &bash] {
+            assert!(lead.hold(call).unwrap().contains("master report"));
+        }
+        assert_eq!(lead.hold(&read), None);
+
+        stand.report(
+            r#"{"objective": "o", "environment": "e", "open": ["none"],
+                "requirements": [{"id": "R1", "text": "a", "check": "c"}]}"#,
+        );
+        // A deliverable is the brigade's to make, said so often and no more.
+        let mut lead = tools(&stand, None, HOUR);
+        assert_eq!(lead.hold(&other), None);
+        for call in [&write, &edit, &sign] {
+            assert!(
+                lead.hold(call).unwrap().contains("brigade"),
+                "{}",
+                lead.sent_out
+            );
+        }
+        assert_eq!(lead.hold(&write), None);
+        assert_eq!(lead.hold(&sign), None);
+        // With its time nearly gone nothing is refused.
+        let mut late = tools(&stand, None, Duration::from_secs(60));
+        assert_eq!(late.hold(&write), None);
+        assert_eq!(late.hold(&sign), None);
+        assert_eq!(late.hold(&bash), None);
+
+        // Commands with nothing given out: a few, then a refusal three times.
+        let mut lead = tools(&stand, None, HOUR);
+        for n in 0..GRACE {
+            assert_eq!(lead.hold(&bash), None, "{n}");
+        }
+        for _ in 0..REFUSALS {
+            assert!(lead.hold(&bash).unwrap().contains("delegate"));
+        }
+        assert_eq!(lead.hold(&bash), None);
+        // Or at once, after a quarter of the time.
+        let mut lead = tools(&stand, None, HOUR);
+        lead.started = Instant::now() - HOUR;
+        assert!(lead.hold(&bash).unwrap().contains("delegate"));
+
+        // Signed and waiting to go in is not a sign-off turned away.
+        stand.package("p", &[], &["R1"], State::Certified("s".into()));
+        assert_eq!(tools(&stand, None, HOUR).hold(&sign), None);
+
+        crate::team::busy(&stand.desk, "pumps");
+        let mut lead = tools(&stand, None, HOUR);
+        for call in [&other, &bash, &sign] {
+            assert!(lead.hold(call).unwrap().contains("still at work (pumps)"));
+        }
+        assert_eq!(lead.hold(&read), None);
+        assert_eq!(lead.hold(&Call::Preflight), None);
+        // A package's own agent is held by none of this.
+        let packet = stand.packet("p", Role::Engineer, std::slice::from_ref(&out), "");
+        assert_eq!(tools(&stand, Some(packet), HOUR).hold(&write), None);
+    }
+
+    /// The time shown and given: coarse, a share of what is left, and short
+    /// while a file that is asked for is still missing.
+    #[test]
+    fn a_command_is_given_a_share_of_the_time_that_is_left() {
+        let mut stand = stand::desk("t");
+        let minutes = |m: u64| Duration::from_secs(m * 60 + 20);
+        for (left, said) in [
+            (4, "under 5"),
+            (5, "over 5"),
+            (59, "over 55"),
+            (60, "over 60"),
+            (119, "over 90"),
+        ] {
+            let t = tools(&stand, None, minutes(left));
+            assert!(t.time_left().contains(said), "{left}: {}", t.time_left());
+        }
+        let limit = stand.desk.task.limits.exec_timeout_sec;
+        let t = tools(&stand, None, HOUR * 2);
+        assert_eq!(t.share(None).0, DEFAULT_EXEC_SEC);
+        assert_eq!(t.share(Some(100_000)).0, limit);
+        assert_eq!(t.share(Some(7)).0, 7);
+        let quarter = tools(&stand, None, Duration::from_secs(400))
+            .share(Some(600))
+            .0;
+        assert!((99..=100).contains(&quarter), "{quarter}");
+        let least = tools(&stand, None, Duration::from_secs(8))
+            .share(Some(600))
+            .0;
+        assert_eq!(least, LEAST_EXEC_SEC);
+        drop(t);
+
+        let out = format!("{}/out.csv", stand.app());
+        stand.change().deliverables = vec![out];
+        let mut late = tools(&stand, None, HOUR);
+        late.started = Instant::now() - HOUR * 2;
+        let (seconds, why) = late.share(None);
+        assert_eq!(seconds, MISSING_EXEC_SEC, "{why}");
+        stand.file("out.csv", b"x");
+        assert!(late.share(None).0 > MISSING_EXEC_SEC);
+    }
+
+    #[test]
+    fn each_tool_has_the_longest_it_may_take() {
+        let mut stand = stand::desk("t");
+        stand.change().settings.subagents = 2;
+        stand.change().settings.readers = Some(crate::documents::Readers {
+            python: "/bin/false".into(),
+            folder: "/".into(),
+        });
+        let t = tools(&stand, None, HOUR);
+        let one = (stand.desk.task.limits.exec_timeout_sec + 60) * 1000;
+        for (offered, wall) in t.offers.iter().zip(t.walls()) {
+            let longest = match offered.1 {
+                Kind::Delegate | Kind::SignOff | Kind::Team | Kind::CertifyGivens => 86_400_000,
+                Kind::Survey => one.max(900_000),
+                _ => one,
+            };
+            assert_eq!(wall, longest, "{:?}", offered.1);
+        }
+    }
+
+    /// The tools read, write and change only what they can in full, and a
+    /// package's agent only what is its own.
+    #[test]
+    fn a_file_is_read_and_changed_only_where_that_can_be_done() {
+        let stand = stand::desk("t");
+        stand.file("a.txt", b"one\ntwo\nthree\n");
+        stand.file("empty.txt", b"");
+        stand.file("bin.dat", b"a\0b");
+        stand.file("cut-x.txt", b"x");
+        let t = tools(&stand, None, HOUR);
+        assert!(t
+            .read("a.txt", Some(2), Some(2))
+            .unwrap()
+            .contains("2\ttwo\n"));
+        assert!(t
+            .read("a.txt", Some(3), Some(9))
+            .unwrap()
+            .contains("lines 3 to 3 of 3"));
+        assert!(t.read("a.txt", Some(4), None).is_err());
+        assert!(t.read("empty.txt", None, None).unwrap().contains("empty"));
+        assert!(t.read("bin.dat", None, None).is_err());
+        assert!(t.read("cut-x.txt", None, None).is_err());
+        assert!(t.view("cut-x.txt").is_err());
+        assert!(t
+            .calc(om_calc::Action::Show, "cut-x.txt", &[], &[])
+            .unwrap_err()
+            .contains("bound"));
+        assert!(t.calc(om_calc::Action::Run, "book", &[], &[]).is_err());
+        assert!(t
+            .calc(om_calc::Action::Show, "none", &[], &[])
+            .unwrap_err()
+            .contains("no workbook"));
+
+        let most = stand.desk.task.limits.max_write_bytes as usize;
+        assert!(t.write("big.txt", &"x".repeat(most)).is_ok());
+        assert!(t.write("big.txt", &"x".repeat(most + 1)).is_err());
+
+        for (old, said) in [("", "empty"), ("four", "does not occur"), ("e", "3 times")] {
+            assert!(
+                t.edit("a.txt", old, "x").unwrap_err().contains(said),
+                "{old:?}"
+            );
+        }
+        assert!(t.edit("a.txt", "three", "3").unwrap().contains("line 3"));
+
+        let out = format!("{}/out.csv", stand.app());
+        let packet = stand.packet("p", Role::Engineer, std::slice::from_ref(&out), "");
+        let t = tools(&stand, Some(packet.clone()), HOUR);
+        assert!(t.write("out.csv", "x").is_ok());
+        assert!(t.write("a.txt", "x").unwrap_err().contains("not yours"));
+        assert!(t
+            .write("../../etc/x", "x")
+            .unwrap_err()
+            .contains("not yours"));
+    }
+
+    #[test]
+    fn a_picture_is_known_by_its_first_bytes() {
+        for (bytes, media) in [
+            (b"\x89PNG....".as_slice(), Some("image/png")),
+            (b"\xff\xd8\xff..", Some("image/jpeg")),
+            (b"GIF89a", Some("image/gif")),
+            (b"RIFF....WEBPx", Some("image/webp")),
+            (b"RIFF....WAVE", None),
+            (b"%PDF-", None),
+        ] {
+            assert_eq!(image_media(bytes), media);
+        }
+        let stand = stand::desk("t");
+        let t = tools(&stand, None, HOUR);
+        let mut picture = b"GIF8".to_vec();
+        picture.resize(MAX_IMAGE_BYTES, 0);
+        assert!(t.shelve("p", &picture).is_ok());
+        picture.push(0);
+        assert!(t.shelve("p", &picture).is_err());
+    }
+
+    #[test]
+    fn a_search_names_what_it_found_and_says_where_it_was_cut() {
+        let stand = stand::desk("t");
+        let t = tools(&stand, None, HOUR);
+        assert!(t
+            .find(".", Some("needle"))
+            .unwrap_err()
+            .contains("nothing found"));
+        for n in 0..FOUND_LINES {
+            stand.file(&format!("f{n:03}"), b"x");
+        }
+        let said = t.find(".", None).unwrap();
+        assert!(!said.contains("more than"), "{said}");
+        stand.file("one-more", b"x");
+        assert!(t.find(".", None).unwrap().contains("more than"));
+    }
+
+    /// Those who only read never sign, and what QA filed earlier and no longer
+    /// names is closed.
+    #[test]
+    fn only_a_signer_signs_and_a_check_is_run_first() {
+        let stand = stand::desk("t");
+        for (role, signs) in [
+            (Some(Role::Engineer), false),
+            (Some(Role::Reader), false),
+            (Some(Role::Second), false),
+            (Some(Role::Signer(Seat::Qa)), true),
+            (None, false),
+        ] {
+            let packet = role.map(|r| stand.packet("p", r, &[], ""));
+            let t = tools(&stand, packet, HOUR);
+            assert_eq!(t.seat().is_ok(), signs, "{role:?}");
+        }
+        let mut checked = stand.packet("p", Role::Signer(Seat::Qa), &[], "true");
+        let mut t = tools(&stand, Some(checked.clone()), HOUR);
+        assert!(t.certify(true, true, Vec::new(), Vec::new()).is_err());
+        t.run_check().unwrap();
+        t.certify(false, false, vec!["wrong".into()], vec!["a sum".into()])
+            .unwrap();
+        let filed = stand.desk.board.filed("p", Seat::Qa).unwrap();
+        assert_eq!(filed.findings.iter().filter(|f| f.blocks()).count(), 4);
+        checked.round = 2;
+        let mut t = tools(&stand, Some(checked), HOUR);
+        t.run_check().unwrap();
+        t.certify(true, true, Vec::new(), Vec::new()).unwrap();
+        let filed = stand.desk.board.filed("p", Seat::Qa).unwrap();
+        assert!(!filed.findings.is_empty());
+        let mut ids: Vec<&str> = filed.findings.iter().map(|f| f.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), filed.findings.len(), "{:?}", filed.findings);
+        assert!(
+            filed.findings.iter().all(|f| !f.blocks()),
+            "{:?}",
+            filed.findings
+        );
+    }
+
+    /// Something a signer could not verify is filed beside what it found, and
+    /// replaces none of it.
+    #[test]
+    fn what_could_not_be_verified_replaces_no_finding() {
+        let stand = stand::desk("t");
+        let packet = stand.packet("p", Role::Signer(Seat::Staff), &[], "");
+        let t = tools(&stand, Some(packet), HOUR);
+        let finding = |id: &str| Finding {
+            id: id.to_string(),
+            severity: "major".to_string(),
+            place: "a.csv".to_string(),
+            what: "w".to_string(),
+            evidence: "e".to_string(),
+            open: true,
+        };
+        let found = vec![finding("F1"), finding("F2")];
+        t.file_findings(found, vec!["a sum".into()]).unwrap();
+        let filed = stand.desk.board.filed("p", Seat::Staff).unwrap();
+        let ids: Vec<&str> = filed.findings.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["F1", "F2", "V1-1"]);
+    }
+
+    /// A call's arguments reach the tool as they were typed, and an answer
+    /// longer than the call may read is not given.
+    #[test]
+    fn a_call_is_lowered_and_its_answer_is_held_to_the_bound() {
+        let stand = stand::desk("t");
+        stand.file("a.txt", b"one\ntwo\nthree\n");
+        let mut t = tools(&stand, None, HOUR);
+        let read = t.offers.iter().find(|(_, kind, _)| *kind == Kind::Read);
+        let read = read.unwrap().0;
+        let mut call = |most: u64| {
+            let limits = CallLimits {
+                wall_millis: 60_000,
+                max_output_bytes: most,
+            };
+            let arguments = br#"{"path": "a.txt", "first": 2, "last": 2}"#;
+            t.call(&read, arguments, &limits).unwrap()
+        };
+        let TransportReply::Returned(said) = call(10_000) else {
+            panic!("the read did not return");
+        };
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("two") && !said.contains("three"), "{said}");
+        let exact = said.len() as u64;
+        assert!(matches!(call(exact), TransportReply::Returned(_)));
+        assert!(matches!(call(exact - 1), TransportReply::OutputLimit));
     }
 }

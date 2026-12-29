@@ -535,8 +535,7 @@ impl SchedulerCore {
                     cfg.page_tokens,
                     u64::from(cfg.page_count) * u64::from(cfg.page_tokens),
                 )
-                .map(|t| t.with_turns(cfg.piece_tokens.is_some()))
-                .map_err(|_| inv(InvariantSite::Dag, 0, 0))?,
+                .with_turns(cfg.piece_tokens.is_some()),
             ),
         };
         let free_pages: BTreeSet<_> = pages.iter().map(|&p| pkey(p)).collect();

@@ -686,8 +686,11 @@ pub struct MlxConfig {
     /// may hold the restore points of an earlier run. The start makes it
     /// this account's own closed folder (mode 0700) and refuses it unless
     /// every entry in it is this account's own file or directory (packet
-    /// HARDEN-1). Off (`None`) by default.
+    /// HARDEN-1). `None` here is off; the command line gives a run with
+    /// reuse a folder of its own (packet SSD-ON).
     pub restore_points: Option<PathBuf>,
+    /// Packet SSD-ON: the folder is the server's own, removed with the run.
+    pub restore_points_by_default: bool,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
     pub checkpoint_every: u32,
@@ -732,6 +735,7 @@ impl Default for MlxConfig {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
             restore_points: None,
+            restore_points_by_default: false,
             checkpoint_every: 1,
             piece: None,
         }
@@ -2144,6 +2148,7 @@ fn backend_config(planned: Planned, cfg: &MlxConfig) -> BackendConfig {
         attached: Vec::new(),
         planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
+        restore_points_by_default: cfg.restore_points_by_default,
         checkpoint_every: cfg.checkpoint_every,
     }
 }
@@ -2434,6 +2439,29 @@ mod tests {
                     assert!(p.pinned_answer_on(device, r).is_err());
                 }
             }
+        }
+    }
+
+    /// A checkpoint with rows off Metal gives each device its own, not the
+    /// first other one. No shipped checkpoint has such a row, so these two
+    /// are the test's.
+    #[test]
+    fn a_row_off_metal_is_given_to_its_own_device() {
+        let rows = [
+            (AcceleratorKind::MlxCpu, "R-cpu"),
+            (AcceleratorKind::Cuda, "R-cuda"),
+        ];
+        let rows = rows.map(|(device, row)| DeviceProof {
+            device,
+            row,
+            ..PROVEN[0].on(AcceleratorKind::Metal).unwrap()
+        });
+        let both = Proven {
+            off_metal: Box::leak(Box::new(rows)),
+            ..PROVEN[0]
+        };
+        for want in rows {
+            assert_eq!(both.on(want.device).unwrap().row, want.row);
         }
     }
 
@@ -3257,6 +3285,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Off Metal the gathered attention is MLX's own; on Metal a decode pass
+    /// of several rows under the gathered read multiplies with MLX's vector
+    /// kernel, not the dispatch a prefill chunk of as many rows takes.
+    #[test]
+    fn the_gathered_read_runs_mlx_s_own_kernels() {
+        let many = |phase| band(phase, 8, 300);
+        let runs = |device, op, phase| executor_runs(device, AttnRead::GatherSdpa, op, many(phase));
+        for device in [AcceleratorKind::MlxCpu, AcceleratorKind::Cuda] {
+            assert_eq!(
+                runs(device, Operation::AttentionPaged, Phase::Decode),
+                Some(KernelVariant::MlxSdpa)
+            );
+        }
+        let linear = |phase| runs(AcceleratorKind::Metal, Operation::Linear, phase);
+        assert_eq!(linear(Phase::Decode), Some(KernelVariant::MlxQmv));
+        assert_eq!(
+            linear(Phase::PrefillChunk),
+            Some(KernelVariant::MlxQmatmulDispatch)
+        );
     }
 
     #[test]
@@ -4267,6 +4316,15 @@ mod tests {
         let layers = layers.map(|l| l.state_elems = 512 + 288).count() as u64;
         let own = fixed_units(&model, Some(&widths)).unwrap();
         assert_eq!(own.snapshot_bytes, layers * (512 * 8 + 16 + 288 * 4 + 12));
+        // A page of 16 tokens: in each of 6 layers, K and V, 8 heads, 256
+        // mantissas and an exponent of 4 bytes. (Two heads would not tell a
+        // product of the head count from a sum.)
+        let mut heads = model.clone();
+        for l in heads.layers.iter_mut().filter(|l| l.kind.is_attention()) {
+            l.kv_heads = 8;
+        }
+        let eight = fixed_units(&heads, Some(&widths)).unwrap();
+        assert_eq!(eight.page_bytes, 16 * 6 * 2 * 8 * 257 * 4);
 
         let attention = |l: &om_engine_ir::model::LayerFacts| l.kind.is_attention();
         let first = model.layers.iter().position(attention).unwrap();
@@ -4582,6 +4640,53 @@ mod tests {
         assert_eq!(p.memory.snapshot_store_bytes, 3 * SEQUENCE);
         let why = p.max_running.source.to_string();
         assert!(why.contains("the snapshot store is one array"), "{why}");
+    }
+
+    /// A model with no recurrent layer has no snapshot pool, and the buffer
+    /// clause asks nothing of a pool that holds nothing.
+    #[test]
+    fn a_pool_that_holds_nothing_is_not_held_to_the_buffer() {
+        let mut dense = hybrid();
+        dense.layers.retain(|l| l.kind.is_attention());
+        let device = reports(1 << 40, Some(1 << 40));
+        let p = plan_sourced(
+            &dense,
+            &mlx(),
+            1 << 30,
+            Some(&device),
+            &MlxConfig::default(),
+        );
+        let p = p.unwrap();
+        assert_eq!(p.memory.snapshot_store_bytes, 0);
+        assert_eq!(p.sched.max_running, DEFAULT_MAX_RUNNING);
+    }
+
+    /// A budget that holds exactly the default width is said to give the
+    /// default, and one sequence less is said to be the budget's.
+    #[test]
+    fn a_budget_that_holds_exactly_the_cap_gives_the_default() {
+        let device = reports(1 << 40, None);
+        let plan_on = |budget| {
+            let cfg = MlxConfig {
+                device_budget_bytes: budget,
+                ..MlxConfig::default()
+            };
+            plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap()
+        };
+        // The budget that is just what the plan of the default width holds.
+        let m = plan_on(None).memory;
+        let exactly = m.weights_bytes
+            + m.page_pool_bytes
+            + m.snapshot_store_bytes
+            + m.states_outside_pool_bytes
+            + m.working_reserve_bytes;
+        for (budget, said) in [
+            (exactly, "the default cap"),
+            (exactly - 1, "what the device budget holds"),
+        ] {
+            let why = plan_on(Some(budget)).max_running.source.to_string();
+            assert!(why.contains(said), "{why}");
+        }
     }
 
     /// The operator's number lowers the budget the plan divides, and a number

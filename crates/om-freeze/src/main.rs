@@ -7,6 +7,7 @@
 //! the record is `preregistrations.freeze`, both at the workspace root.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 use om_freeze::{
     check_boundary, check_claims, check_doc, check_holes, check_intake_parity, check_prov_syn,

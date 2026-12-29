@@ -291,12 +291,14 @@ mod live {
         let mut prompts = Vec::with_capacity(args.prompts.len());
         for file in &args.prompts {
             let named = |e: String| format!("{}: {e}", file.display());
-            let bytes = std::fs::read(file).map_err(|e| named(e.to_string()))?;
+            let bytes =
+                crate::record_file::read_regular(file, crate::record_file::MAX_RECORD_BYTES)
+                    .map_err(|e| named(e.to_string()))?;
             let digest = sha256(&bytes);
             let text = String::from_utf8(bytes).map_err(|e| named(e.to_string()))?;
             let request = ChatRequest::new(vec![ChatMessage::text(Role::User, text)], true);
             let ids = program
-                .render_chat(&chat, &request, b"")
+                .render_chat(&chat, &request)
                 .map_err(|e| named(e.to_string()))?
                 .ids;
             prompts.push((digest, ids));
@@ -518,6 +520,11 @@ mod tests {
         let mut other = bytes;
         other[0] ^= 1;
         assert!(HiddenAtom::decode(&other).is_err());
+        // A row of no width is its header alone.
+        let empty = candidate(&[1.0], Vec::new(), 0).unwrap();
+        assert_eq!(HiddenAtom::decode(&empty.encode()).unwrap(), empty);
+        // Two equal chances are one bit, however large the logits.
+        assert_eq!(entropy_bits(&[800.0; 2]).unwrap(), 1 << 31);
     }
 
     #[test]
@@ -543,6 +550,8 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("row 0 0 position 2 token 0"), "{text}");
+        let ids: [u8; 32] = Sha256::digest(crate::ids::encode(&traces[0].ids)).into();
+        assert!(text.contains(&format!(" ids {} ", hex(&ids))), "{text}");
         assert_eq!(
             std::fs::read(out.join("000-0000.h")).unwrap(),
             sharp.encode()

@@ -14,7 +14,9 @@
 //! ```
 //!
 //! `open` opens the mind (cloning from the home when one is given and
-//! reachable) and prints what it found, one `key value` per line. `mint`
+//! reachable) and prints what it found, one `key value` per line. A home holds
+//! rows only, so a cloned mind lacks the payloads it did not mint itself:
+//! `payloads_missing` counts them, and reading one is refused. `mint`
 //! mints each FILE's bytes as one atom of the class, for the run under the
 //! receipt, unplaced (the origin of H³ at phase zero), and with
 //! `--trajectory` the trajectory through them in the order given; it prints
@@ -134,19 +136,15 @@ fn need<T: Clone>(v: &Option<T>, flag: &str) -> Result<T, String> {
 
 /// Runs one subcommand and returns its output lines.
 #[cfg(not(feature = "surreal"))]
-pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
+pub fn run(_sub: &str, args: &Args) -> Result<Vec<String>, String> {
     let dir = need(&args.dir, "--dir")?;
     match crate::Mind::open(&crate::MindConfig {
         dir,
         home: args.home.clone(),
     }) {
         Err(e) => Err(e.to_string()),
-        Ok((m, _)) => {
-            let _ = sub;
-            // No `Mind` value exists without the feature.
-            let _ = m.view();
-            Err("unreachable".to_string())
-        }
+        // No `Mind` value exists without the feature.
+        Ok((m, _)) => match m {},
     }
 }
 
@@ -197,6 +195,9 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
         out.push(format!("links {}", rep.links));
         out.push(format!("trajectories {}", rep.trajectories));
         out.push(format!("digest {}", rep.digest));
+        if rep.payloads_missing > 0 {
+            out.push(format!("payloads_missing {}", rep.payloads_missing));
+        }
         out
     };
     match sub {
@@ -311,7 +312,7 @@ fn export(m: &crate::Mind, out: &std::path::Path) -> Result<Vec<String>, String>
     let mut atoms: Vec<(Digest32, crate::Atom)> = m
         .view()
         .atoms()
-        .filter(|(_, a)| a.class == crate::AtomClass::Text && !m.view().is_withdrawn(&a.run))
+        .filter(|(_, a)| a.class == crate::AtomClass::Text)
         .map(|(id, a)| (*id, *a))
         .collect();
     atoms.sort_by_key(|x| x.0 .0);
@@ -367,5 +368,31 @@ mod tests {
         assert!(parse(&["--run".into(), "ab".into()]).is_err());
         assert!(parse(&["--class".into(), "q".into()]).is_err());
         assert!(parse(&["--nope".into()]).is_err());
+    }
+
+    #[test]
+    fn a_command_that_fails_does_not_exit_as_one_that_succeeded() {
+        let said = |v: &[&str]| {
+            let v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+            format!("{:?}", mind(&v))
+        };
+        let usage = format!("{:?}", ExitCode::from(2));
+        assert_eq!(said(&[]), usage);
+        assert_eq!(said(&["open", "--nope"]), usage);
+        // No `--dir`: refused in both builds.
+        assert_eq!(said(&["open"]), format!("{:?}", ExitCode::from(1)));
+    }
+
+    #[cfg(not(feature = "surreal"))]
+    #[test]
+    fn without_the_engine_a_command_names_the_feature_and_creates_nothing() {
+        let dir = std::env::temp_dir().join(format!("om-mind-absent-{}", std::process::id()));
+        let args = Args {
+            dir: Some(dir.clone()),
+            ..Args::default()
+        };
+        let e = run("open", &args).unwrap_err();
+        assert!(e.contains("feature=surreal"), "{e}");
+        assert!(!dir.exists());
     }
 }

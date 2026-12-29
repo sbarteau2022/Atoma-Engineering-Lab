@@ -43,3 +43,32 @@ pub fn graph(session: &Session, root: &str, asked: &str, paths: &[String]) -> St
         Err(e) => format!("the code was not graphed: {e}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stand;
+
+    #[test]
+    fn a_graph_is_shown_only_when_it_was_made() {
+        let stand = stand::desk("x");
+        let session = &stand.desk.session;
+        let code = stand.file("a.py", b"def made_up():\n    return 1\n");
+        let got = graph(session, "", "", std::slice::from_ref(&code));
+        assert!(got.contains("made_up"), "{got}");
+        assert_eq!(graph(session, "", "", &[]), "");
+        for (name, start) in [
+            (
+                "stand-says-failed.py",
+                "the code was not graphed: exit_code=7 ",
+            ),
+            (
+                "stand-says-timed-out.py",
+                "the code was not graphed: exit_code=0 ",
+            ),
+        ] {
+            let got = graph(session, "", "", &[stand.file(name, b"x = 1\n")]);
+            assert!(got.starts_with(start), "{got}");
+        }
+    }
+}

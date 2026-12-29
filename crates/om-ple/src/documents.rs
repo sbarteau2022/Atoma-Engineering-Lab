@@ -5,17 +5,24 @@
 //! No source file is carried. The readers are packet READ-1's.
 //!
 //! The reader is a program of its own with nothing of the harness's
-//! environment, so a file that breaks it breaks only the call.
+//! environment, so a file that breaks it breaks only the call. What it gives
+//! is taken in only up to [`MOST_TAKEN`].
 
 use crate::givens::{self, Claim};
 use om_json::Node;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const READ_WALL: Duration = Duration::from_secs(180);
+/// The most that is taken into the harness of what one run of the readers
+/// printed, and of the pictures it made. A small file can make far more.
+pub const MOST_TAKEN: u64 = 32 << 20;
+/// How much of the end of the readers' error text is looked at.
+const ERROR_TAIL: u64 = 4096;
 const START: &str = "import sys; sys.path.insert(0, sys.argv.pop(1)); from om_read.__main__ import main; sys.exit(main())";
 
 /// Where the readers are.
@@ -41,8 +48,10 @@ pub const SURVEY_WALL: Duration = Duration::from_secs(600);
 
 impl Readers {
     /// Runs the readers in `dir` with `args` and gives what they printed.
+    /// `what` names the file they read, for a refusal.
     fn run(
         &self,
+        what: &str,
         dir: &Path,
         args: &[&std::ffi::OsStr],
         ends: Instant,
@@ -72,9 +81,12 @@ impl Readers {
                 None => std::thread::sleep(Duration::from_millis(50)),
             }
         };
+        if std::fs::metadata(&out).map_err(io)?.len() > MOST_TAKEN {
+            return Err(too_much(what));
+        }
         let json = std::fs::read(&out).map_err(io)?;
         let node = om_json::parse(&json).map_err(|_| {
-            let said = std::fs::read(&err).unwrap_or_default();
+            let said = tail(&err).unwrap_or_default();
             let said = String::from_utf8_lossy(&said).into_owned();
             format!(
                 "the reader failed ({status}): {}",
@@ -99,7 +111,7 @@ impl Readers {
         std::fs::write(&file, bytes).map_err(io)?;
         let args = [file.as_os_str(), "--render-dir".as_ref(), shown.as_os_str()];
         let ends = deadline.min(Instant::now() + READ_WALL);
-        let (node, json) = self.run(dir, &args, ends)?;
+        let (node, json) = self.run(name, dir, &args, ends)?;
         let mut pictures = Vec::new();
         let mut names: Vec<PathBuf> = std::fs::read_dir(&shown)
             .map_err(io)?
@@ -107,6 +119,13 @@ impl Readers {
             .filter(|p| p.is_file())
             .collect();
         names.sort();
+        let mut size = 0u64;
+        for path in &names {
+            size = size.saturating_add(std::fs::metadata(path).map_err(io)?.len());
+        }
+        if size > MOST_TAKEN {
+            return Err(too_much(name));
+        }
         for path in names {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             pictures.push((name.into_owned(), std::fs::read(&path).map_err(io)?));
@@ -146,10 +165,30 @@ impl Readers {
         let mut args = vec![said.as_os_str(), "--against".as_ref()];
         args.extend(against.iter().map(|p| p.as_os_str()));
         let ends = deadline.min(Instant::now() + SURVEY_WALL);
-        let (node, json) = self.run(dir, &args, ends)?;
+        let largest = files.iter().max_by_key(|(_, bytes)| bytes.len());
+        let what = format!(
+            "the survey of {} files, the largest {}",
+            files.len(),
+            largest.map_or("none", |(path, _)| path)
+        );
+        let (node, json) = self.run(&what, dir, &args, ends)?;
         let path = |name: &str| names.get(name).cloned().unwrap_or(name.to_string());
         Ok(givens::claims(&node, &json, path))
     }
+}
+
+fn too_much(what: &str) -> String {
+    format!("{what}: the document reader gave more than 32 MiB, which is not taken in. Read a part of it instead: read_file gives the lines asked for of a text file, and a program run with bash can write a part of any file to a smaller one.")
+}
+
+/// The last [`ERROR_TAIL`] bytes of the file at `path`.
+fn tail(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    let from = file.metadata()?.len().saturating_sub(ERROR_TAIL);
+    file.seek(SeekFrom::Start(from))?;
+    let mut out = Vec::new();
+    file.take(ERROR_TAIL).read_to_end(&mut out)?;
+    Ok(out)
 }
 
 fn io(e: std::io::Error) -> String {
@@ -261,5 +300,82 @@ mod tests {
             assert!(quoted_in(&rows, quote), "{quote}\n{rows}");
         }
         assert!(!quoted_in(&rows, "Gravel | m3 | 17.5"), "{rows}");
+    }
+
+    #[test]
+    fn a_fact_that_stands_in_a_line_is_not_said_twice() {
+        let shown = |json: &str| render(&om_json::parse(json.as_bytes()).unwrap(), json.as_bytes());
+        let facts = r#""facts":[
+            {"kind":"quantity","value":"3","unit":"m","extra":{}},
+            {"kind":"heading","value":"H","unit":"","extra":{"a": 1}}]"#;
+        let with = shown(&format!(r#"{{"lines":[{{"text":"3 m"}}],{facts}}}"#));
+        assert!(!with.contains("quantity"), "{with}");
+        assert!(with.contains("heading: H  {\"a\": 1}\n"), "{with}");
+        let without = shown(&format!("{{{facts}}}"));
+        assert!(without.contains("quantity: 3 m\n"), "{without}");
+    }
+
+    #[test]
+    fn the_end_of_the_error_text_is_read() {
+        let path = std::env::temp_dir().join(format!("om-ple-tail-{}", std::process::id()));
+        let mut said = vec![b'a'; ERROR_TAIL as usize];
+        said.extend(b"end");
+        std::fs::write(&path, &said).unwrap();
+        assert_eq!(tail(&path).unwrap(), said[3..]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Runs a reader that is a shell script, and reads a file with it.
+    fn read_with(script: &str, wall: Duration) -> Result<Reading, String> {
+        use std::os::unix::fs::PermissionsExt;
+        let stand = crate::stand::desk("x");
+        let python = stand.folder.join("reader.sh");
+        std::fs::write(&python, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let readers = Readers {
+            python,
+            folder: stand.folder.clone(),
+        };
+        let dir = stand.folder.join("read");
+        readers.read(&dir, "a.txt", b"x", Instant::now() + wall)
+    }
+
+    #[test]
+    fn what_a_reader_makes_is_taken_up_to_the_bound() {
+        let wall = Duration::from_secs(60);
+        // $7 is the folder for pictures.
+        let most = MOST_TAKEN;
+        let got = read_with(
+            &format!(r#"truncate -s {most} "$7/p.png"; echo '{{}}'"#),
+            wall,
+        );
+        assert_eq!(got.unwrap().pictures[0].1.len() as u64, most);
+        let printed = format!(
+            r#"printf '{{}}'; head -c {} /dev/zero | tr '\0' ' '"#,
+            most - 2
+        );
+        assert!(read_with(&printed, wall).is_ok());
+        for over in [
+            format!(r#"truncate -s {} "$7/p.png"; echo '{{}}'"#, most + 1),
+            format!("head -c {} /dev/zero", most + 1),
+        ] {
+            let why = read_with(&over, wall).err().unwrap();
+            assert!(why.contains("more than 32 MiB"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_reader_that_hangs_or_is_not_there_is_said_so() {
+        let why = read_with("sleep 20", Duration::from_millis(100)).err();
+        assert_eq!(why.unwrap(), "the document reader reached its deadline");
+        let readers = Readers {
+            python: "/no/such/python".into(),
+            folder: "/".into(),
+        };
+        let stand = crate::stand::desk("x");
+        let dir = stand.folder.join("read");
+        let why = readers.read(&dir, "a.txt", b"x", Instant::now() + SURVEY_WALL);
+        let why = why.err().unwrap();
+        assert!(why.starts_with("the reader could not be run: "), "{why}");
     }
 }

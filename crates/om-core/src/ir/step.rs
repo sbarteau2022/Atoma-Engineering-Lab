@@ -96,6 +96,18 @@ impl fmt::Display for StepField {
     }
 }
 
+/// What a step's receipt proves of the recurrent state after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StateProof {
+    /// The digest of the whole state.
+    Whole(Digest32),
+    /// The digest of what the step added to the state before it. The state
+    /// itself is digested at the end of the request
+    /// ([`crate::ir::RequestDeterministic::state_at_end`]). Only in a log of
+    /// version 3.
+    Added(Digest32),
+}
+
 /// The deterministic part of one step receipt: what is hashed, chained and
 /// reproduced by replay.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,9 +146,9 @@ pub struct StepDeterministic {
     pub pages_read: Vec<PageRef>,
     /// Pages the step wrote, as they were after it.
     pub pages_appended: Vec<PageRef>,
-    /// The digest of the recurrent state after the step; `None` for a model
+    /// What proves the recurrent state after the step; `None` for a model
     /// with no recurrent state.
-    pub state_after: Reported<Option<Digest32>>,
+    pub state_after: Reported<Option<StateProof>>,
     /// The digest over the final logits of every row.
     pub logits: Reported<Digest32>,
     pub store_calls: Reported<u32>,
@@ -272,11 +284,15 @@ impl StepDeterministic {
         })
     }
 
-    fn state_after_bytes(state_after: &Reported<Option<Digest32>>) -> Vec<u8> {
+    fn state_after_bytes(state_after: &Reported<Option<StateProof>>) -> Vec<u8> {
         reported_bytes(state_after, |o, s| match s {
             None => o.push(0x01),
-            Some(d) => {
+            Some(StateProof::Whole(d)) => {
                 o.push(0x02);
+                o.extend_from_slice(&d.0);
+            }
+            Some(StateProof::Added(d)) => {
+                o.push(0x03);
                 o.extend_from_slice(&d.0);
             }
         })
@@ -480,7 +496,8 @@ impl StepDeterministic {
             let at = r.at();
             match r.u8("state presence")? {
                 0x01 => Ok(None),
-                0x02 => Ok(Some(r.digest("state digest")?)),
+                0x02 => Ok(Some(StateProof::Whole(r.digest("state digest")?))),
+                0x03 => Ok(Some(StateProof::Added(r.digest("state digest")?))),
                 tag => Err(r.unknown_tag("state presence", at, tag)),
             }
         })?;
@@ -733,7 +750,7 @@ pub(super) mod tests {
                 id: 12,
                 digest: Digest32([4; 32]),
             }],
-            state_after: Reported::Value(Some(Digest32([5; 32]))),
+            state_after: Reported::Value(Some(StateProof::Whole(Digest32([5; 32])))),
             logits: Reported::Value(Digest32([6; 32])),
             store_calls: Reported::Value(0),
             compiles: Reported::Value(0),
@@ -932,6 +949,23 @@ pub(super) mod tests {
         more.push(0);
         assert!(message(StepDeterministic::decode(&more, 0))
             .contains(&format!("offset={}", bytes.len())));
+    }
+
+    /// What a step added and a whole state never read as one another.
+    #[test]
+    fn the_two_proofs_of_a_state_differ_by_their_tag_alone() {
+        let whole = step();
+        let mut added = step();
+        added.state_after = Reported::Value(Some(StateProof::Added(Digest32([5; 32]))));
+        assert_eq!(whole.differing_fields(&added), [StepField::StateAfter]);
+        let (a, b) = (whole.encode(), added.encode());
+        let at: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+        assert_eq!((at.len(), a[at[0]], b[at[0]]), (1, 0x02, 0x03));
+        assert_eq!(StepDeterministic::decode(&b, 0).unwrap(), added);
+        let mut other = b.clone();
+        other[at[0]] = 0x04;
+        let m = message(StepDeterministic::decode(&other, 0));
+        assert!(m.contains(&format!("offset={}", at[0])), "{m}");
     }
 
     #[test]

@@ -1,0 +1,23 @@
+om-dag: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (not predictions): crates/om-dag/.10x/notes/SITREP.md.
+If this layer fails, a request is handed state that is not what its own prefill would write; the scheduler's check of the token chain of every reused block still stands against it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  After the fix, shared_starts at 100,001 nodes of which 100 are siblings of the asked span takes under 100 microseconds.
+    Wrong at 100 or over.
+A2  After the fix, one eviction of 100 victims at 100,001 nodes takes under 50 ms in all. Wrong at 50 ms or over.
+A3  100,000 random inserts, reuses, pins and evictions under both policies: the new code and the old give the same victims in
+    the same order and the same lookups. Wrong with one difference.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources seen as search summaries only.
+
+B1  A widely used serving engine evicts cached prefixes by what kind of text a segment is, not by recency alone.  (65 %, end of 2028)
+    Pattern: SAECache (arXiv 2605.18825) weighs token types online; arXiv 2611.00391 argues eviction must follow the role.
+    Taken here: typed nodes and the Value policy, which counts reuse by kind.
+    The step not taken: the served path still evicts by recency.
+    Wrong if neither vLLM nor SGLang documents such a policy by 31 Dec 2028.

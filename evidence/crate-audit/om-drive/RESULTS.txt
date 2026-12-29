@@ -1,0 +1,96 @@
+om-drive: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on c0d37dd4. On a cloud machine of 4 CPUs with
+other work running; the engine is the CPU reference executor.
+
+STATUS: one independent review was made of the fixes of DRV-1 to DRV-6. What was fixed after it was checked by tests, not by a second
+reviewer.
+
+One test of a dependent changed with R4: om-harness-model's system gate flipped a byte in the last record of a killed run and expected a
+refusal. It now flips it in the record before, and checks that a flipped last record is dropped and counted.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 39,333 journals of a killed run (every zero length from 1 to 8,192 after the whole file, and 11 zero lengths after every cut
+    of the last record): all verify up to the last whole checkpoint. Not every zero length was tried after every cut.
+A2  HOLDS. 20,496 flipped bytes before the last record (three masks a byte): 0 accepted.
+A3  NOT MEASURED. It needs the real model on a hosted M1. It stands open.
+A4  NOT MEASURED. The same.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+DRV-1   zeros longer than a checkpoint after the last record          a write that did not finish, dropped and counted
+        refused the whole run
+DRV-2   a flipped tail length in an early record verified 2 of 13     refused
+        checkpoints and succeeded
+DRV-4   lane R kept a receipt chain that nothing read                 removed
+DRV-5   activation.rs had a byte reader of its own                    om_ir::reader
+DRV-6   two public functions without a user outside the crate         removed, or private; recorded_activation is public again since
+                                                                      om-server's verify-run reads it (pull request 328)
+        float arithmetic in price.rs                                  integers; the crate denies float arithmetic
+From the review:
+R1      a kill while manifest.bin was written left a run refused      written under another name and renamed; a manifest that does
+        as closed                                                     not decode beside a journal is read as unclosed
+R2      a record of another build read as damaged                     the refusal names another build or machine, with both holes
+R4      a last record with a lost block of frames refused the whole   the last record is dropped however it is damaged; a damaged one
+        run; so did a damaged tail length in it                       that another was begun after is refused
+R5      a checkpoint made up in a request's salt made a cut run       a later checkpoint counts only where its own lengths put it
+        unreadable
+R6      dropping a TokenStream waited for room in a full ingress      it does not wait
+R8      a decision log with a plan of no rows: divide by zero;        both refused by name
+        a pipe as a file of a run: waited on for ever
+R9      the pinned digests failed on s390x: the substrate probe does  the test states a machine where no accelerator probe exists
+        not name the architecture (no byte-order fault)
+Of the last record: 8,490 flipped bytes, every one dropped and counted, the run verified up to the checkpoint before.
+
+NOT CHANGED, both need a new version of the width policy (width.rs states them with the numbers):
+DRV-3   the rule's cost leaves out the time between steps.
+R3      a width the pages never let a step reach is never measured and stays answered (498 of 526 asks in a pool of 8 pages).
+
+BYTES: no format, no policy text and no recorded result changes. Runs written by the code before the audit (with and without the recall
+lane, closed and unclosed) verify with the same digests and counts, and 442 damaged and whole activation files are read as before. The
+recorded runs of om-drive's and om-seal's fixtures pass their tests. The real-model runs under evidence/m1 cannot be replayed here.
+SIZE: src 19,150 lines before the audit, 19,431 after it; tests/ 16,320 and 16,731. With the merge of pull request 324 and the
+planted-fault tests: src 19,970 (limit 20,000), tests/ 17,650.
+
+MATH CERTIFICATE: clippy::float_arithmetic is denied; the floats that remain are five fields of the ledger's settings, listed in
+scripts/checks/crate_math.toml. tests/activation.rs and tests/journal.rs, which hold the pinned digests and the journal, pass on ARM64 and
+on big-endian s390x (crate_bits.sh). The whole of the crate's tests was not run there.
+
+PLANTED FAULTS (GitHub's run, all ten machines): of 2,000 planted changes 247 went unnoticed and 26 ran out of time.
+Then 20 tests were added and dead conditions removed, and the listed ones were planted again on a cloud machine with the new
+tests (price.rs and three lines of journal.rs and ledger.rs were not planted again; no new test reaches them). This is a
+count of the listed changes, not a second full run. About 138 of the 247 stay: 7 in 100 of the 2,000, from 12 in 100.
+In run.rs, record.rs, journal.rs, map.rs and ledger.rs, where a wrong run could verify, 9 stay, under 2 in 100 of those
+files' changes. The 26 that ran out of time are not counted again.
+
+Code removed, found by changes that altered nothing: a quadratic lookup and an early refusal in run.rs that the loop's end
+covers, a plan_id comparison behind a guard that had made it, four conditions of the engine binding in map.rs, an
+unreachable return in policy.rs, a capacity sum in record.rs. No fault of behaviour was found. PR 324 (restore points
+written by a writer thread) was read with the rest; no fault was found in it.
+
+What stays, by reason:
+  run.rs, record.rs, map.rs, journal.rs, ledger.rs (9): the change computes the same value (record.rs 2, journal.rs 1:
+    2+2 for 2*2 and the like, the place a later record is searched from); a flag the public plan builders cannot
+    set (map.rs 2); durability and a measurement seam (journal.rs sync_dir, time_checkpoints); a refusal only a wrong driver
+    reaches (check_close, and ledger.rs's release arm, which needs a sealed receipt the regulator does not make).
+  policy.rs (25): the regulated policy's eviction, preemption and reuse choices, and accessors of its counts. Pinning a choice
+    needs views built by hand inside the crate; the crate has about 30 lines left under its limit.
+  lane.rs (28), width.rs (5): the drafting and width policies hand a question on to the policy inside, and no test drives an
+    inner policy with another answer (17); the recency tree stays correct and only does more work (7). The other 9: the size
+    of the automaton; the cost and the list of lengths of the expected-free-energy choice, which no test states; a rebuild
+    of a log with a refused proposal, which no test makes; and values that are the same either way.
+  driver.rs (24): counts, times and statistics that no result is checked against, the memory estimate of a submission, and
+    checks that only a broken conservation would fire.
+  price.rs (21): arithmetic on measured times. A test would have to state the time.
+  pipeline.rs (15): element types the reference engine makes equal by construction, counts and checks of its own books.
+  front.rs (8), restore.rs (2), recall_source.rs (1): paths taken only after a panic, counters, a waker kept or cloned again,
+    and a condition that every proposal of a recall lane meets.
+
+LIMITS, stated: damage to the last record reads as a write that did not finish.
+Reading an unclosed journal now decodes its logs once to check the last record (the cost was not measured). Nothing
+that needs MLX or real weights was run.
+
+APPLE M1: GitHub's hosted M1 (run 52557881039, 2026-12-29, with the planted-fault tests): all 323 tests pass, 9 are set aside.
+
+CERTIFIED: PR 335 at 5390a291aa7673c330ee9be7d3d4340cd643af8c102b31cdc0d1c6949b0e49d6
+    by the owner, 2026-12-29 (decision card in the project thread: "Certify, merge when checks pass").

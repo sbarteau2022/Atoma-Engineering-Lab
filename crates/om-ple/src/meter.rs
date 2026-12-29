@@ -593,4 +593,88 @@ mod tests {
         let why = Allocation::read(Some(&node), Allocation::default()).unwrap_err();
         assert!(why.contains("5 to 600"), "{why}");
     }
+
+    #[test]
+    fn every_part_of_an_allocation_is_read_and_said() {
+        let json =
+            br#"{"replies": 7, "output_tokens": 2000, "program_minutes": 3, "program_seconds": 9}"#;
+        let node = om_json::parse(json).unwrap();
+        let read = Allocation::read(Some(&node), Allocation::default()).unwrap();
+        assert_eq!(
+            read.words(),
+            "replies=7, output_tokens=2000, program_minutes=3, program_seconds=9"
+        );
+    }
+
+    #[test]
+    fn what_the_principal_is_shown_and_told_follows_the_agent() {
+        let m = meter(Allocation::default());
+        assert!(m.render().contains("has written no file"));
+        m.wrote();
+        assert!(m.render().contains("last wrote a file"));
+        m.program(D::from_secs(1), How::Failed, "x");
+        m.program(D::from_secs(1), How::Cut, "x");
+        assert!(m.render().contains("(2 failed, 1 of them out of time)"));
+        // An order for a stopped agent answers the news of it.
+        m.halt("asked too much", false);
+        m.halt("again", true);
+        assert_eq!(m.news(), None);
+
+        // One that has ended is no longer watched.
+        let m = meter(Allocation::default());
+        m.reply(30_000);
+        assert!(m.running());
+        m.close();
+        assert!(!m.running());
+        assert_eq!(m.news(), None);
+
+        // No sign for longer than its longest program and a minute.
+        let m = meter(Allocation {
+            program_seconds: 250,
+            ..Allocation::default()
+        });
+        for (quiet, told) in [(305, false), (311, true)] {
+            let Some(then) = Instant::now().checked_sub(D::from_secs(quiet)) else {
+                return;
+            };
+            m.used().last_sign = then;
+            assert_eq!(alarm(&m).is_some(), told, "{quiet}");
+        }
+    }
+
+    #[test]
+    fn the_stopped_agents_of_a_package_are_those_of_that_package() {
+        let meters = Meters::default();
+        let open = |scope: &str, round| {
+            let mut packet = Packet {
+                scope: scope.into(),
+                role: Role::Engineer,
+                round,
+                brief: String::new(),
+                owns: Vec::new(),
+                check: String::new(),
+                root: Packet::root_of(scope),
+                apps: false,
+                uid: None,
+                sums: String::new(),
+                allocation: Allocation::default(),
+            };
+            packet.round = round;
+            meters.open(&packet, Instant::now() + D::from_secs(600))
+        };
+        let (a, b, c) = (open("a", 1), open("a", 2), open("b", 1));
+        let _running = open("a", 1);
+        for m in [&a, &b, &c] {
+            m.halt("x", true);
+        }
+        let of = |list: Vec<Arc<Meter>>| {
+            list.iter()
+                .map(|m| (m.scope.clone(), m.round))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(meters.stopped("a", 1)), [("a".to_string(), 1)]);
+        assert_eq!(meters.last_stopped("a").unwrap().round, 2);
+        assert_eq!(meters.last_stopped("b").unwrap().scope, "b");
+        assert!(meters.last_stopped("c").is_none());
+    }
 }

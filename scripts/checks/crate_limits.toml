@@ -22,8 +22,10 @@ dependents = ["om-ares", "om-harness-model", "om-ple", "om-report", "om-task"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
 # nothing shipped depends on it).
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 7800 -> 7900 for the digests of what a step added and of what a
+# request ended with, in log version 3 beside the two versions still read. 7,839 lines.
 [om-core]
-src_lines = 7800
+src_lines = 7900
 dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
@@ -43,8 +45,10 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
 # Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
 # engine's C interface, which is this crate. 6,448 lines.
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 6500 -> 6700 for reading what a step added to a state and a page's
+# row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
-src_lines = 6500
+src_lines = 6700
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -174,7 +178,8 @@ src_lines = 1450
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
 # + om-energy, ENERGY-1, 2026-12-28: an energy log is made for this account alone.
 # + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
-dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
+# + om-memory, crate audit MEM-5, 2026-12-29: the memory folder holds what past runs said.
+dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
@@ -203,9 +208,13 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
 # 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
 # memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
+# 19200 -> 19450 with the crate audit of 2026-12-29 and its review (journal.rs, front.rs, run.rs). The count is 19,431.
 # 19200 -> 19700, packet MEM-9 (ONE_MIND.md 3.5.6), 2026-12-29: the restore folder's writer thread and what a write that failed
 # does to every later call and to the end of a run, half of it tests. The count is 19,565.
-src_lines = 19700
+# 19700 -> 20000 where the two met, 2026-12-29. The count is 19,931.
+# Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 20000 -> 20500 for the recorder and the writer proving a step by
+# what it added and a request by the whole. The count is 20,214.
+src_lines = 20500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -261,8 +270,13 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Both merged, 2026-12-28: 26200. The count is 26,110.
 # 26200 -> 26300 with packet GDN-ONE, 2026-12-29: `--recurrence` for serve and verify-run (mlx.rs, main.rs).
 # 26300 -> 26500 the same day: the kernel served by default, with its own row and pin, and read from a run's record.
+# 26500 -> 27200 with the crate audit, 2026-12-29: a record that takes no more stops the work before it, whole appends and
+# synced names (record_file.rs), and about 350 lines for tests. The count is 27,134.
+# 27200 -> 27300 the same day: unit tests of six private planning rules in mlx.rs whose planted faults passed unnoticed.
 [om-server]
-src_lines = 26500
+# 27300 -> 27500 with packet SSD-ON (ONE_MIND.md §3.4.5.6), 2026-12-29: the default folder of restore points, how it is turned
+# off and its end with the run, half of it a test. The count is 27,385.
+src_lines = 27500
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
@@ -288,8 +302,10 @@ dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small
 # vocabulary for the server's text edge).
+# 1850, crate audit, 2026-12-29: 1,818 lines. compile refuses two vocabularies it took before and a call keeps the ids of the
+# words it has merged, with the test of that bound beside it because it reads private state. No dependent was added.
 [om-transduce]
-src_lines = 1800
+src_lines = 1850
 dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal

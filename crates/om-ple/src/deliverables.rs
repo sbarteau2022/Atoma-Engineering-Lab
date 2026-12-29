@@ -409,6 +409,8 @@ mod tests {
 
     #[test]
     fn a_sentence_without_an_ask_names_no_deliverable() {
+        // The ask ends with its sentence.
+        assert!(named("Save the loads. They are in `/app/in.csv`.", "/app").is_empty());
         assert!(named(
             "The inputs are `/app/site.csv` and `/app/tables.pdf`.",
             "/app"
@@ -493,5 +495,61 @@ mod tests {
         let w = Watch::new(vec!["/a.json".into()], t, Duration::from_secs(400));
         let at: Vec<u64> = w.marks.iter().map(|(i, _)| (*i - t).as_secs()).collect();
         assert_eq!(at, vec![100, 200, 300]);
+    }
+
+    #[test]
+    fn a_list_and_a_sentence_are_followed_to_where_they_end() {
+        for (task, want) in [
+            // Numbered items with a blank line between them.
+            (
+                "Write these files:\n\n1. `a.json`\n\n2. `b.csv`",
+                vec!["a.json", "b.csv"],
+            ),
+            ("Write these files:\n\n`a.json`", vec!["a.json"]),
+            (
+                "Write these files:\n```\na.json\nb.csv\n```",
+                vec!["a.json", "b.csv"],
+            ),
+            // A line with no colon opens no list.
+            (
+                "Please write a summary\n\n`in.csv` holds the loads.",
+                vec![],
+            ),
+            ("Read `a.csv`. Write them to `out/`.", vec!["out/"]),
+            ("Write `in/` and `out/`.", vec!["in/", "out/"]),
+            ("Write `calc` to `a.csv`.", vec!["a.csv"]),
+            ("Don\u{2019}t write to `a.csv`.", vec![]),
+            ("You can\u{2019}t write `a.csv`.", vec![]),
+            ("You can't write `a.csv`.", vec![]),
+            ("The tables give the loads in `a.csv`.", vec![]),
+            ("Write `v.1`, `a.b_c` and `x.abcdefghi`.", vec![]),
+            ("Write `a.csv`, then write `a.csv` again.", vec!["a.csv"]),
+        ] {
+            let want: Vec<String> = want.iter().map(|p| format!("/app/{p}")).collect();
+            assert_eq!(named(task, "/app"), want, "{task:?}");
+        }
+    }
+
+    #[test]
+    fn a_task_names_twenty_files_at_most_and_no_endless_one() {
+        let many: Vec<String> = (0..MAX_PATHS + 1).map(|n| format!("`f{n}.csv`")).collect();
+        let task = format!("Write {}.", many.join(", "));
+        assert_eq!(named(&task, "/app").len(), MAX_PATHS);
+        for (length, taken) in [(300, 1), (301, 0)] {
+            let name = "a".repeat(length - 4);
+            let task = format!("Write `{name}.csv`.");
+            assert_eq!(named(&task, "/app").len(), taken, "{length}");
+        }
+    }
+
+    #[test]
+    fn a_check_of_sizes_that_did_not_run_is_no_answer() {
+        let stand = crate::stand::desk("x");
+        let session = &stand.desk.session;
+        let there = stand.file("a", b"12");
+        let gone = format!("{}/none", stand.app());
+        assert_eq!(sizes(session, &[there, gone]).unwrap(), [Some(2), None]);
+        let failing = stand.file("stand-says-failed", b"12");
+        assert!(sizes(session, &[failing]).is_err());
     }
 }

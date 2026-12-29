@@ -1,0 +1,395 @@
+Scoped call graph (typed IR DAG) for om-bench at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-bench::controls::ACCEPTED_SWAPS_PER_EDGE
+crates/om-bench/src/controls.rs from controls::write_controls
+crates/om-bench/src/mem3.rs from mem3::run_one
+## om-bench::controls::ATTEMPT_CAP_PER_EDGE
+crates/om-bench/src/controls.rs from controls::write_controls
+crates/om-bench/src/mem3.rs from mem3::run_one
+## om-bench::controls::REALISATIONS
+crates/om-bench/src/controls.rs from controls::write_controls
+crates/om-bench/src/mem3.rs from mem3::run_one
+## om-bench::controls::ControlFail
+crates/om-bench/src/controls.rs from controls::<impl std::fmt::Display for ControlFail>
+crates/om-bench/src/controls.rs from controls::<impl std::fmt::Display for ControlFail>::fmt x4
+crates/om-bench/src/controls.rs from controls::<impl std::error::Error for ControlFail>
+crates/om-bench/src/controls.rs from controls::build_controls x5
+crates/om-bench/src/controls.rs from controls::write_controls x4
+crates/om-bench/src/controls.rs from controls::emit_and_reparse x3
+crates/om-bench/src/mem3.rs from mem3
+crates/om-bench/src/mem3.rs from mem3::RunFail::Control
+## om-bench::controls::RandomOut
+crates/om-bench/src/controls.rs from controls::BuiltControls
+crates/om-bench/src/controls.rs from controls::build_controls x2
+## om-bench::controls::FlatOut
+crates/om-bench/src/controls.rs from controls::BuiltControls
+crates/om-bench/src/controls.rs from controls::build_controls
+## om-bench::controls::BuiltControls
+crates/om-bench/src/controls.rs from controls::build_controls x2
+## om-bench::controls::build_controls
+crates/om-bench/src/controls.rs from controls::write_controls
+crates/om-bench/src/mem3.rs from mem3::run_one
+## om-bench::controls::write_controls
+crates/om-bench/src/main.rs from controls
+## om-bench::controls::try_double_edge_swap
+crates/om-bench/src/controls.rs from controls::matched_random
+## om-bench::controls::component_counts
+crates/om-bench/src/controls.rs from controls::build_controls
+crates/om-bench/src/controls.rs from controls::is_connected
+## om-bench::corpus_code::Source
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_sources
+## om-bench::corpus_code::Extraction
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_sources
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_checkout
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_commit_tree
+crates/om-bench/src/corpus_code.rs from corpus_code::write_extraction
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_map x2
+## om-bench::corpus_code::CheckoutFail
+crates/om-bench/src/corpus_code.rs from corpus_code::<impl std::fmt::Display for CheckoutFail>
+crates/om-bench/src/corpus_code.rs from corpus_code::<impl std::fmt::Display for CheckoutFail>::fmt x6
+crates/om-bench/src/corpus_code.rs from corpus_code::<impl std::error::Error for CheckoutFail>
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_checkout x7
+crates/om-bench/src/corpus_code.rs from corpus_code::extract_commit_tree x2
+crates/om-bench/src/corpus_code.rs from corpus_code::write_extraction x5
+crates/om-bench/src/corpus_code.rs from corpus_code::git
+crates/om-bench/src/corpus_code.rs from corpus_code::git_bytes x3
+## om-bench::corpus_code::extract_sources  (none)
+## om-bench::corpus_code::extract_checkout
+crates/om-bench/src/main.rs from extract_code
+## om-bench::corpus_code::extract_commit_tree
+crates/om-reuse/src/mem2.rs from mem2::code_pairs
+## om-bench::corpus_code::write_extraction
+crates/om-bench/src/main.rs from extract_code
+## om-bench::dims::Arm
+crates/om-bench/src/dims.rs from dims::ARMS x6
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/dims.rs from dims::one
+## om-bench::dims::ARMS
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/dims.rs from dims::Table x3
+crates/om-bench/src/dims.rs from dims::parse x4
+crates/om-bench/src/dims.rs from dims::read x5
+## om-bench::dims::LEAST_GAIN
+crates/om-bench/src/dims.rs from dims::read
+## om-bench::dims::LEAST_SEEDS
+crates/om-bench/src/dims.rs from dims::read
+## om-bench::dims::stored
+crates/om-bench/src/dims.rs from dims::one
+## om-bench::dims::held_out_ap
+crates/om-bench/src/dims.rs from dims::one
+## om-bench::dims::run
+crates/om-bench/src/main.rs from dim_run
+## om-bench::dims::read
+crates/om-bench/src/dims.rs from dims::held_out_ap x4
+crates/om-bench/src/main.rs from dim_read
+## om-bench::graph::MAX_COMPONENT_NODES
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::build_controls
+crates/om-bench/src/graph.rs from graph::largest_component
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::graph::Graph
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::component_graph
+crates/om-bench/src/graph.rs from graph::<impl Graph>
+crates/om-bench/src/graph.rs from graph::parse_edge_file x2
+crates/om-bench/src/graph.rs from graph::largest_component
+crates/om-bench/src/graph.rs from graph::bfs_from
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from format_measurement
+## om-bench::graph::<impl Graph>::nodes  (none)
+## om-bench::graph::<impl Graph>::edges_total  (none)
+## om-bench::graph::<impl Graph>::neighbours  (none)
+## om-bench::graph::Component
+crates/om-bench/src/graph.rs from graph::<impl Component>
+crates/om-bench/src/graph.rs from graph::largest_component x2
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::four_point_doubled
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::twenty_batches
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::enumerated_run
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from format_measurement
+crates/om-bench/src/signature.rs from signature
+crates/om-bench/src/signature.rs from signature::<impl Pairs>::of
+## om-bench::graph::<impl Component>::distance  (none)
+## om-bench::graph::<impl Component>::mean_distance  (none)
+## om-bench::graph::Refuse
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::ControlFail::Refuse
+crates/om-bench/src/controls.rs from controls::build_controls x2
+crates/om-bench/src/controls.rs from controls::emit_and_reparse
+crates/om-bench/src/graph.rs from graph::<impl fmt::Display for Refuse>
+crates/om-bench/src/graph.rs from graph::<impl fmt::Display for Refuse>::fmt x16
+crates/om-bench/src/graph.rs from graph::<impl std::error::Error for Refuse>
+crates/om-bench/src/graph.rs from graph::parse_edge_file x16
+crates/om-bench/src/graph.rs from graph::largest_component x4
+crates/om-bench/src/graph.rs from graph::reject_interior_blank_lines x2
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from run_mem3_measure
+crates/om-bench/src/signature.rs from signature
+crates/om-bench/src/signature.rs from signature::SigFail::Graph
+## om-bench::graph::parse_edge_file
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::build_controls
+crates/om-bench/src/controls.rs from controls::emit_and_reparse
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from run_mem3_measure
+crates/om-bench/src/signature.rs from signature
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-reuse/src/mem2.rs from mem2::code_pairs
+crates/om-reuse/src/mem2.rs from mem2::cmd_ktrace
+crates/om-reuse/src/mem2x.rs from mem2x::cmd_ktrace2
+## om-bench::graph::largest_component
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from run_mem3_measure
+crates/om-bench/src/signature.rs from signature
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+## om-bench::hyperbolicity::BATCH_COUNT
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::BatchReading
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::enumerated_run
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from format_measurement
+## om-bench::hyperbolicity::BATCH_SIZE
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::twenty_batches
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run x3
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::hyperbolicity::BatchReading
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::twenty_batches
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::enumerated_run x2
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run x2
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from format_measurement
+## om-bench::hyperbolicity::SplitMix64
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::<impl SplitMix64>
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::<impl SplitMix64>::new x2
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/signature.rs from signature
+## om-bench::hyperbolicity::<impl SplitMix64>::new
+crates/om-bench/src/controls.rs from controls::matched_random
+crates/om-bench/src/controls.rs from controls::flat_graph
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/signature.rs from signature::draw_split_and_init
+## om-bench::hyperbolicity::<impl SplitMix64>::next_u64  (none)
+## om-bench::hyperbolicity::<impl SplitMix64>::below  (none)
+## om-bench::hyperbolicity::four_point_doubled
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::enumerated_run
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::hyperbolicity::is_distinct_quad
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::hyperbolicity::choose4
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::twenty_batches
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::hyperbolicity::twenty_batches
+crates/om-bench/src/lib.rs from om-bench (crate root)
+crates/om-bench/src/lib.rs from run_mem3_measure
+## om-bench::hyperbolicity::batch_seed
+crates/om-bench/src/hyperbolicity.rs from hyperbolicity::sampled_run
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::hyperbolicity::control_seed
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::build_controls x2
+crates/om-bench/src/lib.rs from om-bench (crate root)
+## om-bench::run_mem3_measure
+crates/om-bench/src/main.rs from measure
+crates/om-bench/src/mem3.rs from mem3
+crates/om-bench/src/mem3.rs from mem3::run_one x4
+## om-bench::sha256_hex
+crates/om-bench/src/controls.rs from controls
+crates/om-bench/src/controls.rs from controls::build_controls x4
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/mem3.rs from mem3
+crates/om-bench/src/mem3.rs from mem3::check_measure
+crates/om-bench/src/signature.rs from signature
+crates/om-bench/src/signature.rs from signature::run_bytes
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+## om-bench::mem3::MIN_ADMITTED_NODES
+crates/om-bench/src/mem3.rs from mem3::read_one
+## om-bench::mem3::K_CODE_REPOS
+crates/om-bench/src/mem3.rs from mem3::kind_of
+crates/om-bench/src/mem3.rs from mem3::render x4
+## om-bench::mem3::RunFail
+crates/om-bench/src/mem3.rs from mem3::<impl std::fmt::Display for RunFail>
+crates/om-bench/src/mem3.rs from mem3::<impl std::fmt::Display for RunFail>::fmt x4
+crates/om-bench/src/mem3.rs from mem3::<impl std::error::Error for RunFail>
+crates/om-bench/src/mem3.rs from mem3::run_dir x11
+crates/om-bench/src/mem3.rs from mem3::run_one x8
+## om-bench::mem3::ReadFail
+crates/om-bench/src/mem3.rs from mem3::<impl std::fmt::Display for ReadFail>
+crates/om-bench/src/mem3.rs from mem3::<impl std::fmt::Display for ReadFail>::fmt x7
+crates/om-bench/src/mem3.rs from mem3::<impl std::error::Error for ReadFail>
+crates/om-bench/src/mem3.rs from mem3::read_dir x3
+crates/om-bench/src/mem3.rs from mem3::parse_raw_file x3
+crates/om-bench/src/mem3.rs from mem3::read_tree_measure x5
+crates/om-bench/src/mem3.rs from mem3::collect_random_measures x3
+crates/om-bench/src/mem3.rs from mem3::check_flat_measures x2
+crates/om-bench/src/mem3.rs from mem3::read_one x3
+crates/om-bench/src/mem3.rs from mem3::check_measure x3
+crates/om-bench/src/mem3.rs from mem3::parse_raw x2
+## om-bench::mem3::run_dir
+crates/om-bench/src/main.rs from run
+## om-bench::mem3::read_dir
+crates/om-bench/src/main.rs from read
+## om-bench::mem3::prediction_block  (none)
+## om-bench::signature::TOTAL_DIM
+crates/om-bench/src/signature.rs from signature::fits_of x3
+crates/om-bench/src/signature.rs from signature::fits_until_of x3
+crates/om-bench/src/signature.rs from signature::read_fits x2
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed
+## om-bench::signature::SPLITS
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-bench/src/signature.rs from signature::read_fits x10
+## om-bench::signature::SEEDS
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/dims.rs from dims::Table x2
+crates/om-bench/src/dims.rs from dims::parse x3
+crates/om-bench/src/dims.rs from dims::read
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-bench/src/signature.rs from signature::read_fits x6
+## om-bench::signature::STEPS
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fit_until
+## om-bench::signature::CHECK_STEP
+crates/om-bench/src/signature.rs from signature::fits_of
+## om-bench::signature::CONVERGED_REL
+crates/om-bench/src/signature.rs from signature::converged
+## om-bench::signature::RATE
+crates/om-bench/src/signature.rs from signature::fit x2
+crates/om-bench/src/signature.rs from signature::fit_until x2
+## om-bench::signature::BETA1
+crates/om-bench/src/signature.rs from signature::fit x5
+crates/om-bench/src/signature.rs from signature::fit_until x5
+## om-bench::signature::BETA2
+crates/om-bench/src/signature.rs from signature::fit x5
+crates/om-bench/src/signature.rs from signature::fit_until x5
+## om-bench::signature::ADAM_EPS
+crates/om-bench/src/signature.rs from signature::fit x2
+crates/om-bench/src/signature.rs from signature::fit_until x2
+## om-bench::signature::HELD_OUT_DRAW
+crates/om-bench/src/signature.rs from signature::draw_split_and_init
+## om-bench::signature::INIT_BITS
+crates/om-bench/src/signature.rs from signature::draw_split_and_init x2
+## om-bench::signature::INIT_SPAN
+crates/om-bench/src/signature.rs from signature::draw_split_and_init
+## om-bench::signature::SIG_EDGE_SHA256
+crates/om-bench/src/signature.rs from signature::run_bytes
+crates/om-bench/src/signature.rs from signature::parse_raw
+## om-bench::signature::fit_seed
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::one
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed_dim
+## om-bench::signature::Pairs
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::held_out_ap
+crates/om-bench/src/dims.rs from dims::one
+crates/om-bench/src/signature.rs from signature::<impl Pairs>
+crates/om-bench/src/signature.rs from signature::<impl Pairs>::of x2
+crates/om-bench/src/signature.rs from signature::loss_and_grad
+crates/om-bench/src/signature.rs from signature::mean_distortion
+crates/om-bench/src/signature.rs from signature::fit
+crates/om-bench/src/signature.rs from signature::fit_until
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed_dim
+## om-bench::signature::<impl Pairs>::of
+crates/om-bench/src/dims.rs from dims::run
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+## om-bench::signature::<impl Pairs>::len  (none)
+## om-bench::signature::<impl Pairs>::is_empty  (none)
+## om-bench::signature::draw_split_and_init
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::one
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed_dim
+## om-bench::signature::distance
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::held_out_ap
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::by_address
+crates/om-reuse/src/mem2d.rs from mem2d
+crates/om-reuse/src/mem2d.rs from mem2d::to_query
+## om-bench::signature::loss_and_grad
+crates/om-bench/src/signature.rs from signature::fit x2
+crates/om-bench/src/signature.rs from signature::fit_until
+## om-bench::signature::mean_distortion
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::one
+crates/om-bench/src/signature.rs from signature::fits_of
+crates/om-bench/src/signature.rs from signature::fits_until_of
+## om-bench::signature::FitRecord
+crates/om-bench/src/signature.rs from signature::<impl FitRecord>
+crates/om-bench/src/signature.rs from signature::parse_raw x2
+crates/om-bench/src/signature.rs from signature::read_fits x2
+## om-bench::signature::<impl FitRecord>::converged  (none)
+## om-bench::signature::converged
+crates/om-bench/src/signature.rs from signature::<impl FitRecord>::converged
+crates/om-bench/src/signature.rs from signature::fit_until
+## om-bench::signature::fit
+crates/om-bench/src/signature.rs from signature::fits_of
+## om-bench::signature::run_bytes
+crates/om-bench/src/signature.rs from signature::run_file
+## om-bench::signature::fits_of
+crates/om-bench/src/signature.rs from signature::run_bytes
+## om-bench::signature::STOP_WINDOW
+crates/om-bench/src/signature.rs from signature::fit_until
+## om-bench::signature::STOP_CEILING
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::one
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed_dim
+crates/om-reuse/src/sig2.rs from sig2::cmd_sig2
+## om-bench::signature::STOP_ABS
+crates/om-bench/src/signature.rs from signature::fit_until
+## om-bench::signature::fit_until
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::one
+crates/om-bench/src/signature.rs from signature::fits_until_of
+crates/om-reuse/src/mem2c.rs from mem2c
+crates/om-reuse/src/mem2c.rs from mem2c::embed_dim
+## om-bench::signature::fits_until_of
+crates/om-reuse/src/sig2.rs from sig2::cmd_sig2
+## om-bench::signature::run_file
+crates/om-bench/src/main.rs from dispatch_sig
+## om-bench::signature::SigFail
+crates/om-bench/src/dims.rs from dims
+crates/om-bench/src/dims.rs from dims::run x3
+crates/om-bench/src/dims.rs from dims::parse x2
+crates/om-bench/src/dims.rs from dims::read x2
+crates/om-bench/src/signature.rs from signature::run_bytes x2
+crates/om-bench/src/signature.rs from signature::fits_of x3
+crates/om-bench/src/signature.rs from signature::fits_until_of x3
+crates/om-bench/src/signature.rs from signature::run_file x4
+crates/om-bench/src/signature.rs from signature::<impl std::fmt::Display for SigFail>
+crates/om-bench/src/signature.rs from signature::<impl std::fmt::Display for SigFail>::fmt x6
+crates/om-bench/src/signature.rs from signature::<impl std::error::Error for SigFail>
+crates/om-bench/src/signature.rs from signature::parse_raw x10
+crates/om-bench/src/signature.rs from signature::read_fits x5
+crates/om-bench/src/signature.rs from signature::read_dir x2
+## om-bench::signature::parse_raw
+crates/om-bench/src/signature.rs from signature::read_dir
+## om-bench::signature::read_fits
+crates/om-bench/src/signature.rs from signature::read_dir
+## om-bench::signature::read_dir
+crates/om-bench/src/main.rs from dispatch_sig

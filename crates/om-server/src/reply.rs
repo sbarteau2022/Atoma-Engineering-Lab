@@ -539,7 +539,7 @@ impl TextSse {
         }
         // Read again from the line the last sent byte is on, not from the
         // start: what is before it has been judged.
-        let line = self.text[..self.sent].rfind('\n').map_or(0, |n| n + 1);
+        let line = self.text[..self.sent].rfind('\n').unwrap_or(0);
         let (words, opened) = words(&self.text[line..]);
         self.opened = opened;
         self.say_to(line + words)
@@ -645,8 +645,8 @@ impl Body for TextSse {
                 this.beat.sent();
                 return Poll::Ready(Some(Ok(Frame::data(bytes))));
             }
-            if this.finished || this.closing {
-                this.finished = true;
+            // A stream that is closing is finished once its last words left.
+            if this.finished {
                 return Poll::Ready(None);
             }
             let ev = match this.held.take().or_else(|| this.first.take()) {

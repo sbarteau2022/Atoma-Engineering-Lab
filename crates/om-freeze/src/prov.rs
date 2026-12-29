@@ -36,7 +36,8 @@ pub const SCAN_ROOTS: &[&str] = &["crates", "native", "scripts"];
 
 /// File extensions read as source.
 pub const SOURCE_EXTS: &[&str] = &[
-    "rs", "cpp", "cc", "c", "h", "hpp", "mm", "metal", "cu", "sh", "py",
+    "rs", "cpp", "cc", "cxx", "c", "h", "hh", "hpp", "inc", "m", "mm", "metal", "cu", "js", "sh",
+    "py",
 ];
 
 /// The one file allowed to hold the forbidden words: the checker's own.
@@ -83,24 +84,6 @@ impl std::fmt::Display for Finding {
     }
 }
 
-/// The text of the section whose heading starts with `heading`, to the next
-/// heading of the same or a higher level.
-fn section_text(doc: &str, heading: &str) -> Option<String> {
-    let level = heading.chars().take_while(|c| *c == '#').count();
-    let mut lines = doc.lines();
-    lines.by_ref().find(|l| l.starts_with(heading))?;
-    let mut out = String::new();
-    for line in lines {
-        let l = line.chars().take_while(|c| *c == '#').count();
-        if l > 0 && l <= level && line[l..].starts_with(' ') {
-            break;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    Some(out)
-}
-
 /// Read the forbidden-word list from the document: the G-SYN row of §5.1,
 /// and `fake` when §0.4 names it.
 ///
@@ -141,8 +124,8 @@ pub fn read_forbidden_words(doc: &str) -> Result<Vec<String>, String> {
     if words.is_empty() {
         return Err("G-SYN row has no words between the anchors".into());
     }
-    let s04 = section_text(doc, "### 0.4 ").ok_or("§0.4 (`### 0.4 `) not found")?;
-    let names_fake = s04
+    let s04 = crate::files::section(doc, "### 0.4")?.ok_or("§0.4 (`### 0.4 `) not found")?;
+    let names_fake = crate::files::text_of(&s04)
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|w| w == "fake");
@@ -194,27 +177,89 @@ fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> 
     // Build output and VCS metadata are not source; no other directory is
     // skipped, `tests` included.
     crate::files::walk_files(dir, |path| {
-        match path.extension().and_then(|s| s.to_str()) {
-            Some(ext) if SOURCE_EXTS.contains(&ext) => scan_file(root, path, ext, words, out),
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let ext = path.extension().and_then(|s| s.to_str());
+        match ext.map(str::to_ascii_lowercase) {
+            Some(ext) if SOURCE_EXTS.contains(&ext.as_str()) => {
+                scan_file(root, path, &ext, words, out)
+            }
+            _ if name == "Cargo.toml" => scan_features(root, path, words, out),
+            _ if name.starts_with("Dockerfile") || name == "Makefile" => {
+                scan_file(root, path, "sh", words, out)
+            }
+            None => match shebang(path)? {
+                Some(first) if first.contains("python") => scan_file(root, path, "py", words, out),
+                Some(_) => scan_file(root, path, "sh", words, out),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     })
 }
 
+/// The first line of a file that names its interpreter.
+fn shebang(path: &Path) -> Result<Option<String>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let first = bytes.split(|&c| c == b'\n').next().unwrap_or_default();
+    Ok(first
+        .starts_with(b"#!")
+        .then(|| String::from_utf8_lossy(first).into_owned()))
+}
+
+/// One finding for each word that `ident`, a name on `line` of `file`, holds.
+fn named(file: &Path, line: usize, ident: &str, words: &[&str], out: &mut Vec<Finding>) {
+    let lower = ident.to_ascii_lowercase();
+    for w in words {
+        let word = w.to_ascii_lowercase();
+        if lower.contains(&word) {
+            out.push(Finding::ForbiddenWord {
+                file: file.to_path_buf(),
+                line,
+                word,
+                ident: ident.to_string(),
+            });
+        }
+    }
+}
+
+/// G-SYN names features too: the keys under `[features]`.
+fn scan_features(
+    root: &Path,
+    path: &Path,
+    words: &[&str],
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let text = crate::files::read_text(path)?;
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let mut features = false;
+    for st in crate::boundary::statements(&text) {
+        if st.text.starts_with('[') {
+            features = st.text == "[features]";
+        } else if let Some((key, _)) = crate::boundary::split_assignment(&st.text) {
+            if features {
+                named(rel, st.line, key.trim(), words, out);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// How a source kind writes comments.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
-    /// `//` and `/* */`.
+    /// Rust: `//`, nested `/* */`.
     Slash,
+    /// The C family: `//` and `/* */`.
+    C,
     /// `#`, and for Python `"""` and `'''` docstrings.
     Hash,
 }
 
 fn style_of(ext: &str) -> Style {
-    if matches!(ext, "sh" | "py") {
-        Style::Hash
-    } else {
-        Style::Slash
+    match ext {
+        "sh" | "py" => Style::Hash,
+        "rs" => Style::Slash,
+        _ => Style::C,
     }
 }
 
@@ -236,6 +281,8 @@ fn scan_file(
     if rel == Path::new(WORD_LIST_FILE) {
         return Ok(());
     }
+    // A file or a folder name is a module name.
+    named(&rel, 0, &rel.to_string_lossy(), words, out);
     for (idx, code) in code_lines(&text, style, python).iter().enumerate() {
         let lower = code.to_ascii_lowercase();
         for w in words {
@@ -291,7 +338,7 @@ fn has_provenance_header(text: &str, style: Style, python: bool) -> bool {
             continue;
         }
         match style {
-            Style::Slash => {
+            Style::Slash | Style::C => {
                 if line.starts_with("//") {
                     if line.contains("Provenance") {
                         return true;
@@ -339,6 +386,10 @@ const DOCSTRING_QUOTES: [&str; 2] = ["\"\"\"", "'''"];
 /// a word is looked for only where code names something. Line numbers are
 /// kept: the result has one entry per line.
 fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
+    if style != Style::Hash {
+        let code = crate::files::blank(text, style == Style::Slash, false);
+        return code.lines().map(str::to_string).collect();
+    }
     let mut out: Vec<String> = Vec::new();
     let mut in_block: Option<&str> = None;
     for raw in text.lines() {
@@ -373,36 +424,22 @@ fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
                 i += 1;
                 continue;
             }
-            match style {
-                Style::Slash => {
-                    if c == '/' && chars.get(i + 1) == Some(&'/') {
-                        break;
-                    }
-                    if c == '/' && chars.get(i + 1) == Some(&'*') {
-                        in_block = Some("*/");
-                        i += 2;
-                        continue;
-                    }
-                    if c == '"' {
-                        quote = Some('"');
-                    }
+            // In a shell `#` opens a comment only where a word could start:
+            // `$#` and `${y#z}` are code.
+            let starts = i == 0 || chars[i - 1].is_whitespace() || ";|&()".contains(chars[i - 1]);
+            if c == '#' && (python || starts) {
+                break;
+            }
+            if python && (c == '"' || c == '\'') {
+                let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
+                if triple {
+                    in_block = DOCSTRING_QUOTES.iter().find(|q| q.starts_with(c)).copied();
+                    i += 3;
+                    continue;
                 }
-                Style::Hash => {
-                    if c == '#' {
-                        break;
-                    }
-                    if python && (c == '"' || c == '\'') {
-                        let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
-                        if triple {
-                            in_block = DOCSTRING_QUOTES.iter().find(|q| q.starts_with(c)).copied();
-                            i += 3;
-                            continue;
-                        }
-                    }
-                    if c == '"' || c == '\'' {
-                        quote = Some(c);
-                    }
-                }
+            }
+            if c == '"' || c == '\'' {
+                quote = Some(c);
             }
             code.push(c);
             i += 1;
@@ -415,6 +452,106 @@ fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_is_what_is_left_of_a_line_without_its_comments() {
+        let sh = |t: &str| code_lines(t, Style::Hash, false).join("\n");
+        let py = |t: &str| code_lines(t, Style::Hash, true).join("\n");
+        for (src, want) in [
+            ("a $# ${y#z} b#c # d", "a $# ${y#z} b#c "),
+            ("a;#x\nb|#x\nc&#x\n(#x\n)#x\n#x", "a;\nb|\nc&\n(\n)\n"),
+            ("a '#' \"#\" b", "a '#' \"#\" b"),
+            ("\"a\\\" # b\" c # d", "\"a\\\" # b\" c "),
+            ("'a' #b", "'a' "),
+            ("\"\"\" #b", "\"\"\" #b"),
+        ] {
+            assert_eq!(sh(src), want, "{src:?}");
+        }
+        for (src, want) in [
+            ("a#b", "a"),
+            ("x \"\"\"d # e\"\"\" y # z", "x  y "),
+            ("x = '''\nd\n'' '\n''' + 1", "x = \n\n\n + 1"),
+            ("\"\"\"\"d\"\"\" z", " z"),
+            ("\"d\" \"\" 'e' '' #f", "\"d\" \"\" 'e' '' "),
+            ("\"a\"\"b\" c", "\"a\"\"b\" c"),
+            ("é = '#é\\'#' #é", "é = '#é\\'#' "),
+        ] {
+            assert_eq!(py(src), want, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_of_the_row_lose_their_marks() {
+        let doc = |s04: &str| {
+            format!(
+                "### 0.4 x\n{s04}\n| G-SYN | tagged `aa`, bb. cc; or dd and ee in a shipped path |\n"
+            )
+        };
+        let words = read_forbidden_words(&doc("unfaked")).unwrap();
+        assert_eq!(words, ["aa", "bb", "cc", "dd", "ee"]);
+        let words = read_forbidden_words(&doc("A Fake.")).unwrap();
+        assert_eq!(words.len(), 6);
+    }
+
+    #[test]
+    fn each_kind_of_file_is_read_as_its_own() {
+        let dir = std::env::temp_dir().join(format!("om-freeze-prov-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // (file, text, whether its head comment is missing)
+        let files = [
+            ("Dockerfile.x", "x", true),
+            ("Makefile", "x", true),
+            ("a.rs", "x", true),
+            ("b.md", "x", false),
+            ("notes", "x", false),
+            ("run", "#!/bin/sh\n\"\"\"Provenance: a.\"\"\"\n", true),
+            ("run2", "#!/bin/sh\n# Provenance: a.\n", false),
+            (
+                "tool",
+                "#!/usr/bin/env python3\n\"\"\"Provenance: a.\"\"\"\n",
+                false,
+            ),
+        ];
+        for (name, text, _) in files {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let found = check_prov_syn_with(&dir, &["."], &[]).unwrap();
+        let got: Vec<String> = found
+            .iter()
+            .map(|f| match f {
+                Finding::MissingProvenance { file } => file.display().to_string(),
+                other => panic!("{other}"),
+            })
+            .collect();
+        let want: Vec<String> = files
+            .iter()
+            .filter(|f| f.2)
+            .map(|f| f.0.to_string())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn findings_come_by_file_line_and_word() {
+        let word = |file: &str, line, word: &str| Finding::ForbiddenWord {
+            file: file.into(),
+            line,
+            word: word.into(),
+            ident: String::new(),
+        };
+        let want = [
+            Finding::MissingProvenance { file: "a".into() },
+            word("a", 1, "a"),
+            word("a", 1, "b"),
+            word("a", 2, "a"),
+            word("b", 1, "a"),
+        ];
+        let mut got: Vec<Finding> = want.iter().rev().cloned().collect();
+        got.sort_by_key(key);
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn read_forbidden_words_pulls_from_the_g_syn_row_and_section_0_4() {

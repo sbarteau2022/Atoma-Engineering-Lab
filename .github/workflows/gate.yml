@@ -306,6 +306,28 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: bash scripts/ci/ares_app.sh
 
+      # The parity tests of om-transduce that need a real tokenizer, which the suites mark ignored (crate audit,
+      # §3.3.2). The three files are those of the branch fixtures/qwen35-tokenizer (Apache-2.0), fetched from their
+      # public source at a pinned revision and checked by digest before anything reads them.
+      - name: The tokenizer's parity with the reference on the real files
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-transduce') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
+        env:
+          SOURCE: https://huggingface.co/mlx-community/Qwen3.5-0.8B-8bit/resolve/87e768fbfa03994095f3d14527c80c5ae70c5758
+        run: |
+          dir="$RUNNER_TEMP/tokenizer"
+          mkdir "$dir"
+          for f in tokenizer.json tokenizer_config.json chat_template.jinja; do
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 -o "$dir/$f" "$SOURCE/$f" ||
+              { echo "::error::the tokenizer file $f could not be fetched, so the parity tests did not run"; exit 1; }
+          done
+          (cd "$dir" && sha256sum --check --strict) <<'SUMS'
+          87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4  tokenizer.json
+          e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182  tokenizer_config.json
+          273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80  chat_template.jinja
+          SUMS
+          OM_TOKENIZER_DIR="$dir" cargo test --locked --package om-transduce \
+            --test real_tokenizer --test template_parity -- --include-ignored
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 
@@ -383,11 +405,12 @@ jobs:
       - name: bench.py tests
         run: python3 -I -B scripts/ple/tests/test_bench.py
 
-      # The document readers that need no library: the model reader, and what a
-      # reader says of a file it cannot open (ONE_MIND §8.4.82). The readers that
-      # need one (pdf, dxf) are run by hand with the readers' own Python.
+      # The classes of the document readers' tests that need no library (the
+      # model reader and what a reader says of a file it cannot open among them,
+      # ONE_MIND §8.4.82). Those that need one (Docx, Tables, Pdf, Dxf) are run
+      # by hand with the readers' own Python.
       - name: om_read tests (no library)
-        run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken
+        run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken Data Xlsx Csv Eml Numbers Cli DevTaskForms Units Statements Claims
 
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
@@ -631,7 +654,7 @@ jobs:
   # ~345 packages) sits behind the non-default `surreal` feature of om-mind
   # (MIND-1, ONE_MIND.md §3.5.4), as Qdrant Edge sits behind `edge`. This job
   # builds and tests it in its own runner and cache: the gates MIND-G1 to G5
-  # (tests/gates.rs). MIND-G6 (tests/cost.rs, ignored) is run by hand in
+  # (tests/gates.rs) and the fault tests (tests/faults.rs). MIND-G6 (tests/cost.rs, ignored) is run by hand in
   # release.
   mind:
     name: om-mind with the surreal feature
@@ -732,7 +755,7 @@ jobs:
       # om-mind's own tests, and with them om-harness-model's unit tests: `--lib` holds for both.
       - name: Test om-mind with the surreal feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.whole), 'mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
-        run: cargo test $MIND --lib --test gates
+        run: cargo test $MIND --lib --test gates --test faults
 
       # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
       # the mind's engine. A run its gate passed enrols at close (CIRC-1), and

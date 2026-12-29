@@ -1,0 +1,14 @@
+om-dag: results against PREREG.txt.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Measured 2026-12-29 in release builds on a shared four-core machine.
+
+A1  holds.  shared_starts at 100,001 nodes with 100 siblings: 24 to 29 microseconds (before: 107 ms).
+A2  holds.  100 victims in one call at 100,001 nodes: 23 to 35 ms. One victim a call is about 15 ms, as before (about 14 ms).
+A3  holds.  120,000 random operations, old against new: 104,545 victims, 304 refusals, 13,228 shared starts, 0 differences.
+A4  holds.  160 planted faults tried, 2 not noticed (1.25 %), 6 noticed only by running out of time. The two: the guard on a
+    pin count that needs 2^32 pins, and a heap build that visits more items than it need (same result).
+
+Also: om-reuse `mem1` and `mem4-sched` on a recorded corpus print the same lines before and after; the `mem1` lines equal
+evidence/mem/mem1/precondition.txt where both have them. crate_bits.sh om-dag passes on aarch64 and s390x.
+
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): 23 tests pass.

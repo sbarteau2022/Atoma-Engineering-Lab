@@ -11,7 +11,7 @@ crates = ["om-edge", "om-energy", "om-gate", "om-ir", "om-private", "om-times"]
 [engine]
 about = "Inference: from the model file and the machine to tokens on the wire"
 may_use = ["base"]
-crates = ["om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-intel", "om-pmath", "om-regulator", "om-sched", "om-server", "om-torus", "om-transduce"]
+crates = ["om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-intel", "om-regulator", "om-sched", "om-server", "om-torus", "om-transduce"]
 
 [harness]
 about = "The agent: plans, tools, receipts, replay, memory"

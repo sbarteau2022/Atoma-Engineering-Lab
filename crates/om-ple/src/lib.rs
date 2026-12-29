@@ -12,6 +12,8 @@
 //! [`stream`], [`model`]). The loop, its budgets, its archive and its record
 //! are `om-harness`'s, and nothing in it is changed for this.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 pub mod board;
 pub mod certify;
 pub mod code;
@@ -32,6 +34,8 @@ pub mod plan;
 pub mod receipts;
 pub mod second;
 pub mod session;
+#[cfg(test)]
+mod stand;
 pub mod stream;
 pub mod team;
 pub mod tools;
@@ -42,9 +46,10 @@ use egress::Proxies;
 use model::Settings;
 use plan::Desk;
 use session::Session;
+use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// What every task of a server shares.
@@ -60,10 +65,12 @@ pub struct Server {
 }
 
 impl Server {
-    /// Serves tasks, one thread each, for as long as `listener` lives.
+    /// Serves tasks, one thread each, for as long as `listener` lives. A
+    /// connection past [`MOST_OPEN`] open ones is refused.
     pub fn serve(self, listener: &TcpListener) {
         let server = Arc::new(self);
         let tasks = AtomicU64::new(0);
+        let open = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming() {
             let stream = match stream {
                 Ok(stream) => stream,
@@ -73,9 +80,15 @@ impl Server {
                     continue;
                 }
             };
+            let place = Place(open.clone());
+            if open.fetch_add(1, Ordering::Relaxed) >= MOST_OPEN {
+                refuse(stream);
+                continue;
+            }
             let server = server.clone();
             let number = tasks.fetch_add(1, Ordering::Relaxed);
             std::thread::spawn(move || {
+                let _place = place;
                 if let Err(e) = server.task(stream, number) {
                     eprintln!("om-ple: connection {number}: {e}");
                 }
@@ -88,6 +101,14 @@ impl Server {
         let record =
             self.records
                 .join(format!("{}-{}-{number}", since_epoch(), std::process::id()));
+        // The record holds the task's text: for this account alone.
+        if let Err(why) = om_private::keep(&record) {
+            session.log(&format!("om-ple: {why}"));
+            session.finish(&format!("No final answer was made: {why}"));
+            drop(session);
+            let _ = owner.join();
+            return Ok(());
+        }
         // A panic must not leave the evaluator waiting for `done`.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             plan::run_task(Desk {
@@ -132,6 +153,32 @@ impl Server {
         }
         Ok(())
     }
+}
+
+/// The most connections open at once. An evaluator opens one for a task.
+pub const MOST_OPEN: usize = 64;
+
+/// One of the [`MOST_OPEN`] places, given back when dropped.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Answers a connection for which there is no place.
+fn refuse(mut stream: TcpStream) {
+    let wait = Some(std::time::Duration::from_millis(100));
+    let _ = stream.set_write_timeout(wait);
+    let _ = stream.set_read_timeout(wait);
+    let _ = stream.write_all(
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    // What was sent to us is taken, or the close would discard the answer.
+    let _ = stream.read(&mut [0; 4096]);
+    eprintln!("om-ple: a connection was refused: {MOST_OPEN} are open");
 }
 
 /// Seconds of the wall clock, so that a kept record's name is not one an

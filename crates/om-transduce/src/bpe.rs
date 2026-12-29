@@ -12,7 +12,7 @@
 //! neighbours join the queue.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 use om_ir::text::TokenId;
 
@@ -20,16 +20,25 @@ use crate::program::{TransducerProgram, NO_ID};
 
 const NONE: u32 = u32::MAX;
 
-/// Buffers kept between words so that a long text allocates once.
+/// Text repeats its words, and the merges of a word always give the same ids,
+/// so a call keeps where it wrote each word's ids and copies them. Kept: the
+/// first 8,192 distinct words of 2 to 32 bytes, under 1 MB for one call.
+const KEPT_WORDS: usize = 8_192;
+const KEPT_WORD_BYTES: usize = 32;
+
+/// What one call keeps between words: buffers, so that a long text allocates
+/// them once, and the words already encoded.
 #[derive(Default)]
 pub(crate) struct Scratch {
+    /// A word to the range of its ids in the call's output.
+    known: HashMap<Box<[u8]>, (usize, usize)>,
     id: Vec<TokenId>,
     prev: Vec<u32>,
     next: Vec<u32>,
     queue: BinaryHeap<Reverse<(u32, u32, TokenId)>>,
 }
 
-/// Appends the ids of `word` to `out`. Returns the offset within `word` of a
+/// Appends the ids of `word` to `out`, which only grows during a call. Returns the offset within `word` of a
 /// byte that is not a piece of the vocabulary, if there is one.
 pub(crate) fn encode_word(
     p: &TransducerProgram,
@@ -37,6 +46,13 @@ pub(crate) fn encode_word(
     s: &mut Scratch,
     out: &mut Vec<TokenId>,
 ) -> Result<(), usize> {
+    let keep = (2..=KEPT_WORD_BYTES).contains(&word.len());
+    if keep {
+        if let Some(&(from, to)) = s.known.get(word) {
+            out.extend_from_within(from..to);
+            return Ok(());
+        }
+    }
     s.id.clear();
     for (at, &b) in word.iter().enumerate() {
         let id = p.byte_id[b as usize];
@@ -91,10 +107,51 @@ pub(crate) fn encode_word(
             }
         }
     }
+    let from = out.len();
     let mut i = 0u32;
     while i != NONE {
         out.push(s.id[i as usize]);
         i = s.next[i as usize];
     }
+    if keep && s.known.len() < KEPT_WORDS {
+        s.known.insert(word.into(), (from, out.len()));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use om_ir::text::{ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern};
+    use om_ir::text::{Vocabulary, VocabularyParts};
+
+    use super::*;
+
+    /// What a call keeps changes no id, only what it holds in memory, so the
+    /// bound is checked here.
+    #[test]
+    fn the_words_kept_are_bounded_in_number_and_length() {
+        let parts = VocabularyParts {
+            piece_bytes: (0..=255u8).collect(),
+            piece_ends: (1..=256).collect(),
+            merges: vec![],
+            normalizer: vec![NormalizerStep::Nfc],
+            pre_tokenizer: vec![
+                PreTokenizerStep::SplitIsolated(SplitPattern::ContractionWordDigitPunctSpace),
+                PreTokenizerStep::ByteLevel,
+            ],
+            model: ModelKind::BytePairOverBytes,
+            added: vec![],
+            bos: None,
+            eos: None,
+            pad: None,
+        };
+        let p = crate::compile(&Vocabulary::new(parts, [9; 32]).unwrap()).unwrap();
+        let (mut s, mut out) = (Scratch::default(), Vec::new());
+        encode_word(&p, &[b'a'; KEPT_WORD_BYTES + 1], &mut s, &mut out).unwrap();
+        assert_eq!(s.known.len(), 0, "a word too long to keep");
+        for i in 0..=KEPT_WORDS {
+            encode_word(&p, format!("{i:05}").as_bytes(), &mut s, &mut out).unwrap();
+        }
+        assert_eq!(s.known.len(), KEPT_WORDS);
+    }
 }

@@ -1826,6 +1826,18 @@ fn worked_twice(
     one_user: bool,
     lead: impl Fn(usize, &str) -> (u16, String) + Send + 'static,
 ) -> (String, Vec<Value>, String, String) {
+    let (done, asked, handed, logs, _) = worked_on(name, (WALL, REFERENCE), one_user, lead);
+    (done, asked, handed, logs)
+}
+
+/// As [`worked_twice`], with the lead's answer and the second's given; gives
+/// the board's record too.
+fn worked_on(
+    name: &str,
+    (first, second): (&'static str, &'static str),
+    one_user: bool,
+    lead: impl Fn(usize, &str) -> (u16, String) + Send + 'static,
+) -> (String, Vec<Value>, String, String, String) {
     let place = Place::new(name);
     let alone = std::env::temp_dir().join(format!("om-ple-alone-{}-{name}", std::process::id()));
     if one_user {
@@ -1846,7 +1858,7 @@ fn worked_twice(
         let write =
             |path: &str, text: &str| make("write_file", json!({"path": path, "content": text}));
         match (who(body), results(body).len()) {
-            (Who::Lead, 0) => write(&at, WALL),
+            (Who::Lead, 0) => write(&at, first),
             (Who::Lead, 1) => write(&notes, "The water is 1.6 m deep.\n"),
             (Who::Lead, 2) => make("second_route", json!({"minutes": 60})),
             (Who::Lead, n) => lead(n, &at),
@@ -1856,7 +1868,7 @@ fn worked_twice(
             (Who::Second, 2) => write("/scratch/peek.py", &peek),
             (Who::Second, 3) => make("run_program", json!({"path": "/scratch/peek.py"})),
             (Who::Second, 4) => make("finish", finish(0, "Nothing written.")),
-            (Who::Second, 5) => write(&at, REFERENCE),
+            (Who::Second, 5) => write(&at, second),
             (Who::Second, _) => make("finish", finish(1, "Water 2.15 m deep, basis.md line 1.")),
             (other, _) => panic!("{other:?} has no part in this"),
         }
@@ -1878,9 +1890,41 @@ fn worked_twice(
     let kept = records_after(ws, &dir);
     let said = om_ple::receipts::replay(&kept[0], None);
     assert!(said.is_ok(), "{said:#?}");
+    let board = std::fs::read_to_string(kept[0].join("board.jsonl")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let asked = asked.lock().unwrap().clone();
-    (done, asked, handed, logs)
+    (done, asked, handed, logs, board)
+}
+
+/// A value written with its unit is compared where both units are the same
+/// words, and whatever is not compared is said to be so, not to be missing.
+#[test]
+fn a_value_with_its_unit_is_compared_and_what_is_not_is_named() {
+    const MINE: &str = r#"{"depth": "1.60 m", "heel": "2 m", "span": "4 m", "note": "as drawn", "load": "5 kN", "own": 1}"#;
+    const THEIRS: &str = r#"{"depth": "2.15 m", "heel": "2.0 m", "span": "400 cm", "note": "as built", "load": 5, "extra": "two more words"}"#;
+    let (done, asked, _, logs, board) = worked_on("worded", (MINE, THEIRS), false, |n, _| {
+        call(&format!("f{n}"), "finish", json!({"summary": "Mine."}))
+    });
+    let last = asked.iter().rev().find(|b| who(b) == Who::Lead).unwrap();
+    let told = results(last)[2].to_string();
+    let differs = [
+        "depth: yours 1.60 m, the second 2.15 m",
+        "depth: 1.60 m here, 2.15 m by the second route",
+    ];
+    for (said, differ) in [&told, &done].into_iter().zip(differs) {
+        assert!(said.contains(differ), "{said}\n{logs}");
+        let (_, rest) = said.split_once("Not compared").expect(said);
+        let unread: Vec<&str> = rest.lines().skip(1).take(3).collect();
+        assert_eq!(unread, ["- load", "- note", "- span"], "{said}");
+        let (_, extra) = said
+            .split_once("The second gave")
+            .or_else(|| said.split_once("It also gave"))
+            .expect(said);
+        assert!(extra.lines().nth(1) == Some("- extra"), "{said}");
+    }
+    assert!(done.contains("agrees with 1 of the 3 values"), "{done}");
+    let compared = board.lines().rfind(|l| l.contains("\"compared\"")).unwrap();
+    assert!(compared.contains("\"only_second\":\"1\""), "{compared}");
 }
 
 /// The words the lead reads where a program of the second route could open
