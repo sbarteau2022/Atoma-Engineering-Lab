@@ -61,12 +61,14 @@ pub const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
 /// The third is the second read with the prompt fed as `om-server` feeds it
 /// (packet S-2b): in pieces of one page, not in one step. The last two feed it
 /// as `piece_tokens` = 512 would (packet PIECE-SCHED), without and with turns.
-pub const SETTINGS: [&str; 5] = [
+pub const SETTINGS: [&str; 7] = [
     "gather-sdpa",
     "paged-decode",
     "paged-decode-served",
     "paged-decode-512",
     "paged-decode-512-turns",
+    "paged-decode-256",
+    "paged-decode-256-turns",
 ];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

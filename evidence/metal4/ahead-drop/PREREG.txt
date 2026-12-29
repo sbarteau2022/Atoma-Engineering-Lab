@@ -1,0 +1,62 @@
+PR-AHEAD-DROP: how much of the work run ahead is thrown away when streams arrive, end and are cancelled.
+2026-12-28, before any run. Provenance: written in this repository.
+
+Seen (read of rt_mlx_model_executor.cpp run_rows, take_ahead, drop_ahead, hold_ahead, this date)
+  While the host records step N the engine has already handed the GPU step N + 1 for the same sequences
+  (enqueue_ahead, on in the server and the bench). The pass run ahead is taken only when the next plan names exactly
+  the sequences it was built for, each with the plan it was built for (take_ahead). Otherwise the whole pass is
+  discarded, for every row, and the worker waits until the GPU has finished it before it builds the real one
+  (drop_ahead, mx::synchronize). The engine does not know that a stream is at its last allowed token or that another
+  is about to join: it arms a pass ahead whenever the pass is whole and every row is greedy.
+  So each change of who is in the pass costs one pass of all the rows before the change, computed and thrown away,
+  and the wait for it. Every speed number so far was taken with all streams starting together and ending together,
+  where that happens once a run. The engine counts enqueued, used and dropped rows (rt_engine_overlap_get); no
+  bench reads them.
+
+What is measured (crates/om-drive/tests/mlx_residency.rs, step_stagger, ignored; real 8-bit Qwen3.5-0.8B through the
+driver with the step ahead on, as the bench has it)
+  The counts are of plans, not of time: they are the same on any device, so they are taken on MLX CPU in the cloud.
+  Prompts of 70 committed ids (evidence/m1/mlx3/held-out/held-c.u32), pages of 64, 8 streams, stream i submitted
+  after i * gap driver steps.
+    W1  gap 0,  64 new tokens each    all together: the shape every bench has had
+    W2  gap 8,  64 new tokens each    arrivals spread over the answers
+    W3  gap 4,  16 new tokens each    short answers, about four in the pass at a time
+    W4  W2, and stream 2 cancelled when it has 20 tokens
+  Reported for each: driver steps, tokens, passes of several rows and their rows, rows enqueued ahead, used, dropped.
+  share = dropped / enqueued.
+
+Hypotheses, with what kills each
+  D1  enqueued = used + dropped once a run is idle, in every workload. 95 %. Killed by any other count: then the
+      counts are not what the code says and nothing below is read.
+  D2  W1's share is at most 0.03. 85 %. The streams end together.
+  D3  W2's share is 0.08 to 0.16. 65 %. Seven joins drop passes of 1 to 7 rows and eight ends drop passes of 8 to
+      1: about 64 rows of about 512. Under 0.04: a join or an end does not drop what the reading says.
+  D4  W3's share is at least 0.30. 60 %. A join and an end every four steps, each dropping the pass.
+  D5  W4's share is above W2's by at most 0.03. 70 %. One cancel is one more change.
+
+Decision, written before the run
+  W2's share at 0.05 or more: the waste is real under ordinary traffic and its time is measured next on the hosted M1
+  (the same workloads with the step ahead on and off; the step ahead must not lose to no step ahead at W2 or W3).
+  The remedy is then chosen from what the driver already knows before the engine arms the pass: a stream at its last
+  allowed token, and a stream the scheduler has decided to admit. Not chosen here.
+  W2's share under 0.05: the item is closed with its numbers; the rule of whole passes stays.
+  A partial claim of a dropped pass is not on the table without a new packet: the receipt of a step names the kernels
+  of the pass it ran in, and a pass ahead built for N rows is not the pass of N - 1.
+
+Limits
+  Counts only. Stop tokens and sampling ends are not in the workloads (ends by length only, and one cancel); a
+  stop token cannot be known ahead by anyone. One model.
+
+Amendment, 2026-12-28, before W1 to W4 were run anywhere
+  A trial of two streams (gap 3, 8 new tokens) on MLX CPU in the cloud took 126 s for 12 driver steps, so the four
+  workloads there would take hours. Its counts: 12 rows enqueued ahead, 8 used, 4 dropped (D1 held; a third of the
+  rows run ahead were dropped). W1 to W4 are therefore run on GitHub's hosted M1 instead
+  (scripts/bench/ahead_drop.sh, .github/workflows/ahead-drop.yml, 8-bit checkpoint), and since the machine is the
+  one the decision's next measurement names, the time is taken in the same run: each workload three rounds with the
+  step ahead on and three with it off, by turns, wall time from the first submit to idle.
+  Added line, same standing as D1 to D5:
+  D6  With the step ahead on, W1 is faster than with it off (on/off under 0.97) and W3 is not (on/off 0.97 or more).
+      55 %. Where streams start and end together the step ahead hides the record; where a pass in three is thrown
+      away and waited for, it gives that back. Killed if W3's on/off is under 0.97: the drops cost less than the
+      step ahead gives even in the worst workload, and the remedy is worth at most the share of GPU time, not more.
+  The counts must be equal in all three rounds; the reader refuses otherwise (scripts/bench/ahead_drop_read.py).

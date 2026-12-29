@@ -30,16 +30,17 @@
 //!
 //! - **The token budget never cuts a chunk.** A recurrent model prefills one
 //!   piece a step ([`MlxConfig::piece`], packet PIECE-SERVE): by default up to
-//!   [`PIECE_TOKENS_MAX`] tokens, ending also at the last page edge inside
+//!   [`PIECE_TOKENS_DEFAULT`] tokens, ending also at the last page edge inside
 //!   each span of the prompt, so where a piece ends follows from the prompt
 //!   alone; with `--piece-tokens page`, one page (the PR-MLX-3 row's size,
 //!   [`Proven::page_tokens`]). The budget is one piece and a row for every
-//!   other running sequence, and never less than `max_running` pages, so a
-//!   planned piece always fits whole and waits a step rather than being cut.
+//!   other running sequence (with no pieces, a page for each), so a planned
+//!   piece always fits whole and waits a step rather than being cut.
 //!   It also bounds a step: a long prompt adds one piece of work a step to the
 //!   streams already decoding (a longest gap of 0.54 to 0.67 s at 512 tokens on
 //!   GitHub's hosted M1, medians, PR-PIECE-WAIT). Pieces of 512 give other bits than pieces of 64,
-//!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY).
+//!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY), and
+//!   so do pieces of 256 (packet PIECE-256).
 //! - **No recompute.** A preempted sequence would have its generated tokens
 //!   prefilled in chunks instead of decoded one by one. Every sequence has its
 //!   whole context's pages and its own snapshot pair in the pool, so none is
@@ -208,6 +209,14 @@ pub const PROVEN_MLX_VERSION: &str = "0.32.5";
 /// its verification attach the same kernels.
 pub const PIECE_TOKENS_MAX: u32 = 512;
 
+/// The prefill piece served when none is asked for (owner, 2026-12-28; packet
+/// PIECE-256, `evidence/metal4/piece-256/RESULTS.txt`). It has PR-MLX-3's
+/// verdict of its own, since a piece of another length gives other bits. Its
+/// longest pause of other streams is 0.55 to 0.62 of that of 512 and its first
+/// token within 4 % (PR-PIECE-WAIT). `--piece-tokens 512` is for long prompts
+/// under light load.
+pub const PIECE_TOKENS_DEFAULT: u32 = 256;
+
 /// The prefill rows the served kernels are bound for: the longest piece, or a
 /// page if a page is longer.
 pub fn served_rows(page_tokens: u32) -> u32 {
@@ -251,13 +260,16 @@ const EXECUTOR_POOLS_SITE: &str =
     "rt_mlx_model_executor.cpp S4 and S14 refuse any other; drive.open checks the engine's report";
 
 /// The running width when the operator states none and the memory holds at
-/// least this many: the widest the served path was measured at (R-033,
-/// widest 4 sequences; R-035, 1, 2 and 4 streams). Chosen before those rows,
-/// not tuned; a wider default needs a row of its own.
-pub const DEFAULT_MAX_RUNNING: u32 = 4;
+/// least this many: one full decode pass (native/rt/rt_qmv_rows.h,
+/// kQmvRowsMax). 4 until 2026-12-28, the widest width of R-033 and R-035; 8 by
+/// the owner's decision of that day. In PR-PASS-M1 (hosted M1, in process) 8
+/// streams give 145 tokens a second against 119 for 4 on 8 bit, and 136
+/// against 129 on 4 bit. No served run on a real M1 has timed it.
+pub const DEFAULT_MAX_RUNNING: u32 = 8;
 
-/// One full decode pass (native/rt/rt_qmv_rows.h, kQmvRowsMax).
-const GPU_PASS_ROWS: u32 = 8;
+/// The same under `--math fixed`, which has no pass of several rows: there a
+/// wider batch only holds more memory.
+const FIXED_DEFAULT_MAX_RUNNING: u32 = 4;
 
 /// The least width a server is started with (packet S-2): R-030 gate 7 found
 /// a joint step bit-identical to the solo ones, so a reply does not depend
@@ -569,9 +581,10 @@ pub struct MlxConfig {
     /// (hole `H-CALIB-01`), so this is the operator's statement; what a run
     /// really needs is reported beside it (packet AIN-8, [`om_drive::memory`]).
     pub working_reserve_bytes: u64,
-    /// Opt in to filling one GPU pass when the device budget allows it.
+    /// The operator's `--gpu-throughput`: the default width asked for by name,
+    /// so a stated width or `--math fixed` beside it is refused.
     pub gpu_throughput: bool,
-    /// `None`: size automatically, normally up to [`DEFAULT_MAX_RUNNING`].
+    /// `None`: size automatically, up to [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
     pub max_running: Option<u32>,
     /// The operator's `--device-budget`, which lowers the device's working
@@ -653,7 +666,7 @@ pub struct MlxConfig {
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
     pub checkpoint_every: u32,
     /// The pieces a recurrent model's prompt is read in (`--piece-tokens`,
-    /// packet PIECE-SERVE). `None`: pieces of [`PIECE_TOKENS_MAX`] where they
+    /// packet PIECE-SERVE). `None`: pieces of [`PIECE_TOKENS_DEFAULT`] where they
     /// passed PR-MLX-3 (the library math, no prefix reuse), else one page;
     /// [`served_piece`] says which and why.
     pub piece: Option<PieceChoice>,
@@ -1418,11 +1431,11 @@ impl Planned {
 
 /// Packet PIECE-SERVE. The pieces a recurrent model's prompt is read in, with
 /// where the choice came from; `None` is one page a piece. Pieces of
-/// [`PIECE_TOKENS_MAX`] are the default where PIECE-PARITY proved them: under
+/// [`PIECE_TOKENS_DEFAULT`] are the default where PIECE-256 proved them: under
 /// the library math with no prefix reuse. Under the typed DAG with a
 /// checkpoint at every page edge (the scheduler's rule for pieces, refusal
 /// `ConfigPieces`) the default is a page and a piece is taken when asked,
-/// since PIECE-PARITY reused nothing. Elsewhere the default is a page, and a
+/// since the judge reused nothing. Elsewhere the default is a page, and a
 /// piece the operator asks for is refused by name, as is one that is not a
 /// whole number of pages or is longer than [`PIECE_TOKENS_MAX`]. A model with no recurrent layer is read
 /// in chunks of `prefill_chunk`, so pieces do not apply to it.
@@ -1484,9 +1497,9 @@ pub fn served_piece(
     };
     match (asked, unproven) {
         (None, Some(why)) => Ok(plan(None, format!("one page a piece, since {why}"))),
-        (None, None) if page_tokens >= PIECE_TOKENS_MAX => Ok(plan(
+        (None, None) if page_tokens >= PIECE_TOKENS_DEFAULT => Ok(plan(
             None,
-            "one page a piece, since a page is as long as the longest piece".to_string(),
+            "one page a piece, since a page is as long as the default piece".to_string(),
         )),
         // The scheduler resumes a reused prompt in the pieces a fresh one is
         // read in (PIECE-SCHED), but PIECE-PARITY read prompts with nothing
@@ -1498,9 +1511,9 @@ pub fn served_piece(
                 .to_string(),
         )),
         (None, None) => Ok(plan(
-            Some(PIECE_TOKENS_MAX),
-            "pieces of up to 512 tokens, also cut at the last page edge inside each span \
-             (PR-PIECE-PLAN; PR-MLX-3 passed on GitHub's hosted M1, packet PIECE-PARITY)"
+            Some(PIECE_TOKENS_DEFAULT),
+            "pieces of up to 256 tokens, also cut at the last page edge inside each span \
+             (PR-PIECE-PLAN; PR-MLX-3 passed on GitHub's hosted M1, packet PIECE-256)"
                 .to_string(),
         )),
         (Some(n), Some(why)) => Err(OmError::Refused(format!(
@@ -1629,10 +1642,13 @@ pub fn plan_sourced(
         .map(|(pool, each)| (fit(limit, each), pool, each, limit))
         .min_by_key(|t| t.0)
     });
-    let cap = if cfg.gpu_throughput {
-        GPU_PASS_ROWS
+    let (cap, why) = if cfg.math == Math::Fixed {
+        (
+            FIXED_DEFAULT_MAX_RUNNING,
+            "--math fixed runs each row alone",
+        )
     } else {
-        DEFAULT_MAX_RUNNING
+        (DEFAULT_MAX_RUNNING, "one GPU decode pass")
     };
     let mut max_running = match cfg.max_running {
         Some(n) => Sourced {
@@ -1650,22 +1666,10 @@ pub fn plan_sourced(
                 ),
             },
         },
-        None if cfg.gpu_throughput => Sourced {
+        None => Sourced {
             value: cap,
             source: Source::Plan {
-                rule: format!(
-                    "--gpu-throughput: one GPU decode pass of {cap} rows (fits={})",
-                    memory.max_running
-                ),
-            },
-        },
-        None => Sourced {
-            value: DEFAULT_MAX_RUNNING,
-            source: Source::Plan {
-                rule: format!(
-                    "the default cap, the widest width served in R-033 and R-035 (fits={})",
-                    memory.max_running
-                ),
+                rule: format!("the default cap, {why} (fits={})", memory.max_running),
             },
         },
     };
@@ -1711,20 +1715,22 @@ pub fn plan_sourced(
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
     // Packet PIECE-SERVE. A step holds one piece and a row for every other
     // running sequence (the scheduler's refusal `ConfigDagBudget` asks no
-    // less), and never less than a page for each, as before pieces.
-    let page_budget = product(max_running, page_tokens, "the token budget")?;
+    // less) and no more: eight pages would be two pieces of 256, and the
+    // streams that decode would wait for both.
     let token_budget = match piece.value {
-        None => page_budget,
-        Some(p) => page_budget.max(p.checked_add(max_running - 1).ok_or_else(|| {
+        None => product(max_running, page_tokens, "the token budget")?,
+        Some(p) => p.checked_add(max_running - 1).ok_or_else(|| {
             OmError::Refused(format!(
                 "server.mlx: the token budget is above 32 bits (piece_tokens={p}, \
                  max_running={max_running})"
             ))
-        })?),
+        })?,
     };
     let sched = SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: piece.value,
+        resume_value: false,
+        byte_budget: None,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
@@ -2341,7 +2347,9 @@ mod tests {
                 };
                 let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
                 assert_eq!((s.max_running, s.max_seqs_per_step), (n, n));
-                assert!(s.token_budget >= n * s.prefill_chunk);
+                // One piece and a row for every other sequence.
+                let piece = s.piece_tokens.unwrap();
+                assert_eq!((piece, s.token_budget), (256, piece + n - 1));
                 assert_eq!((s.prefill_chunk, s.page_tokens), (page(), page()));
                 assert_eq!(s.page_count, n * context_tokens.div_ceil(page()));
                 assert_eq!(s.snapshot_count, n * 2);
@@ -2416,7 +2424,10 @@ mod tests {
         let wide = plan(1024 << 30, None, &cfg).unwrap();
         assert_eq!(wide.sched.max_running, 8);
         assert_eq!(wide.sched.max_seqs_per_step, 8);
-        assert!(wide.lines()[0].source.contains("--gpu-throughput"));
+        assert!(wide.lines()[0].source.contains("one GPU decode pass"));
+        // The flag names the default and changes no plan (owner, 2026-12-28).
+        let served = plan(1024 << 30, None, &MlxConfig::default()).unwrap();
+        assert_eq!(served.sched, wide.sched);
         let m = &wide.memory;
         let per_sequence =
             (m.page_pool_bytes + m.snapshot_store_bytes + m.states_outside_pool_bytes) / 8;
@@ -3325,7 +3336,16 @@ mod tests {
                                     piece: Some(PieceChoice::Page),
                                     ..MlxConfig::default()
                                 };
-                                let r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
+                                let mut r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
+                                // Main's default was 4; a plan made wider
+                                // since is main's when told 4.
+                                if r.as_ref().is_ok_and(|s| s.max_running > 4) {
+                                    let four = MlxConfig {
+                                        max_running: Some(4),
+                                        ..cfg.clone()
+                                    };
+                                    r = sched_on(&model, &facts, 1 << 30, budget, &four);
+                                }
                                 // Stage OFF added `spill_snapshots`, after the
                                 // pin; with no `--restore-points` it is off,
                                 // and the rest must still be main's.
@@ -3336,6 +3356,8 @@ mod tests {
                                         .replace(", spill_snapshots: false", "")
                                         .replace(", prompt_end_states: false", "")
                                         .replace(", piece_tokens: None", "") // PR-PIECE-PLAN
+                                        // MEM-8, after the pin: off in every plan.
+                                        .replace(", resume_value: false, byte_budget: None", "")
                                 });
                                 let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
@@ -3353,8 +3375,7 @@ mod tests {
             assert_eq!(got.len(), want.len(), "{}", p.name);
             let mut kept = 0;
             for ((stated, g), w) in got.iter().zip(&want) {
-                let held_down = stated.is_none()
-                    && !w.contains(&format!("max_running: {DEFAULT_MAX_RUNNING},"));
+                let held_down = stated.is_none() && !w.contains("max_running: 4,");
                 if as_main || !(w.contains("=> ERR") || held_down) {
                     assert_eq!(g, w, "{}", p.name);
                     kept += 1;
@@ -3491,7 +3512,7 @@ mod tests {
         );
         let (n, why) = width(None, 1024 << 30).unwrap();
         assert!(
-            n == DEFAULT_MAX_RUNNING && why.contains("default cap") && why.contains("R-033"),
+            n == DEFAULT_MAX_RUNNING && why.contains("default cap, one GPU decode pass"),
             "{why}"
         );
         // The first budget that starts holds fewer than the cap.
@@ -3518,9 +3539,9 @@ mod tests {
         other.page_tokens.value = 32;
         let s = sched_on(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!((s.page_tokens, s.prefill_chunk), (32, 32));
-        // Pieces of 512 are 16 of these pages (PIECE-SERVE).
-        assert_eq!(s.piece_tokens, Some(512));
-        assert_eq!((s.page_count, s.token_budget), (2 * 64, 512 + 1));
+        // Pieces of 256 are 8 of these pages (PIECE-256).
+        assert_eq!(s.piece_tokens, Some(256));
+        assert_eq!((s.page_count, s.token_budget), (2 * 64, 256 + 1));
         let paged = MlxConfig {
             piece: Some(PieceChoice::Page),
             ..cfg.clone()
@@ -3542,11 +3563,11 @@ mod tests {
     }
 
     /// Packet PIECE-SERVE. A recurrent model under the library math reads a
-    /// prompt in pieces of 512 unless asked for pages; the step holds one
+    /// prompt in pieces of 256 unless asked for 512 or for pages; the step holds one
     /// piece and a row for every other sequence; nothing else in the plan
     /// moves, and the plan says where the piece came from.
     #[test]
-    fn a_recurrent_model_is_read_in_pieces_of_512_by_default() {
+    fn a_recurrent_model_is_read_in_pieces_of_256_by_default() {
         assert_eq!(PIECE_TOKENS_MAX, om_intel::PREFILL_CHUNK);
         assert_eq!((served_rows(64), served_rows(1024)), (512, 1024));
         let facts = hybrid();
@@ -3563,6 +3584,8 @@ mod tests {
             (2u32, None, PrefixChoice::Off, None),
             (3, None, PrefixChoice::Off, None),
             (16, None, PrefixChoice::Off, None),
+            // The longest piece, for long prompts under light load.
+            (2, None, PrefixChoice::Off, Some(PieceChoice::Tokens(512))),
             // Under the typed DAG, taken when asked.
             (
                 4,
@@ -3581,16 +3604,17 @@ mod tests {
             };
             let p = plan(&cfg).unwrap();
             let s = p.sched.clone();
-            assert_eq!((s.piece_tokens, s.prefill_chunk), (Some(512), page()));
-            assert_eq!(s.token_budget, (n * page()).max(512 + n - 1));
+            let tokens = if piece.is_some() { 512 } else { 256 };
+            assert_eq!((s.piece_tokens, s.prefill_chunk), (Some(tokens), page()));
+            assert_eq!(s.token_budget, tokens + n - 1);
             let line = p
                 .lines()
                 .into_iter()
                 .find(|l| l.name == "piece_tokens")
                 .unwrap();
-            assert_eq!(line.value, "512");
+            assert_eq!(line.value, tokens.to_string());
             let named = match piece {
-                None => "PIECE-PARITY",
+                None => "PIECE-256",
                 Some(_) => "operator: --piece-tokens",
             };
             assert!(line.source.contains(named), "{}", line.source);
@@ -3903,10 +3927,10 @@ mod tests {
                 ..MlxConfig::default()
             };
             let p = plan_sourced(&baseline(), facts, weights, Some(&m1_metal()), &cfg).unwrap();
-            // What the server chooses, and the shape of a step, do not move.
+            // What the server chooses, and the shape of a step.
             assert_eq!(p.sched.max_running, DEFAULT_MAX_RUNNING);
             assert_eq!((p.sched.page_tokens, p.sched.prefill_chunk), (64, 64));
-            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (1024, 16));
             let source = p.max_running.source.to_string();
             let (_, n) = source.split_once("(fits=").unwrap();
             n.trim_end_matches(')').parse::<u64>().unwrap()
@@ -3955,16 +3979,29 @@ mod tests {
     #[test]
     fn each_math_is_planned_with_the_pools_the_engine_allocates() {
         let float = (786_432, 20_201_472);
-        for (math, (page, state)) in [
-            (Math::Library, float),
-            (Math::Pinned, float),
-            (Math::Exact, float),
-            (Math::Fixed, (1_579_008, 39_077_208)),
+        for (math, width, (page, state)) in [
+            (Math::Library, 8u32, float),
+            (Math::Pinned, 8, float),
+            (Math::Exact, 8, float),
+            // No pass of several rows: the default stays 4.
+            (Math::Fixed, 4, (1_579_008, 39_077_208)),
         ] {
             let p = plan_in(math, MlxConfig::default()).unwrap();
-            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
-            assert_eq!(p.memory.page_pool_bytes, 512 * page, "{math:?}");
-            assert_eq!(p.memory.snapshot_store_bytes, 8 * state, "{math:?}");
+            let (pages, states) = (128 * width, 2 * width);
+            assert_eq!(
+                (p.sched.page_count, p.sched.snapshot_count),
+                (pages, states)
+            );
+            assert_eq!(
+                p.memory.page_pool_bytes,
+                u64::from(pages) * page,
+                "{math:?}"
+            );
+            assert_eq!(
+                p.memory.snapshot_store_bytes,
+                u64::from(states) * state,
+                "{math:?}"
+            );
         }
         let p = plan_in(Math::Fixed, MlxConfig::default()).unwrap().memory;
         assert_eq!(p.page_pool_bytes + p.snapshot_store_bytes, 1_121_069_760);
@@ -4142,8 +4179,9 @@ mod tests {
     }
 
     /// H-INT-2: on the M1 of R-006 both baseline checkpoints are planned as
-    /// they were when the server passed the working set with no rule: width 4,
-    /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
+    /// they are when the server passes the working set with no rule: at the
+    /// default width of 8 (4 until 2026-12-28), 1024 pages, 16 snapshots.
+    /// Neither pool is near the largest buffer.
     #[test]
     fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
         for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([19, 18]) {
@@ -4157,23 +4195,20 @@ mod tests {
                     p.sched.page_count,
                     p.sched.snapshot_count
                 ),
-                (4, 512, 8)
+                (8, 1024, 16)
             );
             assert_eq!(
                 p.max_running.source.to_string(),
-                format!(
-                    "memory plan: the default cap, the widest width served in R-033 and R-035 \
-                     (fits={fits})"
-                )
+                format!("memory plan: the default cap, one GPU decode pass (fits={fits})")
             );
             assert_eq!(
                 (p.memory.page_pool_bytes, p.memory.snapshot_store_bytes),
-                (512 * 786_432, 8 * 20_201_472)
+                (1024 * 786_432, 16 * 20_201_472)
             );
             // The parts the working memory is reported beside (AIN-8): every
             // admitted sequence's three states outside the pool with them.
             assert_eq!(p.memory.weights_bytes, weights);
-            assert_eq!(p.memory.states_outside_pool_bytes, 4 * 3 * 20_201_472);
+            assert_eq!(p.memory.states_outside_pool_bytes, 8 * 3 * 20_201_472);
             assert_eq!(p.memory.working_reserve_bytes, 1 << 30);
             let lines = p.lines();
             let line = |name: &str| {
@@ -4187,8 +4222,8 @@ mod tests {
                     "memory plan: rule AI-M0, probed: the working set the device reports"
                 )
             );
-            assert_eq!(line("page_pool_bytes").0, "402653184");
-            assert_eq!(line("snapshot_store_bytes").0, "161611776");
+            assert_eq!(line("page_pool_bytes").0, "805306368");
+            assert_eq!(line("snapshot_store_bytes").0, "323223552");
             assert_eq!(line("max_buffer_bytes").0, "4294967296");
             let notes: Vec<&str> = lines
                 .iter()
@@ -4212,11 +4247,11 @@ mod tests {
             let device = reports(1 << 40, max_buffer);
             plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), cfg)
         };
-        // Four sequences exactly: the clause changes nothing.
-        let exact = plan_on(Some(4 * SEQUENCE), &cfg).unwrap();
+        // The default width exactly: the clause changes nothing.
+        let exact = plan_on(Some(8 * SEQUENCE), &cfg).unwrap();
         assert_eq!(
             (exact.sched.max_running, exact.memory.page_pool_bytes),
-            (4, 4 * SEQUENCE)
+            (8, 8 * SEQUENCE)
         );
         let why = exact.max_running.source.to_string();
         assert!(why.contains("the default cap"), "{why}");
@@ -4225,17 +4260,17 @@ mod tests {
             ..cfg.clone()
         };
         assert!(plan_on(Some(4 * SEQUENCE), &four).is_ok());
-        // One byte less: three, and the plan says why with both numbers.
-        let held = plan_on(Some(4 * SEQUENCE - 1), &cfg).unwrap();
+        // One byte less: seven, and the plan says why with both numbers.
+        let held = plan_on(Some(8 * SEQUENCE - 1), &cfg).unwrap();
         assert_eq!(
             (held.sched.max_running, held.sched.page_count),
-            (3, 3 * 1024)
+            (7, 7 * 1024)
         );
         assert_eq!(
             held.max_running.source.to_string(),
-            "memory plan: rule AI-M0: the page pool is one array and 4 sequences of 1342177280 \
-             bytes are 5368709120 bytes, above the device's largest buffer \
-             (max_buffer_bytes=5368709119)"
+            "memory plan: rule AI-M0: the page pool is one array and 8 sequences of 1342177280 \
+             bytes are 10737418240 bytes, above the device's largest buffer \
+             (max_buffer_bytes=10737418239)"
         );
         // The operator's width is refused, not lowered.
         let e = plan_on(Some(4 * SEQUENCE - 1), &four)
@@ -4257,7 +4292,7 @@ mod tests {
         assert!(e.starts_with("server.mlx: AI-M0: the page pool"), "{e}");
         // A device that states no largest buffer: planned, and said.
         let open = plan_on(None, &cfg).unwrap();
-        assert_eq!(open.sched.max_running, 4);
+        assert_eq!(open.sched.max_running, DEFAULT_MAX_RUNNING);
         let lines = open.lines();
         assert!(lines
             .iter()

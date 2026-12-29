@@ -1,0 +1,44 @@
+PR-STEP-LEDGER-M1  the step's stages and the bytes held, on GitHub's hosted M1 with real weights
+Written 2026-12-28 before any run of it. Packet STEP-LEDGER, second part (RESULTS.txt of this folder names it owed).
+Provenance: written in this repository.
+
+WHY
+  PR-OUT-M1 (8-bit) found that with every matrix product, the recurrence and the attention read left out, our decode
+  step still takes 5.2 / 21.5 / 37.9 ms at 1 / 4 / 8 streams, and mlx-lm's 2.7 / 2.1 / 1.7. PR-FLOOR-M1 tests one
+  suspect by leaving it out (the run record's hash of each stream's state). This reads the same step from the inside:
+  each stage's own time, at every step, with nothing left out and no patch.
+
+RUN
+  .github/workflows/step-ledger.yml, `scripts/bench/step_inproc.sh ledger`: the in-process driver bench
+  (crates/om-drive/tests/mlx_residency.rs, `step_stream`), prompts of 4,000 bytes, 160 new tokens a stream, 1, 4 and 8
+  streams, depth 1, pieces of 64. Two arms by turns, three runs each: `journaled` (a run directory, a checkpoint every
+  step, the server's default, so a times log) and `plain` (no run directory; what PR-OUT-M1 and PR-FLOOR-M1 measured).
+  Both checkpoints. Read with `om-report times`; the arms' step by scripts/bench/rows_tile_read.py.
+  Machine: "Apple M1 (Virtual)", 3 cores, 7.5 GB. Ratios and shares inside the runner only.
+
+PREDICTIONS
+  M1  Coverage: the six stages are at least 98 % of the time between steps at each width, both checkpoints. 80 %.
+      (On the reference executor: 94.6 to 98.2 %, the rest being the ledger's own 20 to 25 us.)
+  M2  Cost: the ledger column is under 0.5 % of the time between steps at each width. 85 %. The rule written in
+      PREREG.txt is read here: over 2 % and the frames go to every Nth step.
+  M3  Where the floor is. `record` is the stage that hashes each stream's recurrent state for the record. At 8 streams
+      it is at least 15 ms a step and at least a third of the step; at 1 stream at most 3 ms. 55 %.
+      If `record` is under 5 ms at 8 streams, the state hash is NOT the floor, and the floor is inside `wait`.
+  M4  Inside `wait` at 8 streams the engine's execution is at least 85 % and its queue and collection together under
+      3 ms. 60 %. If not, the floor is the hand-over between the driver and the engine thread.
+  M5  `planned`, `submit` and `apply` together are under 1.5 ms a step at 8 streams. 75 %.
+  M6  `journal` (a checkpoint every step) is under 1 ms a step at each width. 55 %. Unknown: the runner's disk.
+  M7  The journaled arm's step is within 1.05 of the plain arm's at each width. 60 %. If over 1.10, a served run with
+      `--run-dir` pays for its journal on every token and the checkpoint's cadence is put to the owner.
+  M8  Bytes: MLX's bytes in use at the end of a width's run are within 64 MiB of the smallest reading of that run
+      (decode does not grow them), and the most ever in use is under 1.5 GiB over that smallest reading at 8 streams. 65 %.
+
+DECISION
+  M3 holds: the next packet takes the state hash off the step (its digest at checkpoints is the owner's choice; the
+  hash on another thread is not). M3 false with M4 holding: the floor is in the engine's execution with the arithmetic
+  left out, and the next test is inside native/rt, not in Rust. M4 false: the hand-over is the next test.
+  Nothing here turns anything on.
+
+NOT COVERED
+  A real M1. Prefill steps (the table has them in the line of 0 requests given a token; no line is predicted).
+  mlx-lm's own stages. Depth 2.

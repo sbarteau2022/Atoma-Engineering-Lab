@@ -181,13 +181,14 @@ const USAGE: &str =
                   with --engine mlx: most positions one request may take
                   (default 8192; a longer request is refused), sequences run at
                   once (default: what the device's working set holds, at most
-                  4; at least 2), requests that may wait (default 128) and
-                  bytes kept free for activations (default 1GiB, not measured)
+                  8, one GPU decode pass, or 4 under --math fixed; at least 2),
+                  requests that may wait (default 128) and bytes kept free for
+                  activations (default 1GiB, not measured)
   --gpu-throughput
-                  with --engine mlx or intel --purpose serve: automatically
-                  size for up to 8 simultaneous requests (one GPU decode pass),
-                  subject to memory and buffer limits. Experimental. Needs
-                  concurrent demand. Excludes --max-running and --math fixed.
+                  with --engine mlx or intel --purpose serve: the default
+                  width asked for by name, up to 8 requests at once as memory
+                  and buffer limits allow. Refused beside --max-running or
+                  --math fixed.
   --device-budget with --engine mlx: plan in BYTES instead of the device's
                   whole working set (rule AI-M0); a number above the working
                   set is refused. `intel --model` takes it for a serving plan.
@@ -246,7 +247,7 @@ const USAGE: &str =
                   read a prompt in pieces of up to N tokens (a whole number
                   of pages, at most 512), each also ending at the last page
                   edge inside each span; page reads one page a piece, the
-                  plan before packet PIECE-SERVE. Default 512 under the
+                  plan before packet PIECE-SERVE. Default 256 under the
                   library math with no prefix reuse; a page otherwise.
                   Under --prefix dag taken when asked, and only with
                   --checkpoint-stride 1; refused elsewhere. Pieces of 512
@@ -255,7 +256,9 @@ const USAGE: &str =
                   bounds (PIECE-PARITY, GitHub's hosted M1), and make the
                   other streams wait for one piece a step: at most about
                   0.67 s at 512 and 0.41 s at 256 there, by the median of
-                  four rounds (PR-PIECE-WAIT). PR-MLX-3 has not judged 256.
+                  four rounds (PR-PIECE-WAIT). PR-MLX-3 passed at 256 too
+                  (PIECE-256, hosted M1), and page boundaries hold on the
+                  served plan; no run on a real M1 yet.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot

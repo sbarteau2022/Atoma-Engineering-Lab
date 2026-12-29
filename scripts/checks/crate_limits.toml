@@ -199,7 +199,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 18300 -> 18350, with POOLS with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
 # 18350 -> 18900 with packets SPEC-D8 and DRAFT-ON (ONE_MIND.md §3.7.21, §3.7.23), 2026-12-28: lane N (lane.rs) and the prices of
 # a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
-src_lines = 18900
+# 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
+# memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
+src_lines = 19200
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -211,9 +213,12 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # and the tests its review asked for. 21000 -> 21100 with packet MEM-6, 2026-12-25: the test of the tag before the stride.
 # 21100 -> 21500 on 2026-12-26: pieces that end where a later prompt resumes (`piece_tokens`, §8.4.76) and the rule that only a
 # page a planned prefill wrote is cached (MEM-7), half of it tests.
+# 21500 -> 21700 with packet MEM-8, 2026-12-28: which state is given up first and one budget of bytes over both pools
+# (machine/value.rs, 250 lines) and its tests (machine/value_tests.rs, the fuzz and the overcommitted workloads with it on).
 # 21500 -> 22000 on 2026-12-28 with the crate's audit (§3.3.2 item 10): its code is about 600 lines shorter, its tests longer (one
 # for each fault that 1,269 planted ones showed nobody notices), and packet MEM-8 needs about 200.
-src_lines = 22000
+# 22000 -> 22500 at the merge of that audit into MEM-8's branch: the two together count 22,438 (MEM-8's tests are 440 of it).
+src_lines = 22500
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 # + om-harness-model as a dev-dependency (B17, 2026-12-25): the seal test of a typed-DAG run reads the server's input
 # log and chains it again with a span changed.
@@ -246,9 +251,12 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Packet PIECE-SERVE, 2026-12-27: 25250 -> 25750 for `--piece-tokens` and the piece in the MLX plan (mlx.rs, main.rs);
 # about 300 of the 525 lines are tests. The count is 25,695.
 # Both merged, 2026-12-28: 25950. The count is 25,943.
+# 25950 -> 26000 with packet STEP-LEDGER, 2026-12-28: the two new kinds of a times frame named where the server reads
+# its own log (mlx.rs, reference.rs, 6 lines). The count is 25,951.
 # GPU throughput mode: 25950 -> 26150 for opt-in MLX batch sizing and intel, including CLI and memory-boundary tests.
+# Both merged, 2026-12-28: 26200. The count is 26,110.
 [om-server]
-src_lines = 26150
+src_lines = 26200
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
@@ -280,8 +288,10 @@ dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal
 # that binds both. 810 lines, a third of them unit tests.
+# 950 -> 1050 with packet STEP-LEDGER, 2026-12-28: version 2's two frame kinds (a step's stages, what is held after it)
+# and the test that a version 1 log still reads. No dependent added: 991 lines.
 [om-times]
-src_lines = 950
+src_lines = 1050
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-ple, §8.4.78, 2026-12-28: the entry times its model calls.

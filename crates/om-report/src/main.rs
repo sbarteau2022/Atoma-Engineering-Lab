@@ -5,10 +5,15 @@
 //! om-report compile RUN --out DIR [--record SERVER_DIR]...
 //! om-report check   RUN --out DIR [--record SERVER_DIR]...
 //! om-report index   ROOT
+//! om-report times   SERVER_DIR
 //! ```
 //!
 //! `index` (packet AGG-2) lists every report in ROOT, each held to the
 //! record beside it, one line each ([`om_report::index`]).
+//!
+//! `times` (packet STEP-LEDGER) prints where a server's steps spent their
+//! time and what was held after them, from the `times.log` beside its record
+//! ([`om_report::ledger`]).
 //!
 //! RUN is the folder of a finished `om-loop` run or `om-loop dispatch`.
 //! `--record` names the record of one of our own servers that answered it
@@ -22,7 +27,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT";
+const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT\n       om-report times   SERVER_DIR";
 
 struct Args {
     check: bool,
@@ -68,12 +73,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("index") {
+    if let Some(verb @ ("index" | "times")) = args.first().map(String::as_str) {
         let [_, root] = args.as_slice() else {
-            eprintln!("om-report: index takes one folder\n{USAGE}");
+            eprintln!("om-report: {verb} takes one folder\n{USAGE}");
             return ExitCode::from(2);
         };
-        return match om_report::index::index(std::path::Path::new(root)) {
+        let root = std::path::Path::new(root);
+        let done = if verb == "index" {
+            om_report::index::index(root)
+        } else {
+            om_report::ledger::table(root)
+        };
+        return match done {
             Ok(table) => {
                 print!("{table}");
                 ExitCode::SUCCESS

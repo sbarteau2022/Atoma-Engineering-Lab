@@ -1,0 +1,247 @@
+diff --git a/native/rt/rt_gdn_one.h b/native/rt/rt_gdn_one.h
+new file mode 100644
+index 00000000..80ca44a0
+--- /dev/null
++++ b/native/rt/rt_gdn_one.h
+@@ -0,0 +1,67 @@
++// PROBE (scripts/bench/step_gdn.patch), never on main. The gated-delta update of one token for each of B sequences.
++// Provenance: the packed kernel of mlx-lm 0.32.2 (mlx_lm/models/gated_delta.py, _make_gated_delta_packed_kernel, MIT
++// License, Copyright 2023 Apple Inc.), with its loop over tokens taken out.
++// Eight rows of a head's state share a simdgroup, four lanes a row, 32 values a lane.
++#pragma once
++
++#include "mlx/mlx.h"
++
++namespace rt {
++
++inline mlx::core::fast::CustomKernelFunction gdn_one_kernel() {
++    return mlx::core::fast::metal_kernel("rt_gdn_one", {"q", "k", "v", "g", "beta", "state_in"}, {"y", "state_out"}, R"METAL(
++  constexpr int LANES = 4, PER = Dk / LANES, PARTS = PER / 4;
++  const int n = thread_position_in_grid.z, seq = n / Hv, hv = n % Hv, hk = hv / (Hv / Hk);
++  const int lane = thread_index_in_simdgroup % LANES;
++  const int dv = thread_position_in_grid.y * (32 / LANES) + thread_index_in_simdgroup / LANES;
++  const device InT* qr = q + (seq * Hk + hk) * Dk + lane * PER;
++  const device InT* kr = k + (seq * Hk + hk) * Dk + lane * PER;
++  const device float* from = state_in + (n * Dv + dv) * Dk + lane * PER;
++  device float* to = state_out + (n * Dv + dv) * Dk + lane * PER;
++  const float gate = g[n];
++  float st[PER], part[PARTS];
++  for (int p = 0; p < PARTS; ++p) {
++    float acc = 0.0f;
++    for (int i = 4 * p; i < 4 * p + 4; ++i) {
++      st[i] = from[i] * gate;
++      acc += st[i] * float(kr[i]);
++    }
++    part[p] = acc;
++  }
++  float mem = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
++  mem += simd_shuffle_xor(mem, 1);
++  mem += simd_shuffle_xor(mem, 2);
++  const float move = (float(v[n * Dv + dv]) - mem) * float(beta[n]);
++  for (int p = 0; p < PARTS; ++p) {
++    float acc = 0.0f;
++    for (int i = 4 * p; i < 4 * p + 4; ++i) {
++      st[i] = st[i] + float(kr[i]) * move;
++      acc += st[i] * float(qr[i]);
++    }
++    part[p] = acc;
++  }
++  float o = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
++  o += simd_shuffle_xor(o, 1);
++  o += simd_shuffle_xor(o, 2);
++  if (lane == 0) y[n * Dv + dv] = InT(o);
++  for (int i = 0; i < PER; ++i) to[i] = st[i];
++)METAL");
++}
++
++// q, k [B, 1, Hk, Dk], v [B, 1, Hv, Dv], beta [B, 1, Hv] of one type, g [B, 1, Hv] and state [B, Hv, Dv, Dk] float32.
++inline std::vector<mlx::core::array> gdn_one(const mlx::core::array& q, const mlx::core::array& k,
++                                             const mlx::core::array& v, const mlx::core::array& g,
++                                             const mlx::core::array& beta, const mlx::core::array& state,
++                                             const mlx::core::Stream& s) {
++    namespace mx = mlx::core;
++    const int B = q.shape(0), Hk = q.shape(2), Dk = q.shape(3), Hv = v.shape(2), Dv = v.shape(3);
++    if (q.shape(1) != 1 || Dk != 128 || Dv % 8 != 0 || Hv % Hk != 0 || g.dtype() != mx::float32 ||
++        state.dtype() != mx::float32)
++        throw std::invalid_argument("rt_gdn_one: one token, 128 key values, a multiple of 8 rows and a float32 state");
++    static const auto kernel = gdn_one_kernel();
++    return kernel({q, k, v, g, beta, state}, {v.shape(), state.shape()}, {v.dtype(), mx::float32},
++                  {32, Dv / 8, B * Hv}, {32, 2, 1},
++                  {{"InT", q.dtype()}, {"Dk", Dk}, {"Dv", Dv}, {"Hk", Hk}, {"Hv", Hv}}, std::nullopt, false, s);
++}
++
++}  // namespace rt
+diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
+index a4804781..863a5fe4 100644
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -52,6 +52,7 @@
+ #include "rt_sampling.h"
+ #include "rt_tops.h"
+ #include "rt_qmv_rows.h"
++#include "rt_gdn_one.h"
+ #include "rt_sha256.h"
+ 
+ #include <mlx/mlx.h>
+@@ -634,8 +635,10 @@ public:
+                                       "kernel for every matrix of the model")
+                                      .kv("attn_read", attn_read_)
+                                      .kv("need", rows_read));
++        if (groups()) stack_projections();
+         warm_compiled();
+         take_kernel_answer();
++        if (rt::kMlxMetal && (gdn_ == "packed" || gdn_ == "both")) check_gdn_one();
+         if (rows_) {
+             // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
+             if (!rt::kMlxMetal) check_linear_widths();
+@@ -1545,11 +1548,60 @@ private:
+         std::vector<GdIn> rows;               // row r's update inputs
+         std::vector<mx::array> convs;         // the conv window after row r
+     };
++    // PROBE step_gdn (scripts/bench/step_gdn.patch), never on main. OM_GDN: `served`; `serial`, MLX's own kernel for one
++    // token at a time (MLX_GATED_DELTA_CHUNK=1, set by the script); `packed`, rt_gdn_one.h for a single token;
++    // `grouped`, one launch for the products that read one input; `both`, the last two.
++    static std::string gdn_arm() {
++        const char* v = std::getenv("OM_GDN");
++        const std::string arm = v ? v : "served";
++        const char* chunk = std::getenv("MLX_GATED_DELTA_CHUNK");
++        if ((arm != "served" && arm != "serial" && arm != "packed" && arm != "grouped" && arm != "both") ||
++            (arm == "serial") != (chunk && std::string(chunk) == "1"))
++            throw std::invalid_argument("OM_GDN=" + arm);
++        std::fprintf(stderr, "OM_GDN arm=%s\n", arm.c_str());
++        return arm;
++    }
++    const std::string gdn_ = gdn_arm();
++    // The probe's kernel beside MLX's on fixed inputs at 1, 4 and 8 rows: another order of sums, so close and not equal.
++    void check_gdn_one() const {
++        const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
++                  Dv = int(cfg_.gd_value_dim);
++        for (int n : {1, 4, 8}) {
++            uint32_t at = 0;
++            auto in = [&](const mx::Shape& shape, mx::Dtype type) {
++                return mx::divide(fixed_input(at, shape, type), mx::array(16.0f, type), *s_);
++            };
++            const auto q = in({n, 1, Hk, Dk}, mx::bfloat16), k = in({n, 1, Hk, Dk}, mx::bfloat16),
++                       v = in({n, 1, Hv, Dv}, mx::bfloat16), beta = mx::abs(in({n, 1, Hv}, mx::bfloat16), *s_),
++                       g = mx::abs(in({n, 1, Hv}, mx::float32), *s_), state = in({n, Hv, Dv, Dk}, mx::float32);
++            const auto ours = rt::gdn_one(q, k, v, g, beta, state, *s_);
++            const auto theirs = mx::fast::gated_delta_update(q, k, v, g, beta, state, std::nullopt, *s_);
++            for (int i : {0, 1}) {
++                auto a = mx::astype(ours[size_t(i)], mx::float32, *s_), b = mx::astype(theirs[size_t(i)], mx::float32, *s_);
++                const float off = mx::max(mx::abs(mx::subtract(a, b, *s_), *s_), *s_).item<float>(),
++                            size = mx::max(mx::abs(b, *s_), *s_).item<float>();
++                std::fprintf(stderr, "OM_GDN check rows=%d %s off by %.3g of %.3g\n", n, i ? "state" : "output", off, size);
++                if (!(off <= 0.01f * size)) throw std::runtime_error("OM_GDN: the one-token kernel is not the recurrence");
++            }
++        }
++    }
++    bool groups() const { return gdn_ == "grouped" || gdn_ == "both"; }
++    // The members' rows of one launch over their stacked weights.
++    std::vector<mx::array> rows_stacked(const mx::array& x, const std::optional<Stacked>& st) const {
++        if (!st) throw std::invalid_argument("OM_GDN: a group of matrices was not stacked");
++        mx::Shape at;
++        int off = 0;
++        for (size_t i = 0; i + 1 < st->outs.size(); ++i) at.push_back(off += st->outs[i]);
++        return mx::split(linear_rows(x, st->cat), at, -1, *s_);
++    }
++
+     // The recurrence: its output, then the state after its last token. On CUDA a single token runs the kernel of a pass's
+     // tokens (packet ROWS-CUDA), several run MLX's, as elsewhere.
+     std::vector<mx::array> recur(const GdInputs& in, const mx::array& state) const {
+         if constexpr (rt::kMlxCuda)
+             if (in.q.shape(1) == 1 && cuda_recurs()) return rt::cuda_gdn_rows(in.q, in.k, in.v, in.g, in.beta, state, *s_);
++        if (rt::kMlxMetal && in.q.shape(1) == 1 && (gdn_ == "packed" || gdn_ == "both"))
++            return rt::gdn_one(in.q, in.k, in.v, in.g, in.beta, state, *s_);
+         return mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
+     }
+     bool cuda_recurs() const {
+@@ -1561,13 +1613,20 @@ private:
+     // threads of its own that read nothing of another; take_kernel_answer checks the bits at every width.
+     mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
+         const int N = x.shape(0), K = int(cfg_.gd_conv_kernel);
+-        auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
++        std::vector<mx::array> zba;
++        auto qkv = [&] {
++            if (!groups()) return linear_rows(x, *w_->layers[li].in_proj_qkv);
++            auto all = rows_stacked(x, w_->layers[li].st_gd);
++            zba.assign(all.begin() + 1, all.end());
++            return all[0];
++        }();
++        auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
+         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
+         return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
+             auto res = recur(in, state);
+             state = res[1];
+             return res[0];
+-        });
++        }, zba.empty() ? nullptr : &zba);
+     }
+     // gated_delta for M tokens of one sequence, each row as a single step. x [M, 1, H], conv [1, K-1, cd] and state
+     // [1, Hv, Dv, Dk] before row 0; convs[r] and states[r] are the two after row r.
+@@ -1657,14 +1716,15 @@ private:
+     // The rest of both: conv_in is what conv_rows takes for the N rows, update(GdInputs) the recurrence's output
+     // [N, 1, Hv, Dv], its states kept by the caller.
+     template <class Update>
+-    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, Update&& update) const {
++    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, Update&& update,
++                                  const std::vector<mx::array>* zba = nullptr) const {
+         const LayerWeights& lw = w_->layers[li];
+         const int N = x.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
+                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim);
+         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
+-        auto z = linear_rows(x, *lw.in_proj_z);
+-        auto b = linear_rows(x, *lw.in_proj_b);
+-        auto a = linear_rows(x, *lw.in_proj_a);
++        auto z = zba ? (*zba)[0] : linear_rows(x, *lw.in_proj_z);
++        auto b = zba ? (*zba)[1] : linear_rows(x, *lw.in_proj_b);
++        auto a = zba ? (*zba)[2] : linear_rows(x, *lw.in_proj_a);
+         auto conv_out = silu(conv_rows(conv_in, *lw.conv1d_w, cd));
+         auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
+         auto q = mx::reshape(parts[0], {N, 1, Hk, Dk}, *s_);
+@@ -2131,7 +2191,13 @@ private:
+             if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
+                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[li])];
+                 const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+-                auto qp = linear_rows(h, *lw.q_proj);
++                std::vector<mx::array> kv;
++                auto qp = [&] {
++                    if (!groups()) return linear_rows(h, *lw.q_proj);
++                    auto all = rows_stacked(h, lw.st_attn);
++                    kv.assign(all.begin() + 1, all.end());
++                    return all[0];
++                }();
+                 mx::array q = qp, gate = qp;
+                 if (cfg_.attn_output_gate) {
+                     auto parts = mx::split(mx::reshape(qp, {N, 1, Hq, 2 * D}, *s_), 2, -1, *s_);
+@@ -2140,8 +2206,8 @@ private:
+                 } else {
+                     q = mx::reshape(qp, {N, 1, Hq, D}, *s_);
+                 }
+-                auto k = mx::reshape(linear_rows(h, *lw.k_proj), {N, 1, Hkv, D}, *s_);
+-                auto v = mx::reshape(linear_rows(h, *lw.v_proj), {N, 1, Hkv, D}, *s_);
++                auto k = mx::reshape(kv.empty() ? linear_rows(h, *lw.k_proj) : kv[0], {N, 1, Hkv, D}, *s_);
++                auto v = mx::reshape(kv.empty() ? linear_rows(h, *lw.v_proj) : kv[1], {N, 1, Hkv, D}, *s_);
+                 if (cfg_.attn_qk_norm) {
+                     q = rms(q, *lw.q_norm);
+                     k = rms(k, *lw.k_norm);
+@@ -2208,8 +2274,9 @@ private:
+             }
+             x = mx::add(x, r, *s_);
+             auto m = rms(x, lw.post_attn_norm);
+-            x = mx::add(x, linear_rows(swiglu(linear_rows(m, *lw.ff_gate_proj), linear_rows(m, *lw.ff_up_proj)),
+-                                       *lw.ff_down_proj), *s_);
++            auto gu = groups() ? rows_stacked(m, lw.st_ffn)
++                               : std::vector<mx::array>{linear_rows(m, *lw.ff_gate_proj), linear_rows(m, *lw.ff_up_proj)};
++            x = mx::add(x, linear_rows(swiglu(gu[0], gu[1]), *lw.ff_down_proj), *s_);
+         }
+         auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
+                                   {N, int(vocab_)}, *s_);
+@@ -3385,7 +3452,7 @@ private:
+     // request would decide the bits of every later reply. R-030 judged chunk 8. The call must be the first one.
+     void fix_gated_delta_chunk() {
+         for (const char* name : {"MLX_GATED_DELTA_CHUNK", "MLX_GATED_DELTA_FALLBACK"})
+-            if (std::getenv(name))
++            if (std::getenv(name) && gdn_ != "serial")
+                 fail(RT_UNSUPPORTED, Diag("mlx executor: an environment variable replaces MLX's gated-delta kernel, and "
+                                           "no parity run judged the other one")
+                                          .kv("variable", name));

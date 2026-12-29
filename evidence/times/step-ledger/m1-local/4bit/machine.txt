@@ -1,0 +1,32 @@
+commit=40f85523a2bddc3892cd28e206dbf6d235a54a7d850ad9d5255c7dbf9a9bfc42
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Apple M1
+MacBookAir10,1
+8589934592
+8
+mlx 0.32.5 mlx-lm 0.32.2
+python=/Users/alexbutkovich/baselines/mlx-lm/bin/python model=~/models/Qwen3.5-0.8B-4bit (model.safetensors sha256 checked against the brief)
+MLX_METAL_GPU_ARCH unset (real M1). CARGO_TARGET_DIR on the internal disk.
+MARK: swap used was over 1 GB before this job (see reading below); other programs were holding memory.
+rc=0 seconds=260
+== before job 4bit 2026-12-28T05:04:27Z
+vm.swapusage: total = 8192.00M  used = 7706.12M  free = 485.88M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; charged; 0:00 remaining present: true
+Processes: 500 total, 2 running, 498 sleeping, 3566 threads 
+2026/12/27 23:04:27
+Load Avg: 3.83, 5.60, 4.60 
+CPU usage: 3.45% user, 12.26% sys, 84.27% idle 
+SharedLibs: 334M resident, 52M data, 49M linkedit.
+MemRegions: 441915 total, 2059M resident, 89M private, 583M shared.
+PhysMem: 5994M used (1509M wired, 1205M compressor), 1641M unused.
+VM: 262T vsize, 57G framework vsize, 3966795(0) swapins, 5816633(0) swapouts.
+Networks: packets: 10217120/8687M in, 5505406/3012M out.
+Disks: 90266678/1834G read, 17965582/326G written.
+
+PID    COMMAND          %CPU TIME     #TH   #WQ   #PORTS MEM   PURG  CMPRS PGRP  PPID  STATE    BOOSTS       %CPU_ME %CPU_OTHRS UID FAULTS   COW     MSGSENT   MSGRECV   SYSBSD    SYSMACH   CSW        PAGEINS IDLEW    POWER INSTRS CYCLES JETPRI USER                  #MREGS RPRVT VPRVT VSIZE KPRVT KSHRD
+91863  agy              0.0  01:48.32 33    1     101    2062M 0B    2010M 91863 91840 sleeping *0[1]        0.00000 0.00000    501 5951766  187563  7647      1467      3185916   2648      1796122    57307   23966    0.0   0      0      180    alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  
+83729  com.apple.Virtua 0.0  02:38.47 17    1     85     1244M 0B    2124M 83729 1     sleeping *1805[3]     0.00000 0.00000    501 1625296  86      64346     64104     2535247   66541     1609754    3565    13421    0.0   0      0      40     alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  
+81930  Claude Helper (R 0.0  71:50.05 24    1     303    1106M 0B    275M  81902 81902 sleeping *0[2339632]  0.00000 0.00000    501 19547879 1193427 9501810   6453859   16497233  20443905  9832033    96957   29039    0.0   0      0      180    alexbutkovich         N/A    N/A   N/A   N/A   N/A   N/A  

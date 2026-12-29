@@ -1,0 +1,56 @@
+1 streams ours-served      step  23.04 ms (runs 23.04 23.85 21.58),   43 tok/s, 1.000 of ours-served
+1 streams ours-wired       step  21.67 ms (runs 23.14 21.67 21.42),   46 tok/s, 0.940 of ours-served
+1 streams ours-states      step  23.30 ms (runs 23.50 21.64 23.30),   43 tok/s, 1.011 of ours-served
+1 streams ours-recurrence  step  19.46 ms (runs 20.19 19.00 19.46),   51 tok/s, 0.845 of ours-served
+1 streams ours-attention   step  22.28 ms (runs 22.37 21.95 22.28),   45 tok/s, 0.967 of ours-served
+1 streams ours-bare        step   5.19 ms (runs 4.82 5.19 7.72),  193 tok/s, 0.225 of ours-served
+4 streams ours-served      step  32.66 ms (runs 32.74 31.79 32.66),  122 tok/s, 1.000 of ours-served
+4 streams ours-wired       step  32.58 ms (runs 32.62 32.58 32.32),  123 tok/s, 0.997 of ours-served
+4 streams ours-states      step  32.51 ms (runs 32.51 32.34 32.61),  123 tok/s, 0.996 of ours-served
+4 streams ours-recurrence  step  26.32 ms (runs 24.18 26.32 30.85),  152 tok/s, 0.806 of ours-served
+4 streams ours-attention   step  32.74 ms (runs 32.74 33.11 30.85),  122 tok/s, 1.003 of ours-served
+4 streams ours-bare        step  21.46 ms (runs 18.58 23.82 21.46),  186 tok/s, 0.657 of ours-served
+8 streams ours-served      step  56.71 ms (runs 72.89 56.71 53.99),  141 tok/s, 1.000 of ours-served
+8 streams ours-wired       step  56.86 ms (runs 54.15 57.01 56.86),  141 tok/s, 1.003 of ours-served
+8 streams ours-states      step  54.88 ms (runs 58.06 54.29 54.88),  146 tok/s, 0.968 of ours-served
+8 streams ours-recurrence  step  42.96 ms (runs 54.30 42.60 42.96),  186 tok/s, 0.757 of ours-served
+8 streams ours-attention   step  53.30 ms (runs 62.44 50.27 53.30),  150 tok/s, 0.940 of ours-served
+8 streams ours-bare        step  37.90 ms (runs 37.90 36.79 42.16),  211 tok/s, 0.668 of ours-served
+requests whose tokens change between runs of one arm: 0
+ours-wired: 13 of 13 requests give the tokens of ours-served
+ours-states: 2 of 13 requests give the tokens of ours-served
+ours-recurrence: 0 of 13 requests give the tokens of ours-served
+ours-attention: 0 of 13 requests give the tokens of ours-served
+ours-bare: 0 of 13 requests give the tokens of ours-served
+1 streams mlxlm-served     step  20.42 ms (runs 21.90 20.42 20.34),   49 tok/s, 1.000 of mlxlm-served
+1 streams mlxlm-unwired    step  20.75 ms (runs 22.27 20.75 19.83),   48 tok/s, 1.016 of mlxlm-served
+1 streams mlxlm-states     step  21.84 ms (runs 21.97 21.84 21.37),   46 tok/s, 1.070 of mlxlm-served
+1 streams mlxlm-recurrence step  20.10 ms (runs 20.90 19.25 20.10),   50 tok/s, 0.985 of mlxlm-served
+1 streams mlxlm-attention  step  20.88 ms (runs 21.37 20.88 20.49),   48 tok/s, 1.023 of mlxlm-served
+1 streams mlxlm-bare       step   2.69 ms (runs 2.57 2.69 3.37),  372 tok/s, 0.132 of mlxlm-served
+4 streams mlxlm-served     step  24.80 ms (runs 27.26 24.43 24.80),  161 tok/s, 1.000 of mlxlm-served
+4 streams mlxlm-unwired    step  27.10 ms (runs 27.19 26.62 27.10),  148 tok/s, 1.093 of mlxlm-served
+4 streams mlxlm-states     step  26.06 ms (runs 26.06 27.42 24.89),  153 tok/s, 1.051 of mlxlm-served
+4 streams mlxlm-recurrence step  21.42 ms (runs 23.31 21.42 20.95),  187 tok/s, 0.864 of mlxlm-served
+4 streams mlxlm-attention  step  23.48 ms (runs 25.12 23.32 23.48),  170 tok/s, 0.947 of mlxlm-served
+4 streams mlxlm-bare       step   2.12 ms (runs 1.70 2.38 2.12), 1884 tok/s, 0.086 of mlxlm-served
+8 streams mlxlm-served     step  30.07 ms (runs 32.89 29.91 30.07),  266 tok/s, 1.000 of mlxlm-served
+8 streams mlxlm-unwired    step  30.94 ms (runs 32.96 30.13 30.94),  259 tok/s, 1.029 of mlxlm-served
+8 streams mlxlm-states     step  31.19 ms (runs 31.51 29.81 31.19),  256 tok/s, 1.037 of mlxlm-served
+8 streams mlxlm-recurrence step  23.40 ms (runs 25.00 23.20 23.40),  342 tok/s, 0.778 of mlxlm-served
+8 streams mlxlm-attention  step  29.41 ms (runs 29.71 29.41 29.12),  272 tok/s, 0.978 of mlxlm-served
+8 streams mlxlm-bare       step   1.73 ms (runs 1.75 1.65 1.73), 4632 tok/s, 0.057 of mlxlm-served
+requests whose tokens change between runs of one arm: 0
+mlxlm-unwired: 13 of 13 requests give the tokens of mlxlm-served
+mlxlm-states: 2 of 13 requests give the tokens of mlxlm-served
+mlxlm-recurrence: 0 of 13 requests give the tokens of mlxlm-served
+mlxlm-attention: 0 of 13 requests give the tokens of mlxlm-served
+mlxlm-bare: 0 of 13 requests give the tokens of mlxlm-served
+1 streams ours-served      step  23.04 ms (runs 23.04 23.85 21.58),   43 tok/s, 1.000 of ours-served
+1 streams mlxlm-served     step  20.42 ms (runs 21.90 20.42 20.34),   49 tok/s, 0.886 of ours-served
+4 streams ours-served      step  32.66 ms (runs 32.74 31.79 32.66),  122 tok/s, 1.000 of ours-served
+4 streams mlxlm-served     step  24.80 ms (runs 27.26 24.43 24.80),  161 tok/s, 0.759 of ours-served
+8 streams ours-served      step  56.71 ms (runs 72.89 56.71 53.99),  141 tok/s, 1.000 of ours-served
+8 streams mlxlm-served     step  30.07 ms (runs 32.89 29.91 30.07),  266 tok/s, 0.530 of ours-served
+requests whose tokens change between runs of one arm: 0
+mlxlm-served: 3 of 13 requests give the tokens of ours-served

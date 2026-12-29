@@ -1,0 +1,4 @@
+W1  gap  0  new  64  cancel  0  steps   65  tokens  512  passes   63 of  504 rows  enqueued  504  used  496  dropped    8  share 0.016  wall on 6515 ms  off 7527 ms  on/off 0.866  rounds 3
+W2  gap  8  new  64  cancel  0  steps  121  tokens  512  passes  103 of  488 rows  enqueued  448  used  411  dropped   37  share 0.083  wall on 10782 ms  off 11408 ms  on/off 0.945  rounds 3
+W3  gap  4  new  16  cancel  0  steps   45  tokens  128  passes   35 of  112 rows  enqueued   80  used   69  dropped   11  share 0.138  wall on 5240 ms  off 5692 ms  on/off 0.921  rounds 3
+W4  gap  8  new  64  cancel 20  steps  121  tokens  468  passes  103 of  444 rows  enqueued  412  used  379  dropped   33  share 0.080  wall on 9723 ms  off 9823 ms  on/off 0.990  rounds 3

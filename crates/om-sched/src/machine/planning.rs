@@ -318,6 +318,10 @@ impl SchedulerCore {
                 }
                 if self.free_pages.len() < missing && chosen.is_empty() && self.running.len() == 1 {
                     self.evict_under_children(missing - self.free_pages.len())?;
+                    if self.free_pages.len() < missing {
+                        // Packet MEM-8: the bytes of the states nobody uses.
+                        self.pages_from_bytes(missing - self.free_pages.len(), true)?;
+                    }
                 }
                 if self.free_pages.len() < missing {
                     if chosen.is_empty() && self.running.len() == 1 {

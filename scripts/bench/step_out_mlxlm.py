@@ -1,6 +1,6 @@
 """mlx-lm's decode step with a part left out (PR-OUT-M1). Provenance: written in this repository, 2026-12-26.
 OM_OUT names it, as in scripts/bench/step_out.patch, which does the same to ours: `states` computes each new recurrent
-state and drops it, `recurrence` and `attention` pass their input on, `bare` leaves out both and every matrix product.
+state and drops it, `recurrence` and `attention` pass their input on, `matrices` leaves out every matrix product, `bare` all three.
 `unwired` keeps the whole step and has MLX hold no memory resident, as ours does. A prompt's pieces stay whole.
 Usage: OM_OUT=<arm> python3 step_out_mlxlm.py <checkpoint folder> <prompts>   (then as rows_share_inproc.py)"""
 import os
@@ -13,7 +13,7 @@ from mlx_lm import generate
 from mlx_lm.models import qwen3_5
 
 ARM = os.environ.get("OM_OUT", "served")
-if ARM not in ("served", "unwired", "states", "recurrence", "attention", "bare"):
+if ARM not in ("served", "unwired", "states", "recurrence", "attention", "matrices", "bare"):
     raise SystemExit(f"refused: OM_OUT={ARM}")
 decode = [False]
 
@@ -39,8 +39,8 @@ def no_new_state(whole, q, k, v, a, b, A_log, dt_bias, state, *rest, **k_rest):
     return whole(q, k, v, a, b, A_log, dt_bias, state, *rest, **k_rest)[0], state
 
 
-leave_out(nn.QuantizedLinear, "__call__", ("bare",), no_product)
-leave_out(nn.QuantizedEmbedding, "as_linear", ("bare",), no_product)
+leave_out(nn.QuantizedLinear, "__call__", ("matrices", "bare"), no_product)
+leave_out(nn.QuantizedEmbedding, "as_linear", ("matrices", "bare"), no_product)
 # The new keys and values are still made and kept, as ours are.
 leave_out(mx.fast, "scaled_dot_product_attention", ("attention", "bare"),
           lambda whole, q, k, v, *a, **kw: mx.depends(q, [k, v]))

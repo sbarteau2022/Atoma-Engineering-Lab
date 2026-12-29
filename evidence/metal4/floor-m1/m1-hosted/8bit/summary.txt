@@ -1,0 +1,36 @@
+1 streams ours-served      step  23.50 ms (runs 23.50 20.25 23.61),   43 tok/s, 1.000 of ours-served
+1 streams ours-cap         step  22.60 ms (runs 22.96 19.59 22.60),   44 tok/s, 0.962 of ours-served
+1 streams ours-nohash      step  22.40 ms (runs 22.40 22.07 22.59),   45 tok/s, 0.953 of ours-served
+1 streams ours-nolease     step  22.23 ms (runs 23.60 22.23 19.32),   45 tok/s, 0.946 of ours-served
+4 streams ours-served      step  32.29 ms (runs 35.49 31.94 32.29),  124 tok/s, 1.000 of ours-served
+4 streams ours-cap         step  32.74 ms (runs 32.41 32.74 35.38),  122 tok/s, 1.014 of ours-served
+4 streams ours-nohash      step  31.09 ms (runs 31.09 32.68 30.76),  129 tok/s, 0.963 of ours-served
+4 streams ours-nolease     step  32.17 ms (runs 32.17 32.54 30.72),  124 tok/s, 0.996 of ours-served
+8 streams ours-served      step  60.09 ms (runs 76.74 57.12 60.09),  133 tok/s, 1.000 of ours-served
+8 streams ours-cap         step  54.07 ms (runs 53.01 68.55 54.07),  148 tok/s, 0.900 of ours-served
+8 streams ours-nohash      step  52.65 ms (runs 53.94 52.65 52.32),  152 tok/s, 0.876 of ours-served
+8 streams ours-nolease     step  52.41 ms (runs 52.41 53.89 51.91),  153 tok/s, 0.872 of ours-served
+requests whose tokens change between runs of one arm: 0
+ours-cap: 13 of 13 requests give the tokens of ours-served
+ours-nohash: 13 of 13 requests give the tokens of ours-served
+ours-nolease: 13 of 13 requests give the tokens of ours-served
+1 streams mlxlm-served     step  21.42 ms (runs 20.81 21.42 24.62),   47 tok/s, 1.000 of mlxlm-served
+1 streams mlxlm-cap        step  21.45 ms (runs 21.45 22.20 20.93),   47 tok/s, 1.001 of mlxlm-served
+4 streams mlxlm-served     step  25.65 ms (runs 26.85 24.25 25.65),  156 tok/s, 1.000 of mlxlm-served
+4 streams mlxlm-cap        step  27.90 ms (runs 27.90 28.20 27.23),  143 tok/s, 1.088 of mlxlm-served
+8 streams mlxlm-served     step  31.80 ms (runs 31.80 28.89 34.74),  252 tok/s, 1.000 of mlxlm-served
+8 streams mlxlm-cap        step  32.63 ms (runs 32.63 32.98 31.08),  245 tok/s, 1.026 of mlxlm-served
+requests whose tokens change between runs of one arm: 0
+mlxlm-cap: 13 of 13 requests give the tokens of mlxlm-served
+1 streams ours-served      step  23.50 ms (runs 23.50 20.25 23.61),   43 tok/s, 1.000 of ours-served
+1 streams mlxlm-served     step  21.42 ms (runs 20.81 21.42 24.62),   47 tok/s, 0.911 of ours-served
+1 streams ours-nolease     step  22.23 ms (runs 23.60 22.23 19.32),   45 tok/s, 0.946 of ours-served
+4 streams ours-served      step  32.29 ms (runs 35.49 31.94 32.29),  124 tok/s, 1.000 of ours-served
+4 streams mlxlm-served     step  25.65 ms (runs 26.85 24.25 25.65),  156 tok/s, 0.794 of ours-served
+4 streams ours-nolease     step  32.17 ms (runs 32.17 32.54 30.72),  124 tok/s, 0.996 of ours-served
+8 streams ours-served      step  60.09 ms (runs 76.74 57.12 60.09),  133 tok/s, 1.000 of ours-served
+8 streams mlxlm-served     step  31.80 ms (runs 31.80 28.89 34.74),  252 tok/s, 0.529 of ours-served
+8 streams ours-nolease     step  52.41 ms (runs 52.41 53.89 51.91),  153 tok/s, 0.872 of ours-served
+requests whose tokens change between runs of one arm: 0
+mlxlm-served: 3 of 13 requests give the tokens of ours-served
+ours-nolease: 13 of 13 requests give the tokens of ours-served

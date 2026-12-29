@@ -260,6 +260,21 @@ void test_refusals_by_name(const std::string& arch) {
     expect_throws_containing([&]() { rt::paged_sdpa(q, nk, nv, null_pool, 0.0625f, sel1); },
                              "kv.pool is null", "null pool");
 
+    // Audit 2026-12-28 D1: a single table that names a page the pool does not have (the pool has 4) is refused
+    // before a launch, as paged_sdpa_streams refuses it; a page past the context (padding) is checked too.
+    for (const uint32_t at : {0u, 3u}) {
+        uint32_t host[4] = {0, 1, 2, 3};
+        host[at] = 4;
+        mx::array outside(host, mx::Shape{4}, mx::uint32);
+        mx::eval({outside});
+        rt::PagedKvView kv_out = good_kv;
+        kv_out.block_table = &outside;
+        const std::string needle =
+            "block table names a page outside the pool (block=" + std::to_string(at) + ", page=4, pages=4)";
+        expect_throws_containing([&]() { rt::paged_sdpa(q, nk, nv, kv_out, 0.0625f, sel1); }, needle.c_str(),
+                                 at == 0 ? "D1 page outside the pool" : "D1 padding page outside the pool");
+    }
+
     // paged_sdpa_rows config refusals
     mx::array q4 = mx::zeros({8, 4, 256}, mx::bfloat16);
     mx::array nk4 = mx::zeros({2, 4, 256}, mx::bfloat16);
@@ -975,6 +990,18 @@ void test_streams(const RealLayer3Tensors& t, const std::string& arch, const std
                 (void)rt::paged_sdpa_streams(q1, kv1, kv1, rt::PagedKvStreams{&pool, wrong, ctxs, P, page_floats, slot_base},
                                              t.scale, arch);
             }, shorter ? "block_table too short" : "outside the pool", "streams bad block table");
+        }
+        // The same of one sequence alone (matrix audit G2): paged_sdpa refuses a page the pool does not have.
+        if (ctxs.back() > 0) {
+            auto bt = tables.back();
+            const uint32_t ctx = ctxs.back();
+            bt[size_t((ctx + P - 1) / P - 1)] = pages;  // the last page the read needs
+            const mx::array table(bt.data(), mx::Shape{int(bt.size())}, mx::uint32);
+            const auto q0 = mx::zeros({t.Hq, 1, t.D}, mx::bfloat16), kv0 = mx::zeros({t.Hkv, 1, t.D}, mx::bfloat16);
+            expect_throws_containing([&] {
+                (void)rt::paged_sdpa(q0, kv0, kv0, rt::PagedKvView{&pool, &table, ctx, P, page_floats, slot_base}, t.scale,
+                                     rt::paged_sdpa_select(arch, int(ctx) + 1, t.Hq, t.Hkv, 1, t.D));
+            }, "names a page outside the pool", "paged_sdpa bad block table");
         }
     }
     std::printf("streams: %d rows bitwise equal to paged_sdpa of the sequence alone (P=%u); bad tables refused\n", checked, P);

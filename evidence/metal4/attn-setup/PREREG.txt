@@ -1,0 +1,48 @@
+PR-ATTN-SETUP: what the attention's per-layer setup costs the host in a pass of several streams. 2026-12-28, before
+any run. Provenance: written in this repository.
+
+Seen (read of rt_mlx_model_executor.cpp attention_streams and rt_paged_sdpa.cpp paged_sdpa_streams, this date)
+  A pass of N streams calls attention_streams once for each of the model's attention layers (6 on Qwen3.5-0.8B).
+  Each call repeats work that does not depend on the layer:
+    the kernel selection of each stream (paged_sdpa_select, twice: once in the executor, once in the kernel's call),
+    the checks of each stream's block table against the pool (validate_kv_view and the page bound),
+    the grouping of streams into launches,
+    one flat block table built on the host and handed to MLX as a new array,
+    the pipeline limit lookups (a string key built and a map read under a process lock, one or two a launch).
+  What does depend on the layer: the slot's base in the page (one of ten words a stream in `meta`), the scale, and
+  the arrays q, k, v.
+  Nobody has timed it. The outside audits of 2026-12-28 name it; the four-reviewer read of the same day guessed it small.
+
+What is measured
+  Two clocks added to the engine's own line of a pass (RT_PROFILE rows_in_one_pass, on only under OM_STEP_PROFILE):
+    attn_host_ms   the host's wall time inside attention_streams, all layers of the pass
+    sdpa_host_ms   of that, the time inside rt::paged_sdpa_streams (the setup above and the kernel nodes it makes)
+  Both lie inside build_ms. They are read by scripts/bench/step_pass_read.py from the same run as PR-PASS-M1
+  (scripts/bench/step_inproc.sh pass, arm with the engine's line on and no step run ahead), at 4 and 8 streams, both
+  checkpoints, GitHub's hosted M1. Medians over the passes after the 32nd. The clocks are six pairs of
+  steady_clock reads a pass and change no array.
+
+Why a clock and not an A/B
+  The setup is host work on the stepping thread, before the pass is handed to the GPU. Its own wall time is the most
+  a pass can gain by building it once: at best five of the six repeats go, less the kernel nodes each layer must
+  still make. An A/B of two builds on a shared virtual machine could not resolve a part of a millisecond in 55.
+
+Hypotheses at 8 streams, each on both checkpoints
+  S1  sdpa_host_ms is under 1 % of build + encode + wait + write-back. 75 %. Killed at 1 % or more.
+  S2  attn_host_ms is under 3 % of the same sum. 70 %. Killed at 3 % or more: then the rotation and the
+      concatenation of the rows not yet in the pool are read next, not the setup.
+  S3  build_ms as a whole is under 15 % of the sum. 60 %. Killed at 15 % or more: then the graph's build is a
+      part worth a packet of its own (a kept graph, or fewer nodes a stream), whatever the attention's share.
+
+Decision, written before the run
+  sdpa_host_ms at 8 streams is 1 % or more of the sum on both checkpoints: the setup is built once a step (one plan
+  of checks, launches and one block table array for the pass; each layer gives only its slot, scale and arrays), with
+  the bits of every row unchanged and proven on Metal by the paged suite, and it is on by default.
+  Under 1 % on either: it is not built. The number is entered in ONE_MIND.md and the item is closed for this model;
+  it is opened again only by a model with many more attention layers or a pass of many more streams.
+  The clocks stay in the profile line either way.
+
+Limits
+  One model, one runner with three virtual cores: a host cost there may be larger than on a real M1's performance
+  cores. Ratios within the runner only. The single-stream step does not pass through attention_streams and is not
+  read here.

@@ -163,6 +163,11 @@ pub enum SchedPolicy {
     /// `fcfs-lane+width`: `fcfs-lane` (plain, or regulated in Acting) with
     /// the width chosen by SV-8's controller (`crate::width::WidthPolicy`).
     FcfsLaneWidth,
+    /// Packet WIDTH-ROWS. `fcfs-lane+width` as version 3 filed a step
+    /// (`crate::width::WidthRule::PlannedWidth`): what the replay of a
+    /// record made under it runs. Not in [`SchedPolicy::ALL`], so no flag
+    /// starts a run under it.
+    FcfsLaneWidthV3,
 }
 
 impl SchedPolicy {
@@ -182,11 +187,22 @@ impl SchedPolicy {
             SchedPolicy::FcfsLazyLru => om_sched::policy::DEFAULT_POLICY_NAME,
             SchedPolicy::FcfsReuse => om_sched::policy::REUSE_POLICY_NAME,
             SchedPolicy::FcfsLane => om_sched::policy::LANE_POLICY_NAME,
-            SchedPolicy::FcfsLaneWidth => crate::width::WIDTH_POLICY_NAME,
+            SchedPolicy::FcfsLaneWidth | SchedPolicy::FcfsLaneWidthV3 => {
+                crate::width::WIDTH_POLICY_NAME
+            }
         }
     }
 
     /// The policy [`SchedPolicy::name`] names, `None` for any other text.
+    /// The width rule of a policy that answers the width point.
+    pub fn width_rule(self) -> Option<crate::width::WidthRule> {
+        match self {
+            SchedPolicy::FcfsLaneWidth => Some(crate::width::WidthRule::RowsRun),
+            SchedPolicy::FcfsLaneWidthV3 => Some(crate::width::WidthRule::PlannedWidth),
+            _ => None,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<SchedPolicy> {
         SchedPolicy::ALL.into_iter().find(|p| p.name() == name)
     }

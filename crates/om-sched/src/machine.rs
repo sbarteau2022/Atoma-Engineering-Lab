@@ -99,6 +99,7 @@ mod results;
 #[cfg(test)]
 mod session;
 mod typed;
+mod value;
 
 use open::{eff_chunk, validate_open};
 #[cfg(test)]
@@ -385,6 +386,13 @@ pub struct SchedulerCore {
     policy_digest: Digest32,
     free_pages: BTreeSet<(u32, u32)>,
     free_snaps: BTreeSet<(u32, u32)>,
+    /// Packet MEM-8. Under a byte budget, the pages and slots of the pools
+    /// that are out of use because the budget's bytes are elsewhere.
+    held_pages: BTreeSet<(u32, u32)>,
+    held_snaps: BTreeSet<(u32, u32)>,
+    /// The cached state the request being admitted resumes from, while room
+    /// is made for it (packet MEM-8): never given up.
+    hit_state: Option<BlockHash>,
     all_pages: usize,
     all_snaps: usize,
     blocks: BlockManager,
@@ -548,6 +556,9 @@ impl SchedulerCore {
             all_snaps: free_snaps.len(),
             free_pages,
             free_snaps,
+            held_pages: BTreeSet::new(),
+            held_snaps: BTreeSet::new(),
+            hit_state: None,
             blocks: BlockManager::default(),
             meta: BTreeMap::new(),
             snap_cache: BTreeMap::new(),
@@ -597,6 +608,7 @@ impl SchedulerCore {
             cached_children: BTreeMap::new(),
             disk: disk::DiskBudget::default(),
         };
+        core.hold_back_at_open();
         let (np, ns) = (pages.len() as u32, snapshots.len() as u32);
         let applied = core.record_and_run(event, |core, _| {
             core.pending.push(Decision::Opened {
@@ -774,7 +786,7 @@ impl SchedulerCore {
     /// once; every snapshot likewise.
     pub fn check_conservation(&self) -> Result<(), Refusal> {
         let mut seen: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        for k in &self.free_pages {
+        for k in self.free_pages.iter().chain(&self.held_pages) {
             *seen.entry(*k).or_default() += 1;
         }
         for (_, p) in self.blocks.cached() {
@@ -795,7 +807,7 @@ impl SchedulerCore {
             ));
         }
         let mut snaps: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        for k in &self.free_snaps {
+        for k in self.free_snaps.iter().chain(&self.held_snaps) {
             *snaps.entry(*k).or_default() += 1;
         }
         for c in self.snap_cache.values() {
@@ -815,6 +827,15 @@ impl SchedulerCore {
                 snaps.len() as u64,
                 self.all_snaps as u64,
             ));
+        }
+        // Packet MEM-8: what is in use fits the budget of bytes.
+        if let Some((b, _)) = self.bytes_left() {
+            let pages = (self.all_pages - self.held_pages.len()) as u64;
+            let states = (self.all_snaps - self.held_snaps.len()) as u64;
+            let used = pages * b.page_bytes + states * b.state_bytes;
+            if used > b.bytes {
+                return Err(inv(InvariantSite::PagesConservation, used, b.bytes));
+            }
         }
         Ok(())
     }
@@ -946,5 +967,7 @@ mod spill_tests;
 mod support;
 #[cfg(test)]
 mod typed_tests;
+#[cfg(test)]
+mod value_tests;
 #[cfg(test)]
 mod writer_tests;

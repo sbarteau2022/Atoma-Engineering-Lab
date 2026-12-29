@@ -1,0 +1,57 @@
+PACKET PIECE-SERVE, results of the hosted-M1 run. Read 2026-12-28, the hour it finished. Provenance: written in this repository.
+Run 52218946791 (.github/workflows/piece-serve.yml), commit 1fddcb58, GitHub's hosted "Apple M1 (Virtual)", 3 cores, 7.5 GB, macOS 27.0.1,
+mlx 0.32.5. Both checkpoints finished. The run's own files are in 4bit/ and 8bit/ (bits-*.txt, wait-*.jsonl, env, the prompts' lengths and digest).
+
+READ THIS FIRST: what the run was of. It was started while this packet's own server switch (`--prefill-piece`) still existed, and it ran the
+scheduler settings that switch planned: pieces of 512 (and 256), page 64, typed index, a state at every page edge, states given up by value
+(`resume_value`, MEM-8), four sequences. That switch was withdrawn the same day for `om-server --piece-tokens` (packet PIECE-SERVE of ONE_MIND
+8.4.76, PR 313), which plans the same cut, step budget and stride and differs in two fields: `resume_value` is off and the state store is sized
+for every edge (2 + context pages a sequence). So Part B below is the scheduler and the engine on the cut that is served, with the withdrawn
+plan's way of keeping states. Which states are kept decides what can be reused, never what a step computes; that is an argument, and the same
+gate on the served plan's two fields is owed (below). Part W has prefix reuse off and is the served plan's fields exactly.
+
+Part B, bits (crates/om-drive/tests/mlx_pieces.rs, `long_pieces_together_and_reused_give_the_reply_alone`)
+  checkpoint  piece  together                                    reuse of requests 4, 5, 6   16 ids   pages byte-equal
+  4-bit       512    a step of 514 ids of several sequences      1152, 1856, 2496 ids        6 of 6   185 of 185
+  4-bit       256    258 ids                                     1152, 1856, 2496            6 of 6   185 of 185
+  8-bit       512    514 ids                                     1152, 1856, 2496            6 of 6   185 of 185
+  8-bit       256    258 ids                                     1152, 1856, 2496            6 of 6   185 of 185
+  Each request was then run alone on a fresh driver and held to it: the same 16 greedy ids, and every page of the fresh cache byte-equal
+  to the served cache's page under the same hash. The reuse points are the last page edge inside the shared spans (the test refuses another).
+  B1  together: ids and pages equal on both checkpoints.            HOLDS (also at 256, which was not predicted).
+  B2  reuse at the stated point, ids and pages equal on both.       HOLDS.
+
+Part W, wait and memory (two sequences planned, no reuse; X decodes, prompt Y of 2,048 ids arrives when X has 8 tokens; 3 runs an arm,
+each in its own process; medians, and all three values where the line is about one)
+  checkpoint  piece  X's longest wait, ms       Y's first token, ms   of 64    X's last token, ms  of 64    X's tokens while Y is read   need beside the counted parts
+  4-bit       64     122, 138, 166              3464                  1.000    4793                1.000    32                           221.8 MiB
+  4-bit       256    269, 321, 325              2250                  0.649    4109                0.857    8                            439.5 MiB
+  4-bit       512    509, 537, 587              2049                  0.591    4263                0.889    4                            774.4 MiB
+  8-bit       64     126, 135, 198              3628                  1.000    5186                1.000    32                           221.8 MiB
+  8-bit       256    281, 308, 388              2290                  0.631    4428                0.854    8                            439.5 MiB
+  8-bit       512    501, 526, 603              2057                  0.567    4603                0.888    4                            774.4 MiB
+  X's and Y's replies are the same ids in all nine runs of a checkpoint.
+  W1  X's longest wait: 0.08 to 0.16 s at 64, 0.25 to 0.40 at 256, 0.45 to 0.75 at 512.
+      HOLDS at 256 and 512 on both, every run. At 64 the medians hold (138, 135 ms) and one run of three on each checkpoint is over the
+      band (166 and 198 ms). Counted as NOT HELD at 64: the band was written for the wait, not for its median.
+  W2  Y's first token at 512 at most 0.80 of the time at 64, at 256 at most 0.85.   HOLDS: 0.59 and 0.57 at 512, 0.65 and 0.63 at 256.
+  W3  X's last token at 512 within 0.85 to 1.10 of the time at 64.                  HOLDS: 0.889 and 0.888.
+  M1  the need at 512 under the 1 GiB reserve, and above the need at 64 by under 400 MiB.
+      FIRST HALF HOLDS (774.4 MiB, the same on both checkpoints: it is working memory of the step, not weights).
+      SECOND HALF FALSE: 552.6 MiB above the need at 64, not under 400. Each row of a piece beyond 64 costs about 1.23 MiB (552.6 MiB over 448 rows).
+
+Decision, by the rules written before the run
+  B1 and B2 hold, so nothing argues against serving the cut on MLX. That decision was already taken in PR 313 on PR-MLX-3 at 512.
+  W1 at 512 is under 1.0 s on both checkpoints (0.59 and 0.60 s at worst), so 512 stays the length.
+  M1's second half is false, and its rule applies: the plan must raise the working reserve with the piece before a row is asked for.
+  Today the reserve is 1 GiB whatever the piece, and the need at 512 uses 76 % of it with two sequences planned. OWED: the need with four and
+  eight sequences planned (a decode row beside the piece adds to it), and a reserve that is a function of the piece.
+
+What it is worth, in the terms the audit asked for. A stream that is decoding when a 2,048-id prompt arrives: at 512 the new prompt's first
+token comes 41 to 43 % sooner, the decoding stream's last token 11 % sooner, and the decoding stream stalls for 0.5 to 0.6 s once (0.13 s at
+64) and gets 4 tokens instead of 32 while the prompt is read. On the hosted runner; a real M1's times are other.
+
+Owed
+  The Part B gate on the served plan's two fields (`resume_value` off, the store sized for every edge): at context 4,096 that is 66 states a
+  sequence, and whether four sequences of that fit this runner's memory is not known. The reserve as above. A real M1. Logits of prompts over
+  1,024 ids against the reference program. More than four streams.
