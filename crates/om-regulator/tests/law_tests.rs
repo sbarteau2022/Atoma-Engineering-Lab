@@ -3,7 +3,7 @@
 //! assertion is the source's, unchanged; the line before each test names the
 //! source test. What changed is setup only: state is built through the
 //! checked constructors (`ConvState::new`, `SpecState::new`), whose fields are
-//! private, and read through accessors; `observe_return` returns a `Result`.
+//! private, and read through accessors; `observe_return_detail` returns a `Result`.
 //! Expected values are the design's own anchors (section 5.3).
 //!
 //! Provenance: ported from the source's law tests,
@@ -384,7 +384,7 @@ fn p_c6_step_zero_always_seeds_from_the_first_move() {
     // Elle seeds on `step === 0 || atr === 0`: a state at step 0 with a stale non-zero scale (for
     // example a restored row) must still seed from the move itself, giving w = 0.5.
     let st = conv(0.0, 0, 0.3);
-    let o = om_regulator::observe::observe_return(&st, -0.1, true).unwrap();
+    let (o, _) = om_regulator::observe::observe_return_detail(&st, -0.1, true).unwrap();
     assert_eq!(
         o.z().to_bits(),
         ((1.0 - ASYM_RHO) * 0.0 + 0.5 * strain_impulse()).to_bits()

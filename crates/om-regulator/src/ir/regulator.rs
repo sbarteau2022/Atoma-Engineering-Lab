@@ -40,7 +40,7 @@
 //!
 //! ```text
 //! receipt  = "om-regulator-receipt" (20 bytes)
-//!            version:u16 (=2; 3 or 4 for a decide with beta; 1 is still read)
+//!            version:u16 (=2; 3 or 4 for a decide with beta)
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
@@ -1613,8 +1613,7 @@ pub struct ObserveBody {
     /// The law step taken; `None` on the first observation.
     pub law: Option<LawStep>,
     pub reading: Reading,
-    /// Surprise retired by this observation. A body with [`Surprise::Absent`]
-    /// is not one this build writes, and its bytes are refused.
+    /// Surprise retired by this observation.
     pub surprise: Surprise,
 }
 
@@ -2105,7 +2104,6 @@ impl ReceiptBody {
                 }
                 put_reading(s, &b.reading);
                 match b.surprise {
-                    Surprise::Absent => {}
                     Surprise::None(NoSurprise::First) => {
                         p8(s, 0x01);
                         p8(s, 0x01);
@@ -4061,6 +4059,20 @@ mod tests {
             9,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn an_unknown_no_surprise_reason_is_named_at_its_own_byte() {
+        let first = Surprise::None(NoSurprise::First);
+        let body = all_bodies()
+            .into_iter()
+            .find(|b| matches!(b.event, EventBody::Observe(o) if o.surprise == first))
+            .unwrap();
+        let mut bytes = body.encode();
+        let at = bytes.len() - 1;
+        bytes[at] = 9;
+        let text = ReceiptBody::decode(&bytes, 0).unwrap_err().to_string();
+        assert!(text.contains(&format!("offset={at}")), "{text}");
     }
 
     #[test]

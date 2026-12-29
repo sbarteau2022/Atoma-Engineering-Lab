@@ -220,14 +220,15 @@ fn version_one(log: &RegulatorLog) -> (Vec<u8>, Digest32) {
         let mut body: ReceiptBody = *receipt.body();
         body.seq = i as u64;
         body.prev = prev;
-        let observe = matches!(body.event, EventBody::Observe(_));
-        if let EventBody::Observe(b) = &mut body.event {
-            b.surprise = Surprise::Absent;
-        }
         let mut encoded = body.encode();
-        // Only an observe body loses the field. Other events stay version 2,
-        // which is what a replay mints for them.
-        if observe {
+        // Only an observe body loses the field, the last of its bytes. Other
+        // events stay version 2, which is what a replay mints for them.
+        if let EventBody::Observe(b) = &body.event {
+            let field = match b.surprise {
+                Surprise::None(_) => 2,
+                Surprise::Ratio { .. } => 17,
+            };
+            encoded.truncate(encoded.len() - field);
             encoded[20..22].copy_from_slice(&1u16.to_le_bytes());
         }
         let digest = Digest32(Sha256::digest(&encoded).into());

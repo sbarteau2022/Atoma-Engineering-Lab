@@ -1156,7 +1156,6 @@ fn the_table_holds_one_controller_per_site_and_refuses_an_unknown_site() {
     };
     let e = table.at(other).unwrap_err();
     assert!(e.to_string().contains("no controller for the site"), "{e}");
-    assert_eq!(table.controllers().count(), 1);
 }
 
 // ------------------------------------------------- packet SC-4: widths

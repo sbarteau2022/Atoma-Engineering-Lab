@@ -13,7 +13,7 @@
 //!
 //! `μ` and `b` are the law's own f64 values. Each enters Q32.31 once through
 //! [`om_fixed::cordic::from_f64`]. After that the only operations are
-//! [`div`](om_fixed::cordic::div), [`exp_neg`](om_fixed::cordic::exp_neg)
+//! [`div`], [`exp_neg`]
 //! and sums. A probability that is zero in Q32.31, or an exponent outside
 //! the range where `exp_neg` returns a positive value (`k >= 60` in its
 //! range reduction), yields no pair: [`probabilities`] returns `None` and

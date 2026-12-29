@@ -1370,11 +1370,6 @@ impl SelectionTable {
             ))
         })
     }
-
-    /// In site order.
-    pub fn controllers(&self) -> impl Iterator<Item = &Controller> {
-        self.sites.values()
-    }
 }
 
 #[cfg(test)]
@@ -1424,6 +1419,14 @@ mod tests {
             c.record(if dear { 2_000 } else { 1_000 }).unwrap();
         }
         c
+    }
+
+    #[test]
+    fn a_refused_controller_is_not_added_to_the_table() {
+        let mut table = SelectionTable::default();
+        table.insert(ran(0)).unwrap();
+        assert!(table.insert(ran(1)).is_err());
+        assert_eq!(table.sites.len(), 1);
     }
 
     #[test]

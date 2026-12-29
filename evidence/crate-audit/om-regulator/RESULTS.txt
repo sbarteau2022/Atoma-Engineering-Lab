@@ -13,3 +13,11 @@ A4  HOLDS. 10,000,000 steps of the conviction law on random returns: one digest 
     (under qemu).
 
 NOT RUN: the planted faults.
+
+Independent review
+Found: no value computed differently and no new panic. To be put right: the format text still said that version 1 is read; a link to the
+removed cordic module; refusals of a missing surprise field that decoded input could no longer reach; one unasserted byte offset; public
+items that no shipped source uses.
+Done: both texts, and cargo doc now gives no warning for this crate. Surprise::Absent is removed from om-ir, om-torus, om-drive and this crate;
+it wrote no bytes, so no recorded byte changes. The offset has a test, seen to fail on a planted fault. Removed: observe_return,
+DraftScores::default_loses, SelectionTable::controllers.

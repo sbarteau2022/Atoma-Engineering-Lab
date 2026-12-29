@@ -5,7 +5,7 @@
 //! Provenance: `sandbox/regulator/src/rt/predict/fixed.rs` at `e2ef7dc524`:
 //! [`STRAINED_Z_Q`] `:8`, [`CHARGED_Z_Q`] `:10`, [`z_q`] `:14`, [`kappa_q`]
 //! `:19`, [`status_q`] `:31`. Bodies unchanged; the arithmetic they call is in
-//! `om_fixed::cordic`, re-exported by [`crate::cordic`].
+//! `om_fixed::cordic`.
 
 use crate::law::Status;
 use om_fixed::cordic::{div, exp_neg, from_f64, saturating_add};

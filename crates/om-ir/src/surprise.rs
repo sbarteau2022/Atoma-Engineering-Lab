@@ -20,8 +20,6 @@ pub enum NoSurprise {
 /// `p` and `p'` of postulate P-S, or the reason there is no probability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surprise {
-    /// A version-1 observe body. The field was not written.
-    Absent,
     /// The receipt says which no-value case this step is.
     None(NoSurprise),
     /// The outcome's probability before the update and after it.

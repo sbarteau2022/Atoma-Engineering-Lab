@@ -1,6 +1,6 @@
 //! Observation adapters (design section 6 of the source as amended by A1.1).
 //!
-//! One shared core, [`observe_return`], is exactly Elle's
+//! One shared core, [`observe_return_detail`], is exactly Elle's
 //! `conviction.ts::observeCycle` after the return and its direction are known.
 //! The decode loop's adapter [`observe_spec`] (`spec_accept_dev_v2`) feeds it
 //! the prediction error `e_t = q - mu_prev` of draft acceptance; Elle's price
@@ -8,7 +8,7 @@
 //! quantity or trim field.
 //!
 //! Provenance: `sandbox/regulator/src/rt/predict/observe.rs` at `e2ef7dc524`:
-//! [`observe_return`] `:35`, [`observe_return_detail`] `:40`, [`observe_spec`]
+//! `observe_return` `:35`, [`observe_return_detail`] `:40`, [`observe_spec`]
 //! `:91`, [`SpecObservation`] `:77`, [`AdapterSkip`] `:68`. The arithmetic and
 //! its order are the source's. Three differences, each a finding of the audit:
 //! the state types are `crate::ir::regulator::{ConvState, SpecState}` with private
@@ -33,13 +33,10 @@ pub const MAX_DRAFTS: u32 = crate::ir::regulator::MAX_DRAFTS as u32;
 /// What one law step used: the weight, direction and prior z (for receipts).
 pub type StepDetail = LawStep;
 
-/// Shared core. The first move (or the first move after an all-zero history) seeds the scale,
-/// which gives `w = 0.5` for a non-zero move; a zero move is a `w = 0` recover step (leak only).
-pub fn observe_return(st: &ConvState, ret: f64, adverse: bool) -> Result<ConvState, OmError> {
-    observe_return_detail(st, ret, adverse).map(|(s, _)| s)
-}
-
-/// [`observe_return`] plus the weight and direction it applied. Same arithmetic.
+/// Shared core: one law step, with the weight and direction it applied. The
+/// first move (or the first move after an all-zero history) seeds the scale,
+/// which gives `w = 0.5` for a non-zero move; a zero move is a `w = 0` recover
+/// step (leak only).
 pub fn observe_return_detail(
     st: &ConvState,
     ret: f64,

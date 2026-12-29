@@ -13,7 +13,7 @@
 //! header pins; the generator ran on macOS arm64 under Node 26.
 //!
 //! What changed from the source is setup only: the file is read at run time,
-//! state is read through accessors, `observe_return` returns a `Result`
+//! state is read through accessors, `observe_return_detail` returns a `Result`
 //! (never an error on this fixture, whose prices are guarded finite), and the
 //! trim floor is this file's own constant pinned equal to the law's.
 
@@ -22,7 +22,7 @@ use om_regulator::law::{
     kappa_f64, status_of, step_asymmetric_z, Dir, Status, KAPPA_NEUTRAL,
     TRIM_MIN_FRACTION as LAW_TRIM_MIN_FRACTION,
 };
-use om_regulator::observe::observe_return;
+use om_regulator::observe::observe_return_detail;
 use std::sync::OnceLock;
 
 const PIN_COMMIT: &str = "58b1ee934a2e61a7a21e86fdc20b8f0aa372dd1c";
@@ -75,14 +75,14 @@ const RAW_FRESH: Raw = Raw {
 };
 
 /// One step of the shared core. A finite return on a finite scale goes through
-/// the library (`observe_return`, which refuses anything else). A non-finite
+/// the library (`observe_return_detail`, which refuses anything else). A non-finite
 /// return or a poisoned scale is the source's unvalidated arithmetic
 /// (`observe.rs:41-46`, with its `scale_prev > 0.0` guard), written out here
 /// because the library's checked state cannot hold it.
 fn step_raw(raw: &Raw, ret: f64, adverse: bool) -> Raw {
     if ret.is_finite() && raw.dev_scale.is_finite() {
         let c = ConvState::new(raw.z, raw.step, raw.dev_scale).expect("a state the law produced");
-        let n = observe_return(&c, ret, adverse).expect("a finite return");
+        let (n, _) = observe_return_detail(&c, ret, adverse).expect("a finite return");
         return Raw {
             z: n.z(),
             step: n.step(),

@@ -54,8 +54,6 @@ pub enum Refuse {
     Scale,
     /// Window length outside `MIN_WINDOW..=MAX_WINDOW`.
     Window,
-    /// The receipt has no surprise field. Not read as zero.
-    Absent,
     /// `p` or `p'` is not positive in Q32.31.
     Probability,
     /// `|sample| >= MAX_SAMPLE`.
@@ -138,11 +136,9 @@ impl Flux {
     }
 
     /// `ln p' - ln p`, signed, in nats. `Ok(None)` for a receipt that names no
-    /// probability. A receipt with no surprise field and a probability that is
-    /// not positive are refused.
+    /// probability. A probability that is not positive is refused.
     pub fn retired(surprise: Surprise) -> Result<Option<Q32_31>, Refuse> {
         match surprise {
-            Surprise::Absent => Err(Refuse::Absent),
             Surprise::None(_) => Ok(None),
             Surprise::Ratio { before, after } => {
                 let after = ln(after).map_err(|_| Refuse::Probability)?;
@@ -230,10 +226,7 @@ impl FluxState {
             return Err(Refuse::Flux);
         }
         let index = self.steps.checked_add(1).ok_or(Refuse::Count)?;
-        let Some(retired) = Flux::retired(surprise)? else {
-            let Surprise::None(reason) = surprise else {
-                return Err(Refuse::Absent);
-            };
+        if let Surprise::None(reason) = surprise {
             let offset = self.offset()?;
             self.steps = index;
             return Ok(FluxReceipt {
@@ -241,7 +234,8 @@ impl FluxState {
                 pushed: Pushed::Held(reason),
                 offset,
             });
-        };
+        }
+        let retired = Flux::retired(surprise)?.ok_or(Refuse::Probability)?;
         let ratio_steps = self.ratio_steps.checked_add(1).ok_or(Refuse::Count)?;
         let push = admit(flux.push(retired), flux.bound)?;
         let mut next = self.state.clone();

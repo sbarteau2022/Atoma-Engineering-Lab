@@ -307,8 +307,7 @@ impl LedgerQ {
     }
 
     /// One committed outcome. `Ok(false)` means the receipt named a step
-    /// with no probability and the balance is unchanged. An absent field is
-    /// refused by name and is not read as zero.
+    /// with no probability and the balance is unchanged.
     pub fn from_regulator(&mut self, surprise: Surprise) -> Result<bool, OmError> {
         crate::feed::apply(self, surprise)
     }
@@ -730,19 +729,6 @@ mod tests {
         let before = big;
         assert_eq!(big.step(3.0), Err(Refuse::Overflow));
         assert_eq!(big, before);
-    }
-
-    #[test]
-    fn an_absent_field_is_refused_by_name_and_is_not_zero() {
-        let mut q = LedgerQ::new(0.1, 0.02, 5.0, 0.7, 0.2).unwrap();
-        let before = q;
-        let err = q.from_regulator(Surprise::Absent).unwrap_err();
-        assert_eq!(q, before);
-        let text = err.to_string();
-        assert!(
-            text.contains("the receipt has no surprise field") && !text.contains("zero"),
-            "{text}"
-        );
     }
 
     /// Check X3's generator: `random.Random(20261214 + 6)`, then `uniform(0, 0.2)`.

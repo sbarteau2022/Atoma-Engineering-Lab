@@ -9,8 +9,7 @@
 //! A receipt that names no probability ([`Surprise::None`], for any of its
 //! three reasons) multiplies nothing into the ledger: the balance stays as
 //! the last ratio left it, the step is counted, and the reason is kept in
-//! the feed's receipt (§3.7.1, K-2). An old receipt that has no field is
-//! refused by name and is not read as zero.
+//! the feed's receipt (§3.7.1, K-2).
 
 use om_fixed::cordic::div;
 use om_ir::q32::Q32_31;
@@ -20,12 +19,9 @@ use om_ir::OmError;
 use crate::ledger::{LedgerQ, Refuse};
 
 /// `p' / p` when the receipt carries both, `None` when it names a step with
-/// no probability, and a refusal when the field is absent.
+/// no probability, and a refusal when one of the two is zero.
 pub fn gain(surprise: Surprise) -> Result<Option<Q32_31>, OmError> {
     match surprise {
-        Surprise::Absent => Err(OmError::Refused(
-            "regulator.feed: the receipt has no surprise field (event=observe)".into(),
-        )),
         Surprise::None(_) => Ok(None),
         Surprise::Ratio { before, after } => {
             if before.0 <= 0 || after.0 <= 0 {
@@ -116,8 +112,8 @@ impl Feed {
 /// One committed outcome. A ratio steps the ledger by `p' / p`. Each of the
 /// three [`NoSurprise`] reasons (first observation, scale zero, out of
 /// range) multiplies nothing, leaves the balance and crossing count as they
-/// were, and is counted with its reason in the receipt. An absent field, a
-/// zero probability or a ledger refusal is refused by name, and then the
+/// were, and is counted with its reason in the receipt. A zero
+/// probability or a ledger refusal is refused by name, and then the
 /// feed, its count included, is the one before the call.
 pub fn step(feed: &mut Feed, surprise: Surprise) -> Result<FeedReceipt, OmError> {
     let index = feed.steps.checked_add(1).ok_or_else(|| {
@@ -206,8 +202,6 @@ mod tests {
     fn a_refused_step_is_not_counted_and_leaves_the_feed() {
         let (mut f, _) = fed();
         let before = f;
-        let err = step(&mut f, Surprise::Absent).unwrap_err();
-        assert!(err.to_string().contains("no surprise field"));
         let err = step(&mut f, ratio(0.0, 0.5)).unwrap_err();
         assert!(err.to_string().contains("p_raw=0"));
         assert_eq!(f, before);
