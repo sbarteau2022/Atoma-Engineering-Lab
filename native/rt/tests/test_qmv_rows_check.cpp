@@ -100,4 +100,19 @@ RT_TEST(a_matrix_the_32_bit_offsets_cannot_index_is_refused_by_name) {
     CHECK(rt::qmv_rows_refusal(call(8, 1024, 248320, 8), 8).empty());
 }
 
+// Which passes the kernel of few rows takes (ONE_MIND.md 3.7.24): those the second run of ROWS-FEW took, and no other. A
+// thread's rows divide the pass, or the last pair of simdgroups would hold rows that are not there.
+RT_TEST(the_kernel_of_few_rows_takes_the_counts_it_was_measured_faster_at) {
+    for (int bits : {4, 8}) {
+        for (int rows = 0; rows <= 33; ++rows) {
+            const bool taken = rows == 8 || (bits == 4 && rows >= 2 && rows <= 4);
+            const int held = rt::qmv_rows_few_held(bits, rows);
+            CHECK((held != 0) == taken);
+            CHECK(held == 0 || rows % held == 0);
+        }
+    }
+    CHECK(rt::qmv_rows_few_held(4, 4) == 2);  // four held is the spill of run1.txt
+    CHECK(rt::qmv_rows_few_held(2, 4) == 0);
+}
+
 int main() { return rt_test::run_all(); }

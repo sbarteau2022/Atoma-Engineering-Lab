@@ -1,0 +1,74 @@
+PR-ROWS-FEW-M1, second run. 2026-12-28. Provenance: written in this repository. Run 52388317353 (job 162074562261, third
+attempt: twice no machine came) at d3c2eb6f on GitHub's hosted M1 (Apple M1 (Virtual), macOS 27.0.1), one runner for both
+checkpoints. Data: run2-runs.tar.gz. The tables below are what scripts/bench/rows_few_read.py says of it. The test that
+made them, rows_turns, and the switch OM_ROWS_ARM are in the source at that commit and at no later one.
+
+What was foreseen (PREREG-2.txt)
+  G1 holds. No output differs from MLX's one-row product at 2, 3, 4 and 8 rows, 4 and 8 bits, and every arm gave the tokens
+     of the first cohort at 2, 3, 4 and 8 streams.
+  G2 holds: 0.933, 0.903 and 0.873 of now at 2, 3 and 4 streams, 4 bit (0.84 to 0.94 was foreseen for each).
+  G3 fails: 1.015 at 2 streams, 8 bit; 0.964 and 0.954 at 3 and 4 lie in the band foreseen (0.89 to 0.98).
+  G4 holds: 8 streams at 0.891 (4 bit) and 0.957 (8 bit).
+  G5 holds: a check of 3 drafts at 4 bit costs 2.42 plain steps and not 2.66, and still over 2.25.
+The rule
+  4 bit, 2 to 4 rows: below 1 and below `again` (0.996, 1.008, 1.002) at each, mean 0.903. TAKEN.
+  4 bit, 8 rows: 0.891 against 1.008; each of the ten rounds is below now. TAKEN.
+  8 bit, 2 to 4 rows: 1.015 at 2 streams is not below 1. NOT TAKEN at any of the three, for the three are one decision.
+  8 bit, 8 rows: 0.957 against 0.996, at most 0.99. TAKEN.
+What it says beyond the rule, deciding nothing
+  At 8 bit and 3 or 4 rows the kernel read below now in both runs (0.944 and 0.936, then 0.964 and 0.954). Whether it takes those
+  two needs a run of its own with a line for each, on a fresh runner; it is not taken on these.
+  A row past the fourth costs 5.5 ms at 4 bit and not 6.1 ((8 streams - 4 streams) / 4), so 8 rows still cost near twice 4.
+Read with care: a virtual GPU, ratios within one runner only. mlx-lm was not timed here.
+
+4 bit
+step, 2 streams now             17.36 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 2 streams again           17.30 ms  0.996 of now (0.661 to 1.194, 10 rounds)
+step, 2 streams few             16.86 ms  0.933 of now (0.747 to 1.403, 10 rounds)
+step, 3 streams now             22.48 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 3 streams again           22.42 ms  1.008 of now (0.906 to 1.226, 10 rounds)
+step, 3 streams few             20.14 ms  0.903 of now (0.812 to 1.088, 10 rounds)
+step, 4 streams now             28.14 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 4 streams again           28.16 ms  1.002 of now (0.925 to 1.129, 10 rounds)
+step, 4 streams few             24.63 ms  0.873 of now (0.804 to 1.160, 10 rounds)
+step, 8 streams now             52.45 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 8 streams again           52.59 ms  1.008 of now (0.988 to 1.035, 10 rounds)
+step, 8 streams few             46.45 ms  0.891 of now (0.857 to 0.989, 10 rounds)
+check of  1 drafts now            169.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  1 drafts again          174.00 hundredths of a step  1.030 of now (0.977 to 1.120, 9 rounds)
+check of  1 drafts few            161.50 hundredths of a step  0.962 of now (0.814 to 0.994, 10 rounds)
+check of  3 drafts now            266.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  3 drafts again          273.00 hundredths of a step  1.034 of now (0.947 to 1.108, 10 rounds)
+check of  3 drafts few            241.50 hundredths of a step  0.908 of now (0.830 to 0.962, 10 rounds)
+check of  7 drafts now            484.50 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  7 drafts again          491.00 hundredths of a step  1.028 of now (0.960 to 1.111, 10 rounds)
+check of  7 drafts few            431.50 hundredths of a step  0.897 of now (0.837 to 0.960, 10 rounds)
+check of 15 drafts now            924.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of 15 drafts again          930.50 hundredths of a step  1.024 of now (0.962 to 1.092, 10 rounds)
+check of 15 drafts few            929.00 hundredths of a step  0.998 of now (0.960 to 1.078, 10 rounds)
+
+8 bit
+step, 2 streams now             24.46 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 2 streams again           24.67 ms  1.006 of now (0.924 to 1.093, 10 rounds)
+step, 2 streams few             24.16 ms  1.015 of now (0.910 to 1.076, 10 rounds)
+step, 3 streams now             26.48 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 3 streams again           27.30 ms  1.018 of now (0.951 to 1.070, 10 rounds)
+step, 3 streams few             26.21 ms  0.964 of now (0.909 to 1.041, 10 rounds)
+step, 4 streams now             31.33 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 4 streams again           32.05 ms  1.015 of now (0.968 to 1.393, 10 rounds)
+step, 4 streams few             30.28 ms  0.954 of now (0.933 to 1.142, 10 rounds)
+step, 8 streams now             51.25 ms  1.000 of now (1.000 to 1.000, 10 rounds)
+step, 8 streams again           51.03 ms  0.996 of now (0.868 to 1.044, 10 rounds)
+step, 8 streams few             49.74 ms  0.957 of now (0.892 to 1.045, 10 rounds)
+check of  1 drafts now            135.50 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  1 drafts again          138.00 hundredths of a step  1.033 of now (0.972 to 1.098, 10 rounds)
+check of  1 drafts few            130.50 hundredths of a step  0.956 of now (0.869 to 1.230, 10 rounds)
+check of  3 drafts now            178.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  3 drafts again          177.00 hundredths of a step  0.997 of now (0.896 to 1.030, 10 rounds)
+check of  3 drafts few            164.50 hundredths of a step  0.898 of now (0.812 to 1.055, 10 rounds)
+check of  7 drafts now            299.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of  7 drafts again          286.50 hundredths of a step  0.979 of now (0.891 to 1.022, 10 rounds)
+check of  7 drafts few            273.00 hundredths of a step  0.917 of now (0.878 to 1.051, 10 rounds)
+check of 15 drafts now            564.00 hundredths of a step  1.000 of now (1.000 to 1.000, 10 rounds)
+check of 15 drafts again          545.50 hundredths of a step  0.995 of now (0.875 to 1.033, 10 rounds)
+check of 15 drafts few            533.00 hundredths of a step  0.945 of now (0.896 to 1.103, 10 rounds)

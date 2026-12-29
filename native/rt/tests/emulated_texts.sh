@@ -19,4 +19,5 @@ texts() {
     }
 }
 texts native/rt/rt_qmv_rows.h METAL 'rt_qmv_rows_body' 1
+texts native/rt/rt_qmv_rows_few.h METAL 'rt_qmv_rows_few_body' 1
 texts native/rt/rt_cuda_rows.h CUDA 'cuda_[a-z_]*' 4

@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/metal-rows.yml
       - native/rt/rt_qmv_rows.h
+      - native/rt/rt_qmv_rows_few.h
       - native/rt/tools/**
 
 permissions:

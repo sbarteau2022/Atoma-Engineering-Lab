@@ -52,6 +52,7 @@
 #include "rt_sampling.h"
 #include "rt_tops.h"
 #include "rt_qmv_rows.h"
+#include "rt_qmv_rows_few.h"
 #include "rt_gdn_one.h"
 #include "rt_sha256.h"
 
@@ -1235,6 +1236,11 @@ private:
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
         // (ledger row R-042 holds whole passes of the kernel at 659464b, which this one replaced), so the default is
         // one launch.
+        // The counts of rows a kernel of their own was measured faster for take that one (rt_qmv_rows_few.h, packet
+        // ROWS-FEW). Each row's bits are the same in both, so which one ran changes no reply.
+        if (rt::qmv_rows_few_held(q.bits, N) != 0)
+            return mx::reshape(rt_qmv_rows_few(flat, q.weight, q.scales, q.biases, q.bits, *s_),
+                               {N, 1, q.weight.shape(0)}, *s_);
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                            {N, 1, q.weight.shape(0)}, *s_);
     }

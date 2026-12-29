@@ -169,7 +169,7 @@ fn device_casts(text: &str) -> Vec<(usize, String)> {
 }
 
 /// Weight-only kernels: `w` is a whole matrix.
-const WEIGHT_ONLY: &[&str] = &["rt_qmv_rows.h", "rt_qmv_rows_ru.h"];
+const WEIGHT_ONLY: &[&str] = &["rt_qmv_rows.h", "rt_qmv_rows_few.h", "rt_qmv_rows_ru.h"];
 
 #[test]
 fn no_kernel_body_casts_an_input_to_a_device_pointer() {
