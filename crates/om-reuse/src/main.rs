@@ -20,6 +20,7 @@
 //!   lookup across sessions by node address (`mem2c`).
 //! - `om-reuse mem2d LOAD --code-commit HEX ...`: PR-MEM-2D, the dimension
 //!   sweep and the bounded search (`mem2d`).
+//! - `om-reuse well-probe COMMIT PATHS`: compare well indexing with exhaustive lookup.
 //! - `om-reuse helix0 LOAD --code-commit HEX ...`: PR-MEM-2E stage A, what a
 //!   phase key could add; it takes no decision (`helix0`).
 //! - `om-reuse ktrace LOAD --out DIR` and `om-reuse ktrace2 LOAD --out DIR`:
@@ -42,12 +43,14 @@ mod mem2p;
 mod mem2x;
 mod mem4;
 mod mem4_sched;
+pub mod memory_tile;
 mod pieces;
 mod reads;
 mod s0;
 mod sig2;
 mod sim;
 mod stats;
+mod well_probe;
 
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
@@ -67,6 +70,7 @@ const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out F
        om-reuse mem2 LOAD [--arms [--diag]]
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
+       om-reuse well-probe COMMIT PATHS
        om-reuse mem2d LOAD --code-commit HEX [--excluded FILE] [--budget-ids ruled] [--ruled-out FILE] [--timing]
        om-reuse mem2p LOAD [--code-commit HEX] [--excluded FILE] [--recorded FILE]
        om-reuse helix0 LOAD --code-commit HEX [--excluded FILE] [--rows FILE]
@@ -92,6 +96,7 @@ fn main() {
         "mem2" => mem2::cmd_mem2(rest),
         "ktrace" => mem2::cmd_ktrace(rest),
         "mem2c" => mem2c::cmd_mem2c(rest),
+        "well-probe" => well_probe::run(rest),
         "mem2d" => mem2d::cmd_mem2d(rest),
         "mem2p" => mem2p::cmd_mem2p(rest),
         "mem2x" => mem2x::cmd_mem2x(rest),
@@ -189,7 +194,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>"))
             .map(|(c, _)| c)
             .collect();
-        assert_eq!(cmds.len(), 14, "{cmds:?}");
+        assert_eq!(cmds.len(), 15, "{cmds:?}");
         for c in cmds {
             assert!(
                 super::USAGE.contains(&format!("om-reuse {c} ")),
