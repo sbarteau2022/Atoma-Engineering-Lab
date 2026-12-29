@@ -204,6 +204,12 @@ listed! {
         /// matrix's vector limit, where `qmm` takes it. The variant is that
         /// rule, not one kernel: its form is [`DequantForm::ByMatrix`].
         MlxQmatmulDispatch = 14, "mlx-qmatmul-dispatch";
+        /// `rt_gdn_one` (`native/rt/rt_gdn_one.h`, packet GDN-ONE) in the place
+        /// of `mx::fast::gated_delta_update` for a call of one token; the rest
+        /// of [`KernelVariant::MlxGatedDelta`] as it is. The registry holds no
+        /// entry for it: an executor setting turns it on for every such call at
+        /// once, and PR-MLX-3 judges it with the whole pass (R-057).
+        RtGdnOne = 15, "rt-gdn-one";
     }
 }
 
@@ -1010,7 +1016,8 @@ mod tests {
                 "11 MlxGatedDelta mlx-gated-delta",
                 "12 MlxSwiglu mlx-swiglu",
                 "13 MlxArgmax mlx-argmax",
-                "14 MlxQmatmulDispatch mlx-qmatmul-dispatch"
+                "14 MlxQmatmulDispatch mlx-qmatmul-dispatch",
+                "15 RtGdnOne rt-gdn-one"
             ]
         );
         for none in [0, Operation::ALL.len() as u16 + 1] {

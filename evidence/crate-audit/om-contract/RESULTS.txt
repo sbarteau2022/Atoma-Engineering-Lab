@@ -1,0 +1,39 @@
+om-contract: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on bf1cc8ba. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 17 to 19 was finished (evidence/crate-audit/om-calc/review-1.txt). What was fixed after it was
+checked by tests and planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 200,000 edits of true records: 0 panics, 0 texts taken that render back to other bytes.
+A2  WRONG at first: 38 of 343 planted faults went unnoticed (11 %) on GitHub's machines. After one round of tests the 170 faults of handback.rs
+    and text.rs were planted again: 168 noticed, 2 that do not build, 0 unnoticed. All of them once more after the review: 1 of 355 unnoticed, tested now.
+A3  HOLDS. 1,000 places in one file of 1 MiB: 121.2 ms before, 1.31 ms after (92 times).
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+CON-1   no test of its own; a change was judged by two other crates   36 tests here, moved from om-code and new; om-code's file 2,149 -> 1,615
+CON-2   a hand-written list of characters nobody sees                  Unicode 18's Default_Ignorable_Code_Point, the controls, the separators,
+                                                                      the empty Braille pattern and the marks of an annotation
+CON-3   a file the base tree lacks was judged as an empty one          said by name
+CON-4   both files read and split again for each place                 once each
+CON-5   `writes:` took an empty name, which every line writes          refused
+CON-6   one file of 1,520 lines                                        four: record, text, bound, handback
+CON-7   two ways to work out a share                                   one
+CON-8   a `use` moved from the top of a file into a test module        a line counts as far in as it stood: changed. Lines that only change
+        counted as holding, and the honest "changed" was refused       places with their neighbours hold (found by the review)
+CON-9   a law took two refutations whose evidence was one file          evidence is counted by its bytes (found by the review)
+        under two names
+
+BYTES: no recorded record changes its text or digest.
+NEW REFUSALS: a record that holds one of the characters of CON-2 raw (in a path they stand as % and two hex digits); an empty `writes:`; a law on
+evidence of the same bytes; "holds" for a line now further in or out than it was.
+SIZE: src 1,520 lines before, 1,653 now.
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none).
+All 36 tests pass on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-contract).
+
+LIMITS, stated: no check reads whether a reason is true, a quote was understood, or a resource bound names its need. Words are parted by white
+space, so a reason in a script without spaces has to be given some.

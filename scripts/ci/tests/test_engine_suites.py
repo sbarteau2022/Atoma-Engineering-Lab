@@ -121,7 +121,7 @@ class Suites(unittest.TestCase):
         there = {p.stem for p in (ROOT / "native/rt/tests").glob("test_*.cpp")}
         gone = {"test_paged_sdpa",  # needs a real layer's tensors: run_paged_sdpa_tests.sh
                 "test_mlx_cuda_rows"}  # needs MLX's CUDA library: test_what_the_cuda_library_builds
-        if os.uname().sysname != "Darwin": gone |= {"test_paged_decode", "test_qmv_rows"}  # need Metal
+        if os.uname().sysname != "Darwin": gone |= {"test_paged_decode", "test_qmv_rows", "test_mlx_gdn_one"}  # need Metal
         self.assertEqual(set(self.ran), there - gone)
         self.assertEqual(self.ran, self.heads)
         self.assertEqual(self.ran, self.passes)
@@ -254,7 +254,7 @@ class Suites(unittest.TestCase):
     def test_what_macos_builds(self):
         self.run_suites(OM_MLX_ROOT=str(self.mlx), PATH=self.on("Darwin"))
         self.assertFalse(self.fails)
-        self.assertLessEqual({"test_paged_decode", "test_qmv_rows"}, set(self.ran))
+        self.assertLessEqual({"test_paged_decode", "test_qmv_rows", "test_mlx_gdn_one"}, set(self.ran))
         self.assertIn("run test_paged_decode --quick", self.calls)
         metal, = [c for c in self.built if c[c.index("-c") + 1].endswith(".mm")]
         self.assertIn("-fobjc-arc", metal)
@@ -294,7 +294,7 @@ class Suites(unittest.TestCase):
     def test_what_cannot_be_built_is_named(self):
         ran = self.run_suites("test_nothing", "test_mlx_pmath", "test_sha256")
         self.assertEqual(self.fails, {"test_nothing": "unknown", "test_mlx_pmath": "OM_MLX_ROOT unset"})
-        self.assertIn("MLX suites not run (OM_MLX_ROOT unset): test_paged_decode test_qmv_rows test_mlx_model_executor", ran.stdout)
+        self.assertIn("MLX suites not run (OM_MLX_ROOT unset): test_paged_decode test_qmv_rows test_mlx_gdn_one test_mlx_model_executor", ran.stdout)
         self.assertEqual(self.passes, ["test_sha256"])
 
     def test_a_setting_that_says_nothing_is_refused(self):

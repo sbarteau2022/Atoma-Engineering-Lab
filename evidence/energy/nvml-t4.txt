@@ -1,0 +1,18 @@
+# ENERGY-1: om-energy's NVML source on a Kaggle T4 (kernel stewartbarteau/atoma-energy-nvml-t4 v1, pushed 2026-12-28 21:52Z).
+# Binary: crates/om-energy/examples/energy_check.rs at f362b417, release, stripped, sha256 9587842dfbf6d4a869a9810a01786fbd0a74c614d8052fb0c4b46e166d2165d2. Script: /mnt/project-files/kaggle/energy-nvml/energy_nvml_t4.py.
+# Console as Kaggle's GetKernelSessionLogsStream gave it (notebook converter lines left out):
+index, name, driver_version, power.draw [W]
+0, Tesla T4, 580.178.04, 10.15 W
+1, Tesla T4, 580.178.04, 10.55 W
+
+rc 0
+source: Nvidia gpu 0 Tesla T4 (range 0 uJ)
+source: Nvidia gpu 1 Tesla T4 (range 0 uJ)
+missing: rapl: no package zone (intel-rapl:N) under /sys/class/powercap
+head: Digest32(813863bd123b2878c3f43b12d116ebd4ac21ab70d5b76b91d551510837e7fd98), window: Some(10009178480) ns, closed: true
+used: gpu 0 Tesla T4 Ok(104518000) uJ
+used: gpu 1 Tesla T4 Ok(104264000) uJ
+total: Ok(208782000) uJ
+
+# The earlier probe (stewartbarteau/atoma-energy-probe-t4 v1, same image): nvidia-smi --query-gpu=total_energy_consumption -> 'Field "total_energy_consumption" is not a valid field to query.' (rc 2); energy.total likewise; power.draw 10.86 W and 10.96 W.
+# Mean power from the counter (exact fraction, printed by Python's fractions): gpu 0 104.518 J / 10.009178480 s = 10.442 W; gpu 1 104.264 J / 10.009178480 s = 10.417 W; nvidia-smi's instantaneous power.draw just before: 10.15 W and 10.55 W. Idle GPUs: the counter covers the whole board.

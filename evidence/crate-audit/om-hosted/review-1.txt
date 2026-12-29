@@ -29,3 +29,8 @@ R11  Six of the ten faults it planted were not noticed. FIXED: each has a test, 
 
 NOT LOOKED AT by the reviewer: macOS and big-endian builds, the long and the live tests, TLS against a real server, om-server and om-ares by
 running them, turns.rs and engineering.rs beyond their changes.
+
+CERTIFIED: PR 327 at ab8a1b6208944a05c3dc6371ff89cecc109c5c01345636b17d594a42c83509bc
+By Stewart, 2026-12-29, in the project chat, 01:17:45Z ("Certify and merge on hosted"), after "Not yet" on its card.
+Told to him seconds before and perhaps unread then: HOS-22; seven tests need a live server and were not run; the count that `library query
+--memory` prints had no test (it has one since: pull::remember).

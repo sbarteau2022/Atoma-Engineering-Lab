@@ -1,8 +1,7 @@
 //! The workbook end to end: entries in, the book file out and read back.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). The
-//! cases follow the examples in the header of `crates/om-ple/bench/calc.py`
-//! (PR 230); the values are our own, not taken from any task.
+//! values are our own, not taken from any task.
 
 use om_calc::book::{Entry, Kind};
 use om_calc::{call, Action, Book};

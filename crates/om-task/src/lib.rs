@@ -23,8 +23,10 @@
 pub mod agent;
 pub mod json;
 mod page;
+pub mod prices;
 pub mod run;
 mod served;
+mod summary;
 
 use agent::Agent;
 use json::{Had, Json};
@@ -81,13 +83,26 @@ pub const UNGOVERNED: &str = "the task was not governed: no frozen predictions, 
 pub const ALONE: &str = "the task had no coordinator";
 
 impl Task {
-    /// The report's files by their names under OUT.
+    /// The report's files by their names under OUT, with no price list.
     pub fn files(&self) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        self.files_priced(None)
+    }
+
+    /// The report's files by their names under OUT, the cost taken from
+    /// `prices` (packet ENERGY-1). The list's digest is in every log that
+    /// used it, so the same record and list give the same bytes.
+    pub fn files_priced(
+        &self,
+        prices: Option<&prices::Prices>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let mut out = BTreeMap::new();
         for a in &self.agents {
-            out.insert(format!("agents/{}.json", a.name), a.log()?.bytes());
+            out.insert(format!("agents/{}.json", a.name), a.log(prices)?.bytes());
         }
-        out.insert("task.json".into(), self.json()?.bytes());
+        out.insert("task.json".into(), self.json(prices)?.bytes());
+        if let Some(p) = prices {
+            out.insert(prices::FILE_PRICES.into(), p.bytes.clone());
+        }
         out.insert("index.html".into(), page::page(self)?.into_bytes());
         let mut sums = String::new();
         for (name, bytes) in &out {
@@ -97,7 +112,7 @@ impl Task {
         Ok(out)
     }
 
-    fn json(&self) -> Result<Json, String> {
+    fn json(&self, prices: Option<&prices::Prices>) -> Result<Json, String> {
         let mut agents = Vec::new();
         for a in &self.agents {
             let log = format!("agents/{}.json", a.name);
@@ -110,6 +125,14 @@ impl Task {
                     row.push(("turns", r.run().turns.into()));
                     row.push(("model_calls", r.calls.len().into()));
                     row.push(("tool_calls", r.rows.tool_calls.len().into()));
+                    row.push((
+                        "outcome",
+                        r.run()
+                            .outcome
+                            .clone()
+                            .ok_or_else(|| "the run ended in an error before its close".to_string())
+                            .into(),
+                    ));
                 }
             }
             agents.push(Json::Obj(row));
@@ -133,6 +156,7 @@ impl Task {
             ("merge", self.merge.clone().ok_or_else(alone).into()),
             ("coordinator", self.coordinator.clone().into()),
             ("agents", Json::List(agents)),
+            ("summary", self.summary(prices)?),
             ("decisions", self.decisions()),
             ("order_is", self.order_is().into()),
             (

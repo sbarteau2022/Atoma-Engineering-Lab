@@ -1,0 +1,10 @@
+# ENERGY-1: what energy counters a user (not root) can read on GitHub's hosted Apple silicon.
+# Workflow energy-m1, run 52398393102, job 162080301239, head 42a22049, runs-on macos-latest (image macos-26-arm64 20261215.0569). scripts/energy/mac_probe.c.
+# (xcode-27 was not given a machine in three tries on 2026-12-28.) Probe output:
+machine: hw.model VirtualMac2,1, kern.hv_vmm_present 1 (sysctl 0), uid 501
+rusage self: ri_energy_nj before 0 after 0, delta 0 nJ over a busy second
+rusage child: delta 0 nJ over one second of a busy child of the same user
+ioreport: Energy Model channels: -1
+ioreport: subscription refused
+powermetrics must be invoked as the superuser
+# Reading: this is a virtual Mac. ri_energy_nj stays 0 for a busy process and a busy child, IOReport has no "Energy Model" group, and powermetrics needs root, so no counter can be read here. On a physical Apple-silicon Mac, IOReport's Energy Model and ri_energy_nj are reported to read without root (vladkens/macmon, k06a/macpow); that is not measured here.

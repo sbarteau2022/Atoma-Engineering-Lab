@@ -1,0 +1,580 @@
+Scoped call graph (typed IR DAG) for om-calc at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-calc::book::SHOWN
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+crates/om-calc/src/book.rs from book::<impl Book>::show
+## om-calc::book::WIDEST
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+## om-calc::book::Entry
+crates/om-calc/examples/calc.rs from om-calc#example=calc (crate root)
+crates/om-calc/examples/calc.rs from main
+crates/om-calc/src/book.rs from book::Kept x2
+crates/om-calc/src/book.rs from book::Row x2
+crates/om-calc/src/book.rs from book::<impl Entry>
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json x2
+crates/om-calc/src/book.rs from book::<impl Book>::add
+crates/om-calc/src/book.rs from book::<impl Book>::holds
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::keep
+crates/om-calc/src/lib.rs from om-calc (crate root)
+crates/om-calc/src/lib.rs from rests_on
+crates/om-calc/src/lib.rs from call
+crates/om-ple/src/receipts.rs from receipts::tests
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::Calc
+## om-calc::book::Kind
+crates/om-calc/src/book.rs from book::Entry
+crates/om-calc/src/book.rs from book::<impl Kind>
+crates/om-calc/src/book.rs from book::<impl Kind>::key x4
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json x3
+crates/om-calc/src/book.rs from book::<impl Book>::add x4
+crates/om-calc/src/lib.rs from rests_on
+crates/om-calc/src/lib.rs from call x2
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-calc/src/xlsx.rs from xlsx::results
+## om-calc::book::State
+crates/om-calc/src/book.rs from book::<impl State>
+crates/om-calc/src/book.rs from book::<impl State>::word x4
+crates/om-calc/src/book.rs from book::Kept
+crates/om-calc/src/book.rs from book::Row
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::keep
+crates/om-calc/src/book.rs from book::<impl Book>::open
+crates/om-calc/src/book.rs from book::<impl Book>::why_open
+## om-calc::book::<impl State>::word  (none)
+## om-calc::book::Shown
+crates/om-calc/src/book.rs from book::<impl Entry>::to_json
+crates/om-calc/src/book.rs from book::<impl Book>::read
+crates/om-calc/src/book.rs from book::<impl Book>::add
+crates/om-calc/src/book.rs from book::<impl Book>::given x2
+crates/om-calc/src/book.rs from book::<impl Book>::line x2
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+crates/om-calc/src/lib.rs from om-calc (crate root)
+## om-calc::book::Row
+crates/om-calc/src/book.rs from book::<impl Book>::rows x2
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::results
+## om-calc::book::Book
+crates/om-calc/src/book.rs from book::<impl Book>
+crates/om-calc/src/book.rs from book::<impl Book>::new
+crates/om-calc/src/book.rs from book::<impl Book>::read
+crates/om-calc/src/lib.rs from om-calc (crate root)
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::si_cells
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-calc/src/xlsx.rs from xlsx::results
+crates/om-calc/src/xlsx.rs from xlsx::result_sheet
+crates/om-calc/src/xlsx.rs from xlsx::recheck_sheet
+crates/om-calc/src/xlsx.rs from xlsx::xlsx
+crates/om-ple/src/delegate.rs from delegate::books_of
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::with_results
+crates/om-ple/src/receipts.rs from receipts::books
+crates/om-ple/src/receipts.rs from receipts::tests
+## om-calc::book::<impl Entry>::from_json
+crates/om-calc/examples/calc.rs from main
+crates/om-calc/src/book.rs from book::<impl Book>::read
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower
+## om-calc::book::<impl Entry>::to_json  (none)
+## om-calc::book::<impl Book>::new
+crates/om-calc/src/book.rs from book::<impl Book>::read
+## om-calc::book::<impl Book>::read
+crates/om-calc/src/lib.rs from call
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/context.rs from context::<impl Graph>::lines
+crates/om-ple/src/delegate.rs from delegate::workbooks
+crates/om-ple/src/delegate.rs from delegate::books_of
+crates/om-ple/src/gate.rs from gate::preflight
+crates/om-ple/src/gate.rs from gate::open_lines
+crates/om-ple/src/receipts.rs from receipts::books
+## om-calc::book::<impl Book>::add  (none)
+## om-calc::book::<impl Book>::holds  (none)
+## om-calc::book::<impl Book>::rows  (none)
+## om-calc::book::<impl Book>::worked  (none)
+## om-calc::book::<impl Book>::names  (none)
+## om-calc::book::<impl Book>::show  (none)
+## om-calc::book::<impl Book>::value  (none)
+## om-calc::book::<impl Book>::open  (none)
+## om-calc::expr::Expr
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Book>::form
+crates/om-calc/src/book.rs from book::<impl Book>::worked
+crates/om-calc/src/expr.rs from expr::Expr::Neg
+crates/om-calc/src/expr.rs from expr::Expr::Bin x2
+crates/om-calc/src/expr.rs from expr::Expr::Pow x2
+crates/om-calc/src/expr.rs from expr::Expr::Call
+crates/om-calc/src/expr.rs from expr::<impl Reader>::sum
+crates/om-calc/src/expr.rs from expr::<impl Reader>::sum_inner x2
+crates/om-calc/src/expr.rs from expr::<impl Reader>::product x2
+crates/om-calc/src/expr.rs from expr::<impl Reader>::unary
+crates/om-calc/src/expr.rs from expr::<impl Reader>::unary_inner x3
+crates/om-calc/src/expr.rs from expr::<impl Reader>::atom x5
+crates/om-calc/src/expr.rs from expr::parse
+crates/om-calc/src/expr.rs from expr::evaluate
+crates/om-calc/src/expr.rs from expr::evaluate::go x8
+crates/om-calc/src/same.rs from same
+crates/om-calc/src/same.rs from same::<impl Form>::read x13
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::formula x8
+## om-calc::expr::MAX_FORMULA
+crates/om-calc/src/expr.rs from expr::parse
+## om-calc::expr::MAX_DEPTH
+crates/om-calc/src/expr.rs from expr::<impl Reader>::deeper
+## om-calc::expr::parse
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-calc/src/xlsx.rs from xlsx::recheck_sheet
+## om-calc::expr::evaluate
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::worked
+## om-calc::expr::whole  (none)
+## om-calc::Action
+crates/om-calc/examples/calc.rs from om-calc#example=calc (crate root)
+crates/om-calc/examples/calc.rs from main x4
+crates/om-calc/src/lib.rs from call x5
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc x3
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Call::Calc
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower x3
+## om-calc::call
+crates/om-calc/examples/calc.rs from om-calc#example=calc (crate root)
+crates/om-calc/examples/calc.rs from main
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::calc
+## om-calc::num::MAX_BITS
+crates/om-calc/src/num.rs from num::<impl Rat>::new x2
+crates/om-calc/src/num.rs from num::<impl Rat>::powi
+## om-calc::num::WORK
+crates/om-calc/src/num.rs from num::fx::s
+crates/om-calc/src/num.rs from num::kept
+crates/om-calc/src/num.rs from num::sqrt x2
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::ln
+crates/om-calc/src/num.rs from num::wave
+crates/om-calc/src/num.rs from num::atan x2
+## om-calc::num::KEEP
+crates/om-calc/src/expr.rs from expr::kept
+crates/om-calc/src/num.rs from num::kept x2
+crates/om-calc/src/num.rs from num::sqrt
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::asin
+## om-calc::num::MAX_NUMBER
+crates/om-calc/src/num.rs from num::<impl Rat>::parse
+## om-calc::num::Refused
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json x2
+crates/om-calc/src/book.rs from book::<impl Book>::read x3
+crates/om-calc/src/book.rs from book::<impl Book>::add
+crates/om-calc/src/book.rs from book::<impl Book>::given x2
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::form
+crates/om-calc/src/book.rs from book::<impl Book>::worked
+crates/om-calc/src/book.rs from book::<impl Book>::show
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::tokens
+crates/om-calc/src/expr.rs from expr::<impl Reader>::deeper
+crates/om-calc/src/expr.rs from expr::<impl Reader>::sum
+crates/om-calc/src/expr.rs from expr::<impl Reader>::sum_inner
+crates/om-calc/src/expr.rs from expr::<impl Reader>::product
+crates/om-calc/src/expr.rs from expr::<impl Reader>::unary
+crates/om-calc/src/expr.rs from expr::<impl Reader>::unary_inner
+crates/om-calc/src/expr.rs from expr::<impl Reader>::atom
+crates/om-calc/src/expr.rs from expr::parse
+crates/om-calc/src/expr.rs from expr::kept
+crates/om-calc/src/expr.rs from expr::plain
+crates/om-calc/src/expr.rs from expr::power x4
+crates/om-calc/src/expr.rs from expr::between x2
+crates/om-calc/src/expr.rs from expr::call x2
+crates/om-calc/src/expr.rs from expr::evaluate
+crates/om-calc/src/expr.rs from expr::evaluate::go
+crates/om-calc/src/lib.rs from om-calc (crate root)
+crates/om-calc/src/lib.rs from call x2
+crates/om-calc/src/num.rs from num::<impl fmt::Display for Refused>
+crates/om-calc/src/num.rs from num::<impl std::error::Error for Refused>
+crates/om-calc/src/num.rs from num::refuse x2
+crates/om-calc/src/num.rs from num::<impl Rat>::new
+crates/om-calc/src/num.rs from num::<impl Rat>::add
+crates/om-calc/src/num.rs from num::<impl Rat>::sub
+crates/om-calc/src/num.rs from num::<impl Rat>::mul
+crates/om-calc/src/num.rs from num::<impl Rat>::div
+crates/om-calc/src/num.rs from num::<impl Rat>::powi x2
+crates/om-calc/src/num.rs from num::<impl Rat>::parse x2
+crates/om-calc/src/num.rs from num::<impl Rat>::ungrouped
+crates/om-calc/src/num.rs from num::<impl Rat>::from_fixed
+crates/om-calc/src/num.rs from num::<impl Rat>::round_sig
+crates/om-calc/src/num.rs from num::kept
+crates/om-calc/src/num.rs from num::pi
+crates/om-calc/src/num.rs from num::sqrt
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::ln
+crates/om-calc/src/num.rs from num::wave
+crates/om-calc/src/num.rs from num::atan
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos
+crates/om-calc/src/num.rs from num::pow_broken
+crates/om-calc/src/same.rs from same
+crates/om-calc/src/same.rs from same::<impl Form>::scaled
+crates/om-calc/src/same.rs from same::<impl Form>::plus
+crates/om-calc/src/same.rs from same::<impl Form>::single
+crates/om-calc/src/same.rs from same::<impl Form>::times
+crates/om-calc/src/same.rs from same::<impl Form>::opened
+crates/om-calc/src/same.rs from same::<impl Form>::power
+crates/om-calc/src/same.rs from same::<impl Form>::read x2
+crates/om-calc/src/units.rs from units
+crates/om-calc/src/units.rs from units::<impl Quantity>::like
+crates/om-calc/src/units.rs from units::<impl Quantity>::times
+crates/om-calc/src/units.rs from units::<impl Quantity>::dims_pow
+crates/om-calc/src/units.rs from units::unit
+crates/om-calc/src/units.rs from units::strange
+crates/om-calc/src/units.rs from units::parse_unit x2
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::number
+crates/om-calc/src/xlsx.rs from xlsx::typed
+crates/om-calc/src/xlsx.rs from xlsx::live
+crates/om-calc/src/xlsx.rs from xlsx::formula
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-calc/src/xlsx.rs from xlsx::result_sheet
+crates/om-calc/src/xlsx.rs from xlsx::recheck_sheet
+crates/om-calc/src/xlsx.rs from xlsx::xlsx
+## om-calc::num::refuse
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json x4
+crates/om-calc/src/book.rs from book::<impl Book>::read
+crates/om-calc/src/book.rs from book::<impl Book>::add
+crates/om-calc/src/book.rs from book::<impl Book>::given x2
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x8
+crates/om-calc/src/book.rs from book::<impl Book>::show
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::tokens x2
+crates/om-calc/src/expr.rs from expr::<impl Reader>::deeper
+crates/om-calc/src/expr.rs from expr::<impl Reader>::atom x5
+crates/om-calc/src/expr.rs from expr::parse x2
+crates/om-calc/src/expr.rs from expr::plain
+crates/om-calc/src/expr.rs from expr::power x2
+crates/om-calc/src/expr.rs from expr::between x2
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/expr.rs from expr::evaluate::go x2
+crates/om-calc/src/num.rs from num::<impl Rat>::new x2
+crates/om-calc/src/num.rs from num::<impl Rat>::powi
+crates/om-calc/src/num.rs from num::<impl Rat>::parse x2
+crates/om-calc/src/num.rs from num::<impl Rat>::ungrouped
+crates/om-calc/src/num.rs from num::kept
+crates/om-calc/src/num.rs from num::sqrt
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::ln
+crates/om-calc/src/num.rs from num::wave
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos
+crates/om-calc/src/num.rs from num::pow_broken x2
+crates/om-calc/src/units.rs from units
+crates/om-calc/src/units.rs from units::<impl Quantity>::like
+crates/om-calc/src/units.rs from units::<impl Quantity>::dims_pow
+crates/om-calc/src/units.rs from units::unit x3
+crates/om-calc/src/units.rs from units::parse_unit
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::formula x2
+## om-calc::num::Rat
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Book>::worked
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::plain
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/lib.rs from om-calc (crate root)
+crates/om-calc/src/num.rs from num::<impl Rat>
+crates/om-calc/src/num.rs from num::<impl Rat>::new x2
+crates/om-calc/src/num.rs from num::<impl Rat>::int x2
+crates/om-calc/src/num.rs from num::<impl Rat>::ratio
+crates/om-calc/src/num.rs from num::<impl Rat>::add x2
+crates/om-calc/src/num.rs from num::<impl Rat>::sub x2
+crates/om-calc/src/num.rs from num::<impl Rat>::mul x2
+crates/om-calc/src/num.rs from num::<impl Rat>::div x2
+crates/om-calc/src/num.rs from num::<impl Rat>::neg x2
+crates/om-calc/src/num.rs from num::<impl Rat>::abs x2
+crates/om-calc/src/num.rs from num::<impl Rat>::powi
+crates/om-calc/src/num.rs from num::<impl Rat>::floor x2
+crates/om-calc/src/num.rs from num::<impl Rat>::ceil x2
+crates/om-calc/src/num.rs from num::<impl Rat>::parse
+crates/om-calc/src/num.rs from num::<impl Rat>::from_fixed
+crates/om-calc/src/num.rs from num::<impl Rat>::round_sig
+crates/om-calc/src/num.rs from num::<impl PartialOrd for Rat>
+crates/om-calc/src/num.rs from num::<impl PartialOrd for Rat>::partial_cmp
+crates/om-calc/src/num.rs from num::<impl Ord for Rat>
+crates/om-calc/src/num.rs from num::<impl Ord for Rat>::cmp
+crates/om-calc/src/num.rs from num::kept
+crates/om-calc/src/num.rs from num::pi
+crates/om-calc/src/num.rs from num::sqrt x2
+crates/om-calc/src/num.rs from num::exp x2
+crates/om-calc/src/num.rs from num::ln x2
+crates/om-calc/src/num.rs from num::wave x2
+crates/om-calc/src/num.rs from num::atan x2
+crates/om-calc/src/num.rs from num::asin x2
+crates/om-calc/src/num.rs from num::acos x2
+crates/om-calc/src/num.rs from num::pow_broken x3
+crates/om-calc/src/num.rs from num::written
+crates/om-calc/src/same.rs from same
+crates/om-calc/src/same.rs from same::Term
+crates/om-calc/src/same.rs from same::Factor
+crates/om-calc/src/same.rs from same::ratio
+crates/om-calc/src/same.rs from same::<impl Form>::number
+crates/om-calc/src/same.rs from same::<impl Form>::as_number
+crates/om-calc/src/same.rs from same::<impl Form>::scaled
+crates/om-calc/src/same.rs from same::<impl Form>::power
+crates/om-calc/src/units.rs from units
+crates/om-calc/src/units.rs from units::Quantity
+crates/om-calc/src/units.rs from units::<impl Quantity>::plain
+crates/om-calc/src/units.rs from units::unit
+crates/om-calc/src/units.rs from units::parse_unit
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::number
+crates/om-calc/src/xlsx.rs from xlsx::typed
+crates/om-calc/src/xlsx.rs from xlsx::live
+crates/om-ple/src/givens.rs from givens
+crates/om-ple/src/givens.rs from givens::Unit x2
+crates/om-ple/src/givens.rs from givens::scaled
+crates/om-ple/src/givens.rs from givens::rounding
+crates/om-ple/src/givens.rs from givens::working
+crates/om-ple/src/givens.rs from givens::near x3
+crates/om-ple/src/givens.rs from givens::in_words_or_spaced
+crates/om-ple/src/givens.rs from givens::numbers
+## om-calc::num::<impl Rat>::new
+crates/om-calc/src/num.rs from num::<impl Rat>::ratio
+crates/om-calc/src/num.rs from num::<impl Rat>::add
+crates/om-calc/src/num.rs from num::<impl Rat>::sub
+crates/om-calc/src/num.rs from num::<impl Rat>::mul
+crates/om-calc/src/num.rs from num::<impl Rat>::div
+crates/om-calc/src/num.rs from num::<impl Rat>::powi x2
+crates/om-calc/src/num.rs from num::<impl Rat>::parse x2
+crates/om-calc/src/num.rs from num::<impl Rat>::from_fixed
+crates/om-calc/src/num.rs from num::<impl Rat>::round_sig
+crates/om-calc/src/num.rs from num::sqrt x2
+crates/om-calc/src/num.rs from num::ln x2
+## om-calc::num::<impl Rat>::int
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/expr.rs from expr::evaluate::go
+crates/om-calc/src/num.rs from num::exp x2
+crates/om-calc/src/num.rs from num::ln x4
+crates/om-calc/src/num.rs from num::wave x2
+crates/om-calc/src/num.rs from num::atan x3
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos x2
+crates/om-calc/src/num.rs from num::pow_broken
+crates/om-calc/src/same.rs from same::<impl Form>::atom x2
+crates/om-calc/src/same.rs from same::<impl Form>::as_number
+crates/om-calc/src/same.rs from same::<impl Form>::single x3
+crates/om-calc/src/same.rs from same::<impl Form>::opened
+crates/om-calc/src/same.rs from same::<impl Form>::power x4
+crates/om-calc/src/same.rs from same::<impl Form>::as_name x2
+crates/om-calc/src/same.rs from same::<impl Form>::read x4
+crates/om-calc/src/units.rs from units::unit x3
+crates/om-calc/src/units.rs from units::parse_unit
+crates/om-calc/src/xlsx.rs from xlsx::recheck_sheet
+## om-calc::num::<impl Rat>::ratio
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/same.rs from same::<impl Form>::read
+crates/om-calc/src/units.rs from units::unit x8
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/givens.rs from givens::rounding
+crates/om-ple/src/givens.rs from givens::working
+## om-calc::num::<impl Rat>::numer  (none)
+## om-calc::num::<impl Rat>::denom  (none)
+## om-calc::num::<impl Rat>::is_zero  (none)
+## om-calc::num::<impl Rat>::is_negative  (none)
+## om-calc::num::<impl Rat>::is_integer  (none)
+## om-calc::num::<impl Rat>::add  (none)
+## om-calc::num::<impl Rat>::sub  (none)
+## om-calc::num::<impl Rat>::mul  (none)
+## om-calc::num::<impl Rat>::div  (none)
+## om-calc::num::<impl Rat>::neg  (none)
+## om-calc::num::<impl Rat>::abs  (none)
+## om-calc::num::<impl Rat>::powi  (none)
+## om-calc::num::<impl Rat>::floor  (none)
+## om-calc::num::<impl Rat>::ceil  (none)
+## om-calc::num::<impl Rat>::parse
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+crates/om-calc/src/num.rs from num::<impl Rat>::parse x2
+crates/om-calc/src/units.rs from units::unit x4
+crates/om-calc/src/xlsx.rs from xlsx::recheck_sheet
+crates/om-ple/src/certify.rs from certify::prove
+crates/om-ple/src/givens.rs from givens::plain
+crates/om-ple/src/givens.rs from givens::<impl Reading>::owes
+crates/om-ple/src/givens.rs from givens::table
+crates/om-ple/src/givens.rs from givens::scaled
+crates/om-ple/src/givens.rs from givens::in_words_or_spaced x2
+crates/om-ple/src/givens.rs from givens::numbers x2
+crates/om-ple/src/givens.rs from givens::holds
+crates/om-ple/src/givens.rs from givens::named
+crates/om-ple/src/givens.rs from givens::<impl Claim>::states
+crates/om-ple/src/workspace.rs from workspace::<impl Opening>::read
+## om-calc::num::<impl Rat>::to_fixed  (none)
+## om-calc::num::<impl Rat>::from_fixed
+crates/om-calc/src/num.rs from num::<impl Rat>::round_sig
+crates/om-calc/src/num.rs from num::kept
+## om-calc::num::<impl Rat>::exponent  (none)
+## om-calc::num::<impl Rat>::round_sig  (none)
+## om-calc::num::<impl Rat>::terminates  (none)
+## om-calc::num::round_div
+crates/om-calc/src/num.rs from num::<impl Rat>::to_fixed
+crates/om-calc/src/num.rs from num::<impl Rat>::round_sig
+crates/om-calc/src/num.rs from num::fx::exp_small
+crates/om-calc/src/num.rs from num::fx::atanh x3
+crates/om-calc/src/num.rs from num::fx::atan_inv x3
+crates/om-calc/src/num.rs from num::fx::atan x5
+crates/om-calc/src/num.rs from num::fx::ln2
+crates/om-calc/src/num.rs from num::fx::wave x2
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::atan
+crates/om-calc/src/num.rs from num::written
+## om-calc::num::pi
+crates/om-calc/src/expr.rs from expr::evaluate::go
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos
+crates/om-calc/src/units.rs from units::unit
+## om-calc::num::sqrt
+crates/om-calc/src/expr.rs from expr::power
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos
+## om-calc::num::exp
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/num.rs from num::exp
+crates/om-calc/src/num.rs from num::pow_broken
+## om-calc::num::ln
+crates/om-calc/src/expr.rs from expr::call x3
+crates/om-calc/src/num.rs from num::pow_broken
+## om-calc::num::wave
+crates/om-calc/src/expr.rs from expr::call x3
+## om-calc::num::atan
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/num.rs from num::atan
+crates/om-calc/src/num.rs from num::asin
+crates/om-calc/src/num.rs from num::acos
+## om-calc::num::asin
+crates/om-calc/src/expr.rs from expr::call
+## om-calc::num::acos
+crates/om-calc/src/expr.rs from expr::call
+## om-calc::num::pow_broken
+crates/om-calc/src/expr.rs from expr::power
+## om-calc::num::written
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck x2
+crates/om-calc/src/book.rs from book::<impl Book>::show
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::number
+crates/om-calc/src/xlsx.rs from xlsx::typed
+crates/om-calc/src/xlsx.rs from xlsx::live
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet x2
+crates/om-ple/src/receipts.rs from receipts::with_results
+## om-calc::same::Form
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::Kept
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::form
+crates/om-calc/src/book.rs from book::<impl Book>::unnamed x2
+crates/om-calc/src/book.rs from book::<impl Book>::keep
+crates/om-calc/src/same.rs from same::Factor
+crates/om-calc/src/same.rs from same::<impl Form>
+crates/om-calc/src/same.rs from same::<impl Form>::number
+crates/om-calc/src/same.rs from same::<impl Form>::atom
+crates/om-calc/src/same.rs from same::<impl Form>::of x2
+crates/om-calc/src/same.rs from same::<impl Form>::scaled
+crates/om-calc/src/same.rs from same::<impl Form>::plus x2
+crates/om-calc/src/same.rs from same::<impl Form>::times x2
+crates/om-calc/src/same.rs from same::<impl Form>::opened
+crates/om-calc/src/same.rs from same::<impl Form>::power
+crates/om-calc/src/same.rs from same::<impl Form>::read x2
+## om-calc::same::<impl Form>::as_name  (none)
+## om-calc::same::<impl Form>::read
+crates/om-calc/src/book.rs from book::<impl Book>::form
+crates/om-calc/src/same.rs from same::<impl Form>::read
+## om-calc::units::PART
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::whole
+crates/om-calc/src/units.rs from units::dims
+crates/om-calc/src/units.rs from units::dims_text x2
+## om-calc::units::Dims
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::power
+crates/om-calc/src/units.rs from units::Quantity
+crates/om-calc/src/units.rs from units::dims
+crates/om-calc/src/units.rs from units::dims_text
+crates/om-calc/src/units.rs from units::<impl Quantity>::dims_pow
+crates/om-calc/src/units.rs from units::unit
+crates/om-calc/src/units.rs from units::parse_unit
+## om-calc::units::Quantity
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::Row
+crates/om-calc/src/book.rs from book::Book
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr
+crates/om-calc/src/expr.rs from expr::kept x3
+crates/om-calc/src/expr.rs from expr::plain
+crates/om-calc/src/expr.rs from expr::power x6
+crates/om-calc/src/expr.rs from expr::between x4
+crates/om-calc/src/expr.rs from expr::call x6
+crates/om-calc/src/expr.rs from expr::evaluate x2
+crates/om-calc/src/expr.rs from expr::evaluate::go x5
+crates/om-calc/src/units.rs from units::<impl Quantity>
+crates/om-calc/src/units.rs from units::<impl Quantity>::plain x2
+crates/om-calc/src/units.rs from units::<impl Quantity>::like
+crates/om-calc/src/units.rs from units::<impl Quantity>::times x3
+## om-calc::units::dims_text
+crates/om-calc/src/expr.rs from expr::plain
+crates/om-calc/src/units.rs from units::<impl Quantity>::like x2
+crates/om-calc/src/units.rs from units::<impl Quantity>::dims_pow
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-ple/src/givens.rs from givens::scaled
+## om-calc::units::<impl Quantity>::plain
+crates/om-calc/src/expr.rs from expr::call
+crates/om-calc/src/expr.rs from expr::evaluate::go
+## om-calc::units::<impl Quantity>::like  (none)
+## om-calc::units::<impl Quantity>::times  (none)
+## om-calc::units::<impl Quantity>::dims_pow  (none)
+## om-calc::units::strange
+crates/om-calc/src/lib.rs from call
+## om-calc::units::parse_unit
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Book>::given
+crates/om-calc/src/book.rs from book::<impl Book>::line
+crates/om-calc/src/book.rs from book::<impl Book>::recheck
+crates/om-calc/src/book.rs from book::<impl Book>::show
+crates/om-calc/src/book.rs from book::<impl Book>::value
+crates/om-calc/src/expr.rs from expr::tests
+crates/om-calc/src/units.rs from units::strange
+crates/om-calc/src/xlsx.rs from xlsx
+crates/om-calc/src/xlsx.rs from xlsx::book_sheet
+crates/om-calc/src/xlsx.rs from xlsx::result_sheet
+crates/om-ple/src/givens.rs from givens::scaled
+crates/om-ple/src/givens.rs from givens::counts
+## om-calc::xlsx::NEAR  (none)
+## om-calc::xlsx::results
+crates/om-calc/src/xlsx.rs from xlsx::result_sheet
+crates/om-ple/src/receipts.rs from receipts::with_results
+## om-calc::xlsx::xlsx
+crates/om-calc/src/lib.rs from om-calc (crate root)
+crates/om-ple/src/delegate.rs from delegate::spreadsheet
+crates/om-ple/src/receipts.rs from receipts::compile

@@ -194,6 +194,22 @@ pub fn memory_entries(
         .collect()
 }
 
+/// Commits a pull to the short-term memory: how many entries it has, and how
+/// many of them the memory did not hold yet.
+pub fn remember(
+    memory: &mut om_memory::Memory,
+    answer: &LibraryAnswer,
+    pull: Digest32,
+) -> Result<(usize, usize), OmError> {
+    let entries = memory_entries(answer, pull)?;
+    let mut new = 0;
+    for e in &entries {
+        new += usize::from(!memory.commit(e)?.already_present);
+    }
+    memory.flush()?;
+    Ok((entries.len(), new))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +239,25 @@ mod tests {
             }],
             superseded: vec![PointId([3; 16])],
         }
+    }
+
+    #[cfg(feature = "edge")]
+    #[test]
+    fn a_pull_counts_what_the_memory_did_not_hold() {
+        let dir = std::env::temp_dir().join(format!("om-hosted-remember-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut memory = om_memory::open(&dir).unwrap();
+        let mut a = answer();
+        let pull = Digest32([7; 32]);
+        assert_eq!(remember(&mut memory, &a, pull).unwrap(), (1, 1));
+        let more = |text: &str| LibraryHit {
+            text: text.into(),
+            ..a.hits[0].clone()
+        };
+        a.hits = vec![more("a finding"), more("a second"), more("a third")];
+        assert_eq!(remember(&mut memory, &a, pull).unwrap(), (3, 2));
+        assert_eq!(remember(&mut memory, &a, pull).unwrap(), (3, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

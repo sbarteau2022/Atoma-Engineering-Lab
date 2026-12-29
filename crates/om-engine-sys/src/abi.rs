@@ -111,6 +111,8 @@ pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
 pub const RT_MLX_ARM_VERIFY: u32 = 4;
+pub const RT_MLX_GD_LIBRARY: u32 = 0;
+pub const RT_MLX_GD_ONE_TOKEN: u32 = 1;
 
 pub const RT_OS_UNKNOWN: u32 = 0;
 pub const RT_OS_LINUX: u32 = 1;
@@ -271,8 +273,8 @@ pub struct rt_mlx_settings {
     pub test_arm: u32,
     /// `RT_MATH_*`, the math the engine is created with.
     pub math: u32,
-    /// Must be 0.
-    pub reserved: u32,
+    /// `RT_MLX_GD_*`, the gated-delta update of a call of one token.
+    pub gd_token: u32,
     pub ignored_prefixes: *const *const c_char,
 }
 
@@ -588,7 +590,7 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
     }
     rt_mlx_settings {
         abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm, math,
-        reserved, ignored_prefixes,
+        gd_token, ignored_prefixes,
     }
     rt_overlap_stats { on, held, enqueued, used, dropped }
     rt_memory_stats { active_bytes, cache_bytes, peak_active_bytes, cache_limit_bytes }
