@@ -38,6 +38,7 @@ use crate::config::SchedPolicy;
 use crate::policy::refuse;
 use crate::width::WidthSeeds;
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{PrefixIndex, SchedulerConfig};
@@ -178,11 +179,11 @@ impl Activation {
     /// Reads an activation, refusing every byte string that is not the
     /// encoding of one. Each refusal names the offset it was made at.
     pub fn decode(bytes: &[u8]) -> Result<Activation, OmError> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader::new(bytes, 0, SITE);
         if r.take(MAGIC.len(), "magic")? != MAGIC {
             return Err(refuse(SITE, "the file is not an activation", "offset=0"));
         }
-        let version = u16::from_le_bytes(r.array("version")?);
+        let version = r.u16("version")?;
         if version != VERSION {
             return Err(refuse(
                 SITE,
@@ -196,21 +197,21 @@ impl Activation {
         let mut parts = [Vec::new(), Vec::new()];
         for part in &mut parts {
             // Not trusted for a capacity: each entry is read or refused.
-            for _ in 0..u32::from_le_bytes(r.array("count")?) {
+            for _ in 0..r.u32("count")? {
                 part.push(ActivationEntry {
-                    name: r.text("name")?,
-                    value: r.text("value")?,
-                    source: r.text("source")?,
+                    name: text(&mut r, "name")?,
+                    value: text(&mut r, "value")?,
+                    source: text(&mut r, "source")?,
                 });
             }
         }
-        let body_len = r.at;
-        let stored: [u8; 32] = r.array("digest")?;
-        if r.at != bytes.len() {
+        let body_len = r.at();
+        let stored: [u8; 32] = array(&mut r, "digest")?;
+        if r.remaining() != 0 {
             return Err(refuse(
                 SITE,
                 "bytes follow the digest",
-                format!("offset={}, length={}", r.at, bytes.len()),
+                format!("offset={}, length={}", r.at(), bytes.len()),
             ));
         }
         let computed = digest_of(&bytes[..body_len]);
@@ -263,50 +264,17 @@ fn digest_of(body: &[u8]) -> Digest32 {
     Digest32(h.finalize().into())
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    at: usize,
+fn array<const N: usize>(r: &mut Reader<'_>, field: &str) -> Result<[u8; N], OmError> {
+    let mut out = [0u8; N];
+    out.copy_from_slice(r.take(N, field)?);
+    Ok(out)
 }
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
-        let end = self
-            .at
-            .checked_add(n)
-            .filter(|&end| end <= self.bytes.len());
-        let Some(end) = end else {
-            return Err(refuse(
-                SITE,
-                "the activation ends inside a field",
-                format!(
-                    "field={field}, offset={}, need={n}, length={}",
-                    self.at,
-                    self.bytes.len()
-                ),
-            ));
-        };
-        let out = &self.bytes[self.at..end];
-        self.at = end;
-        Ok(out)
-    }
-
-    fn array<const N: usize>(&mut self, field: &str) -> Result<[u8; N], OmError> {
-        let mut out = [0u8; N];
-        out.copy_from_slice(self.take(N, field)?);
-        Ok(out)
-    }
-
-    fn text(&mut self, field: &str) -> Result<String, OmError> {
-        let n = u32::from_le_bytes(self.array(field)?);
-        let at = self.at;
-        String::from_utf8(self.take(n as usize, field)?.to_vec()).map_err(|_| {
-            refuse(
-                SITE,
-                "a text is not UTF-8",
-                format!("field={field}, offset={at}"),
-            )
-        })
-    }
+fn text(r: &mut Reader<'_>, field: &str) -> Result<String, OmError> {
+    let n = r.u32(field)?;
+    let at = r.at();
+    String::from_utf8(r.take(n as usize, field)?.to_vec())
+        .map_err(|_| r.refuse_at(at, "a text is not UTF-8", format!("field={field}")))
 }
 
 /// The digest of the width seeds a run started from, as its activation

@@ -166,8 +166,14 @@ impl Least {
     /// plain steps it can save. `Err` says why there is none: no length is, or
     /// checking three drafts costs more than `dear` hundredths of a step.
     fn lane(&self, dear: Option<u32>) -> Result<CountedLane, String> {
-        let plain = self.plain.as_secs_f64().max(f64::MIN_POSITIVE);
-        let hundredths = |t: Duration| (100.0 * t.as_secs_f64() / plain).round().min(1e9) as u32;
+        // 100 t / plain in nanoseconds, a half rounded up, at most 1e9. A plain
+        // step of no time prices every pass out.
+        let plain = self.plain.as_nanos();
+        let hundredths = |t: Duration| {
+            (200 * t.as_nanos() + plain)
+                .checked_div(2 * plain)
+                .map_or(1_000_000_000, |h| h.min(1_000_000_000) as u32)
+        };
         let all = MLX_DRAFTS.iter().zip(self.pass).map(|(&length, t)| Price {
             length,
             hundredths: hundredths(t).max(100),

@@ -915,3 +915,102 @@ fn a_long_decode_leaves_a_ledger_of_every_step() {
         }
     }
 }
+
+/// Writes a new file at `path`. Rewriting one in place makes some file
+/// systems flush it each time.
+fn replace(path: &Path, bytes: &[u8]) {
+    fs::remove_file(path).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+/// A journal of a few checkpoints, killed, and small enough to damage at
+/// every byte.
+fn small_journal(f: &Fixture, dir: &Dir) -> std::path::PathBuf {
+    let run = dir.file("run");
+    let mut d = journaled(f, 1, &run, 0);
+    d.submit(request(1, prompt(1, 5), 3)).unwrap();
+    d.run_until_idle().unwrap();
+    drop(d);
+    run
+}
+
+/// Packet WAL-1. A file can grow before its bytes reach the disk, so what a
+/// lost write leaves may be zeros of any length, after a whole record or
+/// after any part of one.
+#[test]
+fn zeros_to_the_end_of_the_journal_are_a_write_that_did_not_finish() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-zeros");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    assert!(cps.all.len() > 3, "checkpoints={}", cps.all.len());
+    let first = cps.ends[0] as usize;
+    for cut in first..=whole.len() {
+        let kept = cps.ends.iter().filter(|e| **e as usize <= cut).count();
+        for zeros in [1, CHECKPOINT_LEN, 2 * CHECKPOINT_LEN, 4096, 8192] {
+            let mut bytes = whole[..cut].to_vec();
+            bytes.resize(cut + zeros, 0);
+            replace(&path, &bytes);
+            let got =
+                read_checkpoints(&run).unwrap_or_else(|e| panic!("cut={cut}, zeros={zeros}: {e}"));
+            // The zeros can stand in for the bytes cut off a last digest
+            // that ends in zeros.
+            assert!(got.all.len() >= kept, "cut={cut}, zeros={zeros}");
+            assert_eq!(got.all[..kept], cps.all[..kept]);
+            let end = got.ends[got.all.len() - 1] as usize;
+            assert_eq!(
+                got.torn_bytes,
+                bytes.len() - end,
+                "cut={cut}, zeros={zeros}"
+            );
+        }
+    }
+    fs::write(&path, [&whole[..], &[0; 4096]].concat()).unwrap();
+    let u = verify_unclosed(&run, &f.spec, None).unwrap();
+    assert_eq!(u.checkpoints, cps.all.len());
+    assert_eq!(u.torn_checkpoint_bytes, 4096);
+}
+
+/// A torn write can only be the last record. A journal cut anywhere reads as
+/// the records before the cut; one with a byte changed before the last
+/// record is never read as a shorter run.
+#[test]
+fn every_cut_and_flipped_byte_of_a_journal_is_never_read_as_a_shorter_run() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-damage");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let count = cps.all.len();
+    for cut in cps.ends[0] as usize..=whole.len() {
+        replace(&path, &whole[..cut]);
+        let got = read_checkpoints(&run).unwrap_or_else(|e| panic!("cut={cut}: {e}"));
+        let kept = cps.ends.iter().filter(|e| **e as usize <= cut).count();
+        assert_eq!(got.all, cps.all[..kept], "cut={cut}");
+        assert_eq!(got.torn_bytes, cut - cps.ends[kept - 1] as usize);
+    }
+    let last = cps.starts[count - 1] as usize;
+    let mut wrong = Vec::new();
+    for at in 0..whole.len() {
+        for x in [0x01, 0x80, 0xff] {
+            let mut bytes = whole.clone();
+            bytes[at] ^= x;
+            replace(&path, &bytes);
+            if let Ok(got) = read_checkpoints(&run) {
+                let least = if at < last { count } else { count - 1 };
+                if got.all.len() < least {
+                    wrong.push((at, x, got.all.len()));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} damaged journals read as a torn write, the first (byte, mask, checkpoints of {count}): {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(5)]
+    );
+}

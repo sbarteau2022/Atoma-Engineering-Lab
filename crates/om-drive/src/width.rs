@@ -40,6 +40,17 @@
 //! so part of the policy's digest, and the run directory holds them
 //! ([`crate::run::FILE_WIDTH_SEEDS`]) for the replay.
 //!
+//! A limit of the cost (audit of 2026-12-29, not changed). `encode_ns` is
+//! the executor's own time. What a step costs outside it (the record, the
+//! journal, the planning) is not counted, and grows with the rows, so the
+//! rule favours a wide step more than the time between steps does. Applied
+//! to the recorded step ledger of an Apple M1
+//! (`evidence/times/step-ledger/`, journaled arms, which did not run this
+//! policy), a row of 8 costs 1.25 to 1.51 times less than a row of 4 by the
+//! executor's time, and from 14 % more to 2 % less by the time from step to
+//! step. Counting that time needs a new value in the input log or a new
+//! meaning of `encode_ns`, so a new version of this policy.
+//!
 //! The rules text. [`om_sched::Policy::rules`] answers a `&'static str`,
 //! so the width policy's text (its own rules, then the wrapped policy's) is
 //! built once per distinct text and leaked: bounded by the distinct wrapped

@@ -1607,7 +1607,7 @@ mod tests {
     use om_engine_sys::engine::PoolConfig;
 
     fn engine_and_recorder() -> (Engine, Recorder) {
-        let f = crate::writer::common::Fixture::new(false);
+        let f = crate::test_common::Fixture::new(false);
         let engine = Engine::reference(
             &f.spec.model,
             Dtype::F32,
@@ -1800,7 +1800,7 @@ mod tests {
         use om_engine_sys::weights::{
             Activation, NormOffsets, TensorNaming, WeightConventions, WeightsDesc,
         };
-        let f = crate::writer::common::Fixture::new(false);
+        let f = crate::test_common::Fixture::new(false);
         let one = KernelBinding::new(vec![(
             Band::of(Phase::Decode, 1, 2).unwrap().id(),
             vec![om_core::ir::KernelChoice {

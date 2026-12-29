@@ -60,7 +60,12 @@
 //! A record is one write followed by one `fdatasync`; the next record is not
 //! begun before that returns. So every whole record in the file reached the
 //! disk, and a kill at any point leaves at most one torn record, which the
-//! reader drops and counts. Revision 1 synced each log file before the
+//! reader drops and counts; the file is left as it is. A power cut can also
+//! leave the file grown past what reached the disk, so zeros to the end of
+//! the file, however many, are part of that torn record. A record is not
+//! taken for torn when a whole checkpoint that belongs after it stands
+//! further on (the one that follows the last one read, or a later one at the
+//! end of the file): that is damage, and it is refused. Revision 1 synced each log file before the
 //! checkpoint that counted it (up to six syncs a step): the guarantee is the
 //! same, the order is now within one file.
 //!
@@ -282,9 +287,10 @@ pub fn read_checkpoints(dir: &Path) -> Result<Checkpoints, OmError> {
 }
 
 /// Reads `checkpoints.log` and rebuilds the logs it holds. A short last
-/// record, or a last one whose checkpoint fails its own digest, is a write
-/// the run did not finish: it is dropped and counted. Anything wrong before
-/// it is refused by name: an edit, not a crash. The checkpoints must chain,
+/// record, or a last one whose checkpoint fails its own digest with nothing
+/// but zeros after it, is a write the run did not finish: it is dropped and
+/// counted. Anything wrong before it is refused by name: an edit, not a
+/// crash. The checkpoints must chain,
 /// their counts must not fall, and each checkpoint's lengths must be its
 /// logs' bytes so far.
 pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
@@ -373,18 +379,16 @@ pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
         let cp_at = at + RECORD_PREFIX_LEN + frames;
         let c = match Checkpoint::decode(&bytes[cp_at..cp_at + CHECKPOINT_LEN], cp_at) {
             Ok(c) => c,
-            // A last record whose checkpoint is wrong and nothing after it:
-            // the write was cut (a block that reached the disk only in part).
-            Err(_) if rest == need => {
+            // A last record whose checkpoint is wrong, with nothing or zeros
+            // after it: the write was cut (a block that reached the disk only
+            // in part, or a file grown before its bytes did).
+            Err(_) if zeros(&bytes[at + need..]) => {
                 torn_bytes = rest;
                 break;
             }
             Err(e) => return Err(e),
         };
-        let (want_seq, want_prev) = match all.last() {
-            None => (0, Digest32::ZERO),
-            Some(p) => (p.seq + 1, p.digest()),
-        };
+        let (want_seq, want_prev) = following(all.last());
         if c.seq != want_seq || c.prev != want_prev {
             return Err(refuse(
                 site,
@@ -435,6 +439,18 @@ pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
         ends.push(at as u64);
         all.push(c);
     }
+    if torn_bytes > 0 {
+        let (seq, prev) = following(all.last());
+        if let Some(found) = whole_from(&bytes, at, seq, prev) {
+            return Err(refuse(
+                site,
+                "a whole checkpoint stands after the bytes that read as a cut write",
+                format!(
+                    "file={FILE_CHECKPOINTS}, offset={found}, unread_from={at}, expected_seq={seq}"
+                ),
+            ));
+        }
+    }
     Ok(JournalRead {
         checkpoints: Checkpoints {
             all,
@@ -444,6 +460,33 @@ pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
         },
         logs,
     })
+}
+
+/// The count and the `prev` of the checkpoint that follows `last`.
+fn following(last: Option<&Checkpoint>) -> (u64, Digest32) {
+    last.map_or((0, Digest32::ZERO), |p| (p.seq + 1, p.digest()))
+}
+
+fn zeros(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| *b == 0)
+}
+
+/// Where, at `from` or later, a whole checkpoint stands that a cut write
+/// cannot leave behind: the one of count `seq` that chains from `prev`, or a
+/// later one with nothing but zeros after it. A checkpoint inside the bytes
+/// of a log (a request's salt is any bytes a caller likes) is neither.
+fn whole_from(bytes: &[u8], from: usize, seq: u64, prev: Digest32) -> Option<usize> {
+    let tail = bytes.get(from..)?;
+    tail.windows(CHECKPOINT_LEN)
+        .enumerate()
+        .filter(|(_, w)| w.starts_with(CHECKPOINT_MAGIC))
+        .find(|(k, w)| {
+            Checkpoint::decode(w, from + k).is_ok_and(|c| {
+                (c.seq == seq && c.prev == prev)
+                    || (c.seq > seq && zeros(&tail[k + CHECKPOINT_LEN..]))
+            })
+        })
+        .map(|(k, _)| from + k)
 }
 
 /// What the driver hands the writer for one checkpoint: the frames its four

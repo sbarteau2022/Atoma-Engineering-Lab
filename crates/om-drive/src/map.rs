@@ -52,7 +52,7 @@ use om_sched::abi::{
 
 /// Packet ASYNC-1. The sequences of `plan` marked `RT_SEQ_RELAY`, in plan
 /// order: the relay list `Engine::submit` takes.
-pub fn relay_ids(plan: &StepPlan) -> Vec<u64> {
+pub(crate) fn relay_ids(plan: &StepPlan) -> Vec<u64> {
     plan.seqs()
         .iter()
         .filter(|s| s.flags == RT_SEQ_RELAY)

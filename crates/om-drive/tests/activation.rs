@@ -570,3 +570,22 @@ fn a_run_with_a_step_planned_ahead_is_held_to_depth_two() {
         &["entry=pipeline_depth", "activation=1", "record=2"],
     );
 }
+
+/// The file is read by the one reader of this project's records, whose
+/// refusals say how much was wanted and how much there is.
+#[test]
+fn a_short_activation_is_refused_with_what_was_needed_and_what_is_there() {
+    let entry = ActivationEntry::new("name", "value", "source");
+    let bytes = Activation::new(vec![entry], vec![]).unwrap().encode();
+    let cut = bytes.len() - 1;
+    let e = Activation::decode(&bytes[..cut]).unwrap_err().to_string();
+    for part in [
+        "drive.activation: input ends inside a field",
+        "field=digest",
+        "needed=32",
+        "available=31",
+        &format!("offset={}", cut - 31),
+    ] {
+        assert!(e.contains(part), "{part}: {e}");
+    }
+}
