@@ -56,3 +56,5 @@
 "pub threshold: f64," = "the ledger's setting as the operator gave it, compared by its bits and turned into fixed point by om-torus"
 "pub octave: f64," = "the ledger's setting as the operator gave it, compared by its bits and turned into fixed point by om-torus"
 "pub amplitude: f64," = "the ledger's setting as the operator gave it, compared by its bits and turned into fixed point by om-torus"
+
+[om-freeze]

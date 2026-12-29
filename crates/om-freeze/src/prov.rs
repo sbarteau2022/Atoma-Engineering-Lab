@@ -40,13 +40,6 @@ pub const SOURCE_EXTS: &[&str] = &[
     "py",
 ];
 
-/// Files the scan came to read with no Provenance line in them, in places
-/// this crate does not own. Each entry goes when its file has the line.
-const PROVENANCE_OWED: &[&str] = &[
-    "crates/om-task/src/page.js",
-    "scripts/ple/tasks/pump-station-package/environment/Dockerfile",
-];
-
 /// The one file allowed to hold the forbidden words: the checker's own.
 pub const WORD_LIST_FILE: &str = "crates/om-freeze/src/prov.rs";
 
@@ -282,8 +275,7 @@ fn scan_file(
     let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
     let style = style_of(ext);
     let python = ext == "py";
-    let owed = PROVENANCE_OWED.iter().any(|p| rel == Path::new(p));
-    if !owed && !has_provenance_header(&text, style, python) {
+    if !has_provenance_header(&text, style, python) {
         out.push(Finding::MissingProvenance { file: rel.clone() });
     }
     if rel == Path::new(WORD_LIST_FILE) {

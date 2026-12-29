@@ -47,14 +47,12 @@ What the gates refuse now that they passed before: a link anywhere they walk or 
 
 Predictions: A1 held. A2 failed: `src` grew from 5160 to 5255 lines; the shared reader removed the copies, and the lexer, the new refusals and their messages cost more than it saved. A3 held (under 40 lines, no manifest refused). A4 failed at first (`check prov syn` 17 % slower with the new lexer) and holds after the lexer skips bytes that start nothing (faster than before).
 
-Math: `src` has no floating point; the crate denies it outside tests. The list in `scripts/checks/crate_math.toml` needs an empty `[om-freeze]` section, which is the orchestrator's file.
+Math: `src` has no floating point; the crate denies it outside tests. `scripts/checks/crate_math.toml` has an empty `[om-freeze]` section.
 
 ## Fix round after the review of 2026-12-29
 
 `tests/planted.rs` holds one test or more for each finding, each seen failing before. One fence rule (CommonMark) serves the section and the table readers; every line directly under a table row is a row; a document without §9.1 is refused. `verify` reads every version of the freeze file that any commit made, side branches and merges included, in one listing, and takes no replaced object or graft.
 
-Two lists in the code excuse named paths, both to be emptied:
-- `prov::PROVENANCE_OWED`: two files the wider scan came to read that have no Provenance line and are not this crate's.
-- `intake::OWN_RECORDS`: `sandbox/crate-audit` and `sandbox/tokenizer`, which hold files of our own and have no §4.6 row.
+One list in the code excuses named paths: `intake::OWN_RECORDS`: `sandbox/crate-audit` and `sandbox/tokenizer`, which hold files of our own and have no §4.6 row.
 
 Limit: `freeze_commit`, which picks the commit a new entry records, still walks first parents. It decides what is written, not what is accepted: `verify` checks the block at the recorded commit.

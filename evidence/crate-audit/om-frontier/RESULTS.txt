@@ -1,0 +1,19 @@
+om-frontier: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions (PREREG.txt) on f031097f.
+
+STATUS: one independent review was made of the first fixes, for om-frontier, om-bench and om-freeze together: 26 findings, 3 of them high, all in
+the SITREP of their crate. What was fixed after it was checked by tests that failed before, not by a second reviewer.
+
+PREDICTIONS (list A)
+A1  HOLDS. The tests that were there pass; none of what they state was edited (their helpers gained two fields).
+A2  HOLDS. Three runs, two of them killed and resumed, write the same log before and after.
+A3  HALF. No byte of a log differs, but codec.rs lost 20 lines, not 40.
+A4  HOLDS. 414 MiB at the peak in a target with 100 MiB of build output, and 312 MiB after the first fixes; build output is no longer read since.
+List B is a forecast to the end of 2028 and stands open.
+
+TESTS: 37, none ignored. om-harness-model, its one dependent: 508 pass, 5 ignored.
+SIZE: src 3,724 lines before, 3,958 now.
+MATH: floats in the readings of gates; no certificate.
+PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
+LIMITS, stated: the target is read before a merge and not locked. A gate word that holds a path inside a longer text is not seen. Over many
+merges a metric may fall by more than the baseline's noise.

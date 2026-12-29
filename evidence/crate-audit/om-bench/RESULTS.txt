@@ -1,0 +1,21 @@
+om-bench: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions (PREREG.txt) on f031097f.
+
+STATUS: one independent review was made of the first fixes, for om-frontier, om-bench and om-freeze together: 26 findings, 3 of them high, all in
+the SITREP of their crate. What was fixed after it was checked by tests that failed before, not by a second reviewer.
+
+PREDICTIONS (list A)
+A1  HOLDS. `mem3 read` of both recorded runs prints the same bytes, after the review's fixes too.
+A2  HOLDS. `dim read` of the three recorded graphs is evidence/mem/dim1/read.txt to the byte, after the review's fixes too.
+A3  HOLDS. The edge file of this repository at f031097f is the same; so are the measures of the ten recorded graphs and the controls of one.
+    Measured before the names of other alphabets were read; not measured again after.
+A4  HOLDS. With swaps that change nothing refused, in a scratch build, 20 of 20 random controls of code-elle-worker differ and it still
+    reads TREE-LIKE.
+List B is a forecast to the end of 2028 and stands open.
+
+TESTS: 101, none ignored. om-reuse, its one dependent: 82 pass.
+SIZE: src 5,004 lines before, 5,134 now.
+MATH: f64 with the platform's acosh and exp, recorded for each machine; no certificate.
+PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
+LIMITS of the recorded method, left as they are: a swap that gives the same graph back counts as accepted (94 of 3,000 on the recorded
+component); three forms of TypeScript are misread (corpus_code.rs names them).

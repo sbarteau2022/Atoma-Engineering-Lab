@@ -137,8 +137,6 @@ crates/om-freeze/src/lib.rs from om-freeze (crate root)
 crates/om-freeze/src/lib.rs from om-freeze (crate root)
 crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
 crates/om-freeze/src/main.rs from dispatch
-## om-freeze::freeze::workspace_root
-crates/om-freeze/src/lib.rs from om-freeze (crate root)
 ## om-freeze::freeze::verify_text
 crates/om-freeze/src/freeze.rs from freeze::verify_root
 crates/om-freeze/src/lib.rs from om-freeze (crate root)
@@ -173,10 +171,6 @@ crates/om-freeze/src/main.rs from dispatch
 crates/om-freeze/src/lib.rs from om-freeze (crate root)
 crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
 crates/om-freeze/src/main.rs from dispatch
-## om-freeze::intake::SECTION_START
-crates/om-freeze/src/intake.rs from intake::extract_section_4
-## om-freeze::intake::SECTION_END
-crates/om-freeze/src/intake.rs from intake::extract_section_4
 ## om-freeze::intake::PARITY_PREFIX
 crates/om-freeze/src/intake.rs from intake::removed_copies x2
 crates/om-freeze/src/intake.rs from intake::find_parity_references

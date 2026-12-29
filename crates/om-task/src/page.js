@@ -1,3 +1,4 @@
+// Provenance: written in this repository, for the pages of a task report (page.rs).
 "use strict";
 const tip = document.getElementById("tip");
 document.addEventListener("pointermove", (e) => {

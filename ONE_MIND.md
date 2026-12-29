@@ -1276,6 +1276,41 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: the harness against what a model or a server writes. Held by: bounds, then strict reading, then a second route or the record. If a layer fails: a named refusal, never a guess. Off by: nothing. Shown by: `crates/om-contract/tests/suite/`, `crates/om-calc/tests/`, `crates/om-json/tests/`.
 
+**26 to 28. `om-frontier`, `om-bench`, `om-freeze` (audited together on main `366dca2e`).** 3,724, 5,004 and 5,160 lines of source before, 3,958, 5,134 and 5,628 after; 1, 1 and 0 dependents. They judge other work: the loop that merges what an agent made, the measurements behind the geometry of an address, and the checks that block a merge here. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| FR-1 | high | What an order's own gate wrote into the copy was merged unread: a gate could rewrite the check that scores the work | only the bytes the review read are merged; a gate that writes voids the order |
+| FR-2 | high | A file the owner made or changed while an order ran was deleted or put back without a word | the target is read again; nothing is merged, or rolled back, over somebody else's bytes |
+| FR-3 | medium | A folder replaced by a file stopped the run for good, half merged | handled; a file is written whole or not at all |
+| FR-4 | medium | The executable bit was lost | a file keeps its mode |
+| BE-1 | high for the gate | Random graphs of NaN opened gate K-CODE | the readers refuse a number no graph or fit can give |
+| BE-3 | medium | The width decision was taken on one graph given three times | three graphs with three digests |
+| BE-4, BE-5 | medium | 28 bytes of an edge file, or 200,000 open braces in a source, ended the process | bounded; read without recursion |
+| FZ-1, FZ-2 | high | A claim on an invented row passed, and ledger rows after a blank line were not checked | one reader of sections and one of tables; a row it cannot read is refused |
+| FZ-3 | high | A forbidden dependency written in a form the gate did not know passed | refused in every form it cannot read |
+| FZ-4, FZ-5 | high | A forbidden word after some literals, a file behind a link or in a source folder named `target` went unread | one lexer; a link is refused |
+| FZ-6 | high outside CI | In a shallow clone an edited frozen block passed | the full history is asked for |
+| Review 1 | high | After the first fix a fenced block could hide a claim (found before the merge) | one rule for fences, CommonMark's |
+
+*Predictions checked* (`evidence/crate-audit/om-{frontier,bench,freeze}/`, preregistered). The log of a run killed twice and resumed is the same to the byte before and after. The recorded readings of PR-MEM-3 and PR-DIM-1 print the same bytes. The whole tree passed the stricter gates with no file outside the crate changed, until the scan read files without an ending: two lacked a Provenance line and have it now. Two were wrong: the shared reader was to make `om-freeze` smaller and it grew, since what it refuses now has to be said; and `check prov syn` was slower at first.
+
+*What changes.* An order's copy holds no build output, so a gate that needs one makes it there. A snapshot of a file whose mode is not the common one has a new form (tag 2); old snapshots read as before.
+
+*Open.* The order runner of `om-frontier` is to be replaced by phase 4 of the loop; it was mended because it could lose an owner's file today. Two limits of a recorded method stay and are stated in `om-bench`: a swap that gives the same graph back is counted (94 of 3,000), and three forms of TypeScript are misread. One reason phrase still excuses every path of its Evidence cell (FZ-11).
+
+*Math certificate.* `om-freeze` computes with no float. The other two do, for statistics that decide nothing in a run, and are not certified.
+
+*Trust boundary (R23).* A worker's copy, its gates, a plan a model wrote, an edge file and the change under review are not trusted. The owner, the target before the order and git's objects are.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A worker's files | the allowed paths, then its gates in the copy | the review, then the preregistered gates in the target, then a rollback | a change that passes every check and is wrong |
+| A change to this repository | the gate that names it | the other gates, then the owner | what no gate looks for: they check that evidence is there, not that it is good |
+| A raw file of a measurement | strict reading, bounds, digests | the block's own rule | a file made up to look right |
+
+*Security card (§3.9).* Opens: nothing; it closes. For whom: the owner against an agent's work. Held by: reading again before writing, and refusing what cannot be read. If a layer fails: a named refusal, and the target stands as it was. Off by: nothing. Shown by: `crates/om-frontier/tests/frontier.rs`, `crates/om-freeze/tests/planted.rs`, `crates/om-bench/tests/`.
+
 **29 to 31. `om-ple`, `om-server`, `om-drive` (audited together on main `366dca2e`).** 16,167, 26,142 and 19,150 lines of source before, 16,452, 27,134 and 19,431 after; 0, 3 and 3 dependents. They are what a request meets: the entry for the engineering competition, the inference server, and the loop that runs the engine and writes the record. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
@@ -4381,12 +4416,12 @@ A gate written for T-MAC is not run on T-M1 with shrunken settings. It waits or 
 | Layer | What it does | Where it is |
 |---|---|---|
 | 1. The network | The internet is open, by default and with nobody asked. The machine's own services that listen on a named socket are not reachable (container engine, session bus, key agent), nor is any socket family but IPv4, IPv6 and the kernel's routing socket. With `--shell-gpu` one type more is made, Unix sequenced-packet, and with the internet open a service that listens on that type under a name could be reached (§8.4.58). `--offline-shell` closes all of it, for the commands of layer 2 only | `om-jail` `Network` |
-| 2. The files | A command reads the system's programs and libraries and what the operator granted, and changes the contents of files only in its work folder, its temporary folder and what `--shell-write` names, and with `--shell-gpu` in files that exist under `/proc` (§8.4.58). Not the home folder, not keys, not the run's record. In a folder `--shell-write` names a Mac's jail keeps a project's control files read-only; Linux cannot, and the run says so (§8.4.58, "Control files") | `om-jail` (Landlock, Seatbelt) |
+| 2. The files | A command reads the system's programs and libraries and what the operator granted, and changes the contents of files only in its work folder, its temporary folder and what `--shell-write` names, and with `--shell-gpu` in files that exist under `/proc` (§8.4.58). Not the home folder, not keys, not the run's record. In a folder `--shell-write` names a Mac's jail keeps a project's control files read-only; Linux cannot, and the run says so (§8.4.58, "Control files") | `om-jail` (Landlock, Seatbelt); `om-frontier` merges into its target only the bytes the review read, and nothing if the target changed |
 | 3. Its powers | No capability even as root, no device nodes but the GPU's under `--shell-gpu`, no new user namespace, no signal to a process outside its jail (where the kernel's Landlock is version 6 or later), no inherited descriptor, and every process of its group and every descendant seen ends with the call (on a Mac its group alone) | `om-jail`, `om-harness::executor` |
 | 4. Keys | A key is named, never written or printed by the harness or the server; a command is given none of the run's own keys, nor a variable of the same value; `om-loop` and `om-server` themselves cannot be read by the user's other processes, the environment of whatever started them can; a relay that holds the upstream's key asks every caller for a token, on this machine too | `om_hosted::endpoint::Secret`, `om_harness_model::shell::passed`, `om_private::hide_from_other_processes`, `om-server relay` |
 | 5. The record | Every command's script and what it answered are written to a chained log, in a folder closed to other accounts; an earlier run replays from it. What a command did inside itself, and what it fetched and did not print, is not in it | `om-harness` receipts, `om-private` |
 | 6. The door | A server answers to an address or a named host only, refuses web pages, bounds every request, and, with `--auth-log`, writes a frame for every request of a principal and, up to a stated rate, for everybody else's (with no `--principals` for every request, at no rate); one refused for its host or its origin has no frame. With `--principals` a caller is a named principal, and its role says which routes it may use. Given a certificate it speaks TLS 1.3 and nothing else; off this machine it takes a token and TLS, or the name of each thing given up | `om_gate`, `om_server::auth`, `limits`, `tls` |
-| 7. The proof | A run's seal binds the harness's record to the server's and can be signed, so that somebody who does not trust this machine can check it | `om-seal` (§8.4.49) |
+| 7. The proof | A run's seal binds the harness's record to the server's and can be signed, so that somebody who does not trust this machine can check it | `om-seal` (§8.4.49); `om-freeze verify` holds the frozen blocks and their entries to the full history |
 
 **Which layer stops what, and what gets through.** "Gets through" is said as plainly as "stopped", because a reader plans by it.
 
@@ -4653,18 +4688,18 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 
 | Gate | Passes when | Tier |
 |---|---|---|
-| G-DOC-1 | This file is the only plan-like markdown in the repo. Allowed besides it: `README.md`, per-crate one-paragraph READMEs, `FRONTIER.md` (§4.7, literature summaries only; it holds no decisions, tasks or results), and the working notes of a crate's audit, `crates/<name>/.10x/notes/*.md` (owner, 2026-12-27; decisions and results still go here) | T-M1 |
-| G-INTAKE | Every intake row of §4.6 names a `sandbox/<name>/` directory that holds a `MANIFEST.sha256` whose every entry exists with that SHA-256, and every manifest on disk is named by a row. A copy removed under §4.0 is checked the same way in the lab commit its row names (`om-freeze check intake parity`) | T-M1 |
+| G-DOC-1 | This file is the only plan-like markdown in the repo. Allowed besides it: `README.md`, per-crate one-paragraph READMEs, `FRONTIER.md` (§4.7, literature summaries only; it holds no decisions, tasks or results), and the working notes of a crate's audit, `crates/<name>/.10x/notes/*.md` (owner, 2026-12-27; decisions and results still go here). A link at the root or under `crates/` is refused | T-M1 |
+| G-INTAKE | Every intake row of §4.6 names a `sandbox/<name>/` directory that holds a `MANIFEST.sha256` whose every entry exists with that SHA-256, and every manifest on disk is named by a row. A copy removed under §4.0 is checked the same way in the lab commit its row names (`om-freeze check intake parity`). Every folder under `sandbox/` has a row, but `crate-audit` and `tokenizer`, which hold this repository's own records. An empty manifest, a path that leaves the copy, a link in it, and a file no line lists outside the copy's `harness/` and `parity/` are refused | T-M1 |
 | G-PARITY | Every closed I8 cell points to a parity receipt whose criterion was committed before the run | tier of the row |
-| G-DOC-2 | Every frozen preregistration block hashes to its recorded value | T-M1 |
-| G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists | T-M1 |
-| G-CLAIM | Every sentence in §9.1's claims table names a row of §9 that exists, whose label begins MEASURED, with the machine tier §9 records | T-M1 |
+| G-DOC-2 | Every frozen preregistration block hashes to its recorded value. `om-freeze verify` needs the full history and reads it as it was written; a recorded commit is an ancestor of HEAD, and no field of an entry that any commit ever held changes | T-M1 |
+| G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists. Every table row of §9 before §9.1 is a ledger row, and one that does not open and close with a bar is refused. A commit id is 7 to 64 hex digits; an evidence path is not absolute and has no `..` | T-M1 |
+| G-CLAIM | Every sentence in §9.1's claims table names a row of §9 that exists, whose label is MEASURED, with the machine tier §9 records. The label is `MEASURED` or `MEASURED (...)`. A claim row without three cells, and a document without §9.1, are refused | T-M1 |
 | G-HOLE | The set of `OmError::Hole` ids in code equals the set in §8.6 | T-M1 |
-| G-WIRE | Every workspace crate is reached through `[dependencies]` from a §8.7 `entry` crate, and every top-level module has a caller outside tests on its path, or §8.7 lists it with what is owed; no §8.7 row is stale (`om-freeze check wiring`) | T-M1 |
-| G-BND-1 | No crate inside the boundary (named in §3.3 and not at the §3.2 edge, and `native/rt`) declares `serde_json`, another JSON crate or a Python binding; no `.py` or `.json` file under an inside crate; every crate on disk is named in §3.3 or the edge list (`om-freeze check boundary`). Id and op types in `om-ir` are not checked by it | T-M1 |
+| G-WIRE | Every workspace crate is reached through `[dependencies]` from a §8.7 `entry` crate, and every top-level module has a caller outside tests on its path, or §8.7 lists it with what is owed; no §8.7 row is stale (`om-freeze check wiring`). A caller that no build without tests compiles, the body of a macro nothing calls and an optional dependency no feature turns on wire nothing | T-M1 |
+| G-BND-1 | No crate inside the boundary (named in §3.3 and not at the §3.2 edge, and `native/rt`) declares `serde_json`, another JSON crate or a Python binding; no `.py` or `.json` file under an inside crate; every crate on disk is named in §3.3 or the edge list (`om-freeze check boundary`). Id and op types in `om-ir` are not checked by it. A dependency written with an escape, or a table of dependencies given as one value or a dotted key, is refused, in the root manifest too | T-M1 |
 | G-BND-2 | ts-rs output is regenerated and identical to the committed `bindings/` | T-M1 |
 | G-SYN | No feature, module or test named or tagged synthetic, mock, stub or scaffold in a shipped path; reference oracles are registered by name | T-M1 |
-| G-PROV | Every source file under `crates/`, `native/` and `scripts/` has a `Provenance` line in its head comment (`om-freeze check prov syn`); the citation in it is not checked | T-M1 |
+| G-PROV | Every source file under `crates/`, `native/` and `scripts/` has a `Provenance` line in its head comment (`om-freeze check prov syn`); the citation in it is not checked. Scripts without an ending, `Dockerfile`s and `Makefile`s are read too; a link under a folder it reads is refused | T-M1 |
 | G-DET | Two runs of the same plan on the same inputs give byte-identical receipts | per crate |
 | G-RED | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace` and the native test scripts are green; anything red blocks merge and every downstream run | T-M1 |
 | G-REPRO | A clean clone at the receipt's commit reproduces the receipt's numbers within its stated interval | tier of the row |
