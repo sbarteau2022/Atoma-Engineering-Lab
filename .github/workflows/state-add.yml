@@ -77,3 +77,4 @@ jobs:
       - name: Say it
         if: always()
         run: cat "$RUNNER_TEMP/share/machine.txt" "$RUNNER_TEMP/share/out/env.txt" "$RUNNER_TEMP/share/out/summary.txt" || true
+# Run 52475630949 stopped at the build, before any timing: both trees shared a build folder.
