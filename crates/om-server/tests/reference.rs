@@ -1428,6 +1428,7 @@ fn a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine() {
                 attached: om_server::reference::attached_entries().unwrap(),
                 planned: Vec::new(),
                 restore_points: None,
+                restore_points_by_default: false,
                 checkpoint_every: cfg.checkpoint_every,
                 memory: Some(memory),
             };
@@ -1604,6 +1605,7 @@ async fn the_started_backend_names_its_flags_holds_its_share_and_is_seen_to_end(
             attached: om_server::reference::attached_entries().unwrap(),
             planned: Vec::new(),
             restore_points: None,
+            restore_points_by_default: false,
             checkpoint_every: cfg.checkpoint_every,
             memory: None,
         };

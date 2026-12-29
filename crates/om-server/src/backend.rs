@@ -159,6 +159,9 @@ pub struct BackendConfig {
     /// (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). `Some` only
     /// with `sched.spill_snapshots` on; the driver refuses any other pair.
     pub restore_points: Option<PathBuf>,
+    /// Packet SSD-ON. The folder above is the server's own choice and not the
+    /// operator's: it is removed when the run ends.
+    pub restore_points_by_default: bool,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1). The run record is written into the
     /// run directory as the run goes; a run that dies keeps its record up to
@@ -220,6 +223,8 @@ pub struct Backend {
     stop: Option<oneshot::Sender<()>>,
     bridge: Option<JoinHandle<()>>,
     run_dir: PathBuf,
+    /// The restore folder to remove when the run ends.
+    own_restore: Option<PathBuf>,
     width_file: Option<WidthFile>,
 }
 
@@ -255,6 +260,7 @@ impl Backend {
             attached,
             mut planned,
             restore_points,
+            restore_points_by_default,
             checkpoint_every,
             memory,
         } = cfg;
@@ -327,6 +333,9 @@ impl Backend {
             let source = match name {
                 "regulator" => "--regulator",
                 "sched_policy" => "--sched-policy",
+                "spill_snapshots" if restore_points_by_default => {
+                    "on by default with --prefix dag, beside --run-dir"
+                }
                 "spill_snapshots" => "--restore-points",
                 "width_seeds" => "--width-costs: the file as read at start",
                 _ => "the scheduler configuration",
@@ -377,6 +386,7 @@ impl Backend {
             record: None,
         };
         let typed = sends_spans(sched.prefix_cache, sched.prefix_index, sched.piece_tokens);
+        let own_restore = restore_points.clone().filter(|_| restore_points_by_default);
         let salt = identity.digest().0.to_vec();
         let identity_digest = identity.digest();
         let service = Service::spawn_with(
@@ -431,6 +441,7 @@ impl Backend {
                 stop: Some(stop),
                 bridge: Some(bridge),
                 run_dir: run_dir.to_path_buf(),
+                own_restore,
                 width_file,
             },
             engine,
@@ -467,9 +478,17 @@ impl Backend {
                 "",
             ));
         };
-        match tokio::task::spawn_blocking(move || service.shutdown(ShutdownMode::Drain, Some(&dir)))
-            .await
-        {
+        let own_restore = self.own_restore.take();
+        let end = move || {
+            let end = service.shutdown(ShutdownMode::Drain, Some(&dir));
+            // The run's record stands without it, so one that stays is said
+            // and fails nothing.
+            if let Some(Err(e)) = own_restore.map(|d| om_drive::restore::remove_folder(&d)) {
+                eprintln!("om-server: the run's restore points stay: {e}");
+            }
+            end
+        };
+        match tokio::task::spawn_blocking(end).await {
             Ok(end) => end,
             Err(e) => Err(refuse(
                 "server.backend",
