@@ -273,7 +273,9 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # synced names (record_file.rs), and about 350 lines for tests. The count is 27,134.
 # 27200 -> 27300 the same day: unit tests of six private planning rules in mlx.rs whose planted faults passed unnoticed.
 [om-server]
-src_lines = 27300
+# 27300 -> 27500 with packet SSD-ON (ONE_MIND.md §3.4.5.6), 2026-12-29: the default folder of restore points, how it is turned
+# off and its end with the run, half of it a test. The count is 27,385.
+src_lines = 27500
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
