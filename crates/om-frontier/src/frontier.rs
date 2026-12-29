@@ -18,8 +18,8 @@
 //! the start. A kill inside an append can leave a frame cut short, which
 //! opening the log refuses (see [`crate::log`]). A merge is the one step that
 //! changes the target before its entry is written; its `MergeIntent` entry is
-//! written first, and a resumed run restores the target from the intent's
-//! snapshot before it redoes the merge.
+//! written first, and a resumed run puts the intent's snapshot back before it
+//! writes the reviewed change again.
 //!
 //! # Rulings recorded here (each is reversible; none is the owner's)
 //!
@@ -42,6 +42,12 @@
 //! - A port error other than the reviewer's is returned to the caller as is,
 //!   with nothing logged for the step; the run resumes from the log. A stage
 //!   port that errs leaves its changes to the target in place.
+//! - The merge writes the bytes the reviewer read. After an order's gates the
+//!   copy is read again, and a gate that changed a file that is not build
+//!   output ([`crate::tree::build_output`]) voids the order. Before the merge
+//!   the target is read again, and nothing is merged when it is not what the
+//!   copy was made from. A resumed merge refuses a path that is neither as
+//!   before nor as after.
 //! - Token and time budgets are checked before a stage attempt, a redesign, a
 //!   plan, an order and a new round (C98 a); a review has no check of its
 //!   own. 0 means unlimited and is recorded as such in `Open`.
@@ -50,7 +56,7 @@ use crate::codec::{refuse, sha};
 use crate::gates::{check_gates, check_readings, regressed, visible, visible_pass, GateRunner};
 use crate::log::{Blobs, FrontierLog};
 use crate::skills::SkillSet;
-use crate::tree::{self, LOOP_DIR};
+use crate::tree::{self, Tree, LOOP_DIR};
 use crate::types::*;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -601,6 +607,13 @@ pub fn run(
     ports: &mut dyn FrontierPorts,
     gates: &mut dyn GateRunner,
 ) -> Result<RunEnd, OmError> {
+    // The loop writes this name into every copy and takes it out again.
+    if target.join(CONTRACT_FILE).symlink_metadata().is_ok() {
+        return Err(refuse(
+            "the target has a file of the order contract's name",
+            CONTRACT_FILE,
+        ));
+    }
     let dir = loop_dir(target);
     fs::create_dir_all(&dir).map_err(|e| refuse("cannot create the loop folder", e))?;
     let blobs = Blobs::open(&dir)?;
@@ -736,8 +749,6 @@ fn step(
     }
     // A merge that was cut off: restore, then redo it.
     if let Some((round, order_id, snap, usage)) = &p.intent {
-        let snap_bytes = cx.blobs.get(snap)?;
-        tree::restore(&cx.target, &snap_bytes)?;
         let order = current_orders(cx, p)?
             .into_iter()
             .find(|o| &o.id == order_id)
@@ -839,7 +850,7 @@ fn step(
                 return cx.blocked(&decision).map(Some);
             }
             PlanAnswer::Orders { orders, usage } => {
-                let refused = check_plan(&orders, &prereg, &p.failed_signatures).err();
+                let refused = check_plan(&orders, &prereg, &p.failed_signatures, &cx.target).err();
                 let mut digests = Vec::new();
                 if refused.is_none() {
                     for o in &orders {
@@ -930,17 +941,22 @@ fn read_gates(
     Ok(out)
 }
 
-fn check_prereg(p: &Prereg) -> Result<(), String> {
+fn check_prereg(p: &Prereg, target: &Path) -> Result<(), String> {
     if p.scope.is_empty() {
         return Err("the scope names no path".into());
     }
     for s in &p.scope {
         tree::check_scope_path(s)?;
     }
-    check_gates(&p.gates, &p.scope, true)
+    check_gates(&p.gates, &p.scope, target, true)
 }
 
-fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<(), String> {
+fn check_plan(
+    orders: &[Order],
+    prereg: &Prereg,
+    failed: &[Digest32],
+    target: &Path,
+) -> Result<(), String> {
     if orders.is_empty() || orders.len() > MAX_ORDERS {
         return Err(format!(
             "a plan holds 1 to {MAX_ORDERS} orders, not {}",
@@ -980,12 +996,10 @@ fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<
         if failed.contains(&o.signature()) {
             return Err(format!("order `{id}` repeats an order that failed before"));
         }
-        check_gates(&o.gates, &o.allowed_paths, false)?;
+        check_gates(&o.gates, &o.allowed_paths, target, false)?;
     }
     Ok(())
 }
-
-type TargetTree = std::collections::BTreeMap<String, Vec<u8>>;
 
 fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Result<Option<Vec<u8>>, OmError> {
     let s = &p.stages[stage as usize];
@@ -1009,28 +1023,14 @@ fn approved_stage_documents(
     Ok(approved)
 }
 
-fn read_target_and_snapshot(cx: &Ctx) -> Result<(TargetTree, Vec<u8>), OmError> {
-    let before = tree::read_tree(&cx.target)?;
-    let all: Vec<String> = before.keys().cloned().collect();
-    let snap = tree::snapshot(&cx.target, &all)?;
-    Ok((before, snap))
-}
-
-fn restore_target_if_changed(
-    cx: &Ctx,
-    before: &TargetTree,
-    after: &TargetTree,
-    snap: &[u8],
-) -> Result<bool, OmError> {
-    let target_changed = !tree::changed_paths(before, after).is_empty();
-    if target_changed {
-        // Put the target back exactly: files from the snapshot, extra files removed.
-        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
-            let _ = fs::remove_file(cx.target.join(extra));
-        }
-        tree::restore(&cx.target, snap)?;
+/// Put the target back as it was `before` a stage seat ran, if the seat
+/// changed it.
+fn restore_target_if_changed(cx: &Ctx, before: &Tree) -> Result<bool, OmError> {
+    let changed = tree::changed_paths(before, &tree::read_tree(&cx.target)?);
+    if !changed.is_empty() {
+        tree::restore(&cx.target, &tree::state(before, &changed))?;
     }
-    Ok(target_changed)
+    Ok(!changed.is_empty())
 }
 
 fn stage_check(
@@ -1063,7 +1063,7 @@ fn stage_check(
     {
         StageCheck::DocumentShort(text.len() as u64)
     } else if stage == Stage::Preregistration {
-        match prereg.as_ref().map(check_prereg) {
+        match prereg.as_ref().map(|p| check_prereg(p, &cx.target)) {
             None => StageCheck::PreregInvalid(
                 cx.blobs
                     .put(b"the preregistration stage gave no typed preregistration")?,
@@ -1086,7 +1086,7 @@ fn stage_attempt(
 ) -> Result<(), OmError> {
     let feedback = stage_feedback(cx, p, stage)?;
     let approved = approved_stage_documents(cx, p, stage)?;
-    let (before, snap) = read_target_and_snapshot(cx)?;
+    let before = tree::read_tree(&cx.target)?;
     let req = StageRequest {
         stage,
         attempt,
@@ -1097,8 +1097,7 @@ fn stage_attempt(
         target: &cx.target,
     };
     let answer = ports.stage(&req)?;
-    let after = tree::read_tree(&cx.target)?;
-    let target_changed = restore_target_if_changed(cx, &before, &after, &snap)?;
+    let target_changed = restore_target_if_changed(cx, &before)?;
     let (document, sources, usage, check, typed) = match answer {
         StageAnswer::Blocked { decision, usage } => {
             let d = cx.blobs.put(&decision)?;
@@ -1279,10 +1278,27 @@ fn run_order(
         done(cx, OrderVerdict::GateFailed(name), usage, order_readings)?;
         return Ok(None);
     }
+    // The gates ran in the copy, so it is read again: the reviewer and the
+    // merge take the worker's bytes, and a gate that changed any file but
+    // build output voids the order.
+    let mut gated = tree::read_tree(&copy)?;
+    let contract_after = gated.remove(CONTRACT_FILE).map(|f| sha(&f.bytes));
+    if contract_after != Some(contract_digest) {
+        done(cx, OrderVerdict::VoidContract, usage, order_readings)?;
+        return Ok(None);
+    }
+    let mut written = tree::changed_paths(&after, &gated);
+    written.retain(|p| !tree::build_output(p));
+    drop(gated);
+    if !written.is_empty() {
+        let d = cx.blobs.put(written.join("\n").as_bytes())?;
+        done(cx, OrderVerdict::VoidPaths(d), usage, order_readings)?;
+        return Ok(None);
+    }
     let prereg_text = fs::read(cx.dir.join(Stage::Preregistration.document())).unwrap_or_default();
     let changes: Vec<(String, Option<Vec<u8>>)> = changed
         .iter()
-        .map(|c| (c.clone(), after.get(c).cloned()))
+        .map(|c| (c.clone(), after.get(c).map(|f| f.bytes.clone())))
         .collect();
     let review = ports.review(&ReviewRequest {
         contract: &contract,
@@ -1312,8 +1328,22 @@ fn run_order(
         done(cx, OrderVerdict::Rejected(d), usage, order_readings)?;
         return Ok(None);
     }
-    let snap = tree::snapshot(&cx.target, &changed)?;
-    let sd = cx.blobs.put(&snap)?;
+    // Someone else may have written to the target while the order ran. Then
+    // the reviewed change is not a change of what is there now.
+    let mut moved = tree::changed_paths(&base, &tree::read_tree(&cx.target)?);
+    moved.retain(|p| !tree::build_output(p));
+    if !moved.is_empty() {
+        return Err(refuse(
+            "the target changed under an order; nothing was merged",
+            moved.join(", "),
+        ));
+    }
+    let sd = cx.blobs.put(&tree::state(&base, &changed))?;
+    let reviewed = cx.blobs.put(&tree::state(&after, &changed))?;
+    crate::log::write_replace(
+        &reviewed_path(cx, round, order),
+        crate::codec::hex(&reviewed).as_bytes(),
+    )?;
     cx.log.append(Event::MergeIntent {
         round,
         order: order.id.clone(),
@@ -1325,9 +1355,14 @@ fn run_order(
     Ok(None)
 }
 
-/// Apply the order's changed paths to the target, read the preregistered
-/// gates, keep or roll back (C96 a). Called right after the intent is logged,
-/// and again by a resumed run after it restored the intent's snapshot.
+/// Where the digest of the reviewed change waits for its merge.
+fn reviewed_path(cx: &Ctx, round: u32, order: &Order) -> PathBuf {
+    work_dir(cx, round, order).with_extension("reviewed")
+}
+
+/// Write the reviewed change into the target, read the preregistered gates,
+/// keep or roll back (C96 a). Called right after the intent is logged, and
+/// again by a resumed run.
 #[allow(clippy::too_many_arguments)]
 fn merge(
     cx: &mut Ctx,
@@ -1340,21 +1375,40 @@ fn merge(
     gates: &mut dyn GateRunner,
 ) -> Result<(), OmError> {
     let copy = work_dir(cx, round, order);
-    if !copy.is_dir() {
-        return Err(refuse("a merge's order copy is missing", copy.display()));
-    }
-    let base = tree::read_tree(&cx.target)?;
-    let mut after = tree::read_tree(&copy)?;
-    after.remove(CONTRACT_FILE);
-    let changed = tree::changed_paths(&base, &after);
     let contract_digest = sha(&fs::read(copy.join(CONTRACT_FILE))
         .map_err(|e| refuse("a cut-off merge lost its contract", e))?);
-    tree::apply_paths(&copy, &cx.target, &changed)?;
+    let pointer = reviewed_path(cx, round, order);
+    let digest = fs::read_to_string(&pointer)
+        .ok()
+        .and_then(|t| om_ir::digest::unhex(&t))
+        .ok_or_else(|| refuse("a merge's reviewed change is missing", pointer.display()))?;
+    let new = cx.blobs.get(&Digest32(digest))?;
+    let old = cx.blobs.get(&snap)?;
+    // A merge that was cut off left each of its paths as before or as after.
+    let now = tree::read_tree(&cx.target)?;
+    for ((p, before), (_, after)) in tree::read_state(&old)?
+        .into_iter()
+        .zip(tree::read_state(&new)?)
+    {
+        let here = now.get(&p);
+        // A write that was cut off leaves the head of what it was writing.
+        let torn = here.is_some_and(|h| {
+            [&before, &after]
+                .into_iter()
+                .flatten()
+                .any(|f| f.bytes.starts_with(&h.bytes))
+        });
+        if here != before.as_ref() && here != after.as_ref() && !torn && !tree::build_output(&p) {
+            return Err(refuse("the target changed under a cut-off merge", p));
+        }
+    }
+    tree::restore(&cx.target, &old)?;
+    tree::restore(&cx.target, &new)?;
     let now = read_gates(gates, &prereg.gates, &cx.target)?;
     let baseline = p.baseline.clone().unwrap_or_default();
     let verdict = match regressed(&p.reference, &now, &baseline) {
         Some(why) => {
-            tree::restore(&cx.target, &cx.blobs.get(&snap)?)?;
+            tree::restore(&cx.target, &old)?;
             OrderVerdict::RolledBack(cx.blobs.put(why.as_bytes())?)
         }
         None => OrderVerdict::Kept,
@@ -1369,5 +1423,6 @@ fn merge(
         readings: now,
     })?;
     let _ = fs::remove_dir_all(&copy);
+    let _ = fs::remove_file(&pointer);
     Ok(())
 }

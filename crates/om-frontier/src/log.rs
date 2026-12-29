@@ -154,6 +154,12 @@ impl FrontierLog {
         }
         let bytes = fs::read(&lp).map_err(|e| refuse("cannot read the log", e))?;
         let mut frames = decode_frames(&bytes)?;
+        // `create` died before the first `HEAD`: nothing was done under this
+        // log, so it is made again.
+        if !Self::head_path(dir).exists() && frames.len() <= 1 {
+            fs::remove_file(&lp).map_err(|e| refuse("cannot remove a log never begun", e))?;
+            return Ok(None);
+        }
         let head_text =
             fs::read_to_string(Self::head_path(dir)).map_err(|e| refuse("cannot read HEAD", e))?;
         let head = parse_hex(&head_text)

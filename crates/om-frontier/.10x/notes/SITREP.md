@@ -18,7 +18,7 @@ Each finding below was run, in a scratch test built from the helpers of `tests/f
 | FR-1 | high | An order gate that writes into the copy gets its writes merged, unchecked and unreviewed. An order allowed `src/score` only, with the gate `sh -c 'echo echo score=99 > checks/score.sh'`: the verdict was `Kept` and the target's `checks/score.sh` now prints 99, so the preregistered score gate reads it. The snapshot for rollback does not hold the file either. | The path check and the reviewer's changes are taken before the order's gates run; `merge` reads the copy again and applies every difference |
 | FR-2 | high | A file the target gains or changes while an order is worked is deleted or put back, with no word. A file `notes.txt` and an edit to `checks/nonempty.sh`, both made in the target during `work`: after the merge `notes.txt` is gone and the edit is undone. Not in the rollback snapshot. | `merge` diffs the target as it is now against the copy made at the start |
 | FR-3 | medium | A worker that replaces a folder by a file stops the run for good. First run: `cannot write a file (src/d: Is a directory)`. Every later run: `cannot delete a file (Is a directory)`, with the log left at `MergeIntent` and the target half merged. | `apply_paths` and `restore` handle files only; `restore` calls `remove_file` on anything that exists |
-| FR-4 | medium | The executable bit is lost. A gate `./checks/tool` of the target passes in the target and fails in every order's copy. A worker's new executable arrives in the target with mode 644. | `read_tree` keeps bytes only |
+| FR-4 | medium | The executable bit is lost. A script `checks/tool` that a gate calls through a shell runs in the target and is refused in every order's copy. (A gate program must be an absolute path, so the first proof, a gate `./checks/tool`, failed for that reason too.) A worker's new executable arrives in the target with mode 644. | `read_tree` keeps bytes only |
 | FR-5 | low | A target that has its own `FRONTIER_CONTRACT.md` at the root: every order is `VoidPaths`. | The contract's file name is not reserved or refused at the start |
 | FR-6 | low | Two file names that are not UTF-8 (`src/n\xff`, `src/n\xfe`) become one key: one file is missing from the copy. | Lossy conversion of names |
 | FR-7 | low | The rule that a gate may not run a file the builders may change is passed by `checks/../src/x.sh`, `.//src/x.sh` and the absolute path of the same file. | `check_gates` strips a leading `./` and compares text |
@@ -31,3 +31,14 @@ Each finding below was run, in a scratch test built from the helpers of `tests/f
 **Kept.** `metric_value` drops values that are not finite. A cut frame is refused, as the module says. A blocked order stays blocked after a resume that lost the `Close` entry. A link made by a worker is refused.
 
 **For the owner.** (1) Fix the order runner now (FR-1, FR-2 and FR-3 lose or change the owner's files), or retire it now ahead of phase 4. Proposed: fix, small: merge exactly the reviewed bytes, and refuse the merge when the target changed under the order. (2) C91 compares with the latest kept readings, so a metric may fall by up to its noise at every merge without limit (read from `regressed` and the fold, not run). Keep as carried, or compare with the baseline as well.
+
+## After the fix
+
+FR-1 to FR-8 are fixed, each with a test in `tests/frontier.rs` that failed before. Predictions: A1 held (the earlier tests are unedited; their helpers gained two fields). A2 held: three runs, two of them killed and resumed, give the same log bytes. A3 failed in part: no log byte differs, but `codec.rs` loses 20 lines, not 40, because the reader has no byte string, bool or f64 of its own. A4 held: 414 MiB at the peak before; 312 MiB after.
+
+Limits left:
+- A change under `target/`, `node_modules/`, `__pycache__/` or `.pytest_cache/` neither voids an order nor stops a merge.
+- A gate word that holds a path inside a longer text, such as a line of shell, is not seen.
+- Over many merges a metric may fall by more than the baseline's noise (C91).
+- The target is read before the merge, not locked: a write between that read and the merge is not seen.
+- A log left at `MergeIntent` by the earlier build holds no reviewed change and is refused.

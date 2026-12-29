@@ -28,7 +28,7 @@ use crate::types::{Gate, GateEnd, GateReading};
 use om_harness::ir::harness::{Budget, Command, Ended};
 use om_harness::{Executor, ProcessConfig, ProcessExecutor};
 use om_ir::OmError;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// Most stdout bytes kept from one gate run; a gate that passes it ends
 /// `OutputLimit`, a fail.
@@ -173,6 +173,10 @@ pub fn visible(readings: &[GateReading]) -> Vec<GateReading> {
 /// with metric noise from `baseline` (C91). `None` when nothing regressed.
 /// The text names the gate and its values, so it is for the log and the
 /// owner; a model gets the text of the [`visible`] readings alone.
+///
+/// Limit: the reference is the last reading that was kept, so a metric may
+/// fall by up to the noise at every merge, and over many merges by far more
+/// than the noise.
 pub fn regressed(
     reference: &[GateReading],
     now: &[GateReading],
@@ -205,8 +209,17 @@ pub fn regressed(
 
 /// Checks of a gate list (C88): names valid and unique, a time limit on every
 /// gate, a `min` only beside a metric, no program or argument naming a path in
-/// `scope`, and at least one visible gate when `need_visible`.
-pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Result<(), String> {
+/// `scope`, and at least one visible gate when `need_visible`. A word is read
+/// as a path from `target`, in any spelling; a path written inside a longer
+/// word, such as a line of shell, is not seen.
+pub fn check_gates(
+    gates: &[Gate],
+    scope: &[Vec<u8>],
+    target: &Path,
+    need_visible: bool,
+) -> Result<(), String> {
+    let root = std::path::absolute(target).map_err(|e| format!("the target's path: {e}"))?;
+    let root = normal(&root);
     let mut seen: Vec<&[u8]> = Vec::new();
     for g in gates {
         if g.name.is_empty()
@@ -242,8 +255,11 @@ pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Res
         }
         for word in std::iter::once(&g.program).chain(g.args.iter()) {
             let w = String::from_utf8_lossy(word);
-            let w = w.trim_start_matches("./");
-            if crate::tree::path_allowed(w, scope) {
+            let named = normal(&root.join(&*w));
+            let Ok(inside) = named.strip_prefix(&root) else {
+                continue;
+            };
+            if crate::tree::path_allowed(&inside.to_string_lossy(), scope) {
                 return Err(format!(
                     "gate `{}` runs `{w}`, which the builders may change",
                     String::from_utf8_lossy(&g.name)
@@ -255,6 +271,21 @@ pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Res
         return Err("no gate is visible: at least one gate must not be a holdout".into());
     }
     Ok(())
+}
+
+/// `path` with its `.` and `..` parts worked out from the text alone.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Refuse a reading list whose names are not the gates' names in order.

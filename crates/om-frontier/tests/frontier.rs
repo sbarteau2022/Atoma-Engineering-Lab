@@ -158,6 +158,10 @@ struct Peer {
     gates_shown: Vec<Vec<Vec<u8>>>,
     /// Seen by the redesigner.
     lessons: Vec<Vec<u8>>,
+    /// Done in the copy by the first worker that runs.
+    hook: Option<fn(&Path)>,
+    /// The paths every order allows.
+    allow: Vec<Vec<u8>>,
 }
 
 impl Peer {
@@ -176,6 +180,8 @@ impl Peer {
             feedback: Vec::new(),
             reports: Vec::new(),
             lessons: Vec::new(),
+            hook: None,
+            allow: vec![b"src/score".to_vec()],
         }
     }
     fn trip(&mut self, seat: &'static str) -> Result<(), OmError> {
@@ -293,7 +299,7 @@ impl FrontierPorts for Peer {
             orders: vec![Order {
                 id: format!("o{}", req.round).into_bytes(),
                 objective: objective.into_bytes(),
-                allowed_paths: vec![b"src/score".to_vec()],
+                allowed_paths: self.allow.clone(),
                 gates: self.order_gates.clone(),
             }],
             usage: usage(),
@@ -307,6 +313,9 @@ impl FrontierPorts for Peer {
         self.contracts.push(req.contract.to_vec());
         self.gates_shown
             .push(req.order.gates.iter().map(|g| g.name.clone()).collect());
+        if let Some(h) = self.hook.take() {
+            h(copy)
+        }
         let w = self.work_of(req.round);
         match w {
             Work::Set(n) | Work::Tamper(n) | Work::Outside(n) => {
@@ -974,4 +983,174 @@ fn what_a_gate_leaves_running_ends_with_the_gate() {
     assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
     std::thread::sleep(std::time::Duration::from_millis(1_500));
     assert!(!dir.0.join("late.txt").exists());
+}
+
+/// A gate that runs one shell line.
+fn sh(cmd: &str) -> Gate {
+    let mut g = gate("g", "-c", None, None, false);
+    g.args.push(cmd.as_bytes().to_vec());
+    g
+}
+
+/// One round over a target.
+fn one_round(target: &Path, skills: &Path, peer: &mut Peer) -> Result<RunEnd, OmError> {
+    let mut set = SkillSet::new(vec![skills.to_path_buf()]);
+    let mut s = spec();
+    s.max_rounds = 1;
+    run(target, &s, &mut set, peer, &mut gates(target))
+}
+
+fn mode_of(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn set_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_file_an_order_gate_writes_is_not_merged() {
+    let (_r, target, skills) = world("gate-writes");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.order_gates = vec![sh("echo 'echo score=99' > checks/score.sh")];
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("checks/score.sh")).unwrap(),
+        SCORE_SH
+    );
+    assert_eq!(score(&target), "1");
+    assert!(matches!(
+        verdicts(&target)[..],
+        [OrderVerdict::VoidPaths { .. }]
+    ));
+}
+
+#[test]
+fn build_output_of_an_order_gate_is_not_merged_and_voids_nothing() {
+    let (_r, target, skills) = world("gate-builds");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.order_gates = vec![sh("mkdir -p target && echo object > target/x.o")];
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert!(matches!(verdicts(&target)[..], [OrderVerdict::Kept]));
+    assert!(!target.join("target/x.o").exists());
+}
+
+#[test]
+fn what_the_owner_writes_during_an_order_stays() {
+    let (_r, target, skills) = world("owner-writes");
+    fs::write(target.join("src/where"), target.to_str().unwrap()).unwrap();
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.hook = Some(|copy| {
+        let t = PathBuf::from(fs::read_to_string(copy.join("src/where")).unwrap());
+        fs::write(t.join("notes.txt"), "mine").unwrap();
+    });
+    let e = one_round(&target, &skills, &mut peer).unwrap_err();
+    assert!(e.to_string().contains("changed under an order"), "{e}");
+    assert_eq!(
+        fs::read_to_string(target.join("notes.txt")).unwrap(),
+        "mine"
+    );
+    assert_eq!(score(&target), "1");
+}
+
+#[test]
+fn the_executable_bit_goes_into_the_copy_and_comes_back() {
+    let (_r, target, skills) = world("exec");
+    fs::write(target.join("checks/tool"), "#!/bin/sh\nexit 0\n").unwrap();
+    set_executable(&target.join("checks/tool"));
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.order_gates = vec![sh("./checks/tool")];
+    peer.allow = vec![b"src".to_vec()];
+    peer.hook = Some(|copy| {
+        fs::write(copy.join("src/run.sh"), "#!/bin/sh\n").unwrap();
+        set_executable(&copy.join("src/run.sh"));
+    });
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert!(matches!(verdicts(&target)[..], [OrderVerdict::Kept]));
+    assert_eq!(mode_of(&target.join("src/run.sh")), 0o755);
+    assert_eq!(mode_of(&target.join("checks/tool")), 0o755);
+}
+
+#[test]
+fn a_folder_can_become_a_file_and_a_file_a_folder() {
+    let (_r, target, skills) = world("folder-to-file");
+    fs::create_dir_all(target.join("src/d")).unwrap();
+    fs::write(target.join("src/d/a"), "a").unwrap();
+    fs::write(target.join("src/f"), "f").unwrap();
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.allow = vec![b"src".to_vec()];
+    peer.hook = Some(|copy| {
+        fs::remove_dir_all(copy.join("src/d")).unwrap();
+        fs::write(copy.join("src/d"), "now a file").unwrap();
+        fs::remove_file(copy.join("src/f")).unwrap();
+        fs::create_dir(copy.join("src/f")).unwrap();
+        fs::write(copy.join("src/f/b"), "b").unwrap();
+    });
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("src/d")).unwrap(),
+        "now a file"
+    );
+    assert_eq!(fs::read_to_string(target.join("src/f/b")).unwrap(), "b");
+}
+
+#[test]
+fn a_target_with_a_file_of_the_contracts_name_is_refused_by_name() {
+    let (_r, target, skills) = world("contract-name");
+    fs::write(target.join(CONTRACT_FILE), "the project's own file\n").unwrap();
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    let e = one_round(&target, &skills, &mut peer).unwrap_err();
+    assert!(e.to_string().contains(CONTRACT_FILE), "{e}");
+}
+
+#[test]
+fn a_name_that_is_not_utf8_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_r, target, _skills) = world("not-utf8");
+    for (name, text) in [(&b"src/n\xff"[..], "one"), (b"src/n\xfe", "two")] {
+        fs::write(target.join(std::ffi::OsStr::from_bytes(name)), text).unwrap();
+    }
+    let e = om_frontier::tree::read_tree(&target).unwrap_err();
+    assert!(e.to_string().contains("not UTF-8"), "{e}");
+}
+
+#[test]
+fn a_gate_word_that_reaches_the_scope_by_another_spelling_is_refused() {
+    let scope = vec![b"src".to_vec()];
+    let root = Path::new("/work/t");
+    let reads = |word: &str| {
+        let g = gate("g", word, None, None, false);
+        om_frontier::gates::check_gates(&[g], &scope, root, true)
+    };
+    for word in [
+        "src/x.sh",
+        "./src/x.sh",
+        "checks/../src/x.sh",
+        ".//src/x.sh",
+        "src//x.sh",
+        "/work/t/src/x.sh",
+        "/work/t/checks/../src/x.sh",
+        "../t/src/x.sh",
+    ] {
+        assert!(reads(word).is_err(), "{word} was let through");
+    }
+    for word in ["checks/x.sh", "/usr/bin/x", "src/../checks/x.sh"] {
+        assert!(reads(word).is_ok(), "{word} was refused");
+    }
+}
+
+#[test]
+fn a_run_that_died_before_its_first_head_starts_again() {
+    let (_r, target, skills) = world("no-head");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.kill = Some("research");
+    one_round(&target, &skills, &mut peer).unwrap_err();
+    let open = events(&target)[0].clone();
+    fs::remove_dir_all(loop_dir(&target)).unwrap();
+    FrontierLog::create(&loop_dir(&target), open).unwrap();
+    fs::remove_file(FrontierLog::head_path(&loop_dir(&target))).unwrap();
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert_eq!(score(&target), "3");
 }
