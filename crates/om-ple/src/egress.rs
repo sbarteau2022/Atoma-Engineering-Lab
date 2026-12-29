@@ -528,7 +528,9 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let patience = LOOK_EVERY * 4;
         let server = std::thread::spawn(move || {
-            for quiet in [patience * 3, patience * 3 / 2] {
+            // The second connection waits to be taken while the first is
+            // still quiet: that wait counts too, so it ends well inside it.
+            for quiet in [patience * 2, patience * 3 / 2] {
                 let (mut s, _) = listener.accept().unwrap();
                 s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab")
                     .unwrap();
