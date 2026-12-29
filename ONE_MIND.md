@@ -6745,7 +6745,7 @@ Status: **DRAFT 2026-12-18**, written by packet B1-BATCH of brigade B1 (§8.4.15
 
 <!-- PREREG:PR-DECOUPLE-1:BEGIN -->
 
-Status: **DRAFT**, revision 2, written 2026-12-29 by the author of revision 1. Not frozen by its author. It answers the first freeze review (refused, D1 to D8 and N1 to N4). It covers stage (a) of packet T-6 on one teacher and nothing else. Stages (b) to (d), the second teacher and minted atoms are in PR-DECOUPLE-2, a draft that this freeze does not touch.
+Status: **FROZEN 2026-12-29** by the thread "Freeze the minting pilot's test rules", which wrote none of this block, `crates/om-ffread`, `scripts/t6` or the reads in `om_torus::ff_read`, at the commit that introduced this line and before any error of GATE-K, RANDOM-K or FEWER-BITS on a real state. Review in two rounds (`evidence/review/pr-decouple-1-freeze.txt`): round 1 at 5a08f5ce refused (D1 to D8, N1 to N4); round 2 at c9278306 found each answered and the rule, sampler, windows, byte table and run script as the text says. A result is this block's only if `score.txt` names the two weights digests above and the parts' receipts the source and tokenizer digests above. History before this line: DRAFT, revision 2, written 2026-12-29 by the author of revision 1. It answers the first freeze review (refused, D1 to D8 and N1 to N4). It covers stage (a) of packet T-6 on one teacher and nothing else. Stages (b) to (d), the second teacher and minted atoms are in PR-DECOUPLE-2, a draft that this freeze does not touch.
 
 **Question.** For each feed-forward block of the teacher: is there a number K of its own units, chosen per token by the block's own gate, whose sum reproduces the block's output within the bound while reading fewer bytes a token than the whole block?
 
