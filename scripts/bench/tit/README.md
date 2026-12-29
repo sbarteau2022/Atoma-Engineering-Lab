@@ -160,3 +160,5 @@ future observations. The first training timings overlap other workloads
 and must not be used for speed claims.
 
 See [dream replay and marginal routing](DREAM.md) for the offline confidence audit, replication and results.
+
+See [executable replay](REPLAY.md) for pinned Rust refactor trials and [tiled recall](../../../evidence/mem/well-probe/README.md) for the geometric index and held-out prefix benchmark.
