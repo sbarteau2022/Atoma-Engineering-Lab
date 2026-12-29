@@ -1,0 +1,204 @@
+
+8bit 512 read256: rounds 8, first token 534 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    0%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing        527.9 ms   99%  submit 0.1  wait 527.8
+  recording          4.6 ms    1%  record 4.6
+  not named          0.1 ms    0%
+
+8bit 512 kept: rounds 8, first token 47 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.1 ms    0%  sched 0.1  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         46.0 ms   98%  submit 0.0  wait 45.9
+  recording          0.6 ms    1%  record 0.6
+  not named          0.1 ms    0%
+
+8bit 512 ssd: rounds 8, first token 554 ms, saved before it 9, backlog 40 MiB
+  scheduling         0.5 ms    0%  sched 0.3  confirm 0.1  room 0.1
+  saving others    117.4 ms   21%  out-read-state 99.7  out-read-page 1.6  out-store 11.9
+  taking back       80.5 ms   15%  back-store 77.5  back-write 3.4
+  computing        380.6 ms   69%  submit 4.8  wait 376.0
+  recording          0.5 ms    0%  record 0.5
+  not named          0.2 ms    0%
+  in out-store: out-wait 8.5; in back-store: file 59.0, digest 17.6; the writer's own: write 162.0, digest 119.3; first token less saving others 451 ms (estimate)
+
+8bit 512 ssd-idle: rounds 8, first token 664 ms, saved before it 9, backlog 0 MiB
+  scheduling         0.5 ms    0%  sched 0.3  confirm 0.1  room 0.1
+  saving others    111.9 ms   17%  out-read-state 88.7  out-read-page 1.6  out-store 10.7
+  taking back      107.6 ms   16%  back-store 105.1  back-write 3.6
+  computing        430.8 ms   65%  submit 5.0  wait 425.0
+  recording          0.8 ms    0%  record 0.8
+  not named          0.2 ms    0%
+  in out-store: out-wait 5.4; in back-store: file 83.2, digest 18.4; the writer's own: write 212.0, digest 129.1; first token less saving others 533 ms (estimate)
+
+8bit 1024 read256: rounds 8, first token 995 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.3 ms    0%  sched 0.3  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing        986.4 ms   99%  submit 0.2  wait 986.3
+  recording          8.5 ms    1%  record 8.5
+  not named          0.1 ms    0%
+
+8bit 1024 kept: rounds 8, first token 42 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    0%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         41.5 ms   98%  submit 0.0  wait 41.5
+  recording          0.6 ms    1%  record 0.6
+  not named          0.0 ms    0%
+
+8bit 1024 ssd: rounds 8, first token 997 ms, saved before it 17, backlog 40 MiB
+  scheduling         0.8 ms    0%  sched 0.4  confirm 0.2  room 0.1
+  saving others    374.2 ms   38%  out-read-state 157.3  out-read-page 2.7  out-store 142.7
+  taking back      136.7 ms   14%  back-store 130.6  back-write 10.3
+  computing        431.1 ms   43%  submit 8.6  wait 421.1
+  recording          0.7 ms    0%  record 0.7
+  not named          0.4 ms    0%
+  in out-store: out-wait 138.1; in back-store: file 103.9, digest 21.9; the writer's own: write 400.2, digest 221.5; first token less saving others 594 ms (estimate)
+
+8bit 1024 ssd-idle: rounds 8, first token 919 ms, saved before it 17, backlog 0 MiB
+  scheduling         0.6 ms    0%  sched 0.3  confirm 0.1  room 0.1
+  saving others    397.5 ms   43%  out-read-state 171.9  out-read-page 2.5  out-store 244.1
+  taking back      106.8 ms   12%  back-store 98.9  back-write 10.3
+  computing        396.9 ms   43%  submit 8.4  wait 387.2
+  recording          0.7 ms    0%  record 0.7
+  not named          0.4 ms    0%
+  in out-store: out-wait 240.1; in back-store: file 74.5, digest 21.6; the writer's own: write 391.9, digest 219.4; first token less saving others 511 ms (estimate)
+
+8bit 2048 read256: rounds 8, first token 2016 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.8 ms    0%  sched 0.8  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing       1994.6 ms   99%  submit 0.4  wait 1994.2
+  recording         21.1 ms    1%  record 21.1
+  not named          0.3 ms    0%
+
+8bit 2048 kept: rounds 8, first token 52 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    0%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         51.1 ms   98%  submit 0.0  wait 51.1
+  recording          0.6 ms    1%  record 0.6
+  not named          0.1 ms    0%
+
+8bit 2048 ssd: rounds 8, first token 1937 ms, saved before it 33, backlog 40 MiB
+  scheduling         1.1 ms    0%  sched 0.6  confirm 0.3  room 0.2
+  saving others   1011.6 ms   52%  out-read-state 278.5  out-read-page 4.7  out-store 720.1
+  taking back      154.9 ms    8%  back-store 132.1  back-write 22.7
+  computing        789.8 ms   41%  submit 18.7  wait 768.1
+  recording          0.8 ms    0%  record 0.8
+  not named          0.6 ms    0%
+  in out-store: out-wait 712.5; in back-store: file 92.7, digest 29.6; the writer's own: write 892.1, digest 406.0; first token less saving others 955 ms (estimate)
+
+8bit 2048 ssd-idle: rounds 8, first token 1892 ms, saved before it 33, backlog 0 MiB
+  scheduling         1.6 ms    0%  sched 0.6  confirm 0.3  room 0.2
+  saving others    926.3 ms   49%  out-read-state 291.3  out-read-page 4.9  out-store 668.1
+  taking back      139.2 ms    7%  back-store 119.5  back-write 15.5
+  computing        749.8 ms   40%  submit 17.9  wait 724.2
+  recording          0.8 ms    0%  record 0.8
+  not named          0.8 ms    0%
+  in out-store: out-wait 660.3; in back-store: file 86.1, digest 30.6; the writer's own: write 778.8, digest 400.0; first token less saving others 890 ms (estimate)
+
+4bit 512 read256: rounds 8, first token 519 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    0%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing        513.6 ms   99%  submit 0.1  wait 513.5
+  recording          4.8 ms    1%  record 4.8
+  not named          0.0 ms    0%
+
+4bit 512 kept: rounds 8, first token 30 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.1 ms    0%  sched 0.1  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         29.7 ms   98%  submit 0.0  wait 29.6
+  recording          0.5 ms    2%  record 0.5
+  not named          0.0 ms    0%
+
+4bit 512 ssd: rounds 8, first token 595 ms, saved before it 9, backlog 40 MiB
+  scheduling         0.5 ms    0%  sched 0.2  confirm 0.1  room 0.1
+  saving others    100.0 ms   17%  out-read-state 89.2  out-read-page 1.7  out-store 10.2
+  taking back       65.1 ms   11%  back-store 63.3  back-write 3.4
+  computing        405.5 ms   68%  submit 4.8  wait 400.2
+  recording          0.6 ms    0%  record 0.6
+  not named          0.3 ms    0%
+  in out-store: out-wait 7.0; in back-store: file 41.2, digest 19.7; the writer's own: write 169.0, digest 120.9; first token less saving others 455 ms (estimate)
+
+4bit 512 ssd-idle: rounds 8, first token 668 ms, saved before it 9, backlog 0 MiB
+  scheduling         0.5 ms    0%  sched 0.2  confirm 0.1  room 0.2
+  saving others    101.4 ms   15%  out-read-state 78.6  out-read-page 1.6  out-store 4.9
+  taking back       61.8 ms    9%  back-store 59.6  back-write 4.2
+  computing        435.1 ms   65%  submit 4.5  wait 430.6
+  recording          0.7 ms    0%  record 0.7
+  not named          0.3 ms    0%
+  in out-store: out-wait 1.3; in back-store: file 36.2, digest 19.1; the writer's own: write 202.9, digest 115.4; first token less saving others 560 ms (estimate)
+
+4bit 1024 read256: rounds 8, first token 996 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    0%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing        986.6 ms   99%  submit 0.1  wait 986.5
+  recording          8.6 ms    1%  record 8.6
+  not named          0.1 ms    0%
+
+4bit 1024 kept: rounds 8, first token 38 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.1 ms    0%  sched 0.1  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         36.5 ms   97%  submit 0.0  wait 36.5
+  recording          0.6 ms    2%  record 0.6
+  not named          0.0 ms    0%
+
+4bit 1024 ssd: rounds 8, first token 892 ms, saved before it 17, backlog 40 MiB
+  scheduling         0.7 ms    0%  sched 0.3  confirm 0.2  room 0.2
+  saving others    388.6 ms   44%  out-read-state 107.5  out-read-page 2.8  out-store 258.8
+  taking back      117.2 ms   13%  back-store 109.4  back-write 11.6
+  computing        401.0 ms   45%  submit 9.0  wait 391.7
+  recording          0.6 ms    0%  record 0.6
+  not named          0.3 ms    0%
+  in out-store: out-wait 255.5; in back-store: file 85.8, digest 20.4; the writer's own: write 386.3, digest 211.5; first token less saving others 503 ms (estimate)
+
+4bit 1024 ssd-idle: rounds 8, first token 912 ms, saved before it 17, backlog 0 MiB
+  scheduling         0.7 ms    0%  sched 0.4  confirm 0.1  room 0.1
+  saving others    349.8 ms   38%  out-read-state 123.2  out-read-page 3.4  out-store 254.7
+  taking back      107.6 ms   12%  back-store 92.4  back-write 5.8
+  computing        403.3 ms   44%  submit 10.9  wait 393.3
+  recording          0.5 ms    0%  record 0.5
+  not named          0.3 ms    0%
+  in out-store: out-wait 249.0; in back-store: file 65.5, digest 21.0; the writer's own: write 354.1, digest 227.1; first token less saving others 566 ms (estimate)
+
+4bit 2048 read256: rounds 8, first token 2035 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.8 ms    0%  sched 0.8  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing       2013.6 ms   99%  submit 0.5  wait 2013.2
+  recording         19.9 ms    1%  record 19.9
+  not named          0.3 ms    0%
+
+4bit 2048 kept: rounds 8, first token 48 ms, saved before it 0, backlog 0 MiB
+  scheduling         0.2 ms    1%  sched 0.2  confirm 0.0  room 0.0
+  saving others      0.0 ms    0%  out-read-state 0.0  out-read-page 0.0  out-store 0.0
+  taking back        0.0 ms    0%  back-store 0.0  back-write 0.0
+  computing         47.2 ms   97%  submit 0.0  wait 47.1
+  recording          0.5 ms    1%  record 0.5
+  not named          0.1 ms    0%
+
+4bit 2048 ssd: rounds 8, first token 1967 ms, saved before it 33, backlog 40 MiB
+  scheduling         1.2 ms    0%  sched 0.6  confirm 0.4  room 0.2
+  saving others    956.9 ms   49%  out-read-state 262.8  out-read-page 3.8  out-store 687.3
+  taking back      169.3 ms    9%  back-store 152.8  back-write 12.0
+  computing        816.9 ms   42%  submit 18.2  wait 799.6
+  recording          0.9 ms    0%  record 0.9
+  not named          0.6 ms    0%
+  in out-store: out-wait 680.2; in back-store: file 113.2, digest 28.5; the writer's own: write 842.9, digest 379.7; first token less saving others 992 ms (estimate)
+
+4bit 2048 ssd-idle: rounds 8, first token 2027 ms, saved before it 33, backlog 0 MiB
+  scheduling         1.1 ms    0%  sched 0.5  confirm 0.3  room 0.2
+  saving others    994.0 ms   49%  out-read-state 252.8  out-read-page 3.8  out-store 751.1
+  taking back      135.4 ms    7%  back-store 112.5  back-write 14.3
+  computing        850.8 ms   42%  submit 20.2  wait 823.9
+  recording          0.9 ms    0%  record 0.9
+  not named          0.7 ms    0%
+  in out-store: out-wait 741.7; in back-store: file 76.2, digest 29.2; the writer's own: write 874.1, digest 376.5; first token less saving others 1003 ms (estimate)

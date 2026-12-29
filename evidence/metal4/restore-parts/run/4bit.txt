@@ -1,0 +1,1379 @@
+Current runner version: '2.338.2'
+##[group]Runner Image Provisioner
+Hosted Compute Agent
+Version: 20261207.648
+Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+Build Date: 2026-12-07T12:11:09Z
+Worker ID: {d82db959-a091-4ac6-9f5e-20d611d9c167}
+Region: westus
+Cloud: MacCloud
+##[endgroup]
+##[group]Operating System
+macOS
+27.0.1
+26A434
+##[endgroup]
+##[group]Runner Image
+Image: xcode-27-arm64
+Version: 20261216.0451.1
+Included Software: https://github.com/actions/runner-images/blob/xcode-27-arm64/20261216.0451/images/macos/xcode-27-arm64-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/xcode-27-arm64%2F20261216.0451
+##[endgroup]
+##[group]GITHUB_TOKEN Permissions
+Contents: read
+Metadata: read
+##[endgroup]
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+Download action repository 'actions/upload-artifact@v7' (SHA:cf430e030ddbb5b0abf93d22962f4752f3646cd9)
+Complete job name: Restore parts, 4bit (M1)
+##[group]Run actions/checkout@v7
+with:
+  fetch-depth: 0
+  repository: sbarteau2022/Atoma-Engineering-Lab
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+env:
+  MLX_METAL_GPU_ARCH: applegpu_g13g
+##[endgroup]
+Syncing repository: sbarteau2022/Atoma-Engineering-Lab
+##[group]Getting Git version info
+Working directory is '/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab'
+[command]/opt/homebrew/bin/git version
+git version 2.56.1
+##[endgroup]
+Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/18516cb7-22a2-444e-8b1b-824bd9ebbf31/.gitconfig'
+Temporarily overriding HOME='/Users/runner/work/_temp/18516cb7-22a2-444e-8b1b-824bd9ebbf31' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab
+Deleting the contents of '/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab'
+##[group]Determining repository object format
+Detected SHA-256 repository object format
+##[endgroup]
+##[group]Initializing the repository
+[command]/opt/homebrew/bin/git init --object-format=sha256 /Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git/
+[command]/opt/homebrew/bin/git remote add origin https://github.com/sbarteau2022/Atoma-Engineering-Lab
+##[endgroup]
+##[group]Disabling automatic garbage collection
+[command]/opt/homebrew/bin/git config --local gc.auto 0
+##[endgroup]
+##[group]Setting up auth
+Removing SSH command configuration
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+Removing HTTP extra header
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+Removing includeIf entries pointing to credentials config files
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+[command]/opt/homebrew/bin/git config --file /Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+[command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git.path /Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git/worktrees/*.path /Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+##[endgroup]
+##[group]Fetching the repository
+[command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+From https://github.com/sbarteau2022/Atoma-Engineering-Lab
+ * [new branch]        bench/atoma-gpu-width-abba -> origin/bench/atoma-gpu-width-abba
+ * [new branch]        claude/bugfix-frontier-1798240594 -> origin/claude/bugfix-frontier-1798240594
+ * [new branch]        claude/bugfix-harness-1798238120 -> origin/claude/bugfix-harness-1798238120
+ * [new branch]        claude/bugfix-harness-tail-1798250093 -> origin/claude/bugfix-harness-tail-1798250093
+ * [new branch]        claude/bugfix-mid-crates-1798239185 -> origin/claude/bugfix-mid-crates-1798239185
+ * [new branch]        claude/bugfix-sched-1798239636 -> origin/claude/bugfix-sched-1798239636
+ * [new branch]        claude/bugfix-small-crates-1798237743 -> origin/claude/bugfix-small-crates-1798237743
+ * [new branch]        claude/cert-probe-vm    -> origin/claude/cert-probe-vm
+ * [new branch]        claude/coord1-live-1797984451 -> origin/claude/coord1-live-1797984451
+ * [new branch]        claude/engine-step-delta -> origin/claude/engine-step-delta
+ * [new branch]        claude/gate-round-m1    -> origin/claude/gate-round-m1
+ * [new branch]        claude/gate-round-parity -> origin/claude/gate-round-parity
+ * [new branch]        claude/gdn-one-token    -> origin/claude/gdn-one-token
+ * [new branch]        claude/gpu-clock-m1     -> origin/claude/gpu-clock-m1
+ * [new branch]        claude/hash-share-m1    -> origin/claude/hash-share-m1
+ * [new branch]        claude/m1-runner-probe  -> origin/claude/m1-runner-probe
+ * [new branch]        claude/miss-cause       -> origin/claude/miss-cause
+ * [new branch]        claude/piece-parity-256 -> origin/claude/piece-parity-256
+ * [new branch]        claude/piece-parity-results -> origin/claude/piece-parity-results
+ * [new branch]        claude/ple-entry-clean-1798222008 -> origin/claude/ple-entry-clean-1798222008
+ * [new branch]        claude/prefill-pieces-512 -> origin/claude/prefill-pieces-512
+ * [new branch]        claude/prefix-bundle-challenger -> origin/claude/prefix-bundle-challenger
+ * [new branch]        claude/project-thread-0oow7h -> origin/claude/project-thread-0oow7h
+ * [new branch]        claude/project-thread-0xjo64 -> origin/claude/project-thread-0xjo64
+ * [new branch]        claude/project-thread-0xjo64-gap -> origin/claude/project-thread-0xjo64-gap
+ * [new branch]        claude/project-thread-308ntd -> origin/claude/project-thread-308ntd
+ * [new branch]        claude/project-thread-42a96l -> origin/claude/project-thread-42a96l
+ * [new branch]        claude/project-thread-441lx4 -> origin/claude/project-thread-441lx4
+ * [new branch]        claude/project-thread-4jqnzs -> origin/claude/project-thread-4jqnzs
+ * [new branch]        claude/project-thread-7psh64 -> origin/claude/project-thread-7psh64
+ * [new branch]        claude/project-thread-85ix06 -> origin/claude/project-thread-85ix06
+ * [new branch]        claude/project-thread-c5xh0d -> origin/claude/project-thread-c5xh0d
+ * [new branch]        claude/project-thread-cxm1ab -> origin/claude/project-thread-cxm1ab
+ * [new branch]        claude/project-thread-gs3phd -> origin/claude/project-thread-gs3phd
+ * [new branch]        claude/project-thread-h9rquv -> origin/claude/project-thread-h9rquv
+ * [new branch]        claude/project-thread-hvnjld -> origin/claude/project-thread-hvnjld
+ * [new branch]        claude/project-thread-j39gwa -> origin/claude/project-thread-j39gwa
+ * [new branch]        claude/project-thread-j41gva -> origin/claude/project-thread-j41gva
+ * [new branch]        claude/project-thread-lqvyhg -> origin/claude/project-thread-lqvyhg
+ * [new branch]        claude/project-thread-mc96ms -> origin/claude/project-thread-mc96ms
+ * [new branch]        claude/project-thread-mq3p1u -> origin/claude/project-thread-mq3p1u
+ * [new branch]        claude/project-thread-o2fx4p -> origin/claude/project-thread-o2fx4p
+ * [new branch]        claude/project-thread-pi18sr -> origin/claude/project-thread-pi18sr
+ * [new branch]        claude/project-thread-psstyb -> origin/claude/project-thread-psstyb
+ * [new branch]        claude/project-thread-qsktgr -> origin/claude/project-thread-qsktgr
+ * [new branch]        claude/project-thread-rajdi2 -> origin/claude/project-thread-rajdi2
+ * [new branch]        claude/project-thread-s9hoo6 -> origin/claude/project-thread-s9hoo6
+ * [new branch]        claude/project-thread-sea30y -> origin/claude/project-thread-sea30y
+ * [new branch]        claude/project-thread-shfniu -> origin/claude/project-thread-shfniu
+ * [new branch]        claude/project-thread-sz292f -> origin/claude/project-thread-sz292f
+ * [new branch]        claude/project-thread-tpfnin -> origin/claude/project-thread-tpfnin
+ * [new branch]        claude/project-thread-ulob10 -> origin/claude/project-thread-ulob10
+ * [new branch]        claude/project-thread-uuokev -> origin/claude/project-thread-uuokev
+ * [new branch]        claude/project-thread-vsifyu -> origin/claude/project-thread-vsifyu
+ * [new branch]        claude/project-thread-wv1pyo -> origin/claude/project-thread-wv1pyo
+ * [new branch]        claude/project-thread-xk6xsc -> origin/claude/project-thread-xk6xsc
+ * [new branch]        claude/project-thread-xzksn1 -> origin/claude/project-thread-xzksn1
+ * [new branch]        claude/project-thread-yebbp2 -> origin/claude/project-thread-yebbp2
+ * [new branch]        claude/project-thread-ysh38f -> origin/claude/project-thread-ysh38f
+ * [new branch]        claude/qmv-tile         -> origin/claude/qmv-tile
+ * [new branch]        claude/qmv-tile-kernel  -> origin/claude/qmv-tile-kernel
+ * [new branch]        claude/remove-unread-sandbox-copies -> origin/claude/remove-unread-sandbox-copies
+ * [new branch]        claude/restore-latency-m1 -> origin/claude/restore-latency-m1
+ * [new branch]        claude/spill-off-step   -> origin/claude/spill-off-step
+ * [new branch]        claude/spill-off-step-m1 -> origin/claude/spill-off-step-m1
+ * [new branch]        claude/ssd-restore-m1   -> origin/claude/ssd-restore-m1
+ * [new branch]        claude/step-delta-probe -> origin/claude/step-delta-probe
+ * [new branch]        claude/trim-redundant-code-u7y9ji -> origin/claude/trim-redundant-code-u7y9ji
+ * [new branch]        codex/om-coord-shared-name-rule -> origin/codex/om-coord-shared-name-rule
+ * [new branch]        codex/om-harness-model-shared-readers -> origin/codex/om-harness-model-shared-readers
+ * [new branch]        fixtures/qwen35-tokenizer -> origin/fixtures/qwen35-tokenizer
+ * [new branch]        main                    -> origin/main
+ * [new branch]        submit/block-1-conjunction-order -> origin/submit/block-1-conjunction-order
+ * [new branch]        submit/conv-windows-joined -> origin/submit/conv-windows-joined
+ * [new branch]        submit/docs-upkeep      -> origin/submit/docs-upkeep
+ * [new branch]        submit/docs-upkeep-2026-12-23 -> origin/submit/docs-upkeep-2026-12-23
+ * [new branch]        submit/docs-upkeep-2026-12-24 -> origin/submit/docs-upkeep-2026-12-24
+ * [new branch]        submit/docs-upkeep-2026-12-28 -> origin/submit/docs-upkeep-2026-12-28
+ * [new branch]        submit/flux-clk-1-instrument -> origin/submit/flux-clk-1-instrument
+ * [new branch]        submit/fork-1-r22       -> origin/submit/fork-1-r22
+ * [new branch]        submit/govern-2-handback -> origin/submit/govern-2-handback
+ * [new branch]        submit/harness-verification -> origin/submit/harness-verification
+ * [new branch]        submit/helix-0-stage-a  -> origin/submit/helix-0-stage-a
+ * [new branch]        submit/m1-ai1-2026-12-23 -> origin/submit/m1-ai1-2026-12-23
+ * [new branch]        submit/m1-att-2026-12-22 -> origin/submit/m1-att-2026-12-22
+ * [new branch]        submit/m1-cloud-throughput -> origin/submit/m1-cloud-throughput
+ * [new branch]        submit/m1-gdb-2026-12-22 -> origin/submit/m1-gdb-2026-12-22
+ * [new branch]        submit/m1-gpubusy-2026-12-22 -> origin/submit/m1-gpubusy-2026-12-22
+ * [new branch]        submit/m1-inf1d-2026-12-22 -> origin/submit/m1-inf1d-2026-12-22
+ * [new branch]        submit/m1-pb1-read-2026-12-27b -> origin/submit/m1-pb1-read-2026-12-27b
+ * [new branch]        submit/m1-pr170-2026-12-22 -> origin/submit/m1-pr170-2026-12-22
+ * [new branch]        submit/m1-recordcost-2026-12-22 -> origin/submit/m1-recordcost-2026-12-22
+ * [new branch]        submit/m1-res-2026-12-22 -> origin/submit/m1-res-2026-12-22
+ * [new branch]        submit/m1-rowsprof-2026-12-22 -> origin/submit/m1-rowsprof-2026-12-22
+ * [new branch]        submit/m1-share-2026-12-22 -> origin/submit/m1-share-2026-12-22
+ * [new branch]        submit/m1-step-ledger   -> origin/submit/m1-step-ledger
+ * [new branch]        submit/m1-ts1e-2026-12-22 -> origin/submit/m1-ts1e-2026-12-22
+ * [new branch]        submit/m1-unp-2026-12-22 -> origin/submit/m1-unp-2026-12-22
+ * [new branch]        submit/mac-baseline-red-2026-12-26 -> origin/submit/mac-baseline-red-2026-12-26
+ * [new branch]        submit/matrix-metal-splitkv-audit -> origin/submit/matrix-metal-splitkv-audit
+ * [new branch]        submit/metal-cloud-ci   -> origin/submit/metal-cloud-ci
+ * [new branch]        submit/metal-compile-ci -> origin/submit/metal-compile-ci
+ * [new branch]        submit/night-fixes-2026-12-23 -> origin/submit/night-fixes-2026-12-23
+ * [new branch]        submit/night-fixes-2026-12-24 -> origin/submit/night-fixes-2026-12-24
+ * [new branch]        submit/night-fixes-2026-12-25 -> origin/submit/night-fixes-2026-12-25
+ * [new branch]        submit/night-fixes-2026-12-26 -> origin/submit/night-fixes-2026-12-26
+ * [new branch]        submit/night-fixes-2026-12-28 -> origin/submit/night-fixes-2026-12-28
+ * [new branch]        submit/om-loop-workspace-jail -> origin/submit/om-loop-workspace-jail
+ * [new branch]        submit/piece-256-default -> origin/submit/piece-256-default
+ * [new branch]        submit/rows-and-page-refusals -> origin/submit/rows-and-page-refusals
+ * [new branch]        submit/sec-1-edge-auth  -> origin/submit/sec-1-edge-auth
+ * [new branch]        submit/serve-pieces-512 -> origin/submit/serve-pieces-512
+ * [new branch]        submit/tc-0-ff-read     -> origin/submit/tc-0-ff-read
+ * [new branch]        submit/two-plane-design-docs -> origin/submit/two-plane-design-docs
+ * [new branch]        submit/two-plane-tooling -> origin/submit/two-plane-tooling
+ * [new branch]        submit/why-1-bound-contract -> origin/submit/why-1-bound-contract
+ * [new branch]        submit/xport-0-transport-audit -> origin/submit/xport-0-transport-audit
+ * [new branch]        submit/xport-1-edge-limits -> origin/submit/xport-1-edge-limits
+[command]/opt/homebrew/bin/git branch --list --remote origin/claude/restore-latency-m1
+  origin/claude/restore-latency-m1
+[command]/opt/homebrew/bin/git rev-parse refs/remotes/origin/claude/restore-latency-m1
+95cf9da4d0391010a04c59f1be4ab6cadc2d1dd45ee07c8d1919175bf2109aef
+##[endgroup]
+##[group]Determining the checkout info
+##[endgroup]
+[command]/opt/homebrew/bin/git sparse-checkout disable
+[command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+##[group]Checking out the ref
+[command]/opt/homebrew/bin/git checkout --progress --force -B claude/restore-latency-m1 refs/remotes/origin/claude/restore-latency-m1
+Updating files:  51% (3909/7655)
+Updating files:  52% (3981/7655)
+Updating files:  53% (4058/7655)
+Updating files:  54% (4134/7655)
+Updating files:  55% (4211/7655)
+Updating files:  56% (4287/7655)
+Updating files:  57% (4364/7655)
+Updating files:  58% (4440/7655)
+Updating files:  59% (4517/7655)
+Updating files:  60% (4593/7655)
+Updating files:  61% (4670/7655)
+Updating files:  62% (4747/7655)
+Updating files:  63% (4823/7655)
+Updating files:  64% (4900/7655)
+Updating files:  65% (4976/7655)
+Updating files:  66% (5053/7655)
+Updating files:  67% (5129/7655)
+Updating files:  68% (5206/7655)
+Updating files:  69% (5282/7655)
+Updating files:  70% (5359/7655)
+Updating files:  71% (5436/7655)
+Updating files:  72% (5512/7655)
+Updating files:  73% (5589/7655)
+Updating files:  74% (5665/7655)
+Updating files:  75% (5742/7655)
+Updating files:  76% (5818/7655)
+Updating files:  77% (5895/7655)
+Updating files:  78% (5971/7655)
+Updating files:  79% (6048/7655)
+Updating files:  79% (6118/7655)
+Updating files:  80% (6124/7655)
+Updating files:  81% (6201/7655)
+Updating files:  82% (6278/7655)
+Updating files:  83% (6354/7655)
+Updating files:  84% (6431/7655)
+Updating files:  85% (6507/7655)
+Updating files:  86% (6584/7655)
+Updating files:  87% (6660/7655)
+Updating files:  88% (6737/7655)
+Updating files:  89% (6813/7655)
+Updating files:  90% (6890/7655)
+Updating files:  91% (6967/7655)
+Updating files:  92% (7043/7655)
+Updating files:  93% (7120/7655)
+Updating files:  94% (7196/7655)
+Updating files:  95% (7273/7655)
+Updating files:  96% (7349/7655)
+Updating files:  97% (7426/7655)
+Updating files:  98% (7502/7655)
+Updating files:  99% (7579/7655)
+Updating files: 100% (7655/7655)
+Updating files: 100% (7655/7655), done.
+Switched to a new branch 'claude/restore-latency-m1'
+branch 'claude/restore-latency-m1' set up to track 'origin/claude/restore-latency-m1'.
+##[endgroup]
+[command]/opt/homebrew/bin/git log -1 --format=%H
+95cf9da4d0391010a04c59f1be4ab6cadc2d1dd45ee07c8d1919175bf2109aef
+##[group]Run python3 -m venv "$RUNNER_TEMP/base/mlx-lm"
+[36;1mpython3 -m venv "$RUNNER_TEMP/base/mlx-lm"[0m
+[36;1mpy="$RUNNER_TEMP/base/mlx-lm/bin/python"[0m
+[36;1m"$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"[0m
+[36;1m"$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \[0m
+[36;1m  "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" "$REVISION"[0m
+[36;1mecho "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -[0m
+[36;1mroot=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')[0m
+[36;1mecho "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"[0m
+[36;1mmkdir -p "$RUNNER_TEMP/reuse"[0m
+[36;1m{ sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/reuse/machine.txt"[0m
+shell: /bin/bash -e {0}
+env:
+  MLX_METAL_GPU_ARCH: applegpu_g13g
+  WIDTH: 4bit
+  WEIGHTS: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+  REVISION: da28692b5f139cb0ec58a356b437486b7dac7462
+##[endgroup]
+
+[notice] A new release of pip is available: 26.3 -> 26.3.1
+[notice] To update, run: /Users/runner/work/_temp/base/mlx-lm/bin/python -m pip install --upgrade pip
+
+Fetching 12 files:   0%|          | 0/12 [00:00<?, ?it/s]
+Fetching 12 files:   8%|▊         | 1/12 [00:00<00:01,  5.72it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Fetching 12 files:  58%|█████▊    | 7/12 [00:00<00:00, 29.76it/s]
+Fetching 12 files:  92%|█████████▏| 11/12 [00:01<00:00,  9.61it/s]
+Fetching 12 files: 100%|██████████| 12/12 [00:05<00:00,  2.11it/s]
+/Users/runner/work/_temp/models/Qwen3.5-0.8B-4bit/model.safetensors: OK
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+##[group]Run cargo fetch --locked
+[36;1mcargo fetch --locked[0m
+shell: /bin/bash -e {0}
+env:
+  MLX_METAL_GPU_ARCH: applegpu_g13g
+  OM_MLX_ROOT: /Users/runner/work/_temp/base/mlx-lm/lib/python3.15/site-packages/mlx
+##[endgroup]
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded itoa v1.0.19
+  Downloaded idna_adapter v1.2.2
+  Downloaded crypto-common v0.1.7
+  Downloaded autocfg v1.5.2
+  Downloaded utf8_iter v1.1.0
+  Downloaded cpufeatures v0.2.17
+  Downloaded webpki-roots v0.26.11
+  Downloaded windows-result v0.4.1
+  Downloaded rand_core v0.6.4
+  Downloaded approx v0.5.1
+  Downloaded matchit v0.8.4
+  Downloaded version_check v0.9.5
+  Downloaded futures-macro v0.3.34
+  Downloaded windows-targets v0.52.6
+  Downloaded base64 v0.22.1
+  Downloaded chacha20 v0.10.2
+  Downloaded i_tree v0.18.0
+  Downloaded rstar v0.14.0
+  Downloaded iana-time-zone v0.1.65
+  Downloaded rstar v0.13.1
+  Downloaded spin v0.9.9
+  Downloaded atomic-polyfill v1.0.3
+  Downloaded rstar v0.9.3
+  Downloaded heapless v0.6.1
+  Downloaded anyhow v1.0.105
+  Downloaded zmij v1.0.23
+  Downloaded cfg-if v1.0.5
+  Downloaded percent-encoding v2.3.2
+  Downloaded zerofrom v0.1.8
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded yoke-derive v0.8.4
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded displaydoc v0.2.7
+  Downloaded potential_utf v0.1.6
+  Downloaded sha1 v0.10.7
+  Downloaded generic-array v0.14.7
+  Downloaded web-time v1.1.0
+  Downloaded wasm-bindgen-shared v0.2.130
+  Downloaded wasm-bindgen-macro v0.2.130
+  Downloaded pin-project-lite v0.2.19
+  Downloaded futures-task v0.3.34
+  Downloaded futures-sink v0.3.34
+  Downloaded futures-io v0.3.34
+  Downloaded futures-channel v0.3.34
+  Downloaded untrusted v0.9.0
+  Downloaded tower-layer v0.3.3
+  Downloaded tower v0.5.3
+  Downloaded tokio-stream v0.1.19
+  Downloaded pin-project v1.2.0
+  Downloaded pin-project-internal v1.2.0
+  Downloaded hyper-timeout v0.5.2
+  Downloaded rand v0.8.8
+  Downloaded rand_chacha v0.3.1
+  Downloaded borsh v1.9.0
+  Downloaded cfg_aliases v0.2.2
+  Downloaded borsh-derive v1.9.0
+  Downloaded proc-macro-crate v3.5.0
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded heapless v0.8.0
+  Downloaded i_key_sort v0.10.3
+  Downloaded hashbrown v0.12.3
+  Downloaded windows-implement v0.60.2
+  Downloaded iana-time-zone-haiku v0.1.2
+  Downloaded rustc_version v0.4.1
+  Downloaded hash32 v0.2.1
+  Downloaded rstar v0.8.4
+  Downloaded generic-array v0.13.3
+  Downloaded generic-array v0.12.4
+  Downloaded fuzzy-matcher v0.3.7
+  Downloaded unicode-ident v1.0.27
+  Downloaded quote v1.0.47
+  Downloaded proc-macro2 v1.0.107
+  Downloaded equivalent v1.0.3
+  Downloaded num-integer v0.1.47
+  Downloaded crc32fast v1.5.6
+  Downloaded utf_types v1.0.0
+  Downloaded smallvec v1.16.6
+  Downloaded zerovec-derive v0.11.7
+  Downloaded synstructure v0.14.0
+  Downloaded tinystr v0.8.5
+  Downloaded form_urlencoded v1.2.3
+  Downloaded thiserror-impl v2.0.21
+  Downloaded digest v0.10.7
+  Downloaded subtle v2.6.1
+  Downloaded zeroize v1.9.2
+  Downloaded zeroize_derive v1.5.0
+  Downloaded block-buffer v0.10.4
+  Downloaded rustversion v1.0.23
+  Downloaded slab v0.4.12
+  Downloaded futures-core v0.3.34
+  Downloaded webpki-roots v1.0.12
+  Downloaded mime v0.3.18
+  Downloaded axum-core v0.5.6
+  Downloaded async-trait v0.1.92
+  Downloaded tokio-tungstenite-wasm v0.9.0
+  Downloaded surrealdb-types-derive v4.1.2
+  Downloaded heck v0.5.0
+  Downloaded ulid v1.2.1
+  Downloaded semver v1.0.28
+  Downloaded rust_decimal v1.43.0
+  Downloaded toml_edit v0.25.22+spec-1.1.0
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded sif-itree v0.4.1
+  Downloaded hash32 v0.3.1
+  Downloaded byteorder v1.5.1
+  Downloaded rand_pcg v0.10.3
+  Downloaded cpufeatures v0.3.2
+  Downloaded cipher v0.5.3
+  Downloaded inout v0.2.6
+  Downloaded crypto-common v0.2.2
+  Downloaded block-buffer v0.12.3
+  Downloaded i_shape v1.18.0
+  Downloaded i_float v1.16.0
+  Downloaded geo-types v0.7.21
+  Downloaded ordered-float v5.5.1
+  Downloaded schemars v0.8.22
+  Downloaded schemars_derive v0.8.22
+  Downloaded serde_derive_internals v0.29.1
+  Downloaded dyn-clone v1.0.20
+  Downloaded windows-core v0.62.2
+  Downloaded windows-strings v0.5.1
+  Downloaded windows-interface v0.59.3
+  Downloaded android_system_properties v0.1.7
+  Downloaded bytemuck v1.25.2
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded rstar v0.11.0
+  Downloaded critical-section v1.2.0
+  Downloaded rstar v0.10.0
+  Downloaded pdqselect v0.1.0
+  Downloaded hash32 v0.1.1
+  Downloaded as-slice v0.1.5
+  Downloaded float_next_after v2.0.0
+  Downloaded flatbuffers v25.12.19
+  Downloaded num-iter v0.1.46
+  Downloaded rfc6979 v0.4.0
+  Downloaded thread_local v1.1.10
+  Downloaded psl-types v2.0.11
+  Downloaded serde_core v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded foldhash v0.2.0
+  Downloaded tungstenite v0.29.0
+  Downloaded yoke v0.8.4
+  Downloaded icu_provider v2.4.0
+  Downloaded writeable v0.6.4
+  Downloaded icu_locale_core v2.4.0
+  Downloaded litemap v0.8.3
+  Downloaded thiserror v2.0.21
+  Downloaded const-oid v0.9.6
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded tokio-tungstenite v0.29.0
+  Downloaded surrealdb-protocol v0.14.2
+  Downloaded arrayvec v0.7.9
+  Downloaded rstar v0.12.2
+  Downloaded rand v0.10.5
+  Downloaded hybrid-array v0.4.16
+  Downloaded geographiclib-rs v0.2.7
+  Downloaded indexmap v1.9.3
+  Downloaded heapless v0.7.17
+  Downloaded pkcs1 v0.7.5
+  Downloaded tempfile v3.27.0
+  Downloaded string_cache v0.11.0
+  Downloaded dtoa v1.0.11
+  Downloaded surrealdb-kvs-any v4.1.2
+  Downloaded surrealdb-kvs-surrealkv v4.1.2
+  Downloaded zstd v0.13.6
+  Downloaded zstd-safe v7.4.2
+  Downloaded xxhash-rust v0.8.21
+  Downloaded surrealkv-compat-v1 v0.2.4
+  Downloaded snap v1.1.2
+  Downloaded lz4_flex v0.12.3
+  Downloaded bytecheck v0.8.3
+  Downloaded serde v1.0.230
+  Downloaded indexmap v2.15.0
+  Downloaded allocator-api2 v0.2.22
+  Downloaded num-traits v0.2.19
+  Downloaded num-bigint v0.4.8
+  Downloaded url v2.5.9
+  Downloaded zerotrie v0.2.5
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded typenum v1.20.1
+  Downloaded wasm-bindgen v0.2.130
+  Downloaded bumpalo v3.20.4
+  Downloaded rustls-webpki v0.103.17
+  Downloaded windows_aarch64_gnullvm v0.52.6
+  Downloaded axum v0.8.9
+  Downloaded winnow v1.0.5
+  Downloaded geo v0.33.1
+  Downloaded i_overlay v4.5.2
+  Downloaded heapless v0.9.4
+  Downloaded p256 v0.13.2
+  Downloaded ed25519-dalek v2.2.0
+  Downloaded webpki-root-certs v1.0.12
+  Downloaded addr v0.15.6
+  Downloaded either v1.19.0
+  Downloaded rawpointer v0.2.1
+  Downloaded strum v0.28.0
+  Downloaded rkyv_derive v0.8.18
+  Downloaded rend v0.5.4
+  Downloaded simdutf8 v0.1.5
+  Downloaded rancor v0.1.3
+  Downloaded ptr_meta v0.3.2
+  Downloaded ptr_meta_derive v0.3.2
+  Downloaded bytecheck_derive v0.8.3
+  Downloaded munge v0.4.7
+  Downloaded munge_macro v0.4.7
+  Downloaded memmap2 v0.9.12
+  Downloaded glob v0.3.4
+  Downloaded encoding_rs_io v0.1.8
+  Downloaded multiversion_no_op v1.0.0
+  Downloaded core_detect v1.0.0
+  Downloaded ryu v1.0.23
+  Downloaded csv-core v0.1.13
+  Downloaded crawdad v0.4.1
+  Downloaded dashmap v6.2.1
+  Downloaded memchr v2.8.4
+  Downloaded idna v1.1.0
+  Downloaded icu_properties v2.4.0
+  Downloaded zerovec v0.11.9
+  Downloaded icu_collections v2.4.0
+  Downloaded wasm-bindgen-macro-support v0.2.130
+  Downloaded surrealdb-types v4.1.2
+  Downloaded robust v1.2.0
+  Downloaded chrono v0.4.46
+  Downloaded num-bigint-dig v0.8.6
+  Downloaded noisy_float v0.2.1
+  Downloaded portable-atomic-util v0.2.8
+  Downloaded num-complex v0.4.6
+  Downloaded strum_macros v0.28.0
+  Downloaded daachorse v5.1.0
+  Downloaded include-flate-codegen v0.3.5
+  Downloaded radium v0.7.0
+  Downloaded funty v2.0.0
+  Downloaded bincode v1.3.3
+  Downloaded tree-sitter-language v0.1.9
+  Downloaded jobserver v0.1.36
+  Downloaded rand_core v0.10.1
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded untrusted v0.7.1
+  Downloaded pkg-config v0.3.34
+  Downloaded dunce v1.0.5
+  Downloaded cmake v0.1.58
+  Downloaded log v0.4.35
+  Downloaded rand_core v0.9.5
+  Downloaded getrandom v0.3.4
+  Downloaded r-efi v5.3.0
+  Downloaded rand_chacha v0.9.0
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded httparse v1.10.1
+  Downloaded data-encoding v2.11.1
+  Downloaded rustls-native-certs v0.8.5
+  Downloaded security-framework-sys v2.17.0
+  Downloaded core-foundation v0.10.1
+  Downloaded schannel v0.1.31
+  Downloaded openssl-probe v0.2.2
+  Downloaded sha2 v0.10.9
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded fallible-iterator v0.3.0
+  Downloaded ts-rs-macros v12.0.1
+  Downloaded headers-core v0.3.0
+  Downloaded serde_json v1.0.157
+  Downloaded hashbrown v0.17.2
+  Downloaded libm v0.2.16
+  Downloaded icu_properties_data v2.4.0
+  Downloaded js-sys v0.3.107
+  Downloaded futures-util v0.3.34
+  Downloaded diskann-vector v0.61.0
+  Downloaded diskann-utils v0.61.0
+  Downloaded rayon-core v1.13.0
+  Downloaded ndarray-stats v0.7.0
+  Downloaded matrixmultiply v0.3.11
+  Downloaded lindera v6.2.0
+  Downloaded rkyv v0.8.18
+  Downloaded cedarwood v0.5.0
+  Downloaded bytecount v0.6.9
+  Downloaded blink-alloc v0.4.0
+  Downloaded allocator-api2 v0.4.0
+  Downloaded wyz v0.5.1
+  Downloaded bitpacking v0.9.3
+  Downloaded atomicwrites v0.4.4
+  Downloaded atomic_refcell v0.1.14
+  Downloaded streaming-iterator v0.1.9
+  Downloaded getrandom v0.2.17
+  Downloaded wasi v0.11.1+wasi-snapshot-preview1
+  Downloaded shlex v2.0.1
+  Downloaded getrandom v0.4.4
+  Downloaded r-efi v7.2.0
+  Downloaded once_cell v1.21.4
+  Downloaded rand v0.9.5
+  Downloaded wit-bindgen v0.57.1
+  Downloaded bytes v1.12.2
+  Downloaded security-framework v3.7.0
+  Downloaded core-foundation-sys v0.8.7
+  Downloaded bitflags v2.13.2
+  Downloaded ts-rs v12.0.1
+  Downloaded rustc-hash v2.1.5
+  Downloaded quinn-udp v0.5.16
+  Downloaded lru-slab v0.1.3
+  Downloaded mime_guess v2.0.5
+  Downloaded hyper-rustls v0.27.11
+  Downloaded parking_lot_core v0.10.0
+  Downloaded redox_syscall v0.9.5
+  Downloaded lock_api v0.5.0
+  Downloaded md-5 v0.11.0
+  Downloaded spin v0.10.1
+  Downloaded ext-sort v0.1.6
+  Downloaded rmp-serde v1.3.1
+  Downloaded syn v3.0.10
+  Downloaded itertools v0.13.0
+  Downloaded lindera-dictionary v6.2.0
+  Downloaded wasip2 v1.0.4+wasi-0.2.12
+  Downloaded zerocopy-derive v0.8.66
+  Downloaded http v1.6.0
+  Downloaded jni-sys v0.4.1
+  Downloaded parking_lot v0.13.0
+  Downloaded headers v0.4.2
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded pbkdf2 v0.12.2
+  Downloaded unicase v2.10.0
+  Downloaded windows-numerics v0.3.1
+  Downloaded windows-threading v0.2.1
+  Downloaded syn v2.0.119
+  Downloaded rayon v1.12.0
+  Downloaded portable-atomic v1.15.0
+  Downloaded irg-kvariants v0.1.1
+  Downloaded cc v1.14.0
+  Downloaded rusqlite v0.44.0
+  Downloaded vcpkg v0.2.15
+  Downloaded same-file v1.0.6
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded wasm-streams v0.5.0
+  Downloaded rustls-platform-verifier-android v0.2.0
+  Downloaded windows-link v0.100.0
+  Downloaded jni-sys-macros v0.4.1
+  Downloaded itertools v0.15.0
+  Downloaded surrealdb-rpc v4.1.2
+  Downloaded surrealdb-iam v4.1.2
+  Downloaded stringprep v0.1.5
+  Downloaded unicode-properties v0.1.5
+  Downloaded tinyvec v1.13.3
+  Downloaded unicode-bidi v0.3.18
+  Downloaded password-hash v0.5.0
+  Downloaded base64ct v1.8.3
+  Downloaded hmac v0.12.1
+  Downloaded argon2 v0.5.3
+  Downloaded blake2 v0.10.6
+  Downloaded surrealdb-common v4.1.2
+  Downloaded windows-future v0.3.2
+  Downloaded windows-collections v0.3.2
+  Downloaded ph v0.8.5
+  Downloaded dyn_size_of v0.4.5
+  Downloaded binout v0.3.2
+  Downloaded pastey v0.2.3
+  Downloaded macro_rules_attribute-proc_macro v0.2.3
+  Downloaded integer-encoding v4.1.0
+  Downloaded ndarray v0.17.2
+  Downloaded bitvec v1.1.1
+  Downloaded tree-sitter v0.27.3
+  Downloaded aws-lc-rs v1.20.0
+  Downloaded rustls-platform-verifier v0.7.1
+  Downloaded jni-macros v0.22.5
+  Downloaded quinn v0.11.12
+  Downloaded quick-xml v0.42.0
+  Downloaded float_next_after v1.0.0
+  Downloaded surrealdb-cbor v4.1.2
+  Downloaded crunchy v0.2.4
+  Downloaded castaway v0.2.4
+  Downloaded event-listener-strategy v0.5.4
+  Downloaded parking v2.2.1
+  Downloaded concurrent-queue v2.5.0
+  Downloaded unicode-normalization v0.1.26
+  Downloaded ntapi v0.4.3
+  Downloaded erased-serde v0.4.12
+  Downloaded self_cell v1.3.0
+  Downloaded quick_cache v0.7.0
+  Downloaded seedable_hash v0.1.7
+  Downloaded wyhash v0.5.0
+  Downloaded bitm v0.4.3
+  Downloaded aligned-vec v0.6.4
+  Downloaded equator v0.4.2
+  Downloaded equator-macro v0.4.2
+  Downloaded num-derive v0.5.1
+  Downloaded num-cmp v0.1.0
+  Downloaded murmur3_32 v0.1.0
+  Downloaded macro_rules_attribute v0.2.3
+  Downloaded lz4_flex v0.14.2
+  Downloaded fs_extra v1.3.0
+  Downloaded universal-hash v0.6.1
+  Downloaded scoped-tls v1.0.1
+  Downloaded windows-link v0.101.0
+  Downloaded ghash v0.6.0
+  Downloaded cpubits v0.1.1
+  Downloaded rustls v0.23.49
+  Downloaded windows_x86_64_gnullvm v0.52.6
+  Downloaded zerocopy v0.8.66
+  Downloaded reqwest v0.13.5
+  Downloaded tower-http v0.6.11
+  Downloaded quinn-proto v0.11.19
+  Downloaded revision-derive v0.30.0
+  Downloaded half v2.7.1
+  Downloaded rand_distr v0.5.1
+  Downloaded papaya v0.2.5
+  Downloaded seize v0.5.1
+  Downloaded async-channel v2.5.0
+  Downloaded event-listener v5.4.2
+  Downloaded objc2-core-foundation v0.3.2
+  Downloaded darling_macro v0.23.0
+  Downloaded ident_case v1.0.1
+  Downloaded tap v1.0.1
+  Downloaded readme-rustdocifier v0.1.1
+  Downloaded serde-value v0.7.0
+  Downloaded ordered-float v2.10.1
+  Downloaded rand_distr v0.6.0
+  Downloaded procfs v0.18.0
+  Downloaded cmov v0.5.4
+  Downloaded hmac v0.13.0
+  Downloaded poly1305 v0.9.1
+  Downloaded aead v0.6.1
+  Downloaded tracing-log v0.2.0
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded matchers v0.2.0
+  Downloaded polyval v0.7.3
+  Downloaded ctr v0.10.1
+  Downloaded pem-rfc7468 v0.7.0
+  Downloaded pkcs8 v0.10.2
+  Downloaded lazy_static v1.5.1
+  Downloaded pem v3.0.6
+  Downloaded primeorder v0.13.6
+  Downloaded sec1 v0.7.3
+  Downloaded base16ct v0.2.0
+  Downloaded icu_normalizer v2.4.0
+  Downloaded windows_i686_gnullvm v0.52.6
+  Downloaded rustix v0.38.44
+  Downloaded jni v0.22.5
+  Downloaded roaring v0.11.5
+  Downloaded regex-lite v0.1.9
+  Downloaded darling_core v0.23.0
+  Downloaded thread-priority v3.1.1
+  Downloaded tar v0.4.47
+  Downloaded filetime v0.2.30
+  Downloaded stumpalo v1.0.1
+  Downloaded serde_variant v0.1.3
+  Downloaded serde_cbor v0.11.2
+  Downloaded half v1.8.3
+  Downloaded serde-untagged v0.1.9
+  Downloaded typeid v1.0.3
+  Downloaded procfs-core v0.18.0
+  Downloaded nom v8.0.0
+  Downloaded io-uring v0.7.17
+  Downloaded geohash v0.13.2
+  Downloaded scrypt v0.11.0
+  Downloaded salsa20 v0.10.2
+  Downloaded cipher v0.4.4
+  Downloaded inout v0.1.4
+  Downloaded bcrypt v0.18.0
+  Downloaded blowfish v0.9.1
+  Downloaded maplit v1.0.2
+  Downloaded string_cache_codegen v0.11.2
+  Downloaded precomputed-hash v0.1.1
+  Downloaded new_debug_unreachable v1.0.6
+  Downloaded dtoa-short v0.3.5
+  Downloaded digest v0.11.3
+  Downloaded const-oid v0.10.3
+  Downloaded chacha20poly1305 v0.11.0
+  Downloaded loom v0.7.3
+  Downloaded sharded-slab v0.1.7
+  Downloaded generator v0.8.17
+  Downloaded elliptic-curve v0.13.8
+  Downloaded windows-link v0.2.1
+  Downloaded tokio-macros v2.7.2
+  Downloaded errno v0.3.15
+  Downloaded parking_lot v0.12.5
+  Downloaded redox_syscall v0.5.18
+  Downloaded fixedbitset v0.4.2
+  Downloaded rustc-demangle v0.1.28
+  Downloaded adler2 v2.0.1
+  Downloaded lock_api v0.4.14
+  Downloaded scopeguard v1.2.0
+  Downloaded hex v0.4.3
+  Downloaded diskann-wide v0.61.0
+  Downloaded simd_cesu8 v1.2.1
+  Downloaded nix v0.32.0
+  Downloaded revision v0.30.0
+  Downloaded regex v1.13.2
+  Downloaded sysinfo v0.39.6
+  Downloaded objc2-io-kit v0.3.2
+  Downloaded ammonia v4.2.6
+  Downloaded html5ever v0.40.1
+  Downloaded markup5ever v0.40.0
+  Downloaded web_atoms v0.3.0
+  Downloaded phf_codegen v0.14.0
+  Downloaded tendril v0.5.1
+  Downloaded cssparser v0.38.0
+  Downloaded twox-hash v2.1.5
+  Downloaded surrealkv-compat-rocksdb v0.2.4
+  Downloaded surrealkv-compat-indxdb v0.2.4
+  Downloaded sha2 v0.11.3
+  Downloaded ctutils v0.4.9
+  Downloaded hkdf v0.13.0
+  Downloaded aes-gcm v0.11.1
+  Downloaded deranged v0.5.9
+  Downloaded signature v2.2.0
+  Downloaded spki v0.7.3
+  Downloaded der v0.7.10
+  Downloaded socket2 v0.6.7
+  Downloaded signal-hook-registry v1.4.9
+  Downloaded parking_lot_core v0.9.12
+  Downloaded backtrace v0.3.77
+  Downloaded miniz_oxide v0.9.1
+  Downloaded addr2line v0.27.1
+  Downloaded mio v1.2.6
+  Downloaded unicode-normalization-alignments v0.1.12
+  Downloaded unicode-general-category v1.1.0
+  Downloaded encoding_rs v0.8.44
+  Downloaded artmap v0.6.0
+  Downloaded tracing-subscriber v0.3.24
+  Downloaded rsa v0.9.10
+  Downloaded p384 v0.13.1
+  Downloaded phf_codegen v0.13.1
+  Downloaded phf_generator v0.13.1
+  Downloaded include-flate v0.3.5
+  Downloaded include-flate-compress v0.3.5
+  Downloaded libflate_lz77 v2.3.0
+  Downloaded dary_heap v0.3.9
+  Downloaded adler32 v1.2.0
+  Downloaded env_logger v0.9.3
+  Downloaded boxcar v0.2.14
+  Downloaded zstd v0.14.5
+  Downloaded vaporetto v0.6.5
+  Downloaded daachorse v1.0.1
+  Downloaded validator v0.20.0
+  Downloaded validator_derive v0.20.1
+  Downloaded proc-macro-error3 v3.1.1
+  Downloaded proc-macro-error-attr3 v3.1.1
+  Downloaded darling v0.23.0
+  Downloaded fs4 v1.1.1
+  Downloaded fs-err v3.3.2
+  Downloaded env_logger v0.11.13
+  Downloaded jiff-static v1.1.1
+  Downloaded env_filter v2.1.0
+  Downloaded anstream v1.0.1
+  Downloaded utf8parse v0.2.2
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded atomic-waker v1.1.2
+  Downloaded libc v0.2.191
+  Downloaded windows_x86_64_msvc v0.52.6
+  Downloaded windows_x86_64_gnu v0.52.6
+  Downloaded windows_i686_msvc v0.52.6
+  Downloaded windows_i686_gnu v0.52.6
+  Downloaded windows_aarch64_msvc v0.52.6
+  Downloaded nix v0.31.4
+  Downloaded libflate v2.3.3
+  Downloaded no_std_io2 v0.9.4
+  Downloaded rle-decode-fast v1.0.3
+  Downloaded winapi-util v0.1.11
+  Downloaded symbolic_expressions v5.0.3
+  Downloaded symbol_table v0.4.0
+  Downloaded zstd-safe v8.4.0
+  Downloaded anstyle v1.0.15
+  Downloaded valuable v0.1.1
+  Downloaded tracing-attributes v0.1.32
+  Downloaded tower-service v0.3.3
+  Downloaded sync_wrapper v1.0.3
+  Downloaded ipnet v2.12.3
+  Downloaded want v0.3.2
+  Downloaded try-lock v0.2.5
+  Downloaded httpdate v1.0.3
+  Downloaded http-body v1.1.0
+  Downloaded fnv v1.0.7
+  Downloaded http-body-util v0.1.5
+  Downloaded path-clean v1.0.1
+  Downloaded num_cpus v1.17.0
+  Downloaded zstd-sys v2.2.0+zstd.1.6.0
+  Downloaded tree-sitter-cpp v0.23.4
+  Downloaded walkdir v2.5.1
+  Downloaded rmp v0.8.15
+  Downloaded egg v0.11.0
+  Downloaded thiserror v1.0.69
+  Downloaded thiserror-impl v1.0.69
+  Downloaded hashbrown v0.15.5
+  Downloaded foldhash v0.1.5
+  Downloaded quanta v0.12.6
+  Downloaded raw-cpuid v11.6.0
+  Downloaded jiff-core v1.1.1
+  Downloaded slice-group-by v0.3.1
+  Downloaded tokio-rustls v0.26.6
+  Downloaded tracing-core v0.1.37
+  Downloaded base64 v0.23.1
+  Downloaded fastrand v2.5.0
+  Downloaded surrealdb-cnf v4.1.2
+  Downloaded humantime v2.4.0
+  Downloaded surrealdb-engine-api v4.1.2
+  Downloaded surrealdb-strand v4.1.2
+  Downloaded hermit-abi v0.5.3
+  Downloaded colorchoice v1.0.6
+  Downloaded anstyle-wincon v3.0.12
+  Downloaded once_cell_polyfill v1.70.2
+  Downloaded anstyle-query v1.1.6
+  Downloaded anstyle-parse v1.0.1
+  Downloaded ecow v0.3.1
+  Downloaded duplicate v2.0.1
+  Downloaded docopt v1.1.1
+  Downloaded strsim v0.10.0
+  Downloaded crc32c v0.6.9
+  Downloaded core_affinity v0.8.3
+  Downloaded whatlang v0.18.0
+  Downloaded phf v0.13.1
+  Downloaded phf_shared v0.13.1
+  Downloaded siphasher v1.0.5
+  Downloaded surrealdb-observe v4.1.2
+  Downloaded byteslice v0.2.0
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded async-task v4.8.0
+  Downloaded surrealdb-keyspace-macro v4.1.2
+  Downloaded surrealdb-stored-derive v4.1.2
+  Downloaded object_store v0.14.3
+  Downloaded hyper-util v0.1.22
+  Downloaded futures-executor v0.3.34
+  Downloaded wasm-bindgen-futures v0.4.80
+  Downloaded surrealdb-parse-common v4.1.2
+  Downloaded logos v0.16.2
+  Downloaded logos-derive v0.16.2
+  Downloaded storekey-derive v0.11.0
+  Downloaded surrealdb-engine-local v4.1.2
+  Downloaded affinitypool v0.8.0
+  Downloaded curve25519-dalek-derive v0.1.1
+  Downloaded urlencoding v2.1.3
+  Downloaded trice v0.4.0
+  Downloaded md-5 v0.10.6
+  Downloaded constant_time_eq v0.6.2
+  Downloaded strsim v0.11.1
+  Downloaded tokio-util v0.7.20
+  Downloaded wasmtimer v0.4.6
+  Downloaded futures v0.3.34
+  Downloaded uuid v1.29.3
+  Downloaded logos-codegen v0.16.2
+  Downloaded surrealdb-collections v4.1.2
+  Downloaded storekey v0.11.0
+  Downloaded phf v0.14.0
+  Downloaded phf_shared v0.14.0
+  Downloaded phf_macros v0.14.0
+  Downloaded phf_generator v0.14.0
+  Downloaded surrealdb-kvs v4.1.2
+  Downloaded arc-swap v1.9.5
+  Downloaded dmp v0.2.3
+  Downloaded surrealdb-kvs-mem v4.1.2
+  Downloaded hyper v1.13.1
+  Downloaded lexicmp v0.2.0
+  Downloaded simple_asn1 v0.6.4
+  Downloaded time-core v0.1.9
+  Downloaded num-conv v0.2.2
+  Downloaded powerfmt v0.2.1
+  Downloaded group v0.13.0
+  Downloaded ecdsa v0.16.9
+  Downloaded ed25519 v2.2.3
+  Downloaded gimli v0.34.1
+  Downloaded h2 v0.4.21
+  Downloaded tonic v0.14.11
+  Downloaded time-macros v0.2.32
+  Downloaded ff v0.13.1
+  Downloaded virtue v0.0.18
+  Downloaded ring v0.17.14
+  Downloaded jieba-macros v0.10.4
+  Downloaded quick_cache v0.6.24
+  Downloaded ahash v0.8.17
+  Downloaded aes v0.9.4
+  Downloaded lz4 v1.28.1
+  Downloaded unty v0.0.4
+  Downloaded bincode_derive v2.0.1
+  Downloaded jsonwebtoken v11.1.0
+  Downloaded crypto-bigint v0.5.5
+  Downloaded crossbeam-queue v0.3.14
+  Downloaded slotmap v1.1.1
+  Downloaded aho-corasick v1.1.5
+  Downloaded surrealdb-runtime v4.1.2
+  Downloaded thin-vec v0.2.21
+  Downloaded csv v1.4.0
+  Downloaded bincode v2.0.1
+  Downloaded object v0.40.0
+  Downloaded hashbrown v0.16.1
+  Downloaded hkdf v0.12.4
+  Downloaded hashbrown v0.14.5
+  Downloaded deunicode v1.6.2
+  Downloaded blake3 v1.8.9
+  Downloaded surrealdb v4.1.2
+  Downloaded curve25519-dalek v4.1.3
+  Downloaded surrealdb-diskann v0.61.0
+  Downloaded regex-syntax v0.8.12
+  Downloaded time v0.3.55
+  Downloaded tokio v1.54.2
+  Downloaded tracing v0.1.44
+  Downloaded surrealmx v1.4.0
+  Downloaded rustix v1.1.6
+  Downloaded petgraph v0.6.5
+  Downloaded surrealdb-catalog v4.1.2
+  Downloaded surrealdb-parser-next v4.1.2
+  Downloaded lz4-sys v1.11.1+lz4-1.10.0
+  Downloaded fiat-crypto v0.2.9
+  Downloaded surrealdb-datastore v4.1.2
+  Downloaded crc-fast v1.10.0
+  Downloaded jiff v1.1.1
+  Downloaded regex-automata v0.4.19
+  Downloaded web-sys v0.3.107
+  Downloaded surrealdb-idx v4.1.2
+  Downloaded fst v0.4.7
+  Downloaded linux-raw-sys v0.4.15
+  Downloaded charabia v0.10.0
+  Downloaded surrealdb-expr v4.1.2
+  Downloaded rust-stemmers v1.2.0
+  Downloaded winapi v0.3.9
+  Downloaded windows-sys v0.52.0
+  Downloaded windows-sys v0.59.0
+  Downloaded surrealkv v1.4.0
+  Downloaded windows-sys v0.61.2
+  Downloaded qdrant-rust-stemmers v1.3.0
+  Downloaded libsqlite3-sys v0.41.0
+  Downloaded windows-sys v0.101.0
+  Downloaded qdrant-edge v0.9.0
+  Downloaded winapi-i686-pc-windows-gnu v0.4.0
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded winapi-x86_64-pc-windows-gnu v0.4.0
+  Downloaded jieba-rs v0.10.4
+  Downloaded surrealdb-core v4.1.2
+  Downloaded windows v0.62.2
+  Downloaded aws-lc-sys v0.48.0
+##[group]Run out="$RUNNER_TEMP/reuse"
+[36;1mout="$RUNNER_TEMP/reuse"[0m
+[36;1mexport OM_STEP_MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"[0m
+[36;1mexport OM_REUSE_ROUNDS="$(cut -d' ' -f1 evidence/metal4/restore-parts/rounds)"[0m
+[36;1mexport OM_REUSE_LENGTHS="$(cut -d' ' -f2- evidence/metal4/restore-parts/rounds)"[0m
+[36;1m{ git rev-parse HEAD; df -h "$TMPDIR"; } | tee "$out/commit.txt"[0m
+[36;1mcargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency \[0m
+[36;1m  reuse_and_restore -- --ignored --nocapture --test-threads=1 | tee -a "$out/run.txt"[0m
+[36;1mtest "$(grep -c REUSE-END "$out/run.txt")" = 1[0m
+shell: /bin/bash -e {0}
+env:
+  MLX_METAL_GPU_ARCH: applegpu_g13g
+  OM_MLX_ROOT: /Users/runner/work/_temp/base/mlx-lm/lib/python3.15/site-packages/mlx
+  WIDTH: 4bit
+  CARGO_TARGET_DIR: /Users/runner/work/_temp/target
+##[endgroup]
+95cf9da4d0391010a04c59f1be4ab6cadc2d1dd45ee07c8d1919175bf2109aef
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk2s5   190Gi   126Gi    40Gi    77%    1.6M  415M    0%   /System/Volumes/Data
+
+running 1 test
+
+REUSE length=512 round=0 arm=read256 first_ms=1072.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=0 arm=read256 first_ms=1072.0 unwritten=0 spilled_before_first=0 record=5.81/3 sched=0.18/7 submit=0.08/3 wait=1065.88/3
+REUSE length=512 round=0 arm=kept first_ms=66.2 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=0 arm=kept first_ms=66.2 unwritten=0 spilled_before_first=0 record=0.80/1 sched=0.11/3 submit=0.02/1 wait=65.25/1
+REUSE length=512 round=0 arm=ssd first_ms=494.5 hit=512 load_ms=9134.2 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=962.6 restore_ms=69.8 disk=860504064
+REPLAY length=512 Ok(56)
+PARTS length=512 round=0 arm=ssd first_ms=494.5 unwritten=41975808 spilled_before_first=9 back-digest=29.92/9 back-file=28.17/9 back-store=60.58/9 back-write=9.13/9 confirm=0.07/18 io=171.37/1 out-read-page=1.01/9 out-read-state=96.96/9 out-store=3.43/18 out-wait=1.10/18 record=0.49/1 room=0.08/1 sched=0.21/3 submit=5.13/1 w-digest=148.28/18 w-write=70.46/18 wait=317.18/1
+REUSE length=512 round=0 arm=ssd-idle first_ms=481.3 hit=512 load_ms=6312.0 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=399.3 restore_ms=108.3 disk=860504064
+PARTS length=512 round=0 arm=ssd-idle first_ms=481.3 unwritten=0 spilled_before_first=9 back-digest=15.75/9 back-file=85.51/9 back-store=103.02/9 back-write=5.28/9 confirm=0.07/18 io=225.66/1 out-read-page=1.31/9 out-read-state=113.55/9 out-store=2.23/18 out-wait=0.81/18 record=0.63/1 room=0.07/1 sched=0.28/3 submit=3.67/1 w-digest=101.64/18 w-write=121.71/18 wait=250.94/1
+REUSE length=512 round=1 arm=read256 first_ms=503.4 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=1 arm=read256 first_ms=503.4 unwritten=0 spilled_before_first=0 record=4.99/3 sched=0.15/7 submit=0.06/3 wait=498.19/3
+REUSE length=512 round=1 arm=ssd-idle first_ms=373.7 hit=512 load_ms=5335.8 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=368.4 restore_ms=40.7 disk=860504064
+PARTS length=512 round=1 arm=ssd-idle first_ms=373.7 unwritten=0 spilled_before_first=9 back-digest=17.84/9 back-file=18.33/9 back-store=37.49/9 back-write=3.19/9 confirm=0.07/18 io=102.44/1 out-read-page=1.57/9 out-read-state=50.36/9 out-store=9.52/18 out-wait=0.67/18 record=0.53/1 room=0.10/1 sched=0.22/3 submit=4.30/1 w-digest=110.63/18 w-write=52.16/18 wait=266.07/1
+REUSE length=512 round=1 arm=ssd first_ms=661.9 hit=512 load_ms=5960.1 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=484.8 restore_ms=80.1 disk=860504064
+PARTS length=512 round=1 arm=ssd first_ms=661.9 unwritten=41975808 spilled_before_first=9 back-digest=23.49/9 back-file=46.89/9 back-store=72.68/9 back-write=7.39/9 confirm=0.12/18 io=208.59/1 out-read-page=11.44/9 out-read-state=102.83/9 out-store=12.51/18 out-wait=9.50/18 record=0.50/1 room=1.41/1 sched=0.18/3 submit=5.01/1 w-digest=133.86/18 w-write=252.53/18 wait=446.11/1
+REUSE length=512 round=1 arm=kept first_ms=45.5 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=1 arm=kept first_ms=45.5 unwritten=0 spilled_before_first=0 record=0.73/1 sched=0.10/3 submit=0.02/1 wait=44.60/1
+REUSE length=512 round=2 arm=ssd first_ms=457.2 hit=512 load_ms=5568.5 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=469.7 restore_ms=57.1 disk=860504064
+PARTS length=512 round=2 arm=ssd first_ms=457.2 unwritten=41975808 spilled_before_first=9 back-digest=19.72/9 back-file=28.29/9 back-store=52.67/9 back-write=4.34/9 confirm=0.15/18 io=173.06/1 out-read-page=1.93/9 out-read-state=91.24/9 out-store=22.41/18 out-wait=19.54/18 record=0.69/1 room=0.18/1 sched=0.19/3 submit=5.34/1 w-digest=125.38/18 w-write=122.82/18 wait=277.76/1
+REUSE length=512 round=2 arm=ssd-idle first_ms=508.6 hit=512 load_ms=5366.3 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=303.5 restore_ms=69.2 disk=860504064
+PARTS length=512 round=2 arm=ssd-idle first_ms=508.6 unwritten=0 spilled_before_first=9 back-digest=20.15/9 back-file=42.60/9 back-store=66.08/9 back-write=3.09/9 confirm=0.09/18 io=167.51/1 out-read-page=2.58/9 out-read-state=91.17/9 out-store=4.18/18 out-wait=1.46/18 record=0.57/1 room=0.16/1 sched=0.42/3 submit=4.22/1 w-digest=122.06/18 w-write=237.03/18 wait=335.81/1
+REUSE length=512 round=2 arm=read256 first_ms=515.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=2 arm=read256 first_ms=515.0 unwritten=0 spilled_before_first=0 record=3.88/3 sched=0.14/7 submit=0.07/3 wait=510.89/3
+REUSE length=512 round=2 arm=kept first_ms=27.6 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=2 arm=kept first_ms=27.6 unwritten=0 spilled_before_first=0 record=0.46/1 sched=0.08/3 submit=0.02/1 wait=27.01/1
+REUSE length=512 round=3 arm=ssd first_ms=498.9 hit=512 load_ms=5917.9 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=568.0 restore_ms=72.6 disk=860504064
+PARTS length=512 round=3 arm=ssd first_ms=498.9 unwritten=41975808 spilled_before_first=9 back-digest=24.37/9 back-file=42.99/9 back-store=70.27/9 back-write=2.26/9 confirm=0.09/18 io=153.18/1 out-read-page=0.97/9 out-read-state=75.62/9 out-store=3.71/18 out-wait=1.59/18 record=0.81/1 room=0.09/1 sched=0.21/3 submit=4.32/1 w-digest=116.49/18 w-write=99.01/18 wait=340.29/1
+REUSE length=512 round=3 arm=kept first_ms=31.5 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=3 arm=kept first_ms=31.5 unwritten=0 spilled_before_first=0 record=0.43/1 sched=0.10/3 submit=0.03/1 wait=30.90/1
+REUSE length=512 round=3 arm=read256 first_ms=534.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=3 arm=read256 first_ms=534.0 unwritten=0 spilled_before_first=0 record=4.35/3 sched=0.18/7 submit=0.08/3 wait=529.31/3
+REUSE length=512 round=3 arm=ssd-idle first_ms=802.7 hit=512 load_ms=5844.9 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=569.5 restore_ms=168.3 disk=860504064
+PARTS length=512 round=3 arm=ssd-idle first_ms=802.7 unwritten=0 spilled_before_first=9 back-digest=20.64/9 back-file=136.10/9 back-store=159.44/9 back-write=8.79/9 confirm=0.27/18 io=312.21/1 out-read-page=1.72/9 out-read-state=136.54/9 out-store=5.06/18 out-wait=1.31/18 record=0.79/1 room=0.14/1 sched=0.26/3 submit=4.76/1 w-digest=128.80/18 w-write=230.66/18 wait=484.43/1
+REUSE length=512 round=4 arm=read256 first_ms=510.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=4 arm=read256 first_ms=510.3 unwritten=0 spilled_before_first=0 record=4.74/3 sched=0.20/7 submit=0.09/3 wait=505.17/3
+REUSE length=512 round=4 arm=kept first_ms=49.7 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=4 arm=kept first_ms=49.7 unwritten=0 spilled_before_first=0 record=0.53/1 sched=0.10/3 submit=0.03/1 wait=49.00/1
+REUSE length=512 round=4 arm=ssd first_ms=693.4 hit=512 load_ms=6241.9 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=452.4 restore_ms=168.6 disk=860504064
+PARTS length=512 round=4 arm=ssd first_ms=693.4 unwritten=41975808 spilled_before_first=9 back-digest=26.55/9 back-file=135.98/9 back-store=166.01/9 back-write=2.53/9 confirm=0.20/18 io=269.47/1 out-read-page=4.48/9 out-read-state=89.58/9 out-store=6.29/18 out-wait=2.08/18 record=0.76/1 room=0.13/1 sched=0.22/3 submit=4.46/1 w-digest=134.77/18 w-write=220.27/18 wait=418.28/1
+REUSE length=512 round=4 arm=ssd-idle first_ms=880.3 hit=512 load_ms=5978.6 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=577.2 restore_ms=44.0 disk=860504064
+PARTS length=512 round=4 arm=ssd-idle first_ms=880.3 unwritten=0 spilled_before_first=9 back-digest=18.11/9 back-file=18.75/9 back-store=38.71/9 back-write=5.28/9 confirm=0.06/18 io=159.19/1 out-read-page=2.19/9 out-read-state=108.06/9 out-store=4.70/18 out-wait=1.03/18 record=0.80/1 room=0.07/1 sched=0.35/3 submit=4.87/1 w-digest=113.81/18 w-write=175.22/18 wait=714.87/1
+REUSE length=512 round=5 arm=read256 first_ms=533.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=5 arm=read256 first_ms=533.3 unwritten=0 spilled_before_first=0 record=6.76/3 sched=0.22/7 submit=0.13/3 wait=526.11/3
+REUSE length=512 round=5 arm=ssd-idle first_ms=896.8 hit=512 load_ms=5990.7 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=449.6 restore_ms=202.2 disk=860504064
+PARTS length=512 round=5 arm=ssd-idle first_ms=896.8 unwritten=0 spilled_before_first=9 back-digest=21.19/9 back-file=171.97/9 back-store=196.20/9 back-write=5.90/9 confirm=0.14/18 io=307.45/1 out-read-page=1.27/9 out-read-state=99.86/9 out-store=3.67/18 out-wait=1.38/18 record=0.92/1 room=0.24/1 sched=0.45/3 submit=5.72/1 w-digest=156.59/18 w-write=445.66/18 wait=582.01/1
+REUSE length=512 round=5 arm=ssd first_ms=638.9 hit=512 load_ms=5757.7 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=617.7 restore_ms=49.2 disk=860504064
+PARTS length=512 round=5 arm=ssd first_ms=638.9 unwritten=20987904 spilled_before_first=9 back-digest=19.76/9 back-file=21.59/9 back-store=43.75/9 back-write=5.36/9 confirm=0.06/18 io=233.02/1 out-read-page=1.59/9 out-read-state=173.39/9 out-store=8.69/18 out-wait=4.74/18 record=0.45/1 room=0.06/1 sched=0.30/3 submit=4.82/1 w-digest=128.70/18 w-write=194.83/18 wait=400.23/1
+REUSE length=512 round=5 arm=kept first_ms=31.7 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=5 arm=kept first_ms=31.7 unwritten=0 spilled_before_first=0 record=0.45/1 sched=0.14/3 submit=0.02/1 wait=31.10/1
+REUSE length=512 round=6 arm=ssd first_ms=549.8 hit=512 load_ms=5465.1 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=287.2 restore_ms=57.7 disk=860504064
+PARTS length=512 round=6 arm=ssd first_ms=549.8 unwritten=41975808 spilled_before_first=9 back-digest=15.57/9 back-file=39.35/9 back-store=56.30/9 back-write=1.33/9 confirm=0.34/18 io=157.88/1 out-read-page=0.95/9 out-read-state=60.63/9 out-store=38.16/18 out-wait=36.33/18 record=0.73/1 room=0.09/1 sched=0.19/3 submit=4.23/1 w-digest=109.55/18 w-write=187.04/18 wait=386.72/1
+REUSE length=512 round=6 arm=ssd-idle first_ms=504.9 hit=512 load_ms=5499.0 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=322.1 restore_ms=51.9 disk=860504064
+PARTS length=512 round=6 arm=ssd-idle first_ms=504.9 unwritten=0 spilled_before_first=9 back-digest=13.78/9 back-file=29.41/9 back-store=44.43/9 back-write=7.49/9 confirm=0.07/18 io=123.00/1 out-read-page=1.82/9 out-read-state=66.00/9 out-store=3.00/18 out-wait=1.06/18 record=0.51/1 room=0.12/1 sched=0.23/3 submit=4.33/1 w-digest=101.21/18 w-write=116.99/18 wait=376.74/1
+REUSE length=512 round=6 arm=read256 first_ms=522.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=6 arm=read256 first_ms=522.1 unwritten=0 spilled_before_first=0 record=5.59/3 sched=0.21/7 submit=0.09/3 wait=516.19/3
+REUSE length=512 round=6 arm=kept first_ms=28.7 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=6 arm=kept first_ms=28.7 unwritten=0 spilled_before_first=0 record=0.56/1 sched=0.09/3 submit=0.02/1 wait=27.99/1
+REUSE length=512 round=7 arm=ssd first_ms=695.6 hit=512 load_ms=5391.1 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=237.0 restore_ms=124.4 disk=860504064
+PARTS length=512 round=7 arm=ssd first_ms=695.6 unwritten=41975808 spilled_before_first=9 back-digest=13.68/9 back-file=108.47/9 back-store=123.34/9 back-write=1.01/9 confirm=0.06/18 io=189.28/1 out-read-page=1.39/9 out-read-state=51.67/9 out-store=11.66/18 out-wait=9.19/18 record=0.48/1 room=0.07/1 sched=0.16/3 submit=4.81/1 w-digest=99.51/18 w-write=150.91/18 wait=500.78/1
+REUSE length=512 round=7 arm=kept first_ms=28.2 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=7 arm=kept first_ms=28.2 unwritten=0 spilled_before_first=0 record=0.46/1 sched=0.09/3 submit=0.02/1 wait=27.56/1
+REUSE length=512 round=7 arm=read256 first_ms=530.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=7 arm=read256 first_ms=530.0 unwritten=0 spilled_before_first=0 record=4.58/3 sched=0.14/7 submit=0.07/3 wait=525.20/3
+REUSE length=512 round=7 arm=ssd-idle first_ms=533.7 hit=512 load_ms=5470.2 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=294.5 restore_ms=108.7 disk=860504064
+PARTS length=512 round=7 arm=ssd-idle first_ms=533.7 unwritten=0 spilled_before_first=9 back-digest=16.87/9 back-file=86.74/9 back-store=106.38/9 back-write=2.20/9 confirm=0.17/18 io=182.60/1 out-read-page=1.24/9 out-read-state=54.98/9 out-store=17.20/18 out-wait=14.64/18 record=0.74/1 room=0.25/1 sched=0.17/3 submit=5.12/1 w-digest=107.54/18 w-write=156.75/18 wait=344.91/1
+REUSE length=512 round=8 arm=read256 first_ms=506.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=8 arm=read256 first_ms=506.7 unwritten=0 spilled_before_first=0 record=4.83/3 sched=0.16/7 submit=0.07/3 wait=501.63/3
+REUSE length=512 round=8 arm=kept first_ms=29.2 hit=512 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=512 round=8 arm=kept first_ms=29.2 unwritten=0 spilled_before_first=0 record=0.62/1 sched=0.14/3 submit=0.02/1 wait=28.38/1
+REUSE length=512 round=8 arm=ssd first_ms=550.9 hit=512 load_ms=5389.8 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=249.9 restore_ms=47.9 disk=860504064
+PARTS length=512 round=8 arm=ssd first_ms=550.9 unwritten=41975808 spilled_before_first=9 back-digest=16.68/9 back-file=20.61/9 back-store=40.10/9 back-write=7.68/9 confirm=0.16/18 io=144.27/1 out-read-page=1.80/9 out-read-state=88.77/9 out-store=5.22/18 out-wait=1.49/18 record=0.46/1 room=0.39/1 sched=0.18/3 submit=5.65/1 w-digest=112.30/18 w-write=87.39/18 wait=400.23/1
+REUSE length=512 round=8 arm=ssd-idle first_ms=904.6 hit=512 load_ms=5212.6 evicted_pages=32 evicted_states=32 spilled_pages=32 spilled_states=32 restored_pages=8 restored_states=1 spill_ms=303.3 restore_ms=54.5 disk=860504064
+PARTS length=512 round=8 arm=ssd-idle first_ms=904.6 unwritten=0 spilled_before_first=9 back-digest=21.23/9 back-file=29.84/9 back-store=53.11/9 back-write=1.36/9 confirm=0.07/18 io=184.10/1 out-read-page=0.93/9 out-read-state=54.57/9 out-store=73.73/18 out-wait=71.01/18 record=0.49/1 room=0.21/1 sched=0.16/3 submit=4.32/1 w-digest=116.91/18 w-write=256.46/18 wait=715.45/1
+TOKENS length=512 arm=read256 as_read256=Some(true) [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS length=512 arm=kept as_read256=Some(true) [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS length=512 arm=ssd as_read256=Some(true) [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+TOKENS length=512 arm=ssd-idle as_read256=Some(true) [91, 220, 16, 15, 735, 58428, 735, 28833, 1132, 735, 198, 91, 220, 16, 16, 735]
+REUSE length=1024 round=0 arm=read256 first_ms=1023.4 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=0 arm=read256 first_ms=1023.4 unwritten=0 spilled_before_first=0 record=15.82/5 sched=0.25/11 submit=2.55/5 wait=1004.70/5
+REUSE length=1024 round=0 arm=kept first_ms=46.3 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=0 arm=kept first_ms=46.3 unwritten=0 spilled_before_first=0 record=0.46/1 sched=0.11/3 submit=0.02/1 wait=45.67/1
+REUSE length=1024 round=0 arm=ssd first_ms=859.2 hit=1024 load_ms=5512.5 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=670.0 restore_ms=117.0 disk=1196310528
+REPLAY length=1024 Ok(64)
+PARTS length=1024 round=0 arm=ssd first_ms=859.2 unwritten=41975808 spilled_before_first=17 back-digest=25.24/17 back-file=68.82/17 back-store=96.78/17 back-write=20.20/17 confirm=0.09/34 io=494.46/1 out-read-page=2.09/17 out-read-state=69.38/17 out-store=305.71/34 out-wait=302.65/34 record=0.49/1 room=0.07/1 sched=0.94/3 submit=9.71/1 w-digest=224.83/34 w-write=390.21/34 wait=353.34/1
+REUSE length=1024 round=0 arm=ssd-idle first_ms=802.1 hit=1024 load_ms=5653.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=657.3 restore_ms=94.8 disk=1196310528
+PARTS length=1024 round=0 arm=ssd-idle first_ms=802.1 unwritten=0 spilled_before_first=17 back-digest=25.23/17 back-file=62.61/17 back-store=92.31/17 back-write=2.39/17 confirm=0.12/34 io=418.06/1 out-read-page=3.41/17 out-read-state=149.29/17 out-store=170.24/34 out-wait=163.87/34 record=0.76/1 room=0.11/1 sched=0.49/3 submit=10.17/1 w-digest=218.39/34 w-write=320.08/34 wait=372.48/1
+REUSE length=1024 round=1 arm=read256 first_ms=1005.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=1 arm=read256 first_ms=1005.2 unwritten=0 spilled_before_first=0 record=10.23/5 sched=0.31/11 submit=0.13/5 wait=994.35/5
+REUSE length=1024 round=1 arm=ssd-idle first_ms=1040.9 hit=1024 load_ms=5565.8 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=757.8 restore_ms=107.6 disk=1196310528
+PARTS length=1024 round=1 arm=ssd-idle first_ms=1040.9 unwritten=0 spilled_before_first=17 back-digest=27.86/17 back-file=52.92/17 back-store=84.84/17 back-write=22.69/17 confirm=0.13/34 io=492.35/1 out-read-page=2.86/17 out-read-state=117.49/17 out-store=264.07/34 out-wait=258.39/34 record=1.99/1 room=0.07/1 sched=0.28/3 submit=10.95/1 w-digest=244.46/34 w-write=450.38/34 wait=535.20/1
+REUSE length=1024 round=1 arm=ssd first_ms=770.9 hit=1024 load_ms=5573.9 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=652.0 restore_ms=82.3 disk=1196310528
+PARTS length=1024 round=1 arm=ssd first_ms=770.9 unwritten=41975808 spilled_before_first=17 back-digest=18.85/17 back-file=44.80/17 back-store=66.77/17 back-write=15.45/17 confirm=0.21/34 io=383.67/1 out-read-page=1.84/17 out-read-state=105.91/17 out-store=193.12/34 out-wait=190.02/34 record=0.64/1 room=0.19/1 sched=0.23/3 submit=9.04/1 w-digest=201.21/34 w-write=221.50/34 wait=377.22/1
+REUSE length=1024 round=1 arm=kept first_ms=34.7 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=1 arm=kept first_ms=34.7 unwritten=0 spilled_before_first=0 record=0.60/1 sched=0.29/3 submit=0.05/1 wait=33.67/1
+REUSE length=1024 round=2 arm=ssd first_ms=805.8 hit=1024 load_ms=5303.4 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=637.4 restore_ms=117.7 disk=1196310528
+PARTS length=1024 round=2 arm=ssd first_ms=805.8 unwritten=41975808 spilled_before_first=17 back-digest=22.09/17 back-file=90.99/17 back-store=116.04/17 back-write=1.56/17 confirm=0.10/34 io=469.09/1 out-read-page=2.45/17 out-read-state=109.16/17 out-store=239.54/34 out-wait=236.21/34 record=0.63/1 room=0.06/1 sched=0.31/3 submit=9.05/1 w-digest=211.98/34 w-write=355.26/34 wait=326.65/1
+REUSE length=1024 round=2 arm=ssd-idle first_ms=951.7 hit=1024 load_ms=5571.6 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=822.6 restore_ms=133.0 disk=1196310528
+PARTS length=1024 round=2 arm=ssd-idle first_ms=951.7 unwritten=0 spilled_before_first=17 back-digest=21.04/17 back-file=76.71/17 back-store=100.97/17 back-write=31.91/17 confirm=0.12/34 io=484.97/1 out-read-page=2.21/17 out-read-state=131.60/17 out-store=217.74/34 out-wait=214.32/34 record=0.57/1 room=0.22/1 sched=0.49/3 submit=10.88/1 w-digest=215.56/34 w-write=336.20/34 wait=454.62/1
+REUSE length=1024 round=2 arm=read256 first_ms=984.3 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=2 arm=read256 first_ms=984.3 unwritten=0 spilled_before_first=0 record=7.21/5 sched=0.24/11 submit=0.11/5 wait=976.71/5
+REUSE length=1024 round=2 arm=kept first_ms=33.0 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=2 arm=kept first_ms=33.0 unwritten=0 spilled_before_first=0 record=0.71/1 sched=0.15/3 submit=0.02/1 wait=32.11/1
+REUSE length=1024 round=3 arm=ssd first_ms=980.7 hit=1024 load_ms=5406.6 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=762.4 restore_ms=117.0 disk=1196310528
+PARTS length=1024 round=3 arm=ssd first_ms=980.7 unwritten=41975808 spilled_before_first=17 back-digest=19.96/17 back-file=80.96/17 back-store=104.64/17 back-write=12.25/17 confirm=0.25/34 io=561.48/1 out-read-page=5.89/17 out-read-state=98.65/17 out-store=339.39/34 out-wait=329.12/34 record=0.84/1 room=0.19/1 sched=0.31/3 submit=11.74/1 w-digest=231.35/34 w-write=368.51/34 wait=406.14/1
+REUSE length=1024 round=3 arm=kept first_ms=48.0 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=3 arm=kept first_ms=48.0 unwritten=0 spilled_before_first=0 record=0.46/1 sched=0.13/3 submit=0.02/1 wait=47.35/1
+REUSE length=1024 round=3 arm=read256 first_ms=984.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=3 arm=read256 first_ms=984.2 unwritten=0 spilled_before_first=0 record=7.74/5 sched=0.24/11 submit=0.12/5 wait=976.03/5
+REUSE length=1024 round=3 arm=ssd-idle first_ms=876.7 hit=1024 load_ms=5419.6 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=748.5 restore_ms=81.5 disk=1196310528
+PARTS length=1024 round=3 arm=ssd-idle first_ms=876.7 unwritten=0 spilled_before_first=17 back-digest=20.76/17 back-file=55.44/17 back-store=79.77/17 back-write=1.66/17 confirm=0.10/34 io=504.64/1 out-read-page=3.64/17 out-read-state=150.28/17 out-store=268.94/34 out-wait=265.00/34 record=0.55/1 room=0.04/1 sched=0.24/3 submit=9.76/1 w-digest=223.83/34 w-write=419.76/34 wait=361.44/1
+REUSE length=1024 round=4 arm=read256 first_ms=994.2 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=4 arm=read256 first_ms=994.2 unwritten=0 spilled_before_first=0 record=8.92/5 sched=0.25/11 submit=0.15/5 wait=984.74/5
+REUSE length=1024 round=4 arm=kept first_ms=30.0 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=4 arm=kept first_ms=30.0 unwritten=0 spilled_before_first=0 record=0.44/1 sched=0.12/3 submit=0.02/1 wait=29.41/1
+REUSE length=1024 round=4 arm=ssd first_ms=1632.3 hit=1024 load_ms=5403.2 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=733.5 restore_ms=171.6 disk=1196310528
+PARTS length=1024 round=4 arm=ssd first_ms=1632.3 unwritten=41975808 spilled_before_first=17 back-digest=25.15/17 back-file=113.84/17 back-store=142.69/17 back-write=28.84/17 confirm=0.10/34 io=566.82/1 out-read-page=2.12/17 out-read-state=114.68/17 out-store=278.13/34 out-wait=274.72/34 record=0.76/1 room=0.09/1 sched=0.55/3 submit=8.48/1 w-digest=258.37/34 w-write=446.25/34 wait=1055.59/1
+REUSE length=1024 round=4 arm=ssd-idle first_ms=905.0 hit=1024 load_ms=5563.0 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=692.2 restore_ms=126.7 disk=1196310528
+PARTS length=1024 round=4 arm=ssd-idle first_ms=905.0 unwritten=0 spilled_before_first=17 back-digest=21.45/17 back-file=98.39/17 back-store=122.82/17 back-write=3.80/17 confirm=0.17/34 io=475.77/1 out-read-page=2.21/17 out-read-state=77.96/17 out-store=267.88/34 out-wait=262.40/34 record=0.94/1 room=0.20/1 sched=0.36/3 submit=11.50/1 w-digest=231.23/34 w-write=372.08/34 wait=416.23/1
+REUSE length=1024 round=5 arm=read256 first_ms=979.5 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=5 arm=read256 first_ms=979.5 unwritten=0 spilled_before_first=0 record=8.32/5 sched=0.31/11 submit=0.13/5 wait=970.66/5
+REUSE length=1024 round=5 arm=ssd-idle first_ms=919.6 hit=1024 load_ms=5367.1 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=690.6 restore_ms=100.4 disk=1196310528
+PARTS length=1024 round=5 arm=ssd-idle first_ms=919.6 unwritten=0 spilled_before_first=17 back-digest=26.15/17 back-file=42.69/17 back-store=73.33/17 back-write=27.02/17 confirm=0.16/34 io=444.79/1 out-read-page=3.14/17 out-read-state=141.58/17 out-store=199.27/34 out-wait=195.02/34 record=0.48/1 room=0.11/1 sched=0.46/3 submit=11.45/1 w-digest=228.73/34 w-write=277.64/34 wait=462.27/1
+REUSE length=1024 round=5 arm=ssd first_ms=846.6 hit=1024 load_ms=5353.1 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=744.6 restore_ms=60.5 disk=1196310528
+PARTS length=1024 round=5 arm=ssd first_ms=846.6 unwritten=41975808 spilled_before_first=17 back-digest=19.98/17 back-file=33.07/17 back-store=56.55/17 back-write=3.83/17 confirm=0.22/34 io=508.90/1 out-read-page=2.70/17 out-read-state=115.46/17 out-store=329.72/34 out-wait=325.39/34 record=0.55/1 room=0.21/1 sched=0.25/3 submit=10.40/1 w-digest=211.05/34 w-write=410.43/34 wait=326.40/1
+REUSE length=1024 round=5 arm=kept first_ms=33.7 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=5 arm=kept first_ms=33.7 unwritten=0 spilled_before_first=0 record=0.62/1 sched=0.13/3 submit=0.02/1 wait=32.88/1
+REUSE length=1024 round=6 arm=ssd first_ms=709.8 hit=1024 load_ms=5262.2 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=549.8 restore_ms=77.8 disk=1196310528
+PARTS length=1024 round=6 arm=ssd first_ms=709.8 unwritten=41975808 spilled_before_first=17 back-digest=20.72/17 back-file=43.61/17 back-store=66.87/17 back-write=10.91/17 confirm=0.31/34 io=335.86/1 out-read-page=2.97/17 out-read-state=88.08/17 out-store=166.02/34 out-wait=160.76/34 record=0.50/1 room=0.42/1 sched=0.46/3 submit=8.97/1 w-digest=207.91/34 w-write=262.21/34 wait=363.74/1
+REUSE length=1024 round=6 arm=ssd-idle first_ms=1284.7 hit=1024 load_ms=5796.9 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=885.1 restore_ms=489.2 disk=1196310528
+PARTS length=1024 round=6 arm=ssd-idle first_ms=1284.7 unwritten=0 spilled_before_first=17 back-digest=21.02/17 back-file=462.09/17 back-store=487.49/17 back-write=1.59/17 confirm=0.10/34 io=904.65/1 out-read-page=4.55/17 out-read-state=79.11/17 out-store=331.54/34 out-wait=327.04/34 record=0.54/1 room=0.04/1 sched=0.49/3 submit=8.46/1 w-digest=226.38/34 w-write=514.88/34 wait=370.43/1
+REUSE length=1024 round=6 arm=read256 first_ms=1004.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=6 arm=read256 first_ms=1004.1 unwritten=0 spilled_before_first=0 record=8.18/5 sched=0.25/11 submit=0.15/5 wait=995.40/5
+REUSE length=1024 round=6 arm=kept first_ms=40.8 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=6 arm=kept first_ms=40.8 unwritten=0 spilled_before_first=0 record=0.49/1 sched=0.14/3 submit=0.02/1 wait=40.11/1
+REUSE length=1024 round=7 arm=ssd first_ms=998.6 hit=1024 load_ms=5903.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=872.3 restore_ms=127.1 disk=1196310528
+PARTS length=1024 round=7 arm=ssd first_ms=998.6 unwritten=41975808 spilled_before_first=17 back-digest=19.44/17 back-file=90.74/17 back-store=114.11/17 back-write=12.86/17 confirm=0.18/34 io=564.97/1 out-read-page=2.99/17 out-read-state=210.99/17 out-store=223.44/34 out-wait=219.78/34 record=0.51/1 room=0.15/1 sched=0.30/3 submit=7.10/1 w-digest=215.61/34 w-write=462.12/34 wait=425.55/1
+REUSE length=1024 round=7 arm=kept first_ms=54.4 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=7 arm=kept first_ms=54.4 unwritten=0 spilled_before_first=0 record=0.78/1 sched=0.15/3 submit=0.02/1 wait=53.45/1
+REUSE length=1024 round=7 arm=read256 first_ms=999.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=7 arm=read256 first_ms=999.9 unwritten=0 spilled_before_first=0 record=9.42/5 sched=0.32/11 submit=0.16/5 wait=989.89/5
+REUSE length=1024 round=7 arm=ssd-idle first_ms=795.7 hit=1024 load_ms=5526.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=656.6 restore_ms=107.7 disk=1196310528
+PARTS length=1024 round=7 arm=ssd-idle first_ms=795.7 unwritten=0 spilled_before_first=17 back-digest=20.48/17 back-file=75.47/17 back-store=99.94/17 back-write=7.71/17 confirm=0.15/34 io=431.91/1 out-read-page=4.27/17 out-read-state=74.20/17 out-store=245.26/34 out-wait=239.69/34 record=0.49/1 room=0.13/1 sched=0.31/3 submit=11.45/1 w-digest=227.87/34 w-write=261.92/34 wait=351.14/1
+REUSE length=1024 round=8 arm=read256 first_ms=997.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=8 arm=read256 first_ms=997.7 unwritten=0 spilled_before_first=0 record=9.00/5 sched=0.23/11 submit=0.13/5 wait=988.20/5
+REUSE length=1024 round=8 arm=kept first_ms=40.3 hit=1024 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=1024 round=8 arm=kept first_ms=40.3 unwritten=0 spilled_before_first=0 record=0.71/1 sched=0.15/3 submit=0.02/1 wait=39.34/1
+REUSE length=1024 round=8 arm=ssd first_ms=936.4 hit=1024 load_ms=5539.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=763.6 restore_ms=136.9 disk=1196310528
+PARTS length=1024 round=8 arm=ssd first_ms=936.4 unwritten=41975808 spilled_before_first=17 back-digest=21.49/17 back-file=102.32/17 back-store=129.29/17 back-write=7.51/17 confirm=0.10/34 io=519.44/1 out-read-page=3.10/17 out-read-state=69.72/17 out-store=309.36/34 out-wait=304.32/34 record=0.93/1 room=0.17/1 sched=0.25/3 submit=7.13/1 w-digest=207.96/34 w-write=404.06/34 wait=408.55/1
+REUSE length=1024 round=8 arm=ssd-idle first_ms=757.7 hit=1024 load_ms=5487.3 evicted_pages=40 evicted_states=40 spilled_pages=40 spilled_states=40 restored_pages=16 restored_states=1 spill_ms=667.2 restore_ms=68.7 disk=1196310528
+PARTS length=1024 round=8 arm=ssd-idle first_ms=757.7 unwritten=0 spilled_before_first=17 back-digest=19.41/17 back-file=43.48/17 back-store=66.17/17 back-write=2.48/17 confirm=0.09/34 io=387.72/1 out-read-page=3.94/17 out-read-state=128.98/17 out-store=185.75/34 out-wait=181.63/34 record=0.53/1 room=0.12/1 sched=0.46/3 submit=6.88/1 w-digest=203.11/34 w-write=308.64/34 wait=361.99/1
+TOKENS length=1024 arm=read256 as_read256=Some(true) [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS length=1024 arm=kept as_read256=Some(true) [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS length=1024 arm=ssd as_read256=Some(true) [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+TOKENS length=1024 arm=ssd-idle as_read256=Some(true) [1132, 303, 279, 1510, 14352, 63, 8265, 11, 321, 781, 513, 524, 5064, 303, 279, 1534]
+REUSE length=2048 round=0 arm=read256 first_ms=2016.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=0 arm=read256 first_ms=2016.8 unwritten=0 spilled_before_first=0 record=15.54/9 sched=0.84/19 submit=6.03/9 wait=1993.91/9
+REUSE length=2048 round=0 arm=kept first_ms=69.1 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=0 arm=kept first_ms=69.1 unwritten=0 spilled_before_first=0 record=1.17/1 sched=0.26/3 submit=0.02/1 wait=67.54/1
+REUSE length=2048 round=0 arm=ssd first_ms=1979.0 hit=2048 load_ms=13736.4 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=3203.7 restore_ms=151.9 disk=2539536384
+REPLAY length=2048 Ok(112)
+PARTS length=2048 round=0 arm=ssd first_ms=1979.0 unwritten=41975808 spilled_before_first=33 back-digest=35.00/33 back-file=85.69/33 back-store=129.10/33 back-write=22.60/33 confirm=0.42/66 io=1175.71/1 out-read-page=7.28/33 out-read-state=549.75/33 out-store=465.94/66 out-wait=454.99/66 record=0.73/1 room=0.08/1 sched=0.63/3 submit=29.33/1 w-digest=435.49/66 w-write=834.84/66 wait=772.05/1
+REUSE length=2048 round=0 arm=ssd-idle first_ms=1598.2 hit=2048 load_ms=11301.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1727.7 restore_ms=114.7 disk=2539536384
+PARTS length=2048 round=0 arm=ssd-idle first_ms=1598.2 unwritten=0 spilled_before_first=33 back-digest=28.52/33 back-file=68.33/33 back-store=105.71/33 back-write=8.86/33 confirm=0.17/66 io=1053.27/1 out-read-page=3.82/33 out-read-state=219.56/33 out-store=714.58/66 out-wait=706.63/66 record=0.51/1 room=0.11/1 sched=0.47/3 submit=15.50/1 w-digest=375.60/66 w-write=656.60/66 wait=528.30/1
+REUSE length=2048 round=1 arm=read256 first_ms=2031.5 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=1 arm=read256 first_ms=2031.5 unwritten=0 spilled_before_first=0 record=19.68/9 sched=0.97/19 submit=0.46/9 wait=2010.07/9
+REUSE length=2048 round=1 arm=ssd-idle first_ms=2135.5 hit=2048 load_ms=12056.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2430.8 restore_ms=152.8 disk=2539536384
+PARTS length=2048 round=1 arm=ssd-idle first_ms=2135.5 unwritten=0 spilled_before_first=33 back-digest=34.18/33 back-file=84.78/33 back-store=126.43/33 back-write=26.18/33 confirm=0.35/66 io=1276.92/1 out-read-page=4.53/33 out-read-state=371.79/33 out-store=746.97/66 out-wait=735.86/66 record=1.48/1 room=0.10/1 sched=0.51/3 submit=32.42/1 w-digest=400.58/66 w-write=971.90/66 wait=823.85/1
+REUSE length=2048 round=1 arm=ssd first_ms=1982.7 hit=2048 load_ms=11562.3 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1814.9 restore_ms=230.8 disk=2539536384
+PARTS length=2048 round=1 arm=ssd first_ms=1982.7 unwritten=41975808 spilled_before_first=33 back-digest=24.31/33 back-file=189.09/33 back-store=222.08/33 back-write=8.52/33 confirm=0.21/66 io=1167.82/1 out-read-page=3.86/33 out-read-state=266.68/33 out-store=665.93/66 out-wait=658.79/66 record=0.78/1 room=0.13/1 sched=0.61/3 submit=12.47/1 w-digest=363.79/66 w-write=754.61/66 wait=800.76/1
+REUSE length=2048 round=1 arm=kept first_ms=57.7 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=1 arm=kept first_ms=57.7 unwritten=0 spilled_before_first=0 record=0.51/1 sched=0.20/3 submit=0.03/1 wait=56.97/1
+REUSE length=2048 round=2 arm=ssd first_ms=1865.0 hit=2048 load_ms=11509.3 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2028.6 restore_ms=244.6 disk=2539536384
+PARTS length=2048 round=2 arm=ssd first_ms=1865.0 unwritten=41975808 spilled_before_first=33 back-digest=24.74/33 back-file=203.70/33 back-store=234.00/33 back-write=10.49/33 confirm=0.39/66 io=1209.68/1 out-read-page=3.75/33 out-read-state=212.87/33 out-store=747.57/66 out-wait=739.70/66 record=0.84/1 room=0.18/1 sched=0.53/3 submit=19.75/1 w-digest=361.04/66 w-write=943.33/66 wait=634.01/1
+REUSE length=2048 round=2 arm=ssd-idle first_ms=2001.6 hit=2048 load_ms=11356.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1959.1 restore_ms=117.0 disk=2539536384
+PARTS length=2048 round=2 arm=ssd-idle first_ms=2001.6 unwritten=0 spilled_before_first=33 back-digest=29.19/33 back-file=66.58/33 back-store=101.94/33 back-write=14.91/33 confirm=0.21/66 io=1104.36/1 out-read-page=3.26/33 out-read-state=208.29/33 out-store=775.32/66 out-wait=769.39/66 record=0.93/1 room=0.12/1 sched=0.44/3 submit=22.00/1 w-digest=361.87/66 w-write=875.96/66 wait=873.75/1
+REUSE length=2048 round=2 arm=read256 first_ms=1995.6 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=2 arm=read256 first_ms=1995.6 unwritten=0 spilled_before_first=0 record=19.00/9 sched=0.66/19 submit=0.34/9 wait=1975.42/9
+REUSE length=2048 round=2 arm=kept first_ms=40.9 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=2 arm=kept first_ms=40.9 unwritten=0 spilled_before_first=0 record=0.52/1 sched=0.20/3 submit=0.02/1 wait=40.18/1
+REUSE length=2048 round=3 arm=ssd first_ms=2088.6 hit=2048 load_ms=11658.4 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2249.5 restore_ms=137.1 disk=2539536384
+PARTS length=2048 round=3 arm=ssd first_ms=2088.6 unwritten=41975808 spilled_before_first=33 back-digest=29.69/33 back-file=82.01/33 back-store=120.46/33 back-write=16.46/33 confirm=0.47/66 io=1238.40/1 out-read-page=4.32/33 out-read-state=255.50/33 out-store=840.42/66 out-wait=832.86/66 record=1.05/1 room=0.25/1 sched=0.54/3 submit=16.70/1 w-digest=385.42/66 w-write=970.09/66 wait=831.79/1
+REUSE length=2048 round=3 arm=kept first_ms=44.7 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=3 arm=kept first_ms=44.7 unwritten=0 spilled_before_first=0 record=0.44/1 sched=0.18/3 submit=0.02/1 wait=44.00/1
+REUSE length=2048 round=3 arm=read256 first_ms=1971.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=3 arm=read256 first_ms=1971.1 unwritten=0 spilled_before_first=0 record=17.96/9 sched=0.57/19 submit=0.34/9 wait=1952.09/9
+REUSE length=2048 round=3 arm=ssd-idle first_ms=1985.0 hit=2048 load_ms=11124.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1691.6 restore_ms=145.2 disk=2539536384
+PARTS length=2048 round=3 arm=ssd-idle first_ms=1985.0 unwritten=0 spilled_before_first=33 back-digest=31.34/33 back-file=67.54/33 back-store=105.00/33 back-write=40.08/33 confirm=0.30/66 io=1138.00/1 out-read-page=5.57/33 out-read-state=231.16/33 out-store=755.25/66 out-wait=747.61/66 record=0.86/1 room=0.20/1 sched=0.53/3 submit=21.39/1 w-digest=391.76/66 w-write=858.12/66 wait=824.03/1
+REUSE length=2048 round=4 arm=read256 first_ms=2075.8 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=4 arm=read256 first_ms=2075.8 unwritten=0 spilled_before_first=0 record=20.65/9 sched=1.01/19 submit=0.54/9 wait=2053.32/9
+REUSE length=2048 round=4 arm=kept first_ms=48.1 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=4 arm=kept first_ms=48.1 unwritten=0 spilled_before_first=0 record=0.56/1 sched=0.74/3 submit=0.05/1 wait=46.67/1
+REUSE length=2048 round=4 arm=ssd first_ms=1782.0 hit=2048 load_ms=12200.8 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2068.9 restore_ms=169.8 disk=2539536384
+PARTS length=2048 round=4 arm=ssd first_ms=1782.0 unwritten=41975808 spilled_before_first=33 back-digest=26.03/33 back-file=125.55/33 back-store=158.56/33 back-write=11.09/33 confirm=0.45/66 io=984.68/1 out-read-page=4.34/33 out-read-state=279.68/33 out-store=529.92/66 out-wait=521.22/66 record=1.00/1 room=0.19/1 sched=0.58/3 submit=15.98/1 w-digest=390.47/66 w-write=705.90/66 wait=779.55/1
+REUSE length=2048 round=4 arm=ssd-idle first_ms=2085.9 hit=2048 load_ms=11630.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2076.0 restore_ms=131.6 disk=2539536384
+PARTS length=2048 round=4 arm=ssd-idle first_ms=2085.9 unwritten=0 spilled_before_first=33 back-digest=27.75/33 back-file=85.95/33 back-store=120.00/33 back-write=11.47/33 confirm=0.29/66 io=1128.40/1 out-read-page=2.73/33 out-read-state=256.16/33 out-store=737.18/66 out-wait=730.66/66 record=0.89/1 room=0.14/1 sched=1.35/3 submit=18.54/1 w-digest=380.02/66 w-write=857.91/66 wait=936.55/1
+REUSE length=2048 round=5 arm=read256 first_ms=2015.1 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=5 arm=read256 first_ms=2015.1 unwritten=0 spilled_before_first=0 record=21.57/9 sched=0.80/19 submit=0.50/9 wait=1991.95/9
+REUSE length=2048 round=5 arm=ssd-idle first_ms=2022.9 hit=2048 load_ms=11388.8 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2110.3 restore_ms=114.7 disk=2539536384
+PARTS length=2048 round=5 arm=ssd-idle first_ms=2022.9 unwritten=0 spilled_before_first=33 back-digest=32.27/33 back-file=60.25/33 back-store=99.13/33 back-write=15.39/33 confirm=0.73/66 io=1214.12/1 out-read-page=3.71/33 out-read-state=274.47/33 out-store=819.96/66 out-wait=812.50/66 record=0.89/1 room=0.23/1 sched=0.54/3 submit=26.61/1 w-digest=403.61/66 w-write=953.91/66 wait=780.41/1
+REUSE length=2048 round=5 arm=ssd first_ms=2302.4 hit=2048 load_ms=12547.4 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2348.5 restore_ms=207.9 disk=2539536384
+PARTS length=2048 round=5 arm=ssd first_ms=2302.4 unwritten=41975808 spilled_before_first=33 back-digest=31.15/33 back-file=151.54/33 back-store=192.74/33 back-write=14.94/33 confirm=0.34/66 io=1158.25/1 out-read-page=3.73/33 out-read-state=332.30/33 out-store=613.61/66 out-wait=605.89/66 record=1.55/1 room=0.09/1 sched=0.57/3 submit=25.97/1 w-digest=410.80/66 w-write=850.45/66 wait=1115.74/1
+REUSE length=2048 round=5 arm=kept first_ms=75.6 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=5 arm=kept first_ms=75.6 unwritten=0 spilled_before_first=0 record=0.69/1 sched=0.38/3 submit=0.02/1 wait=74.42/1
+REUSE length=2048 round=6 arm=ssd first_ms=1880.0 hit=2048 load_ms=11703.0 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1880.9 restore_ms=169.4 disk=2539536384
+PARTS length=2048 round=6 arm=ssd first_ms=1880.0 unwritten=20987904 spilled_before_first=33 back-digest=34.86/33 back-file=100.77/33 back-store=146.97/33 back-write=22.02/33 confirm=0.23/66 io=1057.26/1 out-read-page=5.82/33 out-read-state=334.90/33 out-store=543.22/66 out-wait=536.62/66 record=0.69/1 room=3.43/1 sched=0.89/3 submit=22.28/1 w-digest=400.41/66 w-write=661.12/66 wait=798.37/1
+REUSE length=2048 round=6 arm=ssd-idle first_ms=2213.2 hit=2048 load_ms=11375.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1860.3 restore_ms=139.5 disk=2539536384
+PARTS length=2048 round=6 arm=ssd-idle first_ms=2213.2 unwritten=0 spilled_before_first=33 back-digest=29.21/33 back-file=92.26/33 back-store=127.84/33 back-write=11.52/33 confirm=0.44/66 io=1114.08/1 out-read-page=3.80/33 out-read-state=257.14/33 out-store=712.77/66 out-wait=704.94/66 record=0.71/1 room=0.17/1 sched=0.54/3 submit=17.90/1 w-digest=373.02/66 w-write=872.31/66 wait=1079.81/1
+REUSE length=2048 round=6 arm=read256 first_ms=2054.7 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=6 arm=read256 first_ms=2054.7 unwritten=0 spilled_before_first=0 record=19.73/9 sched=1.04/19 submit=0.76/9 wait=2032.88/9
+REUSE length=2048 round=6 arm=kept first_ms=48.7 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=6 arm=kept first_ms=48.7 unwritten=0 spilled_before_first=0 record=0.73/1 sched=0.30/3 submit=0.02/1 wait=47.56/1
+REUSE length=2048 round=7 arm=ssd first_ms=1950.7 hit=2048 load_ms=11460.2 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1858.8 restore_ms=119.6 disk=2539536384
+PARTS length=2048 round=7 arm=ssd first_ms=1950.7 unwritten=41975808 spilled_before_first=33 back-digest=27.34/33 back-file=74.05/33 back-store=108.01/33 back-write=11.44/33 confirm=0.17/66 io=1222.32/1 out-read-page=3.25/33 out-read-state=222.63/33 out-store=876.34/66 out-wait=869.90/66 record=0.86/1 room=0.12/1 sched=0.56/3 submit=23.71/1 w-digest=373.19/66 w-write=976.68/66 wait=703.09/1
+REUSE length=2048 round=7 arm=kept first_ms=43.4 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=7 arm=kept first_ms=43.4 unwritten=0 spilled_before_first=0 record=0.48/1 sched=0.19/3 submit=0.02/1 wait=42.70/1
+REUSE length=2048 round=7 arm=read256 first_ms=2038.0 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=7 arm=read256 first_ms=2038.0 unwritten=0 spilled_before_first=0 record=20.29/9 sched=0.78/19 submit=0.48/9 wait=2016.25/9
+REUSE length=2048 round=7 arm=ssd-idle first_ms=2031.5 hit=2048 load_ms=11277.7 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2023.2 restore_ms=114.0 disk=2539536384
+PARTS length=2048 round=7 arm=ssd-idle first_ms=2031.5 unwritten=0 spilled_before_first=33 back-digest=26.38/33 back-file=66.65/33 back-store=100.01/33 back-write=13.79/33 confirm=0.41/66 io=1263.52/1 out-read-page=4.07/33 out-read-state=249.50/33 out-store=895.15/66 out-wait=887.30/66 record=0.63/1 room=0.14/1 sched=0.48/3 submit=19.01/1 w-digest=367.36/66 w-write=1026.29/66 wait=747.61/1
+REUSE length=2048 round=8 arm=read256 first_ms=2126.9 hit=0 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=8 arm=read256 first_ms=2126.9 unwritten=0 spilled_before_first=0 record=20.02/9 sched=0.83/19 submit=4.36/9 wait=2101.15/9
+REUSE length=2048 round=8 arm=kept first_ms=73.9 hit=2048 load_ms=0.0 evicted_pages=0 evicted_states=0 spilled_pages=0 spilled_states=0 restored_pages=0 restored_states=0 spill_ms=0.0 restore_ms=0.0 disk=0
+PARTS length=2048 round=8 arm=kept first_ms=73.9 unwritten=0 spilled_before_first=0 record=0.45/1 sched=0.34/3 submit=0.02/1 wait=72.97/1
+REUSE length=2048 round=8 arm=ssd first_ms=2008.7 hit=2048 load_ms=12260.5 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=2288.4 restore_ms=140.1 disk=2539536384
+PARTS length=2048 round=8 arm=ssd first_ms=2008.7 unwritten=41975808 spilled_before_first=33 back-digest=31.46/33 back-file=87.55/33 back-store=127.33/33 back-write=12.64/33 confirm=0.41/66 io=1111.68/1 out-read-page=3.20/33 out-read-state=258.82/33 out-store=708.62/66 out-wait=701.52/66 record=1.10/1 room=0.24/1 sched=0.56/3 submit=15.22/1 w-digest=373.91/66 w-write=835.43/66 wait=879.96/1
+REUSE length=2048 round=8 arm=ssd-idle first_ms=1560.4 hit=2048 load_ms=11053.6 evicted_pages=88 evicted_states=88 spilled_pages=88 spilled_states=88 restored_pages=32 restored_states=1 spill_ms=1397.3 restore_ms=226.4 disk=2539536384
+PARTS length=2048 round=8 arm=ssd-idle first_ms=1560.4 unwritten=0 spilled_before_first=33 back-digest=24.93/33 back-file=187.44/33 back-store=220.40/33 back-write=5.84/33 confirm=0.31/66 io=973.75/1 out-read-page=3.62/33 out-read-state=142.60/33 out-store=600.37/66 out-wait=592.47/66 record=0.84/1 room=0.18/1 sched=0.91/3 submit=13.23/1 w-digest=364.74/66 w-write=552.91/66 wait=571.39/1
+TOKENS length=2048 arm=read256 as_read256=Some(true) [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS length=2048 arm=kept as_read256=Some(true) [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS length=2048 arm=ssd as_read256=Some(true) [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+TOKENS length=2048 arm=ssd-idle as_read256=Some(true) [735, 198, 91, 423, 16, 21, 735, 2972, 2665, 26388, 59929, 159029, 2233, 59929, 513, 5617]
+REUSE-END
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 882.66s
+
+##[group]Run actions/upload-artifact@v7
+with:
+  name: restore-parts-4bit
+  path: /Users/runner/work/_temp/reuse
+  retention-days: 30
+  if-no-files-found: warn
+  compression-level: 6
+  overwrite: false
+  include-hidden-files: false
+  archive: true
+env:
+  MLX_METAL_GPU_ARCH: applegpu_g13g
+  OM_MLX_ROOT: /Users/runner/work/_temp/base/mlx-lm/lib/python3.15/site-packages/mlx
+##[endgroup]
+With the provided path, there will be 3 files uploaded
+Artifact name is valid!
+Root directory input is valid!
+Uploading artifact: restore-parts-4bit.zip
+Beginning upload of artifact content to blob storage
+Uploaded bytes 8481
+Finished uploading artifact content to blob storage!
+SHA256 digest of uploaded artifact is e870282fb6859f1563dbf8f54433731368c249a422bee0dc85b1bdf217ca9f09
+Finalizing artifact upload
+Artifact restore-parts-4bit successfully finalized. Artifact ID 18125995353
+Artifact restore-parts-4bit has been successfully uploaded! Final size is 8481 bytes. Artifact ID is 18125995353
+Artifact download URL: https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52470676385/artifacts/18125995353
+Post job cleanup.
+[command]/opt/homebrew/bin/git version
+git version 2.56.1
+Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/7d5da9d2-1468-485a-bb9a-aabf3b7eaf04/.gitconfig'
+Temporarily overriding HOME='/Users/runner/work/_temp/7d5da9d2-1468-485a-bb9a-aabf3b7eaf04' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab
+Removing SSH command configuration
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+Removing HTTP extra header
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+Removing includeIf entries pointing to credentials config files
+[command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git.path
+includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git/worktrees/*.path
+includeif.gitdir:/github/workspace/.git.path
+includeif.gitdir:/github/workspace/.git/worktrees/*.path
+[command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git.path
+/Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git.path \/Users\/runner\/work\/_temp\/git\-credentials\-04fda66d\-a753\-48b6\-a85c\-a4162c94e956\.config
+[command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git/worktrees/*.path
+/Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/runner/work/Atoma-Engineering-Lab/Atoma-Engineering-Lab/.git/worktrees/*.path \/Users\/runner\/work\/_temp\/git\-credentials\-04fda66d\-a753\-48b6\-a85c\-a4162c94e956\.config
+[command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+/github/runner_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-04fda66d\-a753\-48b6\-a85c\-a4162c94e956\.config
+[command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+/github/runner_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config
+[command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-04fda66d\-a753\-48b6\-a85c\-a4162c94e956\.config
+[command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Removing credentials config '/Users/runner/work/_temp/git-credentials-04fda66d-a753-48b6-a85c-a4162c94e956.config'
+Cleaning up orphan processes
