@@ -1,0 +1,25 @@
+PR-OWN-STATE, read once on 2026-12-29. Actions run 52518359239 (branch claude/own-state-m1, never merged), GitHub's hosted M1, 8 rounds, medians. Read from
+the job logs; run/ keeps the lines, run/sum.py makes run/summary.txt. O1 to O5 hold at both checkpoints: the change goes to a pull request.
+
+Wait for the first token after 2,048 ids, ms, the way before (-store) and the change
+                                          4-bit            8-bit
+  kept, again            O1 at most 0.3   511 to  43  0.084   774 to  54  0.069
+  ssd, again-pause       O2 at most 0.5   718 to 130  0.181   839 to 146  0.173
+  ssd, first             O3 at most 0.5   734 to 138  0.188   826 to 182  0.220
+  ssd, again             O4 at most +10    40 to  46  +5.8     50 to  55  +4.8
+At 512 ids: O1 0.198 and 0.143, O2 0.286 and 0.382, O3 0.147 and 0.157, O4 +6.0 and +8.7 ms.
+  O5  the four arms give the same tokens, and all the ssd runs replay. Holds.
+
+The whole time to the first token (first_ms), 2,048 ids
+  kept, again            512 to   44       776 to   55
+  ssd, first            1947 to 1308      2063 to 1343
+and 512 ids: ssd, first 587 to 231 and 609 to 258.
+Over ssd's first pass the wired memory grew by 67,000 to 69,000 pages of 16 KB the way before; with the change it does not grow. That bears out the cause
+named in PR-RESTORE-WAIT.
+
+What it costs. The copy: 5 to 9 ms in a pass that reads a state the store had just given to another (O4). A pass that goes on from its own last step reads
+no row and pays nothing.
+What is left. A rest of 1.2 s still adds about 60 to 90 ms at 2,048 ids (kept's again-pause against its again), and most of the 1.3 s from the SSD is the
+saving of other states before the pass (PR-RESTORE-PARTS). Reading the prompt again was not an arm of this run, so it does not say whether the SSD now pays;
+the SSD stays off.
+Limits: a virtual GPU with 3 cores and 7 GB. A real M1 may hold its memory differently.
