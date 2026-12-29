@@ -9,7 +9,7 @@ A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, byt
     of the 638 it read is written again byte for byte.
 A2  HOLDS. The two readers, before they were joined, differed on 913 of 100,000: a length written with a + or a leading zero.
 A3  HOLDS. With the joined reader, 936 records read while the dispatch, govern and kit tests ran were each written again byte for byte.
-A4  HOLDS. 39,576 source lines (39,609 before).
+A4  HOLDS. 39,584 source lines (39,609 before).
 A5  NOT MEASURED. Planted faults are left to GitHub.
 List B is a forecast to the end of 2028 and stands open.
 
@@ -46,7 +46,7 @@ refused; a work step over the copy limit fails; a govern record or kit ledger wi
 dispatch record was (the program writes neither); the texts of the
 errors for a run folder that cannot be opened are one set now; no script or document quoted them.
 
-SIZE: src 39,609 lines before, 39,576 after. tests 31,581 before, 31,532 after, with the new tests in. No test was removed or weakened.
+SIZE: src 39,609 lines before, 39,584 after. tests 31,581 before, 31,532 after, with the new tests in. No test was removed or weakened.
 Short of the plan: of about 320 duplicated source lines estimated, the record chain, the run-folder opener, the review rules, the tree writer
 and the dead items came out. The --workspace options were not joined (tried: no line gained). The refusals run_in repeats after parse_args
 stay (they keep a later change of the parser from leaving a gate or a slice out in silence). The line rules of three file formats stay.
