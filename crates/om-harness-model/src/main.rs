@@ -1292,7 +1292,7 @@ fn usage(why: &str) -> ExitCode {
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] [--shell-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--verifier engineering_verify | --verifier test_command --gate FILE] [(--mcp-server PATH --mcp-server-sha256 HEX | --mcp-url URL [--mcp-key-env VAR]) --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
@@ -1300,7 +1300,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools] [--summary-grace-seconds N] [--unjailed-shell | [--shell-read PATH...] [--shell-write PATH...] [--offline-shell] [--shell-gpu]] [--shell-env VAR...] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools] [--summary-grace-seconds N] [--unjailed-shell | [--shell-read PATH...] [--shell-write PATH...] [--offline-shell] [--shell-gpu]] [--shell-env VAR...] [--work-plans] [--kit KIT [--pack NAME...]] [--work-dir DIR] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \

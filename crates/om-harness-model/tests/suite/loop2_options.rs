@@ -407,3 +407,30 @@ fn a_commit_sent_again_after_a_failed_flush_flushes_first() {
     }
     commit(b"two", 2).unwrap();
 }
+
+/// The usage text is written apart from the option loop: it names each option
+/// the loop takes, and says of `--memory` what is so.
+#[test]
+fn the_usage_text_names_each_option_the_parser_takes() {
+    let source = include_str!("../../src/main.rs");
+    let from = source.find("fn parse_args(").unwrap();
+    let parser = &source[from..];
+    let parser = &parser[..parser.find("let archive = match").unwrap()];
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_om-loop"))
+        .output()
+        .unwrap();
+    let usage = String::from_utf8(o.stderr).unwrap();
+    let words: Vec<&str> = usage
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .collect();
+    let options = parser.split('"').filter(|s| s.starts_with("--"));
+    let missing: Vec<&str> = options
+        .filter(|o| o.len() > 2 && !o.contains(' ') && !words.contains(o))
+        .collect();
+    assert_eq!(
+        missing,
+        Vec::<&str>::new(),
+        "options the usage text leaves out"
+    );
+    assert!(!usage.contains("made at the umask"));
+}
