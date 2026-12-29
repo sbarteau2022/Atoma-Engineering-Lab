@@ -178,6 +178,8 @@ pub struct FinishGate {
     ends: Instant,
     /// How often each reason has refused it.
     refused: BTreeMap<&'static str, u32>,
+    /// What [`FinishGate::waive`] has said.
+    waived: BTreeSet<String>,
     /// What the reader said of each version of a deliverable it was run on:
     /// path and SHA-256, and why it could not open it, if it could not.
     opened: BTreeMap<String, Option<String>>,
@@ -192,6 +194,7 @@ impl FinishGate {
             packet,
             ends,
             refused: BTreeMap::new(),
+            waived: BTreeSet::new(),
             opened: BTreeMap::new(),
             told: BTreeSet::new(),
         }
@@ -249,8 +252,12 @@ impl FinishGate {
         broken
     }
 
-    /// Says in the log and the record that a rule was let go.
-    fn waive(&self, why: &str) {
+    /// Says in the log and the record that a rule was let go, once for each
+    /// thing it was let go over, however often `finish` comes again.
+    fn waive(&mut self, why: &str) {
+        if !self.waived.insert(why.to_string()) {
+            return;
+        }
         self.desk
             .session
             .log(&format!("om-ple: finish is taken {why}"));

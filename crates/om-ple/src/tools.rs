@@ -1033,7 +1033,8 @@ impl PleTools {
         match text.matches(old).count() {
             1 => {
                 self.write(path, &text.replacen(old, new, 1))?;
-                let line = text.split(old).next().unwrap_or("").lines().count().max(1);
+                let before = text.split(old).next().unwrap_or("");
+                let line = before.matches('\n').count() + 1;
                 Ok(format!("edited {path} near line {line}"))
             }
             0 => Err(format!("the old text does not occur in {path}")),

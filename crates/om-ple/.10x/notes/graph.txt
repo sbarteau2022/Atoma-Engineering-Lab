@@ -419,6 +419,7 @@ crates/om-ple/src/plan.rs from plan::run_agent
 ## om-ple::deliverables::<impl Watch>::notice  (none)
 ## om-ple::deliverables::status
 crates/om-ple/src/plan.rs from plan::run_task
+## om-ple::documents::MOST_TAKEN  (not in the graph)
 ## om-ple::documents::Readers
 crates/om-ple/src/documents.rs from documents::<impl Readers>
 crates/om-ple/src/model.rs from model
@@ -643,6 +644,7 @@ crates/om-ple/src/lib.rs from <impl Server>
 crates/om-ple/src/main.rs from om-ple#bin=om-ple (crate root)
 crates/om-ple/src/main.rs from start x2
 ## om-ple::<impl Server>::serve  (none)
+## om-ple::MOST_OPEN  (not in the graph)
 ## om-ple::mcp::PROTOCOL
 crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::initialize
 ## om-ple::mcp::McpTool

@@ -151,14 +151,16 @@ fn join_blocks(mut blocks: Vec<Held>, new: Vec<Held>) -> Vec<Held> {
         });
         match blocks.last_mut() {
             Some(Held::Map(last)) if open => {
-                let mut thinking = match find(last, "thinking") {
-                    Some(Held::Text(s)) => s.clone(),
-                    _ => String::new(),
+                let more = match find(fields, "thinking") {
+                    Some(Held::Text(more)) => more.as_str(),
+                    _ => "",
                 };
-                if let Some(Held::Text(more)) = find(fields, "thinking") {
-                    thinking.push_str(more);
+                // Added where it stands: a copy at every piece would take
+                // time by the square of their number.
+                match last.iter_mut().find(|(k, _)| k == "thinking") {
+                    Some((_, Held::Text(thinking))) => thinking.push_str(more),
+                    _ => put(last, "thinking", Held::Text(more.to_string())),
                 }
-                put(last, "thinking", Held::Text(thinking));
                 if let Some(signature) = block.text("signature") {
                     put(last, "signature", Held::Text(signature.to_string()));
                 }

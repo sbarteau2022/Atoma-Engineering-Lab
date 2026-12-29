@@ -79,6 +79,8 @@ pub struct Compared {
     pub differ: Vec<(String, String, String)>,
     /// What the second did not give.
     pub alone: Vec<String>,
+    /// What only the second gave.
+    pub only_second: Vec<String>,
 }
 
 impl Compared {
@@ -169,6 +171,8 @@ fn compare(first: &Leaves, second: &Leaves) -> Compared {
                 .push((name.clone(), value.clone(), other.clone())),
         }
     }
+    let only = second.keys().filter(|name| !first.contains_key(*name));
+    out.only_second = only.cloned().collect();
     out
 }
 
@@ -214,6 +218,8 @@ fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, 
         let differ = one.differ.into_iter();
         out.differ.extend(differ.map(|(n, a, b)| (named(n), a, b)));
         out.alone.extend(one.alone.into_iter().map(named));
+        out.only_second
+            .extend(one.only_second.into_iter().map(named));
     }
     desk.board.note(
         "compared",
@@ -403,6 +409,10 @@ fn told(
             if !c.alone.is_empty() {
                 out.push_str(&list("It did not give", &c.alone.iter().take(LISTED).cloned().collect::<Vec<_>>()));
             }
+            if !c.only_second.is_empty() {
+                out.push_str("\nThe second gave these, and your files do not have them by these names. See whether the task asks for them:\n");
+                out.push_str(&few(c.only_second.iter().cloned()));
+            }
         }
     }
     let _ = write!(out, "\nIts report:\n{}", clip(report, REPORT_BYTES));
@@ -457,6 +467,10 @@ pub fn closing(desk: &Desk, session: &Session) -> String {
     }
     if !c.alone.is_empty() {
         let _ = writeln!(out, "It gave no value for {} of them.", c.alone.len());
+    }
+    if !c.only_second.is_empty() {
+        out.push_str("It also gave these, which the files handed in do not hold:\n");
+        out.push_str(&few(c.only_second.iter().cloned()));
     }
     if let Some(e) = &second.broke {
         let _ = writeln!(out, "It broke off before it was finished: {e}");
@@ -545,5 +559,25 @@ mod tests {
             paths_in("Read `/data/site/a.csv` and /data/loads. Use /tmp for notes, and/or /usr."),
             ["/data/loads", "/data/site/a.csv"]
         );
+    }
+
+    #[test]
+    fn a_value_only_the_second_gave_is_named_to_the_lead() {
+        let c = compared(r#"{"a": 1}"#, r#"{"a": 1, "second_only": 3}"#);
+        let packet = Packet {
+            scope: SECOND.to_string(),
+            role: Role::Second,
+            round: 1,
+            brief: String::new(),
+            owns: vec!["/app/r.json".to_string()],
+            check: String::new(),
+            root: Packet::root_of(SECOND),
+            apps: false,
+            uid: None,
+            sums: String::new(),
+            allocation: ALLOCATION,
+        };
+        let said = told(&packet, Ok(c), "", &[]);
+        assert!(said.contains("second_only"), "{said}");
     }
 }

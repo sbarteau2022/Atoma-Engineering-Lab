@@ -1,7 +1,7 @@
 # om-ple: SITREP
 
 Written 2026-12-29 on `10cad24f`. Decisions and results go into ONE_MIND §3.3.2; this note is the working brief.
-Call graph: `graph.txt` beside this file (made from `bf1cc8ba`, so it lacks what was merged since; grep before trusting it).
+Call graph: `graph.txt` beside this file, made again after the merge of `crates-next`, with the fixes in.
 Predictions: `evidence/crate-audit/om-ple/PREREG.txt`.
 
 **Goal.** The entry for the engineering competition: a server the evaluator speaks to, one agent loop per task with its tools in the task's container, a brigade of subagents under rules, checks at `finish`, a blind second route, and receipts that replay.
@@ -33,8 +33,26 @@ Before any change: the crate's tests pass (68 in the library, 21 brigade, 24 ser
 - Copies of code that lives elsewhere: `egress.rs` has its own URL reading (`om_hosted::endpoint::Endpoint::parse`), dialing, TLS setup and TLS stream (`om_hosted::http`), with proxy support the other lacks; `mcp.rs` is its own MCP client over HTTP (`om-harness-mcp` and `om-harness-model` have one); `stream.rs` assembles replies beside `om_harness_model::stream` (kept apart on purpose, ONE_MIND §8.4, the stream reader); `deliverables::quoted` is the usual shell quoting, as in `om-server`. The response reader and the event splitter are already shared. None is proposed for merging here: each needs a change in another crate's public surface.
 - Nothing to delete: every public item is used inside the crate, the program, the tests or `scripts/ple/`.
 
-**Math.** Givens and the second route compare with `om_calc::Rat`; no float decides anything found here.
+Givens and the second route compare with `om_calc::Rat`.
 
-**Open questions for the owner.**
-1. OPL-1: a bound of 32 MiB on a reader's output, with the call refused beyond it and the model told to read the file in parts. Is a real document known that needs more?
-2. OPL-3: the names only the second gave would be added to what the lead is told and to the final answer. No record format changes.
+**Fixed, 2026-12-29.** The table above is as found. Tests are in `tests/limits.rs` unless said, each seen failing on the old code.
+
+| Id | What is done now | Test |
+|---|---|---|
+| OPL-1 | more than 32 MiB of a reader's output, or of its pictures, is not taken in: the refusal names the file and says to read a part; of its error text the last 4 KiB are looked at | `a_reading_over_32_mib_is_refused_by_the_documents_name`, `pictures_over_32_mib_are_refused_by_the_documents_name`, `a_reader_s_long_error_text_is_not_said_whole` |
+| OPL-2 | the key, as it is or escaped, is withheld from the log line and from the words of every failure of a model call, before they are cut short | `the_key_an_endpoint_quotes_back_is_in_no_frame` |
+| OPL-3 | values only the second route gave are named to the lead and in the final answer | `second::tests::a_value_only_the_second_gave_is_named_to_the_lead` |
+| OPL-4 | thinking pieces are added where the text stands | `many_thinking_pieces_are_joined_as_fast_as_text` |
+| OPL-6 | the line of the match is named | `an_edit_is_said_to_be_on_the_line_it_is_on` |
+| OPL-7 | a rule is let go once for each thing it is let go over | `a_rule_that_is_spent_is_let_go_once` |
+| OPL-8 | each record folder is made for this account alone (`om_private::keep`); where that cannot be done the task ends with the reason | `a_kept_record_can_be_reached_by_its_owner_alone` |
+| OPL-10 | the ten classes are in `gate.yml`, in a commit of its own | CI |
+| OPL-11 | high on a developer's machine, not in the evaluator's container. Any web page could give the server a task, which it worked with the developer's key. A handshake that names an `Origin` is refused with 403 before anything is read. The kit's client (`kit/relay.py` of google-research/ple at `40357c9`, run with `websockets` 13.1 to 16.0) sends none | `a_handshake_with_an_origin_is_refused_by_name` |
+| OPL-12 | medium. A thread for every connection, with no bound: at most 64 are open, the next gets 503 | `past_64_open_connections_the_next_is_refused` |
+| OPL-13 | medium. A document reader runs as the harness's account and could read the key in the harness's environment through `/proc`: the server makes itself not dumpable first (`om_private::hide_from_other_processes`), on Linux | `another_program_of_the_same_account_cannot_read_the_harness_environment` |
+
+**Predictions.** A1: 100,000 changed reply bodies (9,676 accepted) and 100,000 changed argument texts (28,163 were JSON and reached a reader), no panic. A2: 3,315 accepted packages with 4,462 paths, none under `/tmp/packets` or `/scratch`. A3: 50,000 pairs more than 1 % apart, none called one value, worked or not. A4: the largest output of the readers' test files is 2.4 MB, the largest pictures 4 KB. A5: not measured, the crate is over 3,000 lines.
+
+**Limits.** The server listens on every interface and asks no password, as the kit's container needs: on a developer's machine whoever can reach the port can spend the key with a program. 64 idle connections keep others out for the minute a first message may take. A key that a successful reply holds is not taken out of it, and nor is one an endpoint splits over pieces of a stream. A reader's output is bounded when it is taken in, not while the reader writes it to disk. Not dumpable is no bound on root, and other systems than Linux have no such switch.
+
+**Math.** `lib.rs` denies float arithmetic and `crate_math.toml` has an empty entry. The library's 69 tests pass on aarch64 and s390x under qemu; the tests over sockets were not run there.

@@ -175,6 +175,8 @@ impl Settings {
 pub struct StreamPort {
     settings: Settings,
     egress: Egress,
+    /// The endpoint's key: kept out of all that is said of what it answers.
+    key: String,
     session: Session,
     shelf: ImageShelf,
     /// No call is made or goes on past this.
@@ -302,6 +304,7 @@ impl StreamPort {
         Ok(StreamPort {
             egress: Egress::new(&settings.endpoint, key, proxies)?,
             settings,
+            key: key.to_string(),
             session,
             shelf,
             cutoff,
@@ -636,7 +639,10 @@ impl StreamPort {
         if wall.is_zero() || !may || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
         }
-        let failed = |e: ModelError| {
+        // An endpoint may quote the key it was sent back in its refusal.
+        let withheld = |text: &str| om_json::withhold(text, &self.key, "[key withheld]");
+        let failed = |mut e: ModelError| {
+            e.detail = withheld(&e.detail);
             self.session.log(&format!("om-ple: {e}"));
             Failed::from(e)
         };
@@ -646,11 +652,16 @@ impl StreamPort {
             .map_err(|e| failed(http_failure(e)))?;
         if !(200..300).contains(&answer.status) {
             // The failure's own words hold only the head of this.
-            let said = String::from_utf8_lossy(&answer.body);
-            let said: String = said.chars().take(2000).collect();
+            // Withheld before it is cut short, so that no part of the key is
+            // left at a cut.
+            let said = withheld(&String::from_utf8_lossy(&answer.body));
+            let head: String = said.chars().take(2000).collect();
             self.session
-                .log(&format!("om-ple: the model endpoint said {said}"));
-            return Err(failed(wire::status_failure(answer.status, &answer.body)));
+                .log(&format!("om-ple: the model endpoint said {head}"));
+            // What kind of failure it is is read from the body as it came.
+            let mut e = wire::status_failure(answer.status, &answer.body);
+            e.detail = wire::status_failure(answer.status, said.as_bytes()).detail;
+            return Err(failed(e));
         }
         let streamed = answer
             .header("content-type")

@@ -34,6 +34,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
@@ -329,10 +330,25 @@ fn parts(text: &str, most: usize) -> Vec<&str> {
     out
 }
 
+/// Refuses a handshake made for a web page.
+// The signature is the one the handshake calls.
+#[allow(clippy::result_large_err)]
+fn no_web_page(request: &Request, answer: Response) -> Result<Response, ErrorResponse> {
+    if !request.headers().contains_key("origin") {
+        return Ok(answer);
+    }
+    let why = "refused: the handshake names an Origin, and this server takes no connection made for a web page";
+    let mut refusal = ErrorResponse::new(Some(why.to_string()));
+    *refusal.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+    Err(refusal)
+}
+
 impl Session {
     /// Accepts the WebSocket on `stream`, reads the task and starts the
     /// thread that owns the socket. The thread ends when the task is done or
-    /// the connection breaks.
+    /// the connection breaks. A handshake that names an `Origin` is refused
+    /// with 403: a browser sends one with every WebSocket, for the page it
+    /// acts for, and the kit's client sends none.
     pub fn serve(stream: TcpStream) -> Result<(Session, Task, JoinHandle<()>), String> {
         let _ = stream.set_nodelay(true);
         stream
@@ -342,7 +358,7 @@ impl Session {
         let config = WebSocketConfig::default()
             .max_message_size(Some(2 * MAX_FRAME))
             .max_frame_size(Some(2 * MAX_FRAME));
-        let mut socket = tungstenite::accept_with_config(stream, Some(config))
+        let mut socket = tungstenite::accept_hdr_with_config(stream, no_web_page, Some(config))
             .map_err(|e| format!("the WebSocket handshake failed: {e}"))?;
         let task = loop {
             match socket.read() {
