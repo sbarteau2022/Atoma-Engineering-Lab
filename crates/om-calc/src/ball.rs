@@ -455,8 +455,14 @@ impl Ball {
             if self.is_exact() {
                 return Ok(Ball::int(0));
             }
-            // From 0 to e, the power is at most e to the least power.
-            let most = Ball::exact(self.off.clone()).pow(&Ball::exact(b.at.sub(&b.off)?))?;
+            // From 0 to e, the power is at most e to the least power, or to
+            // the greatest where e is past one.
+            let power = if self.off > Rat::int(1) {
+                b.at.add(&b.off)?
+            } else {
+                b.at.sub(&b.off)?
+            };
+            let most = Ball::exact(self.off.clone()).pow(&Ball::exact(power))?;
             return Ok(Ball::new(Rat::int(0), most.at.add(&most.off)?)?.marked(true));
         }
         if self.at == Rat::int(1) && self.is_exact() {
@@ -855,6 +861,8 @@ mod tests {
         // From 0 to e the power is at most e^b.
         let small = w("0", "1e-4").pow(&b("0.5")).unwrap();
         assert!(small.at.is_zero() && small.off >= r("0.01") && small.off < r("0.0102"));
+        let wide = w("0", "4").pow(&w("1", "0.5")).unwrap();
+        assert!(wide.at.is_zero() && wide.off >= r("8") && wide.off < r("8.1"));
         assert_eq!(b("1").pow(&b("0.5")).unwrap(), b("1"));
         // b ln x = 1999.5: held to the promise with a large b too.
         let x = r("1.00000000000000000001");
