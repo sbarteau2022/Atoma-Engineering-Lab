@@ -985,7 +985,7 @@ fn memory(when: &str) {
 fn reuse_and_restore() {
     const PAGE: u32 = 64;
     const NEW: u32 = 16;
-    const ARMS: [&str; 4] = ["kept", "kept-store", "ssd", "ssd-store"];
+    const ARMS: [&str; 2] = ["read256", "ssd"];
     let raw = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../evidence/m1/paged-sdpa/token_ids_32784.u32"),

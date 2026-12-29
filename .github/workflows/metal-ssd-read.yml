@@ -1,20 +1,20 @@
-# A resumed pass with its own copy of its state against one that reads the store, on a hosted Apple GPU (PR-OWN-STATE,
-# evidence/metal4/own-state/PREREG.txt). A probe branch's file; never merged. In process, as metal-tile.yml.
-name: metal-own-state
+# A prompt taken back from the SSD against the same prompt read again, on a hosted Apple GPU (PR-SSD-READ,
+# evidence/metal4/ssd-read/PREREG.txt). A probe branch's file; never merged. In process, as metal-tile.yml.
+name: metal-ssd-read
 
 on:
   workflow_dispatch:
   push:
-    branches: [claude/own-state-m1]
+    branches: [claude/ssd-read-m1]
     paths:
-      - .github/workflows/metal-own-state.yml
+      - .github/workflows/metal-ssd-read.yml
 
 permissions:
   contents: read
 
 jobs:
   reuse:
-    name: Own state, ${{ matrix.width }} (M1)
+    name: SSD or read, ${{ matrix.width }} (M1)
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 120
@@ -71,7 +71,7 @@ jobs:
           export OM_STEP_MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"
           export OM_REUSE_ROUNDS=8
           export OM_PROBE_STATE_FROM_STORE="$RUNNER_TEMP/from-store"
-          export OM_REUSE_LENGTHS="512 2048"
+          export OM_REUSE_LENGTHS="512 1024 2048"
           { git rev-parse HEAD; df -h "$TMPDIR"; } | tee "$out/commit.txt"
           cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency \
             reuse_and_restore -- --ignored --nocapture --test-threads=1 2>&1 | tee -a "$out/run.txt"
@@ -81,6 +81,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: own-state-${{ matrix.width }}
+          name: ssd-read-${{ matrix.width }}
           path: ${{ runner.temp }}/reuse
           retention-days: 30
