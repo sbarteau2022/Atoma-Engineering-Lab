@@ -65,6 +65,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <cstring>
 #include <dlfcn.h>
 #ifdef __linux__
@@ -1970,7 +1971,10 @@ private:
         // names it after a rest: 0.5 to 0.7 s for the one state of 20 MB wanted here (PR-RESTORE-WAIT). So the pass
         // gets this state's bytes as arrays of its own. The row is the host's to read: only the host writes it. With
         // residency off, or content checking on, every step reads the store, which then stays where it is.
-        if (snapshots.residency() && !snapshots.content_check()) {
+        // Probe only: a file by this name asks for the way before.
+        const char* before = std::getenv("OM_PROBE_STATE_FROM_STORE");
+        const bool from_store = before && std::filesystem::exists(before);
+        if (!from_store && snapshots.residency() && !snapshots.content_check()) {
             const float* own = snapshots.data(*snap_in);
             return {mx::array(own + st_at, {1, Hv, Dv, Dk}, mx::float32),
                     mx::astype(mx::array(own + cv_at, {1, K - 1, cd}, mx::float32), mx::bfloat16, *s_)};

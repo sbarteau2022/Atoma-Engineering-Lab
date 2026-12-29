@@ -985,7 +985,7 @@ fn memory(when: &str) {
 fn reuse_and_restore() {
     const PAGE: u32 = 64;
     const NEW: u32 = 16;
-    const ARMS: [&str; 3] = ["kept", "kept-pause", "ssd"];
+    const ARMS: [&str; 4] = ["kept", "kept-store", "ssd", "ssd-store"];
     let raw = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../evidence/m1/paged-sdpa/token_ids_32784.u32"),
@@ -1045,6 +1045,12 @@ fn reuse_and_restore() {
                     plan.piece_tokens = Some(256);
                     plan.token_budget = 257;
                 }
+                // The way before OWN-STATE, for the arms named so: the engine looks for this file.
+                let way = PathBuf::from(std::env::var_os("OM_PROBE_STATE_FROM_STORE").unwrap());
+                let _ = std::fs::remove_file(&way);
+                if arm.ends_with("-store") {
+                    std::fs::write(&way, "").unwrap();
+                }
                 let mut driver = Driver::open(config(plan), &spec, identity.clone()).unwrap();
                 if arm.starts_with("ssd") {
                     driver
@@ -1089,9 +1095,6 @@ fn reuse_and_restore() {
                     idle(&mut driver);
                 }
                 let load_ms = clock.elapsed().as_secs_f64() * 1e3;
-                if arm == "kept-pause" {
-                    std::thread::sleep(PAUSE);
-                }
                 memory("before");
                 let before = driver.core().stats();
                 let unwritten = driver.restore_unwritten();
@@ -1178,7 +1181,7 @@ fn reuse_and_restore() {
                     after.restored_pages,
                     after.restored_snapshots,
                 );
-                if arm == "ssd" && round == 0 {
+                if arm.starts_with("ssd") && round == 0 {
                     let record = driver.finish(&scratch.join("run")).unwrap();
                     let v = om_drive::verify_run(&record.dir, record.digest, &spec, None);
                     println!("REPLAY length={length} {:?}", v.map(|v| v.plans_rerun));
