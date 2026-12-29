@@ -1754,6 +1754,9 @@ private:
         // (outside audit 2026-12-19 and the necessity check beside it, ONE_MIND.md 8.4.21).
         std::optional<mx::array> finite;
         std::optional<mx::array> hidden;  // emit_logits 2: the final-norm row the logits were read from, float32
+        // emit_logits 3 (packet TC-1): for each layer in order, the final row's feed-forward input (after the
+        // post-attention norm) and output (before the residual add), each hidden_size float32.
+        std::vector<mx::array> ff_rows;
         // rt_engine_set_tops, when outs[0] is the token picked on the GPU: the rows it was picked from, [rows, vocab],
         // and the log of each row's sum of exponentials.
         std::optional<mx::array> ranked, lse;
@@ -2042,7 +2045,7 @@ private:
     StepGraph build_step(mx::array x, uint32_t ctx, uint32_t L, bool gpu_greedy,
                          const rt_page_ref* blocks, const rt_snapshot_ref* snap_in, PagePool& pages,
                          SnapshotStore& snapshots, const StepGraph* prev, const ProgIn* pin = nullptr,
-                         bool tap = false) const {
+                         bool tap = false, bool ff_tap = false) const {
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const uint32_t P = layout_.page_tokens;
@@ -2119,8 +2122,24 @@ private:
                 so.st_out.push_back({li, conv, state, std::nullopt, std::nullopt, std::move(added)});
             }
             x = mx::add(x, r, *s_);
-            if (Ld.mlp_kind == RT_MLP_DENSE) x = mx::add(x, dense(rms(x, lw.post_attn_norm), lw), *s_);  // new code
-            else if (L == 1 && !moe_general_) x = moe_decode(rms(x, lw.post_attn_norm), lw, &x);
+            if (Ld.mlp_kind == RT_MLP_DENSE) {
+                auto ff_in = rms(x, lw.post_attn_norm);
+                auto ff_out = dense(ff_in, lw);
+                if (ff_tap) {
+                    // Packet TC-1: the block's input and output on the row the logits are read from. The step's own
+                    // arrays are read, so the tap adds no arithmetic to the step.
+                    auto row = [&](const mx::array& a) {
+                        return mx::contiguous(
+                            mx::astype(mx::reshape(mx::slice(a, {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_),
+                                                   {hidden_}, *s_),
+                                       mx::float32, *s_),
+                            false, *s_);
+                    };
+                    so.ff_rows.push_back(row(ff_in));
+                    so.ff_rows.push_back(row(ff_out));
+                }
+                x = mx::add(x, ff_out, *s_);
+            } else if (L == 1 && !moe_general_) x = moe_decode(rms(x, lw.post_attn_norm), lw, &x);
             else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
         }
         auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
@@ -2134,10 +2153,11 @@ private:
             ? mx::argmax(flat_logits, -1, false, *s_)
             : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_));
         // The row the logits were read from (emit_logits 2, packet DIST-5). Nothing is added to any other step.
-        if (tap)
+        if (tap || ff_tap)
             so.hidden = mx::contiguous(mx::astype(mx::reshape(last, {hidden_}, *s_), mx::float32, *s_), false, *s_);
         so.push_state();
         if (so.hidden) so.outs.push_back(*so.hidden);
+        for (const mx::array& r : so.ff_rows) so.outs.push_back(r);
         return so;
     }
 
@@ -2395,7 +2415,7 @@ private:
     // Whether a sequence's step can be a row of such a pass.
     bool is_row(const rt_seq_plan& s) const {
         return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 &&
-               s.emit_logits != 2;
+               s.emit_logits < 2;
     }
 
     // The timing of one pass of several rows, filled by run_rows and printed by the caller after the rows' commits
@@ -2703,7 +2723,7 @@ private:
         const bool hit = !held.empty();
         StepGraph g = hit ? std::move(held[0])
                           : build_step(x, ctx, L, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
-                                       pages, snapshots, nullptr, nullptr, s.emit_logits == 2);
+                                       pages, snapshots, nullptr, nullptr, s.emit_logits >= 2, s.emit_logits == 3);
         const std::vector<mx::array>& outs = g.outs;
         mx::array head_out = outs[0];
         const auto t_built = clk::now();
@@ -2804,6 +2824,36 @@ private:
                                       .kv("index", uint64_t(j)));
         out.insert(out.end(), h, h + hidden_);
         bytes_out += 4ull * uint64_t(hidden_);
+    }
+
+    // The feed-forward rows of the step, after the hidden row (rt_abi.h, emit_logits 3, packet TC-1): input then output
+    // of every layer in order. A model with a layer that is not dense is refused: its block has no one input and
+    // output pair of this form, and a tap that skipped it would misnumber the layers after it.
+    void append_ff_rows(const StepGraph& g, const rt_seq_plan& s, std::vector<float>& out, uint64_t& bytes_out) const {
+        if (g.ff_rows.size() != 2 * layers_.size())
+            fail(RT_UNSUPPORTED, Diag("mlx executor: emit_logits 3 taps a dense feed-forward in every layer, and this "
+                                      "model has a layer that is not dense")
+                                     .kv("seq_id", s.seq_id)
+                                     .kv("layers", uint64_t(layers_.size()))
+                                     .kv("tapped_rows", uint64_t(g.ff_rows.size())));
+        for (size_t r = 0; r < g.ff_rows.size(); ++r) {
+            const mx::array& a = g.ff_rows[r];
+            if (a.dtype() != mx::float32 || a.size() != size_t(hidden_))
+                fail(RT_INTERNAL, Diag("mlx executor: a feed-forward tap row is not hidden_size float32")
+                                      .kv("seq_id", s.seq_id)
+                                      .kv("layer", uint64_t(r / 2))
+                                      .kv("part", r % 2 ? "output" : "input"));
+            const float* v = a.data<float>();
+            for (int j = 0; j < hidden_; ++j)
+                if (!std::isfinite(v[j]))
+                    fail(RT_INTERNAL, Diag("mlx executor: a feed-forward tap row holds a non-finite value")
+                                          .kv("seq_id", s.seq_id)
+                                          .kv("layer", uint64_t(r / 2))
+                                          .kv("part", r % 2 ? "output" : "input")
+                                          .kv("index", uint64_t(j)));
+            out.insert(out.end(), v, v + hidden_);
+            bytes_out += 4ull * uint64_t(hidden_);
+        }
     }
 
     // rt_engine_set_tops: the ranks of the row of every token kept. so.tokens is set. A row whose best is not the token
@@ -2914,7 +2964,8 @@ private:
                 bytes_out += 4ull * vocab_;
                 refuse_bad_logits(lg.data(), s, 0);
                 so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + Q_len - 1));
-                if (s.emit_logits == 2) append_hidden(g, s, lg, bytes_out);
+                if (s.emit_logits >= 2) append_hidden(g, s, lg, bytes_out);
+                if (s.emit_logits == 3) append_ff_rows(g, s, lg, bytes_out);
                 if (s.emit_logits) so.logits = std::move(lg);
             }
         } else {

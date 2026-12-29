@@ -538,6 +538,17 @@ pub struct SeqReport {
     pub snapshot_out: Option<SnapshotId>,
 }
 
+/// The feed-forward block of one layer on the tapped row
+/// ([`Engine::run_ff_tapped`], packet TC-1), float32 as the engine widened
+/// it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FfTap {
+    /// After the post-attention norm: what the block reads.
+    pub input: Vec<f32>,
+    /// Before the residual add: what the block writes.
+    pub output: Vec<f32>,
+}
+
 /// What a collected step returned, with every status kept: the plan's and each
 /// sequence's. [`Engine::run`] is this, refused whole unless every status is
 /// `RT_OK`.
@@ -2517,6 +2528,66 @@ impl Engine {
             report.logits.split_off(self.vocab as usize)
         };
         Ok((report, hidden))
+    }
+
+    /// [`Engine::run_tapped`], and beside the hidden row the feed-forward
+    /// block of every layer on that row (`emit_logits` 3, packet TC-1): its
+    /// input after the post-attention norm and its output before the residual
+    /// add, `hidden_size` float32 values each, one [`FfTap`] a layer in
+    /// layer order. These are the step's own arrays read back, so the logits
+    /// are those of [`Engine::run_tapped`]. The MLX engine refuses a model
+    /// with a layer whose feed-forward is not dense; the reference executor
+    /// has no hidden state and fails the sequence by name.
+    pub fn run_ff_tapped(
+        &mut self,
+        plan: &StepPlan,
+    ) -> Result<(StepReport, Vec<f32>, Vec<FfTap>), RunFailure> {
+        if plan.seqs.len() != 1 || !plan.seqs[0].emit_logits {
+            return Err(RunFailure::Binding(refuse(
+                "run_ff_tapped",
+                "the feed-forward rows are read for one sequence that asks for its logits",
+                format!("plan_id={}, seqs={}", plan.plan_id, plan.seqs.len()),
+            )));
+        }
+        let hidden = self.hidden as usize;
+        let layers = self.caps.layer_count as usize;
+        let floats = layers
+            .checked_mul(2)
+            .and_then(|r| r.checked_add(1))
+            .and_then(|r| r.checked_mul(hidden))
+            .and_then(|r| r.checked_add(self.vocab as usize))
+            .ok_or_else(|| {
+                RunFailure::Binding(refuse(
+                    "run_ff_tapped",
+                    "the tapped size does not fit usize",
+                    format!("layers={layers}, hidden={hidden}, vocab={}", self.vocab),
+                ))
+            })?;
+        let mut buf = PlanBuf::relayed(plan, &[], &[]).map_err(RunFailure::Binding)?;
+        buf.seqs[0].emit_logits = 3;
+        let pending = self.submit_buf(plan, &buf, 0, floats)?;
+        let mut report = self.collect(pending)?;
+        // A failed step returns no logits, and so no rows.
+        if report.logits.is_empty() {
+            return Ok((report, Vec::new(), Vec::new()));
+        }
+        if report.logits.len() != floats {
+            return Err(RunFailure::Binding(refuse(
+                "run_ff_tapped",
+                "the engine returned another number of floats than logits, hidden row and two rows a layer",
+                format!("got={}, expected={floats}", report.logits.len()),
+            )));
+        }
+        let rows = report.logits.split_off(self.vocab as usize);
+        let (row, blocks) = rows.split_at(hidden);
+        let taps = blocks
+            .chunks_exact(2 * hidden)
+            .map(|pair| FfTap {
+                input: pair[..hidden].to_vec(),
+                output: pair[hidden..].to_vec(),
+            })
+            .collect();
+        Ok((report, row.to_vec(), taps))
     }
 
     /// Whether step capture is on ([`Engine::set_capture`]).
