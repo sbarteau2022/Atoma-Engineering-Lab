@@ -239,6 +239,27 @@ fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
     );
     assert_eq!(two.identity(), one.identity());
 
+    // A server that says it aloud does not put it into a refusal, whole, cut
+    // or escaped, nor into what later calls are told.
+    for value in ["the-value-two", "the-\"valve\\two\u{e4}"] {
+        std::env::set_var("OM_MCP_TEST_FROM_SAID", value);
+        let said = |mode| {
+            let mut config = rig.config(mode);
+            config.env_from = vec![EnvFrom::read("TOKEN", "OM_MCP_TEST_FROM_SAID").unwrap()];
+            McpClient::start(config)
+        };
+        let mut teller = said("tells").unwrap();
+        for _ in 0..2 {
+            let text = message(call(&mut teller, "env", "{}", &easy()).unwrap_err());
+            assert!(text.contains("*** is not json"), "{text}");
+            assert!(text.contains("-*****"), "{text}");
+            assert!(!text.contains("the-") && !text.contains("valve"), "{text}");
+        }
+        let text = message(said("tells-init").err().unwrap());
+        assert!(text.contains("-*****"), "{text}");
+        assert!(!text.contains("the-") && !text.contains("valve"), "{text}");
+    }
+
     // What cannot be read is refused by its names.
     for (from, want) in [
         ("OM_MCP_TEST_FROM_NOT_THERE", "is not set"),
@@ -375,4 +396,119 @@ fn a_changed_schema_changes_that_tool_s_id_and_no_other() {
     for name in ["echo", "sleep", "fail", "env", "cwd", "args"] {
         assert_eq!(honest.tool_id_of(name), changed.tool_id_of(name), "{name}");
     }
+}
+
+/// PREREG A4: the identities themselves, so that a change of one byte in what
+/// is hashed, on any machine, is seen. The server is a shell script at a fixed
+/// path, because the path and the program's bytes are in the identity.
+mod pinned {
+    use super::*;
+    use om_harness::agent::TurnPort;
+    use om_harness_mcp::{split, HttpAnswer, HttpPost, McpHttpConfig, PostFault};
+    use std::time::Duration;
+
+    const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"pinned","version":"1"}}}"#;
+    const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","inputSchema":{"type": "object","properties":{"text":{"type":"string"}}}},{"name":"next_turn","inputSchema":{"type":"object"}}]}}"#;
+
+    struct Canned;
+
+    impl HttpPost for Canned {
+        fn post(
+            &mut self,
+            _: &[(&str, &str)],
+            body: &[u8],
+            _: usize,
+            _: Duration,
+        ) -> Result<HttpAnswer, PostFault> {
+            let body = String::from_utf8_lossy(body);
+            let answer = if body.contains("\"initialize\"") {
+                INIT
+            } else if body.contains("tools/list") {
+                LIST
+            } else {
+                ""
+            };
+            Ok(HttpAnswer {
+                status: if answer.is_empty() { 202 } else { 200 },
+                headers: vec![("content-type".to_string(), "application/json".to_string())],
+                body: answer.as_bytes().to_vec(),
+            })
+        }
+        fn delete(&mut self, _: &[(&str, &str)], _: Duration) -> Result<u16, PostFault> {
+            Ok(204)
+        }
+    }
+
+    fn script() -> McpConfig {
+        let dir = std::path::PathBuf::from("/tmp/om-harness-mcp-pinned");
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("server.sh");
+        let text = format!(
+            "#!/bin/sh\nwhile IFS= read -r line; do\ncase $line in\n*'\"initialize\"'*) printf '%s\\n' '{INIT}';;\n*'tools/list'*) printf '%s\\n' '{LIST}';;\nesac\ndone\n"
+        );
+        if std::fs::read_to_string(&program).ok().as_deref() != Some(&text) {
+            let new = dir.join(format!("server.{}", std::process::id()));
+            std::fs::write(&new, &text).unwrap();
+            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&new, &program).unwrap();
+        }
+        let digest = file_sha256(&program).unwrap();
+        let mut config = McpConfig::new(program, digest, dir);
+        config.args = vec!["-x".to_string()];
+        config.env = vec![("K".to_string(), "v".to_string())];
+        std::env::set_var("OM_MCP_TEST_PINNED", "secret");
+        config.env_from = vec![EnvFrom::read("T", "OM_MCP_TEST_PINNED").unwrap()];
+        config
+    }
+
+    /// The turn port's identity over `server`, as text.
+    fn port_of(server: McpClient) -> String {
+        let limits = limits(1000, 4096);
+        let (_shared, port) = split(server, Some("next_turn"), limits).unwrap();
+        port.unwrap().identity().to_string()
+    }
+
+    /// Runs under `scripts/verify/crate_bits.sh` too: no process is started.
+    /// (qemu-user refuses the subreaper call, so no stdio server starts there.)
+    #[test]
+    fn over_http_the_identities_are_the_pinned_ones() {
+        let config = McpHttpConfig::new("https://pinned.example/mcp");
+        let http = McpClient::connect_http(config, Box::new(Canned)).unwrap();
+        let echo = http.tool_id_of("echo").unwrap();
+        assert_eq!(
+            [
+                http.identity().to_string(),
+                http.tools_digest().to_string(),
+                echo.schema.to_string(),
+                echo.name.to_string(),
+                port_of(http),
+            ],
+            [
+                // The server, the tool list, echo's schema and name, the port.
+                "9861777dc846929cd1e2f096085d887d081691cb43f551484f3360cacb5a3c49",
+                "74ba1ff085a423871cac13b1aa09f12ce198cef5479588c0b2d9e4d732d8d248",
+                "1572feeb263ec41bbd9393c8a9cead741459d9dfea9841c59a23db970d794a9c",
+                "4355b7334b9ff5b05c2919c6216aab0ca8a750b6fcefa194005023d9a8187ff8",
+                "de8f63f4b23295927e2224c8772cabe0fa4196f14aa6331441f0ae84b3422804",
+            ]
+        );
+    }
+
+    #[test]
+    fn over_stdio_the_identities_are_the_pinned_ones() {
+        let stdio = McpClient::start(script()).unwrap();
+        assert_eq!(
+            [stdio.identity().to_string(), port_of(stdio)],
+            [
+                "b63f92617e19b0b7c7ecb4f901d200d05767d15eacb86ff230cc1e099dfe6c1b",
+                "cf2afdd15cbfc6d143bdd96c9eeabee12b1608961133f18d71ac39463998b71d",
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_variable_given_by_name_says_both_names() {
+    let entry = EnvFrom::read("CHILD_PATH", "PATH").unwrap();
+    assert_eq!((entry.key(), entry.from()), ("CHILD_PATH", "PATH"));
 }

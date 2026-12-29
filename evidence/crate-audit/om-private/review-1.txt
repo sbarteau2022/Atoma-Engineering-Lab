@@ -23,3 +23,6 @@ R8  om-gate: the lock file of `issue` can be deleted by hand under a live call. 
 R9  A trusted key given as a link or writable by a group is refused where main took it. INTENDED.
 
 NOT LOOKED AT by the reviewer: the macOS code by running it, other processors, network file systems, the tests of om-edge, om-server and om-jail.
+
+CERTIFIED: PR 322 at 022af912cca210d72822e32a5f1218c15acb299427b78c0b9115ab4dab6c5a07
+By Stewart, 2026-12-28, on a decision card in the project thread ("Certify, merge when checks pass").

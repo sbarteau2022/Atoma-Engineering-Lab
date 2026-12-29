@@ -19,8 +19,8 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-private om-gate om-seal
-  SLOW: no_one_bit|no_single_changed_bit|slips_in|holds_a_secret_is_hidden
+  CRATES: om-edge om-hosted om-harness-mcp
+  SLOW: ""
 
 jobs:
   m1:
@@ -36,7 +36,7 @@ jobs:
         run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
       - run: |
           bad=0
-          for c in $CRATES; do cargo test --locked -p "$c" || bad=1; done
+          for c in $CRATES; do cargo test --locked -p "$c" $([ "$c" != om-hosted ] || echo --features tls) || bad=1; done
           exit $bad
 
   faults:
@@ -45,10 +45,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [om-private, om-gate, om-seal]
+        crate: [om-edge, om-hosted, om-harness-mcp]
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      FEATURES: ${{ matrix.crate == 'om-hosted' && 'tls' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

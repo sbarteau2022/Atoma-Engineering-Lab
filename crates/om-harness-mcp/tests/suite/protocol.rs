@@ -207,6 +207,11 @@ fn a_server_that_exits_without_answering_is_refused_with_exit_status() {
     assert!(text.contains("unfinished_line_bytes=0"), "{text}");
     assert!(text.contains("exit=exit status: 4"), "{text}");
     assert!(text.contains("exiting before answering"), "{text}");
+    let said = "test server: exiting before answering\n";
+    assert!(
+        text.contains(&format!("stderr_len={},", said.len())),
+        "{text}"
+    );
 }
 
 #[test]

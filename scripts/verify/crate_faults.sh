@@ -5,6 +5,7 @@
 # Provenance: written in this repository (2026-12-28).
 # Usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]
 #        SLOW: a nextest regular expression of the tests the first pass leaves out.  JOBS: faults at a time (3).
+#        FEATURES: the crate's features to build with.
 set -uo pipefail
 crate=${1:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
 out=${2:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
@@ -15,7 +16,7 @@ mkdir -p "$out/quick" "$out/whole"
 ulimit -v "${MEMORY_KB:-5000000}"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2
 faults=(cargo mutants --package "$crate" --test-tool nextest --build-timeout 600
-    --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}")
+    --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}" ${FEATURES:+--features "$FEATURES"})
 
 # cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.
 ran() { case $1 in 0 | 2 | 3) ;; *) echo "crate_faults: cargo-mutants broke (exit $1)" >&2; exit 1 ;; esac; }

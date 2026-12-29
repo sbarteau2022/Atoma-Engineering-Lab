@@ -1201,6 +1201,45 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: prompts and answers against other accounts, and a record against passing for another run's. Held by: rights, then the gate, then the seal. If a layer fails: a named refusal, never a guess. Off by: nothing. Shown by: `crates/om-private/tests/private.rs`, `crates/om-gate/src/gate/tests.rs`, `crates/om-seal/tests/`.
 
+**14 to 16. `om-edge`, `om-hosted`, `om-harness-mcp` (audited together on main `022af912`).** 730, 5,762 and 4,618 lines before, 627, 5,800 and 5,006 after, tests inside them included; 2, 3 and 2 dependents. They are the ways in and out: what every listener does before a route is asked, everything of the harness that leaves the machine, and the client that talks to tool servers. The other side of each is not trusted. Each was fixed by an agent of its own; one independent review and one round of fixes covered the three. All findings are in the three `RESULTS.txt`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| MCP-1 | medium | At a timeout or the end only the tool server itself was killed; what it had started went on working after the call was called over | its whole tree is ended (Linux) |
+| MCP-10, HOS-16, HOS-21 | medium | A key, or a value handed to a server by name, stood in our own error text where the server had written it back, quoted, cut or escaped | starred out before anything is cut, quoted or kept, also where it is escaped or quoted twice |
+| MCP-9 | medium | One object of 1 MiB from a tool server took 20 s to read, outside any deadline | in line with its length, in the shared reader (`om-json`) |
+| HOS-1, HOS-15, HOS-19, MCP-3 | medium | A far server could stretch a time limit: by reading slowly, in the TLS handshake, by accepting late | one deadline from the first address to the last byte, in the wire of `om-ple` too |
+| HOS-4, HOS-5, HOS-20 | medium | Two processes could break the queue's chain; a crash inside a write made the queue or the export's cursor unreadable for ever | a writer's lock; an unfinished end is cut and its bytes kept beside |
+| HOS-6 | medium | A batch the telemetry endpoint had taken was sent again if its answer could not be read | taken is written down first |
+| HOS-2, HOS-7 | medium | An answer could hold far more memory than its bound, and a list of pages without end was followed | read bytes are dropped; pages are bounded |
+| MCP-11 | medium | On macOS an ended tool server or shell command stayed in the process table until the harness exited (found by the run on an Apple M1) | reaped before its end is reported, in `om-jail` |
+| HOS-22 | medium | On macOS the reply of a server that said no and hung up at once was lost, reported as "Invalid argument" (found by the run on an Apple M1) | read: a connection that has ended needs no time limit |
+| EDG-1 | medium | A failed accept ended the listener when nobody read its standard error | said without a panic, once for each fault |
+| EDG-2 | medium | A caller who had shown nothing got the text of the gate's log fault, with its path | the fact goes to the caller, the text to the operator |
+
+*Predictions checked* (`evidence/crate-audit/om-{edge,hosted,harness-mcp}/`, preregistered). 1,000,000 changed HTTP answers and as many tool messages: no panic. No single changed bit of a queue is accepted. A server that starts a child in a session of its own leaves none in 100 ends. A line of 64 MiB is read in 0.8 s and took 25. Three were wrong: a key did stand in errors (found and fixed), and the tests were weaker than predicted, with 30 % of the planted faults not noticed in `om-hosted` and 19.5 % in `om-harness-mcp`.
+
+*One crate or three.* Three, as they are. The server needs the edge and none of the clients; `om-harness-mcp` takes HTTP as a function it is handed and does not depend on `om-hosted`.
+
+*Math certificate.* Whole numbers only in `om-edge` and `om-hosted`. `om-harness-mcp` reads a manifest's number to a 64-bit float by the standard library's correctly rounded reader, and that line is named in `scripts/checks/crate_math.toml`. The pinned answers are the same on x86-64, ARM64 and big-endian s390x (`scripts/verify/crate_bits.sh`).
+
+*Result, 2026-12-28.* No recorded byte changed: queue, pull records, requests, identities and offers are as on main. Of 1,184 planted faults 230 went unnoticed after the fixes; after one round of tests it is 20 of 1,199, three of which were settled since. The rest changes nothing, needs a failure the tests cannot cause, or runs only in a build that was not made here (three, in a count of `library query --memory`). The review (`om-hosted/review-1.txt`) found nothing high and two medium faults, both in the table. What was fixed after it is checked by tests and planted faults and not by a second reviewer. The run on an Apple M1 is reported in the pull request.
+
+*New refusals.* A text that holds a zero byte, also in a queue written before. `library query --record DIR` where DIR is a link or a folder others may write; an existing folder of the account's own becomes 0700. An IPv6 address without brackets. A second writer of one queue. A header list limit under 1,024.
+
+*Open, for the owner.* MCP's revision 2026-07-28 has no handshake; this client speaks 2025-06-18 and 2025-11-25 and refuses a server that speaks only the new one, by name.
+
+*Trust boundary (R23).* A caller at the port, a far server and a tool server are not trusted, nor is the network between. The account's own folders and the program pinned by its digest are.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A connection at the port | the edge: bounds on size, streams and time, before any route | the gate, which decides before a body is read | work inside the bounds |
+| An answer from a far server | bounds, one deadline, strict framing | the pull's record, which keeps what the server said | a false finding, told well |
+| A tool server's message | bounds, one deadline, one answer with the id asked | the identity in the receipt: which program, which tools | a lie in a result; what the program does to the machine, since it runs without a jail |
+| A queue or cursor after a crash | an unfinished end is cut and kept beside | the chain of digests | a sent record that lost its last bytes, which reads as whole |
+
+*Security card (§3.9).* Opens: nothing; it closes. For whom: the harness against the servers it asks, and the server against callers it does not know. Held by: bounds and one deadline, then strict reading, then the record. If a layer fails: a named refusal, never a guess. Off by: nothing. Shown by: `crates/om-edge/tests/`, `crates/om-hosted/tests/`, `crates/om-harness-mcp/tests/suite/`.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
@@ -11114,6 +11153,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-28 | On CUDA the MLX executor runs our own kernels for the matrix products, the recurrence and its convolution (ROWS-CUDA, §3.7.22), in single steps as in passes. MLX's kernels stay on the other devices. | MLX's CUDA library reads every matrix once a token, so checking 8 drafted tokens cost 12 steps on a T4, and no order of its launches gives several tokens the bits they have alone. In the engine on a T4: 0.88 of the time at 8 bit and 0.73 at 4 bit for one stream, and the drafting default gains 1.25 and 1.08 there. One launch for products of one input was tried and taken out: it bought nothing (R5). |
 | 2026-12-28 | The brigade tests of `om-ple` take turns by a lock on a file (§8.4.79, Tests), and `scripts/ple/scripted_model.py` moved to `scripts/ple/tests/`. | The sign-off test failed three times on GitHub in one night: tests side by side deleted the signers' folders under each other. Reproduced on the failing commit with both of GitHub's messages. A script that plays a model belongs in a tests folder (janitor report of 2026-12-28). |
 | 2026-12-28 | Crates 11 to 13 of the audit, `om-private`, `om-gate` and `om-seal`, are done at once (§3.3.2), with one review and one round of fixes for the three, and the heavy checks on GitHub from the start. `om-private` refuses a folder under a parent whose access list lets another account write, and no longer compiles where it cannot check anything. | Owner: "You can run 3 at once", after crate 10 took 3.5 hours alone. A mode does not show what an access list gives, and a check that answers yes without looking is worse than none. |
+| 2026-12-28 | Crates 14 to 16 of the audit, `om-edge`, `om-hosted` and `om-harness-mcp`, are done at once (§3.3.2). A value handed to a server is starred out of our own errors also where it comes back cut, quoted or escaped, and a time limit is one moment for connecting, handshake and exchange. | Owner: "You can run 3 at once". The review showed that hiding a value as it was given is not enough when a server may quote, cut or escape it, and that two limits in a row are twice the limit. |
 
 ---
 

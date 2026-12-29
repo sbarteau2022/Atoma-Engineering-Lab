@@ -60,21 +60,21 @@
 //! The shared transport's identity is the server's own, so a plan whose
 //! grants name the server is the plan of a run without a turn tool.
 
-use crate::json::{self, Value};
-use crate::stdio::McpClient;
+use crate::stdio::{put, McpClient};
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolTransport, TransportReply};
 use om_ir::OmError;
+use om_json::{self as json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 /// The first line of a result that carries a turn.
-pub const TURN_HEADER: &str = "om-loop turn v1\n";
+const TURN_HEADER: &str = "om-loop turn v1\n";
 /// The whole text of a result that says no turn is left.
 pub const TURNS_END: &str = "om-loop turns end v1\n";
 /// Hashed first in a turn port's identity.
-pub const TURN_PORT_SCHEME: &str = "om-harness-mcp-turns-v1";
+const TURN_PORT_SCHEME: &str = "om-harness-mcp-turns-v1";
 
 /// How many bytes of a refused answer the refusal quotes.
 const SHOWN: usize = 64;
@@ -86,11 +86,6 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 fn shown(bytes: &[u8]) -> String {
     let cut = &bytes[..bytes.len().min(SHOWN)];
     format!("{:?}", String::from_utf8_lossy(cut))
-}
-
-fn put(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_le_bytes());
-    hasher.update(bytes);
 }
 
 fn lock(server: &Mutex<McpClient>) -> Result<std::sync::MutexGuard<'_, McpClient>, OmError> {

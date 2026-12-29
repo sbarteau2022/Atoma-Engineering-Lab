@@ -1,0 +1,539 @@
+Scoped call graph (typed IR DAG) for om-hosted at 022af912, made by om-code link --rust-only and om-code seams.
+Whole graph digest f05994df. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-hosted::command::library
+crates/om-harness-model/src/main.rs from main
+## om-hosted::command::export_command
+crates/om-harness-model/src/main.rs from main
+## om-hosted::endpoint::Endpoint
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Endpoint>
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Endpoint>::parse x2
+crates/om-hosted/src/http.rs from http
+crates/om-hosted/src/http.rs from http::Client
+crates/om-hosted/src/http.rs from http::refuse
+crates/om-hosted/src/http.rs from http::refuse_text
+crates/om-hosted/src/http.rs from http::<impl Client>::new
+crates/om-hosted/src/http.rs from http::<impl Client>::endpoint
+crates/om-hosted/src/http.rs from http::tls_config
+crates/om-hosted/src/library.rs from library::tests
+crates/om-hosted/src/port.rs from port
+## om-hosted::endpoint::is_loopback_literal
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::stated_identity
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig>::checked_base
+crates/om-hosted/src/endpoint.rs from endpoint::is_loopback
+## om-hosted::endpoint::<impl Endpoint>::parse
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>::new
+crates/om-hosted/src/command.rs from command::client
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::endpoint::<impl Endpoint>::authority  (none)
+## om-hosted::endpoint::<impl Endpoint>::identity_bytes  (none)
+## om-hosted::endpoint::Secret
+crates/om-harness-model/src/main.rs from endpoint_config
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::HttpConfig
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::bearer_headers
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/endpoint.rs from endpoint::<impl std::fmt::Debug for Secret>
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>::from_env
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>::new x2
+crates/om-hosted/src/endpoint.rs from endpoint::tests_secret
+crates/om-hosted/src/endpoint.rs from endpoint::scrub
+crates/om-hosted/src/endpoint.rs from endpoint::scrub_error
+crates/om-hosted/src/http.rs from http
+crates/om-hosted/src/http.rs from http::Client
+crates/om-hosted/src/http.rs from http::<impl Client>::new
+crates/om-hosted/src/http.rs from http::<impl Client>::secret
+crates/om-hosted/src/port.rs from port
+## om-hosted::endpoint::WITHHELD
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>::scrub
+## om-hosted::endpoint::<impl Secret>::from_env
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::connect
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>::new
+crates/om-hosted/src/command.rs from command::client
+crates/om-hosted/src/command.rs from command::submit
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::endpoint::<impl Secret>::env  (none)
+## om-hosted::endpoint::<impl Secret>::bearer_header  (none)
+## om-hosted::endpoint::<impl Secret>::scrub  (none)
+## om-hosted::endpoint::authority
+crates/om-harness-model/src/http.rs from http::<impl Url>::authority
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Endpoint>::parse x2
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Endpoint>::authority
+crates/om-hosted/src/endpoint.rs from endpoint::split_host_port x3
+crates/om-ple/src/egress.rs from egress::<impl Address>::authority
+## om-hosted::entry::PAYLOAD_SCHEMA
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::identity
+## om-hosted::entry::MAX_TEXT_BYTES
+crates/om-hosted/src/entry.rs from entry::screen_text
+crates/om-hosted/src/port.rs from port::tests
+## om-hosted::entry::MAX_SOURCE_BYTES
+crates/om-hosted/src/entry.rs from entry::check_source
+crates/om-hosted/src/port.rs from port::tests
+## om-hosted::entry::ENTRY_MAGIC
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::encode
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::decode
+## om-hosted::entry::ENTRY_VERSION
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::encode
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::decode
+## om-hosted::entry::ResearchEntry
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::new x2
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::decode
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert
+crates/om-hosted/src/pull.rs from pull::tests
+crates/om-hosted/src/queue.rs from queue
+crates/om-hosted/src/queue.rs from queue::Kind::Queued
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::enqueue
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::pending
+## om-hosted::entry::PointId
+crates/om-hosted/src/entry.rs from entry::<impl PointId>
+crates/om-hosted/src/entry.rs from entry::<impl PointId>::of x2
+crates/om-hosted/src/entry.rs from entry::<impl PointId>::parse x2
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::point
+crates/om-hosted/src/entry.rs from entry::LibraryHit x2
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::LibraryAnswer
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded x2
+crates/om-hosted/src/library.rs from library::<impl Library>::get
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding_raw
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert
+crates/om-hosted/src/pull.rs from pull
+crates/om-hosted/src/pull.rs from pull::point_at x2
+crates/om-hosted/src/queue.rs from queue
+crates/om-hosted/src/queue.rs from queue::Kind::Sent x2
+crates/om-hosted/src/queue.rs from queue::Kind::Present
+crates/om-hosted/src/queue.rs from queue::point x2
+crates/om-hosted/src/queue.rs from queue::SendReport x4
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send x2
+## om-hosted::entry::<impl PointId>::of
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::point
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/pull.rs from pull::decode
+## om-hosted::entry::<impl PointId>::text  (none)
+## om-hosted::entry::<impl PointId>::parse
+crates/om-hosted/src/entry.rs from entry::check_payload x2
+## om-hosted::entry::hex
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::query x5
+crates/om-hosted/src/command.rs from command::submit x2
+crates/om-hosted/src/command.rs from command::send
+crates/om-hosted/src/command.rs from command::show x8
+crates/om-hosted/src/entry.rs from entry::<impl PointId>::parse
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/export.rs from export
+crates/om-hosted/src/export.rs from export::append_cursor
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body x2
+crates/om-hosted/src/pull.rs from pull
+crates/om-hosted/src/pull.rs from pull::record_path
+crates/om-hosted/src/pull.rs from pull::record
+crates/om-hosted/src/pull.rs from pull::read_record x2
+crates/om-hosted/src/queue.rs from queue
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::body_path
+## om-hosted::entry::parse_hex
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::submit
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/export.rs from export
+crates/om-hosted/src/export.rs from export::read_cursor
+## om-hosted::entry::identity_of
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::identity
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/pull.rs from pull
+crates/om-hosted/src/pull.rs from pull::decode
+## om-hosted::entry::check_source
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::new
+## om-hosted::entry::check_date
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::new
+## om-hosted::entry::screen_text
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::new
+## om-hosted::entry::<impl ResearchEntry>::new
+crates/om-hosted/src/command.rs from command::submit
+crates/om-hosted/src/entry.rs from entry::<impl ResearchEntry>::decode
+## om-hosted::entry::<impl ResearchEntry>::source  (none)
+## om-hosted::entry::<impl ResearchEntry>::date_read  (none)
+## om-hosted::entry::<impl ResearchEntry>::receipt  (none)
+## om-hosted::entry::<impl ResearchEntry>::text  (none)
+## om-hosted::entry::<impl ResearchEntry>::identity  (none)
+## om-hosted::entry::<impl ResearchEntry>::point  (none)
+## om-hosted::entry::<impl ResearchEntry>::encode  (none)
+## om-hosted::entry::<impl ResearchEntry>::content_digest  (none)
+## om-hosted::entry::<impl ResearchEntry>::decode
+crates/om-hosted/src/queue.rs from queue::decode
+## om-hosted::entry::<impl Reader<'a>>::take  (none)
+## om-hosted::entry::<impl Reader<'a>>::u32  (none)
+## om-hosted::entry::<impl Reader<'a>>::string  (none)
+## om-hosted::entry::LibraryHit
+crates/om-hosted/src/entry.rs from entry::check_payload x2
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::LibraryAnswer
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded x2
+crates/om-hosted/src/library.rs from library::<impl Library>::hits
+crates/om-hosted/src/library.rs from library::<impl Library>::get
+crates/om-hosted/src/library.rs from library::<impl Library>::scroll
+crates/om-hosted/src/library.rs from library::<impl Library>::by_source
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding_raw
+crates/om-hosted/src/pull.rs from pull
+crates/om-hosted/src/pull.rs from pull::decode
+## om-hosted::entry::check_payload
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::hits
+## om-hosted::export::TRACES_PATH
+crates/om-hosted/src/export.rs from export::post
+## om-hosted::export::DEFAULT_BATCH
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::export_command
+## om-hosted::export::ExportReport
+crates/om-hosted/src/export.rs from export::export
+## om-hosted::export::read_cursor
+crates/om-hosted/src/export.rs from export::export
+## om-hosted::export::Target
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::export_command x2
+crates/om-hosted/src/export.rs from export::export x4
+## om-hosted::export::export
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::export_command x2
+## om-hosted::http::Client
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::HostedPost
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::client
+crates/om-hosted/src/export.rs from export
+crates/om-hosted/src/export.rs from export::Target::Endpoint
+crates/om-hosted/src/export.rs from export::post
+crates/om-hosted/src/http.rs from http::<impl std::fmt::Debug for Client>
+crates/om-hosted/src/http.rs from http::<impl Client>
+crates/om-hosted/src/http.rs from http::<impl Client>::new x2
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::Library
+crates/om-hosted/src/library.rs from library::<impl Library>::new
+crates/om-hosted/src/library.rs from library::<impl Library>::client
+crates/om-hosted/src/port.rs from port
+## om-hosted::http::Fault
+crates/om-harness-model/src/mcp_http.rs from mcp_http
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>::post
+crates/om-hosted/src/http.rs from http::CallError
+crates/om-hosted/src/http.rs from http::fault_of x5
+crates/om-hosted/src/http.rs from http::<impl Client>::try_exchange x4
+crates/om-hosted/src/http.rs from http::<impl Client>::connect x7
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::call x6
+## om-hosted::http::CallError
+crates/om-hosted/src/http.rs from http::<impl From<CallError> for OmError>
+crates/om-hosted/src/http.rs from http::<impl From<CallError> for OmError>::from
+crates/om-hosted/src/http.rs from http::<impl Client>::try_call
+crates/om-hosted/src/http.rs from http::<impl Client>::try_exchange x2
+## om-hosted::http::<impl Client>::new
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>::new
+crates/om-hosted/src/command.rs from command::client
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::http::<impl Client>::endpoint  (none)
+## om-hosted::http::<impl Client>::secret  (none)
+## om-hosted::http::<impl Client>::call  (none)
+## om-hosted::http::<impl Client>::try_call  (none)
+## om-hosted::http::<impl Client>::try_exchange  (none)
+## om-hosted::http1::MAX_HEADER_BYTES
+crates/om-harness-model/src/http.rs from http
+crates/om-hosted/src/http1.rs from http1::chunked_body
+crates/om-hosted/src/http1.rs from http1::read_response_timed x3
+## om-hosted::http1::Wire
+crates/om-hosted/src/http.rs from http::<impl Conn>::wire
+crates/om-hosted/src/http1.rs from http1::<impl Wire for TcpStream>
+crates/om-hosted/src/http1.rs from http1::<impl Wire for rustls::StreamOwned<rustls::ClientConnection,TcpStream>>
+crates/om-hosted/src/http1.rs from http1::write_all
+crates/om-hosted/src/http1.rs from http1::Reader
+crates/om-hosted/src/http1.rs from http1::read_response
+crates/om-hosted/src/http1.rs from http1::read_response_timed
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Wire for TlsStream>
+crates/om-ple/src/egress.rs from egress::Watched
+crates/om-ple/src/egress.rs from egress::<impl Wire for Watched<'_>>
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+## om-hosted::http1::HttpError
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::<impl Url>::parse x2
+crates/om-harness-model/src/http.rs from http::connect x5
+crates/om-harness-model/src/http.rs from http::exchange x2
+crates/om-harness-model/src/http.rs from http::post
+crates/om-harness-model/src/http.rs from http::get
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::map_http x9
+crates/om-hosted/src/http.rs from http
+crates/om-hosted/src/http.rs from http::fault_of x9
+crates/om-hosted/src/http1.rs from http1::<impl fmt::Display for HttpError>
+crates/om-hosted/src/http1.rs from http1::<impl fmt::Display for HttpError>::fmt x8
+crates/om-hosted/src/http1.rs from http1::<impl std::error::Error for HttpError>
+crates/om-hosted/src/http1.rs from http1::<impl Deadline>::left x2
+crates/om-hosted/src/http1.rs from http1::io_error x3
+crates/om-hosted/src/http1.rs from http1::write_all
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::fill
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::line x3
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::take x2
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::rest x2
+crates/om-hosted/src/http1.rs from http1::parse_status x2
+crates/om-hosted/src/http1.rs from http1::parse_header x2
+crates/om-hosted/src/http1.rs from http1::chunked_body x9
+crates/om-hosted/src/http1.rs from http1::read_response
+crates/om-hosted/src/http1.rs from http1::read_response_timed x12
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+crates/om-ple/src/egress.rs from egress::<impl Egress>::connect x7
+crates/om-ple/src/egress.rs from egress::dial x3
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+crates/om-ple/src/model.rs from model::http_failure x9
+## om-hosted::http1::Response
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-harness-model/src/http.rs from http::post
+crates/om-harness-model/src/http.rs from http::get
+crates/om-hosted/src/http.rs from http
+crates/om-hosted/src/http.rs from http::<impl Client>::call
+crates/om-hosted/src/http.rs from http::<impl Client>::try_call
+crates/om-hosted/src/http.rs from http::<impl Client>::try_exchange
+crates/om-hosted/src/http1.rs from http1::<impl Response>
+crates/om-hosted/src/http1.rs from http1::read_response
+crates/om-hosted/src/http1.rs from http1::read_response_timed x2
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+## om-hosted::http1::<impl Response>::header  (none)
+## om-hosted::http1::Deadline
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::connect
+crates/om-hosted/src/http.rs from http
+crates/om-hosted/src/http.rs from http::<impl Client>::connect
+crates/om-hosted/src/http1.rs from http1::<impl Deadline>
+crates/om-hosted/src/http1.rs from http1::<impl Deadline>::after x2
+crates/om-hosted/src/http1.rs from http1::write_all
+crates/om-hosted/src/http1.rs from http1::Reader
+crates/om-hosted/src/http1.rs from http1::read_response
+crates/om-hosted/src/http1.rs from http1::read_response_timed
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::connect
+crates/om-ple/src/egress.rs from egress::dial
+## om-hosted::http1::<impl Deadline>::after
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-hosted/src/http.rs from http::<impl Client>::connect
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+## om-hosted::http1::<impl Deadline>::left  (none)
+## om-hosted::http1::write_all
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-hosted/src/http.rs from http::<impl Client>::try_exchange
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post x2
+crates/om-ple/src/egress.rs from egress::<impl Egress>::connect
+## om-hosted::http1::Arrivals
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-harness-model/src/http.rs from http::post
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::Seen
+crates/om-hosted/src/http1.rs from http1::<impl Arrivals>
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::take
+crates/om-hosted/src/http1.rs from http1::<impl Reader<'_>>::rest
+crates/om-hosted/src/http1.rs from http1::chunked_body
+crates/om-hosted/src/http1.rs from http1::read_response_timed
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::Seen
+## om-hosted::http1::<impl Arrivals>::at  (none)
+## om-hosted::http1::read_response
+crates/om-hosted/src/http.rs from http::<impl Client>::try_exchange
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::connect
+## om-hosted::http1::read_response_timed
+crates/om-harness-model/src/http.rs from http
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-hosted/src/http1.rs from http1::read_response
+crates/om-ple/src/egress.rs from egress
+crates/om-ple/src/egress.rs from egress::<impl Egress>::post
+## om-hosted::library::VECTOR
+crates/om-hosted/src/library.rs from library::<impl Library>::identity
+crates/om-hosted/src/library.rs from library::<impl Library>::ensure
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body
+## om-hosted::library::BM25_MODEL
+crates/om-hosted/src/library.rs from library::<impl Library>::identity
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body
+## om-hosted::library::KEY_HEADER
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::query
+crates/om-hosted/src/command.rs from command::send
+crates/om-hosted/src/port.rs from port
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::library::MAX_K
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded
+crates/om-hosted/src/port.rs from port::tests
+## om-hosted::library::MAX_ANSWER
+crates/om-hosted/src/library.rs from library::<impl Library>::call
+crates/om-hosted/src/library.rs from library::<impl Library>::exists
+## om-hosted::library::QueryError
+crates/om-hosted/src/library.rs from library::<impl From<QueryError> for OmError>
+crates/om-hosted/src/library.rs from library::<impl From<QueryError> for OmError>::from
+crates/om-hosted/src/library.rs from library::<impl Library>::bad x2
+crates/om-hosted/src/library.rs from library::<impl Library>::call x3
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded x2
+crates/om-hosted/src/library.rs from library::<impl Library>::hits x2
+crates/om-hosted/src/library.rs from library::<impl Library>::scroll
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding_raw
+## om-hosted::library::Library
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/library.rs from library::<impl Library>
+crates/om-hosted/src/library.rs from library::<impl Library>::new x2
+crates/om-hosted/src/port.rs from port
+crates/om-hosted/src/port.rs from port::HostedLibrary
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::new
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::library
+crates/om-hosted/src/queue.rs from queue
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send
+## om-hosted::library::LibraryAnswer
+crates/om-hosted/src/library.rs from library::<impl LibraryAnswer>
+crates/om-hosted/src/library.rs from library::<impl Library>::query
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded x2
+crates/om-hosted/src/pull.rs from pull
+crates/om-hosted/src/pull.rs from pull::encode
+crates/om-hosted/src/pull.rs from pull::decode x2
+crates/om-hosted/src/pull.rs from pull::record
+crates/om-hosted/src/pull.rs from pull::read_record
+crates/om-hosted/src/pull.rs from pull::memory_entries
+## om-hosted::library::<impl LibraryAnswer>::digest  (none)
+## om-hosted::library::Sent
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert x2
+## om-hosted::library::<impl Library>::new
+crates/om-hosted/src/command.rs from command::query
+crates/om-hosted/src/command.rs from command::send
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::library::<impl Library>::identity  (none)
+## om-hosted::library::<impl Library>::collection  (none)
+## om-hosted::library::<impl Library>::client  (none)
+## om-hosted::library::<impl Library>::exists  (none)
+## om-hosted::library::<impl Library>::ensure  (none)
+## om-hosted::library::<impl Library>::query  (none)
+## om-hosted::library::<impl Library>::query_recorded  (none)
+## om-hosted::library::<impl Library>::get  (none)
+## om-hosted::library::<impl Library>::by_source  (none)
+## om-hosted::library::<impl Library>::superseding  (none)
+## om-hosted::library::<impl Library>::upsert_body
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send x2
+## om-hosted::library::<impl Library>::upsert  (none)
+## om-hosted::otlp::Carries
+crates/om-hosted/src/otlp.rs from otlp::Field
+crates/om-hosted/src/otlp.rs from otlp::EXPORTED x33
+## om-hosted::otlp::Field
+crates/om-hosted/src/otlp.rs from otlp::EXPORTED x34
+crates/om-hosted/src/otlp.rs from otlp::<impl Attrs>::field
+## om-hosted::otlp::EXPORTED
+crates/om-hosted/src/otlp.rs from otlp::<impl Attrs>::field
+## om-hosted::otlp::encode
+crates/om-hosted/src/export.rs from export::export
+## om-hosted::otlp::keys_in  (none)
+## om-hosted::port::HostedLibrary
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from library_lines
+crates/om-harness-model/src/main.rs from open_library
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::new x2
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+crates/om-hosted/src/port.rs from port::<impl LibraryPort for HostedLibrary>
+## om-hosted::port::<impl HostedLibrary>::new
+crates/om-hosted/src/port.rs from port::<impl HostedLibrary>::open
+## om-hosted::port::<impl HostedLibrary>::open
+crates/om-harness-model/src/main.rs from open_library
+## om-hosted::port::<impl HostedLibrary>::library  (none)
+## om-hosted::port::<impl HostedLibrary>::asked  (none)
+## om-hosted::pull::PULL_MAGIC
+crates/om-hosted/src/pull.rs from pull::encode
+crates/om-hosted/src/pull.rs from pull::decode
+## om-hosted::pull::PULL_VERSION
+crates/om-hosted/src/pull.rs from pull::encode
+crates/om-hosted/src/pull.rs from pull::decode
+## om-hosted::pull::encode
+crates/om-hosted/src/pull.rs from pull::record
+## om-hosted::pull::decode
+crates/om-hosted/src/pull.rs from pull::read_record
+## om-hosted::pull::record_path
+crates/om-hosted/src/pull.rs from pull::record
+## om-hosted::pull::record
+crates/om-hosted/src/command.rs from command::query
+## om-hosted::pull::read_record  (none)
+## om-hosted::pull::memory_entries
+crates/om-hosted/src/command.rs from command::query
+## om-hosted::queue::QUEUE_FILE
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::open
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::append
+## om-hosted::queue::SENT_DIR
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::open
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::body_path
+## om-hosted::queue::QUEUE_MAGIC
+crates/om-hosted/src/queue.rs from queue::encode
+crates/om-hosted/src/queue.rs from queue::decode
+## om-hosted::queue::QUEUE_VERSION
+crates/om-hosted/src/queue.rs from queue::encode
+crates/om-hosted/src/queue.rs from queue::decode
+## om-hosted::queue::Role
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::send
+crates/om-hosted/src/queue.rs from queue::<impl Role>
+crates/om-hosted/src/queue.rs from queue::<impl Role>::parse x3
+crates/om-hosted/src/queue.rs from queue::<impl Role>::byte x3
+crates/om-hosted/src/queue.rs from queue::<impl Role>::word x3
+crates/om-hosted/src/queue.rs from queue::Kind::Queued
+crates/om-hosted/src/queue.rs from queue::decode x2
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::enqueue x2
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::pending
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send
+## om-hosted::queue::<impl Role>::parse
+crates/om-hosted/src/command.rs from command::submit
+crates/om-hosted/src/command.rs from command::send
+## om-hosted::queue::Kind
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/command.rs from command::show x5
+crates/om-hosted/src/queue.rs from queue::Record
+crates/om-hosted/src/queue.rs from queue::encode x6
+crates/om-hosted/src/queue.rs from queue::decode x4
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::append
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::enqueue x3
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::pending x5
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send x3
+## om-hosted::queue::Record
+crates/om-hosted/src/queue.rs from queue::decode x2
+crates/om-hosted/src/queue.rs from queue::Queue
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::records
+## om-hosted::queue::Queue
+crates/om-hosted/src/command.rs from command
+crates/om-hosted/src/queue.rs from queue::<impl Queue>
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::open x2
+## om-hosted::queue::SendReport
+crates/om-hosted/src/queue.rs from queue::<impl Queue>::send
+## om-hosted::queue::<impl Queue>::open
+crates/om-hosted/src/command.rs from command::submit
+crates/om-hosted/src/command.rs from command::send
+crates/om-hosted/src/command.rs from command::show
+## om-hosted::queue::<impl Queue>::records  (none)
+## om-hosted::queue::<impl Queue>::head  (none)
+## om-hosted::queue::<impl Queue>::enqueue  (none)
+## om-hosted::queue::<impl Queue>::pending  (none)
+## om-hosted::queue::<impl Queue>::body_path  (none)
+## om-hosted::queue::<impl Queue>::send  (none)

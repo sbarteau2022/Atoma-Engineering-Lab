@@ -3642,6 +3642,8 @@ dependencies = [
 name = "om-edge"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "om-gate",
@@ -3726,6 +3728,7 @@ dependencies = [
  "om-harness",
  "om-hosted",
  "om-ir",
+ "om-jail",
  "om-json",
  "serde_json",
  "sha2 0.10.9",
@@ -3776,6 +3779,7 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-memory",
+ "om-private",
  "om-telemetry",
  "rusqlite",
  "rustls",

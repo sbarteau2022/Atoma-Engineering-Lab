@@ -15,12 +15,12 @@
 //! are one canonical compact JSON object before they get here, so they
 //! cannot carry a newline, a second member or a second message.
 
-use crate::json::{self, JsonError, Node, Value};
 use om_ir::OmError;
+use om_json::{self as json, JsonError, Node, Value};
 
 /// The largest tool-call argument document the edge accepts, the same bound
 /// the plan encoding applies.
-pub use om_harness::ir::harness::MAX_TOOL_ARGUMENT_BYTES;
+use om_harness::ir::harness::MAX_TOOL_ARGUMENT_BYTES;
 
 /// A request: `{"jsonrpc":"2.0","id":N,"method":...,"params":...}` plus the
 /// terminating newline. `params` is left out when empty.
@@ -151,6 +151,96 @@ pub enum Message {
     Notification { method: String },
     /// A message with a method and an id: the server asking us something.
     ServerRequest { method: String },
+}
+
+/// The most notifications taken while one answer is waited for.
+const MAX_NOTIFICATIONS: usize = 64;
+
+/// The `result` or `error` a server answered with.
+pub(crate) struct Answer {
+    pub(crate) is_error: bool,
+    pub(crate) raw: Vec<u8>,
+    /// Offset in the server's output of `raw`'s first byte.
+    pub(crate) stream_offset: u64,
+}
+
+/// One wait for the answer to request `id`: the rules on what a server may
+/// send meanwhile, the same for both transports.
+pub(crate) struct Wait {
+    id: i64,
+    pub(crate) answer: Option<Answer>,
+    notifications: usize,
+}
+
+impl Wait {
+    pub(crate) fn new(id: i64) -> Wait {
+        Wait {
+            id,
+            answer: None,
+            notifications: 0,
+        }
+    }
+
+    /// Takes one message. `at` is where `bytes` starts in the server's
+    /// output and `place` says where for a refusal. `Err` is what was broken
+    /// and the refusal's detail.
+    pub(crate) fn take(
+        &mut self,
+        message: Message,
+        bytes: &[u8],
+        at: u64,
+        place: impl std::fmt::Display,
+    ) -> Result<(), (&'static str, String)> {
+        let id = self.id;
+        match message {
+            Message::Response {
+                id: got,
+                is_error,
+                start,
+                end,
+            } => {
+                if self.answer.is_some() {
+                    return Err((
+                        "the server sent a second response after the answer",
+                        format!("{place}, id={got}, answered_id={id}"),
+                    ));
+                }
+                if got != id {
+                    return Err((
+                        "the server answered an id that is not the outstanding request",
+                        format!("{place}, id={got}, expected_id={id}"),
+                    ));
+                }
+                self.answer = Some(Answer {
+                    is_error,
+                    raw: bytes[start..end].to_vec(),
+                    stream_offset: at + start as u64,
+                });
+            }
+            Message::Notification { method } => {
+                self.notifications += 1;
+                if method == "notifications/tools/list_changed" {
+                    return Err((
+                        "the server's tool list changed during the session",
+                        format!("{place}, method={method}"),
+                    ));
+                }
+                if self.notifications > MAX_NOTIFICATIONS {
+                    return Err((
+                        "the server sent too many notifications",
+                        format!("{place}, max={MAX_NOTIFICATIONS}"),
+                    ));
+                }
+            }
+            Message::ServerRequest { method } => {
+                return Err((
+                    "the server sent a request of its own, which this client does not answer",
+                    format!("{place}, method={method}"),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn bad(offset: usize, what: impl Into<String>) -> JsonError {
@@ -381,6 +471,11 @@ mod tests {
                 "integer",
             ),
             (
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":5}}"#,
+                52,
+                "error.message is integer",
+            ),
+            (
                 r#"{"jsonrpc":"2.0","id":1,"error":{"code":1}}"#,
                 32,
                 "no message",
@@ -410,6 +505,20 @@ mod tests {
             assert_eq!(error.offset, offset, "{line}: {error}");
             assert!(error.what.contains(needle), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn the_sixty_fifth_notification_ends_the_wait() {
+        let note = || Message::Notification {
+            method: "notifications/message".to_string(),
+        };
+        let mut wait = Wait::new(1);
+        for n in 1..=MAX_NOTIFICATIONS {
+            assert!(wait.take(note(), b"", 0, "here").is_ok(), "{n}");
+        }
+        assert_eq!(MAX_NOTIFICATIONS, 64);
+        let (what, _) = wait.take(note(), b"", 0, "here").unwrap_err();
+        assert!(what.contains("too many notifications"), "{what}");
     }
 
     #[test]
@@ -450,6 +559,16 @@ mod tests {
             let error = check_arguments(bytes).expect_err(&String::from_utf8_lossy(bytes));
             assert!(error.to_string().contains(needle), "{error}");
         }
+        let error = check_arguments(br#"{"b":1,"a":2}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("offset=2,"), "{error}");
+        let at = format!(
+            "{{\"a\":\"{}\"}}",
+            "x".repeat(MAX_TOOL_ARGUMENT_BYTES - r#"{"a":""}"#.len())
+        );
+        assert_eq!(at.len(), MAX_TOOL_ARGUMENT_BYTES);
+        assert!(check_arguments(at.as_bytes()).is_ok());
         let long = format!("{{\"a\":\"{}\"}}", "x".repeat(MAX_TOOL_ARGUMENT_BYTES));
         assert!(check_arguments(long.as_bytes())
             .expect_err("refused")

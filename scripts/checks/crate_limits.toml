@@ -124,6 +124,7 @@ dependents = ["om-ares", "om-edge", "om-server"]
 # Packet EDGE-2 (ONE_MIND.md §3.4.2.1), 2026-12-25: what both listeners do before a route is asked (limits, accept loop,
 # framing, the request before the host rule and the gate), out of om-server so that there is one copy. In the list with
 # two dependents because every edge is meant to use it. 733 lines, 417 of them the limits and their tests.
+# 627 after its crate audit, 2026-12-28: the tests of the limits moved to tests/.
 [om-edge]
 src_lines = 800
 dependents = ["om-ares", "om-server"]
@@ -139,12 +140,15 @@ dependents = ["om-ares", "om-server"]
 # from it. 4016 lines: 191 of the 559 new ones are code, the rest tests and comment.
 # om-ares, packet EDGE-5, 2026-12-25: a run started from the app is ended with everything it started, by the one rule for
 # the end of a process tree (`tree`); a second copy of it is what this avoids.
+# + om-harness-mcp, crate audit MCP-1, 2026-12-28: an MCP server ends with everything it started, by the same rule.
 [om-jail]
 src_lines = 4200
-dependents = ["om-ares", "om-harness", "om-harness-model"]
+dependents = ["om-ares", "om-harness", "om-harness-mcp", "om-harness-model"]
 
+# 900 -> 950, crate audit MCP-9 and MCP-10, 2026-12-28: names of a long object in a set, and `spelled`, which finds a key
+# however it is escaped, for the three places that must not show one. 919 lines, 330 of them tests.
 [om-json]
-src_lines = 900
+src_lines = 950
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-task"]
@@ -170,7 +174,8 @@ src_lines = 1450
 # signing secret are written by the one `write_new_own`: the owner's alone, durable, no part file left.
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
 # + om-energy, ENERGY-1, 2026-12-28: an energy log is made for this account alone.
-dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
+# + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
+dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
@@ -302,6 +307,7 @@ dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
 # §8.4.78, 2026-12-28: first entry at 3 dependents: om-task shows the governed record of a dispatch. The count is 39,340.
 # 39500 -> 39600, ENERGY-1, 2026-12-28: meter.rs (the model's name beside a run and the energy log's start and close),
 # 90 lines with its test.
+# 39600 -> 39700, merge of main, 2026-12-29: main added lines to the crate after ENERGY-1 was sized. 39,609 lines.
 [om-harness-model]
-src_lines = 39600
+src_lines = 39700
 dependents = ["om-ple", "om-report", "om-task"]

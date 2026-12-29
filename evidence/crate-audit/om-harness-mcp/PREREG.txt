@@ -1,0 +1,28 @@
+om-harness-mcp: predictions, written before they were measured.
+Written 2026-12-28 on 022af912.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (MCP-1 to MCP-8, so not predictions):
+crates/om-harness-mcp/.10x/notes/SITREP.md. If this layer fails, a server can waste time and memory or lie in a result; the identity in the
+receipt still says which program and which tools answered.
+
+LIST A. Checked before the fixes are merged.
+
+A1  No message makes the client panic, over either transport. Check: 1,000,000 messages made from good ones by changed, cut and repeated
+    bytes. Predicted: 0 panics, and no message is an answer that is not one JSON object with the id asked. Wrong with one of either.
+A2  A server's process tree is gone after a timeout, a fault and a drop. Check: a server that starts a child in a session of its own.
+    Predicted: 0 left on Linux in 100 ends. Wrong with one.
+A3  A line of 64 MiB is read in under 1 second in a release build after the fix, and takes over 10 seconds before it. Wrong with either.
+A4  Its pinned identities are the same on ARM64 and on a big-endian machine (scripts/verify/crate_bits.sh om-harness-mcp).
+    Wrong with one difference.
+A5  Before new tests, under 15 % of the planted faults pass unnoticed. Wrong at 15 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries only.
+
+B1  Most new MCP servers no longer answer `initialize`, and a client that only knows the handshake reaches a minority.     (55 %, end of 2028)
+    Pattern: HTTP+SSE gave way to Streamable HTTP, whose sessions gave way to none (2026-07-28).
+    Wrong if the official TypeScript server SDK still answers `initialize` by default on 31 Dec 2028.
+B2  Pinning a server's bytes is not enough and is known not to be: hosts start each server in a box with declared powers.  (60 %, end of 2028)
+    Pattern: a valid attestation on a hijacked release (zotero-mcp-server, 2026-12-10); browsers' extensions went the same way.
+    The step not taken: the box's rules are in the tool's identity, so a receipt says what the server could have touched.
+    Wrong if none of the three most used MCP hosts starts local servers sandboxed by default on 31 Dec 2028.

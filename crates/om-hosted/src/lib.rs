@@ -46,6 +46,8 @@
 //! `om-ir`: an answer becomes typed [`entry::LibraryHit`]s, a canonical
 //! binary pull record and `om_memory::Entry` values.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 pub mod command;
 pub mod endpoint;
 pub mod entry;
@@ -54,6 +56,7 @@ pub mod http;
 pub mod http1;
 pub mod library;
 pub mod otlp;
+mod own;
 pub mod port;
 pub mod pull;
 pub mod queue;
