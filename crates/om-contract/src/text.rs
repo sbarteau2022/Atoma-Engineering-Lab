@@ -90,13 +90,14 @@ impl<'a> Lines<'a> {
 
 /// A character that prints nothing or turns the line around: with one, two
 /// texts that read alike differ. These are the controls, the line and the
-/// paragraph separator, and Default_Ignorable_Code_Point of Unicode 18.0.0
+/// paragraph separator, the empty Braille pattern, the marks of an annotation
+/// between lines, and Default_Ignorable_Code_Point of Unicode 18.0.0
 /// (`DerivedCoreProperties.txt`).
 fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{2028}' | '\u{2029}'
+            '\u{2028}' | '\u{2029}' | '\u{2800}' | '\u{fff9}'..='\u{fffb}'
             // Default_Ignorable_Code_Point from here on.
             | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}'
             | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'

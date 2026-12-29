@@ -27,8 +27,9 @@
 //!
 //! - `changed` is taken only where the place did change, and `holds` only
 //!   where it did not: by its symbol, and for a symbol that holds others, or a
-//!   place outside every symbol, by its own lines. A whole-file place may
-//!   hold in a changed file, when every line quoted for it still stands.
+//!   place outside every symbol, by its own lines and how far in they stand.
+//!   A line that only changed places with its neighbours holds. A whole-file
+//!   place may hold in a changed file, when every line quoted for it still stands.
 //! - `holds` quotes the whole line of *every* site of a caller place, as the
 //!   base tree has it (a dependency takes one line); for a place that is a
 //!   whole file, a line that writes a name the file was issued for. The
@@ -71,7 +72,8 @@
 //! 3. *Frozen* (a preregistration does not allow it): a preregistration says
 //!    how one test is judged. It never says an idea may not be pursued. The
 //!    frozen text is not touched; the redesign gets its own.
-//! 4. *Resource* (time, memory, a tool, a grant): the need is named.
+//! 4. *Resource* (time, memory, a tool, a grant): the claim is to name the
+//!    need, which a reader has to see to.
 //!
 //! What is open is listed for the reader whatever the end ([`open_points`]).
 //! The judge reads the form. A redesign written to fill it ("some other way")
@@ -119,7 +121,8 @@ pub const LAW_REFUTED: usize = 2;
 /// The least characters, white space not counted, of a line quoted where the
 /// contract does not say which line: a definition, or a whole file.
 pub const MIN_QUOTE: usize = 8;
-/// The least words of a line that has to say something.
+/// The least words of a line that has to say something, words being what white
+/// space parts: a text in a script without spaces has to be given some.
 pub const MIN_WORDS: usize = 3;
 /// The largest evidence file, in bytes.
 pub const MAX_EVIDENCE: u64 = 64 << 20;

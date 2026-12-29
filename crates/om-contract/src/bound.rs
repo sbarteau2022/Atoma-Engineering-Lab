@@ -262,8 +262,13 @@ pub(crate) fn judge(b: &Bound, evidence: &dyn Fn(&str) -> Option<Weighed>) -> Ve
                 });
                 found.collect::<BTreeSet<String>>().len()
             };
-            let had =
-                refuted(&|r, _| r.attacks.name().to_string()).min(refuted(&|_, e| e.to_string()));
+            // A copy of a file under another name is the same evidence.
+            let digest = |path: &str| {
+                let named = b.evidence.iter().find(|e| e.0 == path);
+                named.map_or_else(|| path.to_string(), |e| e.1.to_string())
+            };
+            let causes = refuted(&|r, _| r.attacks.name().to_string());
+            let had = causes.min(refuted(&|_, e| digest(e)));
             let need = if b.kind == BoundKind::Derived {
                 1
             } else {

@@ -295,20 +295,12 @@ impl Secret {
 
     /// `text` with every occurrence of the value replaced by [`WITHHELD`],
     /// also where it is escaped: a server may write it as JSON does, and an
-    /// error quotes that again.
+    /// error quotes that again ([`om_json::spelled`]).
     fn scrub(&self, text: &str) -> String {
-        if self.value.is_empty() {
-            return text.to_string();
-        }
-        let mut json = Vec::new();
-        om_json::write_string(&mut json, &self.value);
-        let json = String::from_utf8_lossy(&json[1..json.len() - 1]).into_owned();
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
-            let found = [&json, &self.value]
-                .into_iter()
-                .find_map(|value| om_json::spelled(rest.as_bytes(), value));
+            let found = om_json::spelled(rest.as_bytes(), &self.value);
             match found {
                 Some(_) => out.push_str(WITHHELD),
                 None => out.push(c),
@@ -377,6 +369,12 @@ mod tests {
         let s2 = Secret::new("LIB_KEY", "a\"b\\c-secret".to_string()).unwrap();
         let twice = r#"said a\\\"b\\\\c-secret here"#;
         assert_eq!(s2.scrub(twice), format!("said {WITHHELD} here"));
+        // As a web server's writer escapes a slash.
+        let s3 = Secret::new("LIB_KEY", "ab/cd\u{e9}<ef".to_string()).unwrap();
+        let once = r"said ab\/cd\u00e9\u003cef here";
+        assert_eq!(s3.scrub(once), format!("said {WITHHELD} here"));
+        let twice = format!("{once:?}");
+        assert_eq!(s3.scrub(&twice), format!("\"said {WITHHELD} here\""));
         let e = scrub_error(
             Some(&s),
             OmError::Refused("x sk-very-secret-value y".to_string()),

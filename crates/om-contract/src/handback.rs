@@ -96,8 +96,7 @@ impl<'a> Held<'a> {
     }
 }
 
-/// The whole lines, without the white space around them, that hold the bytes
-/// `start..end`.
+/// The whole lines that hold the bytes `start..end`, as [`lines_of`] has them.
 fn lines_at(bytes: &[u8], start: usize, end: usize) -> Vec<String> {
     let from = bytes
         .get(..start)
@@ -110,9 +109,11 @@ fn lines_at(bytes: &[u8], start: usize, end: usize) -> Vec<String> {
     lines_of(bytes.get(from..to).unwrap_or_default())
 }
 
+/// Without the white space at their ends. What stands before a line is kept: a
+/// `use` that went from the top into a module stands further in there.
 fn lines_of(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
-    text.lines().map(|l| l.trim().to_string()).collect()
+    text.lines().map(|l| l.trim_end().to_string()).collect()
 }
 
 /// Whether a line writes `name` as a word of its own.
@@ -125,8 +126,8 @@ pub fn writes(line: &str, name: &str) -> bool {
 }
 
 /// Whether a line of one of the place's sites stands fewer times in the file
-/// than it did: `use a::X;` in a test module does not stand for the one that
-/// went from the top.
+/// than it did, as far in as it stood: `use a::X;` in a test module does not
+/// stand for the one that went from the top.
 fn lines_went(p: &Place, before: &Source, after: Option<&Source>) -> bool {
     let (was, now) = (before.lines(), after.map_or(&[][..], Source::lines));
     let count = |of: &[String], l: &String| of.iter().filter(|x| *x == l).count();
@@ -177,6 +178,9 @@ fn quotes_wrong(p: &Place, base: &Source, quotes: &[String]) -> Option<String> {
         Some(s) => lines_at(&base.bytes, s.start as usize, s.end as usize),
         None => base.lines().to_vec(),
     };
+    for l in &mut lines {
+        *l = l.trim_start().to_string();
+    }
     // The contract gives a definition's name, and a line like `pub struct X {`
     // is guessed from it: a line of code without the name, where there is one.
     let name = p.within.rsplit("::").next().unwrap_or(&p.within);

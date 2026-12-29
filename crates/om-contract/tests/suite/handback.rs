@@ -555,6 +555,11 @@ fn a_place_that_changed_is_known_by_what_it_is() {
         let v = judge(&c, 1, &changed, "c.rs", same, &[]);
         one(&v.wrong, "said to be changed and it is not");
     }
+    // Moved into a module, it no longer stands for the top of the file.
+    let inside = format!("{gone}mod tests {{\n    use crate::a::push;\n}}\n");
+    assert_eq!(judge(&c, 1, &changed, "c.rs", &inside, &[]).wrong, [""; 0]);
+    let v = judge(&c, 1, &quote, "c.rs", &inside, &[]);
+    one(&v.wrong, "said to hold as it was and it changed");
     // In a symbol: the graphs, though the line of the site is still there.
     let mut c = contract();
     c.touched.push(("c.rs".into(), "fill".into()));

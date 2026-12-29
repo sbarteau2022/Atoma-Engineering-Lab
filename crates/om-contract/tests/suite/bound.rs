@@ -346,6 +346,11 @@ fn a_measured_law_is_dearer_than_a_derived_one() {
         assert_eq!(wrong.len(), 1, "{wrong:?}");
         assert!(wrong[0].contains("needs 2 redesigns refuted") && wrong[0].ends_with("it has 1"));
     }
+    // The same bytes under another name are the same evidence.
+    let copy = Bound::parse(&l.replace(&sha(WORLDS).to_string(), &sha(RUN).to_string())).unwrap();
+    let wrong = judge_bound(&copy, &|_| evidence("run.txt"));
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(wrong[0].ends_with("it has 1"));
     let none = law().replace("state refuted run.txt", "state proposed");
     let none = none.replace("state refuted worlds.txt", "state proposed");
     assert!(judged(&none)[0].contains("needs 1 redesigns refuted"));

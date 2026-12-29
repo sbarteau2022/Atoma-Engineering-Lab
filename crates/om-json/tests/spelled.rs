@@ -36,12 +36,34 @@ fn a_text_is_found_however_it_is_escaped() {
     }
 }
 
-/// `\0` is the zero character, and of the digit 0 a needless escape.
+/// `\0` is the zero character, as Rust writes it.
 #[test]
-fn an_escaped_nought_is_either() {
+fn an_escaped_nought_is_the_zero_character() {
     found(b"\\0", "\0");
-    found(b"\\0", "0");
+    assert_eq!(spelled(b"\\0", "0"), None);
     assert_eq!(spelled(b"\\0", "o"), None);
+}
+
+/// A server escapes the text, and who quotes its answer escapes that again.
+#[test]
+fn a_text_escaped_twice_is_found() {
+    let text = "a/\u{e9}<b\\\"\u{1f600}\n";
+    let mut json = Vec::new();
+    write_string(&mut json, text);
+    let json = String::from_utf8(json[1..json.len() - 1].to_vec()).unwrap();
+    for once in [
+        json,
+        text.escape_unicode().to_string(),
+        r#"a\/\u00e9\u003Cb\\\"\ud83d\ude00\n"#.to_string(),
+    ] {
+        found(once.as_bytes(), text);
+        let twice = format!("{once:?}");
+        found(&twice.as_bytes()[1..twice.len() - 1], text);
+        let mut twice = Vec::new();
+        write_string(&mut twice, &once);
+        found(&twice[1..twice.len() - 1], text);
+        found(once.escape_unicode().to_string().as_bytes(), text);
+    }
 }
 
 #[test]
@@ -93,6 +115,10 @@ fn what_only_looks_like_an_escape_is_not_taken() {
         (br"\ud83d\u+e00", "\u{1f600}"),
         (br"\ud83dxxde00", "\u{1f600}"),
         (br"\ud83d\ude01", "\u{1f600}"),
+        (br"\ud83d\u0041", "\u{1f600}"),
+        (br"\ud83d\ue000", "\u{1f600}"),
+        (br"\ude00\ud83d", "\u{1f600}"),
+        (br"\u{100000041}", "A"),
         (br"\u{1f601}", "\u{1f600}"),
         (br"\", "\u{1f600}"),
         (br"\n", "r"),

@@ -58,62 +58,76 @@ use std::fmt;
 pub const MAX_DEPTH: usize = 64;
 
 /// How many bytes of `at` spell `text`, when it starts with it: as it is, or
-/// with characters escaped as JSON or Rust's `{:?}` escape them. For what must
-/// not be shown, however a server or an error message writes it. An empty
-/// `text` is spelled nowhere. The count never ends inside a character.
+/// with characters escaped as JSON or Rust's `{:?}` escape them, once or, as
+/// where an error quotes a server's answer, twice. For what must not be shown,
+/// however a server or an error message writes it. An empty `text` is spelled
+/// nowhere. The count never ends inside a character.
 pub fn spelled(at: &[u8], text: &str) -> Option<usize> {
-    if text.is_empty() {
-        return None;
-    }
-    if at.starts_with(text.as_bytes()) {
-        return Some(text.len());
-    }
-    // `from_str_radix` alone would take a sign.
-    let hex = |b: &[u8]| {
-        let digits = b.iter().all(u8::is_ascii_hexdigit).then_some(b)?;
-        u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    let first = *text.as_bytes().first()?;
+    // Nearly every place is left at its first byte.
+    at.first().filter(|b| **b == first || **b == b'\\')?;
+    (0..=2).find_map(|times| {
+        text.chars().try_fold(0, |i, c| {
+            let (is, len) = character(&at[i..], times)?;
+            (is == c).then_some(i + len)
+        })
+    })
+}
+
+/// The first character of `at` and how many bytes write it, when what is
+/// there was escaped `times` times.
+fn character(at: &[u8], times: u8) -> Option<(char, usize)> {
+    let Some(inner) = times.checked_sub(1) else {
+        let few = &at[..at.len().min(4)];
+        let c = few.utf8_chunks().next()?.valid().chars().next()?;
+        return Some((c, c.len_utf8()));
     };
-    let mut i = 0;
-    for c in text.chars() {
-        let mut buf = [0; 4];
-        let plain = c.encode_utf8(&mut buf).as_bytes();
-        let rest = at.get(i..)?;
-        i += match rest {
-            [b'\\', b'u', b'{', more @ ..] => {
-                let n = more.iter().position(|b| *b == b'}')?;
-                (hex(&more[..n])? == c as u32).then_some(n + 4)?
-            }
-            [b'\\', b'u', ..] => {
-                let mut units = [0; 2];
-                let units = c.encode_utf16(&mut units);
-                for (n, unit) in units.iter().enumerate() {
-                    let six = rest.get(6 * n..6 * n + 6)?;
-                    if !six.starts_with(b"\\u") || hex(&six[2..])? != u32::from(*unit) {
-                        return None;
+    let (c, mut len) = character(at, inner)?;
+    if c != '\\' {
+        return Some((c, len));
+    }
+    let mut next = || {
+        let (c, n) = character(&at[len..], inner)?;
+        len += n;
+        Some(c)
+    };
+    let is = match next()? {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        '0' => '\0',
+        'u' => {
+            let push = |n: u32, c: char| n.checked_mul(16)?.checked_add(c.to_digit(16)?);
+            match next()? {
+                '{' => {
+                    let mut n = push(0, next()?)?;
+                    loop {
+                        match next()? {
+                            '}' => break char::from_u32(n)?,
+                            c => n = push(n, c)?,
+                        }
                     }
                 }
-                6 * units.len()
+                c => {
+                    let n = (0..3).try_fold(push(0, c)?, |n, _| push(n, next()?))?;
+                    if !(0xD800..0xDC00).contains(&n) {
+                        char::from_u32(n)?
+                    } else {
+                        (next()? == '\\' && next()? == 'u').then_some(())?;
+                        let low = (0..4).try_fold(0, |n, _| push(n, next()?))?;
+                        let low = low.checked_sub(0xDC00).filter(|l| *l < 0x400)?;
+                        char::from_u32(0x10000 + ((n - 0xD800) << 10) + low)?
+                    }
+                }
             }
-            [b'\\', e, ..] => {
-                let is = match e {
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    b'b' => '\u{8}',
-                    b'f' => '\u{c}',
-                    b'0' if c == '\0' => '\0',
-                    e if e.is_ascii() => char::from(*e),
-                    // The first byte of a longer character is not an escape
-                    // of it, and a match must not end inside it.
-                    _ => return None,
-                };
-                (is == c).then_some(2)?
-            }
-            _ if rest.starts_with(plain) => plain.len(),
-            _ => return None,
-        };
-    }
-    Some(i)
+        }
+        // The first byte of a longer character is not an escape of it.
+        c if c.is_ascii() => c,
+        _ => return None,
+    };
+    Some((is, len))
 }
 
 /// The most members whose names are searched one by one.
