@@ -1,0 +1,27 @@
+om-transduce: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (TR-1 to TR-6, so not predictions): crates/om-transduce/.10x/notes/SITREP.md.
+If this layer fails, a request's text becomes a control token or the model reads other ids than it was trained on; the template
+literals rule and the parity tests stand against it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  With a bounded memory of merged words, the 1 MB prose case goes from 4.5 to at least 9 MB/s on this machine, with every id the
+    same and no memory that grows with the input past its bound. Wrong under 9 or with one other id.
+A2  The same change leaves a 1 MB text of 125,000 distinct short words no more than 10 % slower. Wrong over that.
+A3  200,000 random hostile vocabularies given to compile, and random texts to what it accepts: no panic. Wrong with one.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  Serving engines stop reading added tokens from content by default, for every added token and not only those a config calls
+    special.                                                                                                  (45 %, end of 2028)
+    Pattern: forged markers as subwords cut attack success by 39 to 66 points on three of four families, and the common fix
+    misses tokens not declared special (arXiv 2609.35932).
+    Taken here: the chat route has done this since GUARD-1. The step not taken: the count of held markers reaches someone.
+    Wrong if neither vLLM nor Hugging Face transformers makes it the default by 31 Dec 2028.
+B2  A serving engine tokenizes while the request arrives, or only the new turn of a conversation.             (50 %, end of 2028)
+    Pattern: online tokenization with bounded delay (arXiv 2610.19139).
+    Wrong if none of vLLM, SGLang, llama.cpp or TensorRT-LLM documents one by 31 Dec 2028.

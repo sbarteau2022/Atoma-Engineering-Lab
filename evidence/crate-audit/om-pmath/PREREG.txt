@@ -1,0 +1,22 @@
+om-pmath: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does and what was already seen (PM-1 to PM-3): crates/om-pmath/.10x/notes/SITREP.md.
+If this layer goes wrong, pinned replay differs between machines; the C++ digests in CI still stand against it.
+
+LIST A. Checked before the removal is merged.
+
+A1  Over all 2^32 inputs, each of the eight digested functions of the Rust crate and of rt_pmath.h gives the same bits (NaN as one
+    pattern). Wrong with one difference. This is the last moment it can be asked.
+A2  Over all 2^32 inputs, every function's largest error stays within the bound tests/pmath.rs asserts over the sweep. Wrong with
+    one function over.
+A3  After the removal the workspace builds, the native suites print the same digests and no other test changes. Wrong otherwise.
+
+LIST B. Where the frontier goes in this field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  Bit-equal inference across hardware is got by exact or integer arithmetic where the sums are, and by correctly rounded scalar
+    functions, not by functions that are only the same everywhere.                                            (50 %, end of 2028)
+    Pattern: tritify (arXiv 2611.13730); the correctly rounded libraries (RLibm, arXiv 2504.07409, read through a search summary).
+    Wrong if the most used engine offering cross-device bit equality by 31 Dec 2028 keeps its own not correctly rounded
+    float functions for them.

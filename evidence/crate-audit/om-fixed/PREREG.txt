@@ -1,0 +1,26 @@
+om-fixed: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does and what was already seen (FX-1 to FX-7, so not predictions): crates/om-fixed/.10x/notes/SITREP.md.
+If this layer fails, every exact result carries the same wrong number on every machine; the oracles held to the platform's
+libm and the pinned vectors still stand against it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  After the fix of FX-1, FX-2 and FX-7, over 10,000,000 random arguments of magnitude at most 22.5 (and, for the functions that
+    are not hyperbolic, any argument), every output word is the word of the old code. Wrong with one difference.
+A2  A digest of every public function over 1,000,000 fixed arguments is the same on x86-64, ARM64 and s390x. Wrong with one
+    differing digest.
+A3  After FX-1, over 1,000,000 arguments of the whole range, no cosh, sinh or exp result is further than 1e-8 relative (or 2 units
+    of the last place) from the true value held into the range. Wrong with one.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A widely used serving engine offers a mode in integers or fixed point whose outputs are bit-equal across vendors, with
+    committed digests.                                                                                        (30 %, end of 2028)
+    Pattern: exact integer runtimes have appeared as research code: tritify (arXiv 2611.13730); limb and fixed-point arithmetic for
+    unmodified BF16 weights (BitExact LLM, arXiv 2612.14014, read through a search summary).
+    Taken here: one integer source with vectors the C++ and Metal ports are held to.
+    Wrong if none of vLLM, SGLang, llama.cpp or MLX documents such a mode by 31 Dec 2028.

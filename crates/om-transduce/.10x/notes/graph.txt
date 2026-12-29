@@ -1,0 +1,140 @@
+Scoped call graph (typed IR DAG) for om-transduce at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-transduce::chat::Transduced
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>::render_chat x2
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>::render_plain x2
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::chat::Cut
+crates/om-transduce/src/chat.rs from chat::RenderedText
+crates/om-transduce/src/chat.rs from chat::<impl RenderedText>::cut
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::chat::RenderedText
+crates/om-transduce/src/chat.rs from chat::<impl RenderedText>
+crates/om-transduce/src/chat.rs from chat::push_calls
+crates/om-transduce/src/chat.rs from chat::render_text
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::chat::jinja_trim
+crates/om-transduce/src/chat.rs from chat::split_reasoning
+crates/om-transduce/src/chat.rs from chat::push_calls
+crates/om-transduce/src/chat.rs from chat::render_text x2
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::chat::render_text
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>::render_chat
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::chat::<impl TransducerProgram>::render_chat  (none)
+## om-transduce::chat::<impl TransducerProgram>::render_plain  (none)
+## om-transduce::egress::EgressReceipt
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::End
+crates/om-server/src/reply.rs from reply::<impl Writer>::ended
+crates/om-transduce/src/egress.rs from egress::EgressState
+crates/om-transduce/src/egress.rs from egress::<impl EgressState>::receipt
+crates/om-transduce/src/egress.rs from egress::<impl EgressState>::finish
+crates/om-transduce/src/egress.rs from egress::<impl Egress<'p>>::finish
+crates/om-transduce/src/egress.rs from egress::<impl TransducerProgram>::egress
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::egress::EgressState
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::Writer
+crates/om-transduce/src/egress.rs from egress::<impl EgressState>
+crates/om-transduce/src/egress.rs from egress::<impl EgressState>::new
+crates/om-transduce/src/egress.rs from egress::Egress
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::egress::<impl EgressState>::new
+crates/om-server/src/reply.rs from reply::<impl Writer>::new
+crates/om-transduce/src/egress.rs from egress::<impl Egress<'p>>::new
+## om-transduce::egress::<impl EgressState>::push  (none)
+## om-transduce::egress::<impl EgressState>::receipt  (none)
+## om-transduce::egress::<impl EgressState>::finish  (none)
+## om-transduce::egress::Egress
+crates/om-transduce/src/egress.rs from egress::<impl Egress<'p>>
+crates/om-transduce/src/egress.rs from egress::<impl Egress<'p>>::new x2
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::egress::<impl Egress<'p>>::new
+crates/om-transduce/src/egress.rs from egress::<impl TransducerProgram>::egress
+## om-transduce::egress::<impl Egress<'p>>::push  (none)
+## om-transduce::egress::<impl Egress<'p>>::finish  (none)
+## om-transduce::egress::<impl TransducerProgram>::egress  (none)
+## om-transduce::ingress::AddedMatch
+crates/om-transduce/src/ingress.rs from ingress::IngressReceipt
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>::ingress_guarded
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::ingress::IngressReceipt
+crates/om-transduce/src/chat.rs from chat
+crates/om-transduce/src/chat.rs from chat::Transduced
+crates/om-transduce/src/ingress.rs from ingress::Ingress
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>::ingress_guarded
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::ingress::Ingress
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>::ingress
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>::ingress_guarded x2
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::ingress::<impl TransducerProgram>::ingress  (none)
+## om-transduce::program::COMPILER_VERSION
+crates/om-server/src/intel.rs from intel::model_report_on
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+crates/om-transduce/src/program.rs from program::compile
+## om-transduce::program::PROGRAM_DIGEST_SCHEME
+crates/om-server/src/intel.rs from intel::model_report_on
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+crates/om-transduce/src/program.rs from program::compile
+## om-transduce::program::TransducerProgram
+crates/om-intel/src/tokenizer.rs from tokenizer
+crates/om-intel/src/tokenizer.rs from tokenizer::TokenizerPlan
+crates/om-reuse/src/corpus.rs from corpus
+crates/om-reuse/src/corpus.rs from corpus::Edge
+crates/om-server/src/ids.rs from ids
+crates/om-server/src/ids.rs from ids::token_ids
+crates/om-server/src/text.rs from text
+crates/om-server/src/text.rs from text::TextEdge
+crates/om-server/src/text.rs from text::<impl TextEdge>::new
+crates/om-server/src/text.rs from text::<impl TextEdge>::program
+crates/om-transduce/src/bpe.rs from bpe
+crates/om-transduce/src/bpe.rs from bpe::encode_word
+crates/om-transduce/src/chat.rs from chat
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>
+crates/om-transduce/src/egress.rs from egress
+crates/om-transduce/src/egress.rs from egress::<impl EgressState>::push
+crates/om-transduce/src/egress.rs from egress::Egress
+crates/om-transduce/src/egress.rs from egress::<impl Egress<'p>>::new
+crates/om-transduce/src/egress.rs from egress::<impl TransducerProgram>
+crates/om-transduce/src/ingress.rs from ingress
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+crates/om-transduce/src/program.rs from program::compile x2
+crates/om-transduce/src/program.rs from program::<impl TransducerProgram>
+## om-transduce::program::compile
+crates/om-intel/src/tokenizer.rs from tokenizer
+crates/om-intel/src/tokenizer.rs from tokenizer::tokenizer_plan
+crates/om-reuse/src/corpus.rs from corpus::<impl Edge>::load
+crates/om-server/src/ids.rs from ids::write
+crates/om-server/src/tap.rs from tap::live::trace
+crates/om-server/src/text.rs from text
+crates/om-server/src/text.rs from text::<impl TextEdge>::load
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::program::<impl TransducerProgram>::digest  (none)
+## om-transduce::program::<impl TransducerProgram>::id_count  (none)
+## om-transduce::program::<impl TransducerProgram>::merge_count  (none)
+## om-transduce::program::<impl TransducerProgram>::added_count  (none)
+## om-transduce::program::<impl TransducerProgram>::bytes_of  (none)
+## om-transduce::program::<impl TransducerProgram>::is_special  (none)
+## om-transduce::span::SPAN_IDENTITY_TAG
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+crates/om-transduce/src/span.rs from span::span_identity
+## om-transduce::span::span_identity
+crates/om-dag/src/dag.rs from dag
+crates/om-dag/src/dag.rs from dag::<impl Dag>::insert_reply
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+crates/om-transduce/src/span.rs from span::span_identities
+## om-transduce::span::span_identities
+crates/om-dag/src/dag.rs from dag
+crates/om-dag/src/dag.rs from dag::path_of
+crates/om-transduce/src/chat.rs from chat
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>::render_chat
+crates/om-transduce/src/chat.rs from chat::<impl TransducerProgram>::render_plain
+crates/om-transduce/src/lib.rs from om-transduce (crate root)
+## om-transduce::split::split
+crates/om-transduce/src/ingress.rs from ingress::<impl TransducerProgram>::ingress_guarded
