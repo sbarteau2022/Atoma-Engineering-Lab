@@ -4,8 +4,8 @@
 //! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
 
 use om_freeze::{
-    block, document_at, enter, find_root, freeze_commit, introducing_commit, sha256_hex,
-    verify_root, verify_text, FREEZE_FILE,
+    block, document_at, enter, find_root, freeze_commit, sha256_hex, verify_root, verify_text,
+    FREEZE_FILE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,26 @@ fn repo_root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+/// Oldest commit that changed the number of times this id's BEGIN marker
+/// appears in `ONE_MIND.md`.
+fn introducing_commit(root: &Path, id: &str) -> Result<String, String> {
+    let marker = format!("<!-- PREREG:{id}:BEGIN -->");
+    let out = Command::new("git")
+        .args(["--no-pager", "log", "--reverse", "--format=%H", "-S"])
+        .args([&marker, "--", "ONE_MIND.md"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next();
+    Ok(first
+        .ok_or_else(|| format!("no commit adds the block markers for {id}"))?
+        .to_string())
 }
 
 fn read_doc() -> String {

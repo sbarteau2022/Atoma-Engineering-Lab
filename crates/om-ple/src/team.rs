@@ -149,6 +149,24 @@ pub fn start(
     )
 }
 
+/// Seats a team that does nothing on the desk, as one at work would sit.
+#[cfg(test)]
+pub(crate) fn busy(desk: &Desk, scope: &'static str) {
+    let (_, done) = mpsc::channel();
+    let (_, ended) = mpsc::channel();
+    seat(
+        desk,
+        Some(Team {
+            scope,
+            orders: BTreeMap::new(),
+            held: BTreeSet::new(),
+            done,
+            ended,
+            runner: std::thread::spawn(|| {}),
+        }),
+    );
+}
+
 fn seat(desk: &Desk, team: Option<Team>) -> Option<Team> {
     let mut at = desk.team.lock().unwrap_or_else(PoisonError::into_inner);
     std::mem::replace(&mut *at, team)
@@ -361,4 +379,143 @@ pub fn end(desk: &Desk) {
         "agents left at work did not end in time"
     };
     desk.session.log(&format!("om-ple: {how}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packet::Role;
+    use crate::stand::{self, Stand};
+
+    /// A team at work on `names`, each started again `times` times, with the
+    /// ways its workers hear by.
+    fn team(
+        scope: &'static str,
+        names: &[&str],
+        times: u32,
+        runner: JoinHandle<()>,
+    ) -> (Team, Vec<Receiver<Order>>, Sender<Said>) {
+        let (say, done) = mpsc::channel();
+        let (_, ended) = mpsc::channel();
+        let mut orders = BTreeMap::new();
+        let mut hear = Vec::new();
+        for name in names {
+            let (to, from) = mpsc::channel();
+            orders.insert(name.to_string(), (to, times));
+            hear.push(from);
+        }
+        let team = Team {
+            scope,
+            orders,
+            held: BTreeSet::new(),
+            done,
+            ended,
+            runner,
+        };
+        (team, hear, say)
+    }
+
+    fn idle() -> JoinHandle<()> {
+        std::thread::spawn(|| {})
+    }
+
+    #[test]
+    fn an_order_and_the_end_of_a_worker_are_heard() {
+        let (to, orders) = mpsc::channel();
+        let post = Post {
+            orders,
+            next: RefCell::new(None),
+        };
+        assert!(!post.waiting());
+        to.send(Order::Stop).unwrap();
+        assert!(post.waiting());
+        assert_eq!(post.take(), Some(Order::Stop));
+        assert_eq!(post.take(), None);
+        let (said, heard) = mpsc::channel();
+        drop(Ending {
+            scope: "a".to_string(),
+            said,
+        });
+        assert_eq!(heard.try_recv().unwrap(), "a");
+    }
+
+    #[test]
+    fn what_order_cannot_be_carried_out() {
+        let stop = |name| Ask::Stop(name);
+        let again = |name| Ask::Restart(name, "x", Allocation::default());
+        let none: [&str; 0] = [];
+        type Case<'a> = (&'a [&'a str], &'static str, Ask<'a>, u32, Option<&'a str>);
+        let cases: [Case; 9] = [
+            (&none, RESULT, stop(RESULT), 0, None),
+            (&none, RESULT, again(RESULT), 0, Some("then call sign_off")),
+            (&none, "givens", again("givens"), 0, Some("certify_givens")),
+            (&none, RESULT, stop("x"), 0, Some("at work: result")),
+            (&["a", "b"], RESULT, stop(RESULT), 0, Some("at work: a, b")),
+            (&["a"], RESULT, stop("a"), MAX_RESTARTS, None),
+            (&["a"], RESULT, again("a"), MAX_RESTARTS - 1, None),
+            (
+                &["a"],
+                RESULT,
+                again("a"),
+                MAX_RESTARTS,
+                Some("times already"),
+            ),
+            (&["a"], RESULT, again("b"), 0, Some("is not at work")),
+        ];
+        for (names, scope, ask, times, why) in cases {
+            let (Ask::Stop(name) | Ask::Restart(name, ..)) = ask else {
+                unreachable!()
+            };
+            let (team, _, _) = team(scope, names, times, idle());
+            let said = refuse(&team, name, &ask);
+            match why {
+                None => assert_eq!(said, None, "{names:?} {name}"),
+                Some(why) => assert!(said.clone().unwrap().contains(why), "{name}: {said:?}"),
+            }
+        }
+    }
+
+    /// Something to tell the principal, so that the wait for the team ends.
+    fn news(stand: &Stand, scope: &str) {
+        let packet = stand.packet(scope, Role::Engineer, &[], "true");
+        let until = Instant::now() + Duration::from_secs(600);
+        stand.desk.meters.open(&packet, until).halt("x", false);
+    }
+
+    #[test]
+    fn a_restart_is_counted_and_sent() {
+        let stand = stand::desk("x");
+        let (team, hear, _say) = team(RESULT, &["a"], 0, idle());
+        seat(&stand.desk, Some(team));
+        for times in 1..=MAX_RESTARTS {
+            news(&stand, "other");
+            let ask = Ask::Restart("a", "another way", Allocation::default());
+            order(&stand.desk, ask).unwrap();
+            let team = seat(&stand.desk, None).unwrap();
+            assert_eq!(team.orders["a"].1, times);
+            seat(&stand.desk, Some(team));
+            assert!(matches!(hear[0].try_recv(), Ok(Order::Restart { .. })));
+        }
+        let ask = Ask::Restart("a", "once more", Allocation::default());
+        assert!(order(&stand.desk, ask).is_err());
+        assert_eq!(stand.record("order").len(), MAX_RESTARTS as usize);
+    }
+
+    #[test]
+    fn what_was_left_at_work_is_stopped_at_the_end() {
+        let stand = stand::desk("x");
+        let (team, mut hear, _say) = team(RESULT, &["a"], 0, idle());
+        let worker = hear.remove(0);
+        let (told, heard) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let order = worker.recv_timeout(Duration::from_secs(5));
+            told.send(order.ok()).unwrap();
+        });
+        seat(&stand.desk, Some(Team { runner, ..team }));
+        let started = Instant::now();
+        end(&stand.desk);
+        assert_eq!(heard.try_recv(), Ok(Some(Order::Stop)));
+        assert!(started.elapsed() < END_WAIT / 2);
+        assert!(at_work(&stand.desk).is_none());
+    }
 }

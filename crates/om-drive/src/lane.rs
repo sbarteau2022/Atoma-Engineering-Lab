@@ -21,9 +21,9 @@
 //! one lane only ([`DraftSource`]). When on, the scheduler asks the draft rule
 //! for a step that holds one greedy decode sequence
 //! (`om_sched::policy::DraftView`). Lane R reads its store with everything the
-//! sequence holds, chains each read into a per-sequence receipt chain that is
-//! not written to the run, and proposes what the read offers
-//! (`ProposalKind::Recall`). Lane S keeps, per sequence, an
+//! sequence holds and proposes what the read offers
+//! (`ProposalKind::Recall`). No receipt of the read is kept: the run's record
+//! binds what [`crate::recall_source`] needs to read it again. Lane S keeps, per sequence, an
 //! automaton over every token the sequence holds (its prompt, what it
 //! generated, and the tool results that are part of its prompt). It finds
 //! the longest suffix of those tokens that occurred before, at least three
@@ -89,7 +89,7 @@ use om_sched::policy::{
     Take, Victim,
 };
 use om_sched::record::InputEvent;
-use om_torus::recall_store::{Chain, Rule, ScopeCursor, Store, Verdict};
+use om_torus::recall_store::{Rule, ScopeCursor, Store, Verdict};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -857,16 +857,7 @@ pub fn prefix_digest(tokens: &[u32], page_tokens: u32, salt: &[u8]) -> Digest32 
 /// Entries of `chain` past the full pages `tokens` holds are not used. The
 /// answer rests on the chain entry it starts from being the core's hash of
 /// the tokens before it, not on those tokens themselves.
-pub fn prefix_digest_after(
-    chain: &[BlockHash],
-    tokens: &[u32],
-    page_tokens: u32,
-    salt: &[u8],
-) -> Digest32 {
-    fold_prefix(chain, tokens, page_tokens, salt).0
-}
-
-/// [`prefix_digest_after`] with the number of tokens it hashed.
+/// The second value is the number of tokens it hashed.
 fn fold_prefix(
     chain: &[BlockHash],
     tokens: &[u32],
@@ -1093,8 +1084,6 @@ pub(crate) struct LaneState {
     /// The regulator policy's digest the lane makes its proposals under.
     pub policy: Digest32,
     automata: BTreeMap<u64, Automaton>,
-    /// Lane R: the receipt chain of each sequence's recall reads.
-    chains: BTreeMap<u64, Chain>,
     /// Lane R under rule scope: each sequence's scope cursor, so a read
     /// costs the bytes of the tokens committed since the last one.
     cursors: BTreeMap<u64, ScopeCursor>,
@@ -1138,7 +1127,6 @@ impl LaneState {
             model,
             policy,
             automata: BTreeMap::new(),
-            chains: BTreeMap::new(),
             cursors: BTreeMap::new(),
             held: None,
             waiting: BTreeMap::new(),
@@ -1162,7 +1150,6 @@ impl LaneState {
     /// pages.
     pub fn forget(&mut self, seq: u64) {
         self.automata.remove(&seq);
-        self.chains.remove(&seq);
         self.cursors.remove(&seq);
         self.waiting.remove(&seq);
         if let Some(rule) = &mut self.counted {
@@ -1297,14 +1284,8 @@ impl LaneState {
         Ok(Some(proposal))
     }
 
-    /// Lane R's receipt chain head and read count for a live sequence.
-    #[cfg(test)]
-    pub fn recall_chain(&self, seq: u64) -> Option<([u8; 32], u64)> {
-        self.chains.get(&seq).map(|c| (c.head(), c.count()))
-    }
-
-    /// Lane R: the store's read of everything the sequence holds, chained
-    /// into the sequence's receipt chain, as a proposal of kind `Recall`.
+    /// Lane R: the store's read of everything the sequence holds, as a
+    /// proposal of kind `Recall`.
     fn propose_recall(
         &mut self,
         r: &RecallLane,
@@ -1324,10 +1305,6 @@ impl LaneState {
         } else {
             r.store.read(view.tokens, r.rule, None)
         };
-        self.chains
-            .entry(view.seq_id)
-            .or_default()
-            .record(&r.store, r.rule, view.tokens, &verdict);
         let Verdict::Recall { tokens, .. } = verdict else {
             return Ok(None);
         };
@@ -1954,8 +1931,6 @@ mod tests {
         assert_eq!(p.fields().prefix, prefix_digest(&t, 4, b"s"));
         assert_eq!(p.fields().prefix_len, 4);
         assert_eq!(lane.key, lane_key(RECALL_LANE));
-        // One read, chained.
-        assert_eq!(lane.recall_chain(1).unwrap().1, 1);
         // A fixed length, the core's cap, and a stop token each cut it.
         let tok = |l, stop: &[u32], cap| {
             recalled(l, &sessions, Rule::Freq, &t, stop, cap)
@@ -1965,10 +1940,8 @@ mod tests {
         assert_eq!(tok(DraftLength::Fixed(2), &[], 16), Some(vec![4, 5]));
         assert_eq!(tok(m, &[], 3), Some(vec![4, 5, 6]));
         assert_eq!(tok(m, &[6], 16), Some(vec![4, 5]));
-        // A stop token first: nothing is proposed, the read is still chained.
-        let (p, lane) = recalled(m, &sessions, Rule::Freq, &t, &[4], 16);
-        assert!(p.is_none());
-        assert_eq!(lane.recall_chain(1).unwrap().1, 1);
+        // A stop token first: nothing is proposed.
+        assert_eq!(tok(m, &[4], 16), None);
         // Miss and Hold propose nothing.
         assert!(tok(m, &[], 16).is_some());
         assert!(recalled(m, &sessions, Rule::Freq, &[5, 5, 5], &[], 16)
@@ -1978,10 +1951,6 @@ mod tests {
         assert!(recalled(m, &split, Rule::Torus, &[1, 2, 3], &[], 16)
             .0
             .is_none());
-        // Forgetting the sequence drops its chain.
-        let (_, mut lane) = recalled(m, &sessions, Rule::Freq, &t, &[], 16);
-        lane.forget(1);
-        assert!(lane.recall_chain(1).is_none());
     }
 
     #[test]
@@ -2032,9 +2001,8 @@ mod tests {
         assert!(proposed_any);
         // The last step had no exact match: the proposal came from the scope key.
         assert!(store.candidates(&text, None).is_empty());
-        assert_eq!(lane.recall_chain(1).unwrap().1, text.len() as u64);
         lane.forget(1);
-        assert!(lane.cursors.is_empty() && lane.recall_chain(1).is_none());
+        assert!(lane.cursors.is_empty());
     }
 
     #[test]
@@ -2533,7 +2501,7 @@ mod tests {
             let chain = core_chain(t, pt, b"s");
             assert_eq!(chain.len(), (n - 1) / pt);
             assert_eq!(
-                prefix_digest_after(&chain, t, pt as u32, b"s"),
+                fold_prefix(&chain, t, pt as u32, b"s").0,
                 prefix_digest(t, pt as u32, b"s"),
                 "n={n}"
             );
@@ -2679,13 +2647,13 @@ mod tests {
         let lagging = &core_chain(&tokens, 4, b"s")[..3];
         assert_eq!(a.agrees_from(lagging), Some(12));
         assert_eq!(
-            prefix_digest_after(lagging, &tokens, 4, b"s"),
+            fold_prefix(lagging, &tokens, 4, b"s").0,
             prefix_digest(&tokens, 4, b"s")
         );
         // Entries past the pages the tokens hold are not used.
         let long = core_chain(&tokens, 4, b"s");
         assert_eq!(
-            prefix_digest_after(&long, &tokens[..9], 4, b"s"),
+            fold_prefix(&long, &tokens[..9], 4, b"s").0,
             prefix_digest(&tokens[..9], 4, b"s")
         );
     }
@@ -2835,7 +2803,7 @@ mod tests {
 mod record_faults {
     use crate::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
     use crate::record::Recorder;
-    use crate::writer::common::{prompt, request, Fixture};
+    use crate::test_common::{prompt, request, Fixture};
     use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{Engine, PageId, PoolConfig, StepReport};
     use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
@@ -2893,7 +2861,7 @@ mod record_faults {
         use om_regulator::ir::regulator::Mode;
         let f = Fixture::new(false);
         let cfg = |mode| DriveConfig {
-            sched: crate::writer::common::sched_config(&f, crate::writer::common::Shape::small()),
+            sched: crate::test_common::sched_config(&f, crate::test_common::Shape::small()),
             regulator: lane_regulator_policy(mode, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
@@ -3104,7 +3072,7 @@ mod open_faults {
     use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
     use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
     use crate::policy::RegSide;
-    use crate::writer::common::{sched_config, Fixture, Shape};
+    use crate::test_common::{sched_config, Fixture, Shape};
     use om_engine_ir::model::Dtype;
     use om_engine_ir::substrate::Backend;
     use om_regulator::ir::regulator::Mode;

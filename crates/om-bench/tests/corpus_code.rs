@@ -221,3 +221,119 @@ fn git_head(root: &Path) -> String {
     assert!(out.status.success());
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
+
+#[test]
+fn a_use_tree_nested_without_end_is_read() {
+    let files = vec![
+        (
+            "src/lib.rs".to_string(),
+            format!("use {}", "{".repeat(200_000)).into_bytes(),
+        ),
+        ("src/a.rs".to_string(), b"use crate::{{{{a}}}};".to_vec()),
+    ];
+    assert_eq!(extract(&files).files, 2);
+}
+
+#[test]
+fn a_tracked_link_is_read_as_its_target_name_by_both_readers() {
+    let dir = std::env::temp_dir().join(format!("om-bench-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("real.txt"), "import './b'\n").unwrap();
+    std::fs::write(dir.join("b.ts"), "").unwrap();
+    std::os::unix::fs::symlink("real.txt", dir.join("a.ts")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "t"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let checked_out = extract_checkout(&dir, &head).unwrap();
+    let from_tree = extract_commit_tree(&dir, &head).unwrap();
+    assert_eq!(checked_out.edge_bytes, from_tree.edge_bytes);
+    assert_eq!(checked_out.edges, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn edges_from(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.as_bytes().to_vec()))
+        .collect();
+    edges_of(&extract(&owned))
+}
+
+fn pair(a: &str, b: &str) -> (String, String) {
+    (a.to_string(), b.to_string())
+}
+
+#[test]
+fn a_rust_name_of_many_bytes_is_read_and_does_not_panic() {
+    let lib = "mod été;\nuse crate::{a, été};\nuse crate::{ € , a};\n";
+    let text = "let c = '\\é'; use crate::{a, '\\é, é€}; € 'é' ' é";
+    for t in [text, "use crate::{a, €}", "use x::{€"] {
+        edges_from(&[("src/lib.rs", t)]);
+    }
+    let got = edges_from(&[("src/lib.rs", lib), ("src/été.rs", ""), ("src/a.rs", "")]);
+    assert_eq!(
+        got,
+        [
+            pair("src/a.rs", "src/lib.rs"),
+            pair("src/lib.rs", "src/été.rs")
+        ]
+    );
+}
+
+#[test]
+fn a_python_or_typescript_name_of_many_bytes_is_resolved() {
+    assert_eq!(
+        edges_from(&[("a.py", "from été import x\n"), ("été.py", "")]),
+        [pair("a.py", "été.py")]
+    );
+    assert_eq!(
+        edges_from(&[("a.ts", "import x from \"./été\";\n"), ("été.ts", "")]),
+        [pair("a.ts", "été.ts")]
+    );
+}
+
+#[test]
+fn a_replaced_object_does_not_change_what_is_extracted() {
+    let dir = std::env::temp_dir().join(format!("om-bench-replace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "--quiet"]);
+    std::fs::write(dir.join("a.py"), "import b\n").unwrap();
+    std::fs::write(dir.join("b.py"), "").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "c"]);
+    let before = extract_commit_tree(&dir, "HEAD").unwrap();
+    let old = git(&["rev-parse", "HEAD:a.py"]);
+    let new = git(&["rev-parse", "HEAD:b.py"]);
+    git(&["replace", &old, &new]);
+    let after = extract_commit_tree(&dir, "HEAD").unwrap();
+    assert_eq!(after.edge_bytes, before.edge_bytes);
+    let _ = std::fs::remove_dir_all(&dir);
+}

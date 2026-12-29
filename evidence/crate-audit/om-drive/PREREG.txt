@@ -1,0 +1,32 @@
+om-drive: predictions, written before they were measured.
+Written 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (DRV-1 to DRV-6, so not predictions):
+crates/om-drive/.10x/notes/SITREP.md.
+If this layer fails, a record that replays proves less than it says; the chained digests still name what was written.
+
+LIST A. Checked before the fixes are merged, or in the next run on GitHub's M1.
+
+A1  After the fix of DRV-1: for a killed run, the last record cut at every byte, and the file followed by 1 to 8192 zero
+    bytes, all verify up to the last whole checkpoint. Wrong with one refusal.
+A2  After the fix of DRV-2: each byte before the last record of a journal flipped in turn gives a refusal; none verifies
+    with fewer checkpoints and success. Wrong with one.
+A3  GitHub's hosted M1, Qwen3.5-0.8B 4 bit, 16 greedy requests waiting, journal off: under fcfs-lane+width with cap 16
+    the rule settles on 16; pinned at most 8 rows the same requests take no more than 1.05 times as long.
+    Wrong if the rule settles below 16, or cap 8 is slower than that.
+A4  Same machine, 8 streams, journaled: less than a quarter of the `record` stage is spent blocked in
+    LogWriter::send. Wrong at a quarter or more.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A serving engine chooses its batch width online from the whole time of a step, host work included, not from kernel
+    time or an offline table.                                                                           (50 %, end of 2028)
+    Pattern: host dispatch is being measured as most of the wall time for some models (arXiv 2608.23807: about 24 % is
+    GPU computation in one masked diffusion setting); batch sizes are already adjusted at run time from predicted latency
+    (arXiv 2506.19677).
+    Wrong if neither vLLM nor SGLang documents such a controller by 31 Dec 2028.
+B2  A replayable record of each serving step, enough to compute a reply again byte for byte, is offered by a widely used
+    serving engine.                                                                                     (30 %, end of 2028)
+    Pattern: determinism work is moving from kernels to verified replay of tokens (arXiv 2601.17768, LLM-42).
+    Wrong if no release notes of vLLM, SGLang or TensorRT-LLM name one by 31 Dec 2028.

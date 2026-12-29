@@ -224,6 +224,7 @@ fn a_dep_in_target_specific_dependencies_is_caught() {
 #[test]
 fn a_file_under_target_or_dot_git_is_ignored() {
     let scratch = Scratch::new("skip");
+    common::ignore_target(scratch.root());
     let crate_dir = scratch.root().join("crates/fixture");
     write_clean_cargo(&crate_dir);
     fs::create_dir_all(crate_dir.join("target/debug")).unwrap();

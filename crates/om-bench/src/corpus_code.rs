@@ -10,7 +10,7 @@
 //! Rust: a `use` path beginning `crate::`, `super::` or `self::`, resolved to
 //! the file of its longest existing module prefix. `mod` declarations make no
 //! edge. TypeScript: `import`, `export ... from` or `require` with a relative
-//! path (a dynamic `import(...)` too), resolved as written or with `.ts`,
+//! path (a dynamic `import(...)` in part, see the limits), resolved as written or with `.ts`,
 //! `.tsx`, `/index.ts`, `/index.tsx`. Python: an
 //! absolute `import a.b` or `from a.b import c` resolves, from the repository
 //! root and from each directory that holds an `__init__.py` chain to the
@@ -22,6 +22,14 @@
 //!
 //! Two runs on the same bytes give the same bytes. Nothing here measures a
 //! graph or trains anything.
+//!
+//! Limits of the TypeScript scanner, kept because a change would build other
+//! edges from the same input than the recorded ones: a string that follows
+//! `export` with no `;` between counts as an import (`export const API =
+//! "./b"`); an apostrophe in JSX text, or a quote in a regular expression,
+//! opens a string and hides the next import; a dynamic `import(...)` is read
+//! only when it stands inside another `import` or `export` statement, so
+//! `await import("./b")` on its own line is missed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -141,7 +149,13 @@ pub fn extract_checkout(root: &Path, commit: &str) -> Result<Extraction, Checkou
         if path.is_empty() || !is_source_path(path) {
             continue;
         }
-        let bytes = fs::read(root.join(path)).map_err(CheckoutFail::Io)?;
+        // Git stores a link as the name it points at; following it would read
+        // another file than the commit holds.
+        let full = root.join(path);
+        let bytes = match fs::read_link(&full) {
+            Ok(target) => target.into_os_string().into_encoded_bytes(),
+            Err(_) => fs::read(&full).map_err(CheckoutFail::Io)?,
+        };
         files.insert(
             path.to_string(),
             String::from_utf8_lossy(&bytes).into_owned(),
@@ -217,14 +231,13 @@ fn extract_map(files: &BTreeMap<String, String>) -> Extraction {
         let refs = references_of(path, text, &set, &roots);
         for r in refs {
             match r {
-                Ref::Edge(other) if other != path.as_str() => {
+                Ref::Edge(other) => {
                     let a = index[path.as_str()];
                     let b = index[other];
                     if a != b {
                         edge_set.insert(if a < b { (a, b) } else { (b, a) });
                     }
                 }
-                Ref::Edge(_) => {}
                 Ref::Unresolved => unresolved += 1,
             }
         }
@@ -331,9 +344,6 @@ fn crate_context(path: &str, roots: &[String]) -> CrateCtx {
     for root in roots {
         let dir = parent(root);
         if !dir.is_empty() && !path.starts_with(&format!("{dir}/")) {
-            continue;
-        }
-        if dir.is_empty() && path == root.as_str() {
             continue;
         }
         let rel = if dir.is_empty() {
@@ -494,7 +504,6 @@ fn rust_use_paths(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
     let mut stack: Vec<Option<String>> = Vec::new();
     let mut out = Vec::new();
     while i < b.len() {
-        let before = i;
         i = skip_trivia(text, i);
         if i >= b.len() {
             break;
@@ -507,8 +516,7 @@ fn rust_use_paths(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
             i = skip_tick(text, i);
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_ident(text, i) {
             if ident == "mod" {
                 let k = skip_trivia(text, j);
                 if let Some((k2, name)) = read_ident(text, k) {
@@ -545,16 +553,38 @@ fn rust_use_paths(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
             continue;
         }
         i += 1;
-        if i <= before {
-            i = before + 1;
-        }
     }
     out
 }
 
-fn parse_use_tree(text: &str, mut i: usize) -> (usize, Vec<Vec<String>>) {
+/// The paths of one `use` tree. Open groups are kept in a list of their
+/// prefix lengths, not on the stack, so no nesting overflows it.
+fn parse_use_tree(text: &str, i: usize) -> (usize, Vec<Vec<String>>) {
     let mut paths = Vec::new();
-    i = parse_use_node(text, i, &[], &mut paths);
+    let mut path = Vec::new();
+    let mut groups = Vec::new();
+    let mut i = parse_use_node(text, i, &mut path, &mut groups, &mut paths);
+    while let Some(&prefix) = groups.last() {
+        i = skip_trivia(text, i);
+        if i >= text.len() {
+            break;
+        }
+        if text[i..].starts_with('}') {
+            groups.pop();
+            i += 1;
+        } else if text[i..].starts_with(',') {
+            i += 1;
+        } else {
+            path.truncate(prefix);
+            let next = parse_use_node(text, i, &mut path, &mut groups, &mut paths);
+            // Do not spin on a token this parser does not own.
+            i = if next == i {
+                i + text[i..].chars().next().map_or(1, char::len_utf8)
+            } else {
+                next
+            };
+        }
+    }
     i = skip_trivia(text, i);
     if text[i..].starts_with(';') {
         i += 1;
@@ -562,53 +592,13 @@ fn parse_use_tree(text: &str, mut i: usize) -> (usize, Vec<Vec<String>>) {
     (i, paths)
 }
 
-fn parse_use_node(text: &str, i: usize, prefix: &[String], out: &mut Vec<Vec<String>>) -> usize {
-    let i = skip_trivia(text, i);
-    if i >= text.len() {
-        return i;
-    }
-    if text[i..].starts_with('{') {
-        return parse_use_group(text, i + 1, prefix, out);
-    }
-    if text[i..].starts_with('*') {
-        if !prefix.is_empty() {
-            out.push(prefix.to_vec());
-        }
-        return i + 1;
-    }
-    if text[i..].starts_with("::") {
-        return parse_use_node(text, i + 2, prefix, out);
-    }
-    let Some((j, seg)) = read_ident(text, i) else {
-        return i;
-    };
-    // Inside `use path::{self, ...}`, `self` is the prefix, not a segment.
-    if seg == "self" && !prefix.is_empty() {
-        let j = skip_trivia(text, j);
-        if text[j..].starts_with("::") {
-            return parse_use_node(text, j + 2, prefix, out);
-        }
-        out.push(prefix.to_vec());
-        return skip_rename(text, j);
-    }
-    let mut pref = prefix.to_vec();
-    pref.push(seg);
-    let j = skip_trivia(text, j);
-    if text[j..].starts_with("::") {
-        let j = skip_trivia(text, j + 2);
-        if text[j..].starts_with('{') {
-            return parse_use_group(text, j + 1, &pref, out);
-        }
-        return parse_use_node(text, j, &pref, out);
-    }
-    out.push(pref);
-    skip_rename(text, j)
-}
-
-fn parse_use_group(
+/// One path of a `use` tree from `i`, after the prefix in `path`. A `{` opens
+/// a group: its prefix length is pushed to `groups` and the caller reads on.
+fn parse_use_node(
     text: &str,
     mut i: usize,
-    prefix: &[String],
+    path: &mut Vec<String>,
+    groups: &mut Vec<usize>,
     out: &mut Vec<Vec<String>>,
 ) -> usize {
     loop {
@@ -616,20 +606,34 @@ fn parse_use_group(
         if i >= text.len() {
             return i;
         }
-        if text[i..].starts_with('}') {
+        if text[i..].starts_with('{') {
+            groups.push(path.len());
             return i + 1;
         }
-        if text[i..].starts_with(',') {
-            i += 1;
+        if text[i..].starts_with('*') {
+            if !path.is_empty() {
+                out.push(path.clone());
+            }
+            return i + 1;
+        }
+        if text[i..].starts_with("::") {
+            i += 2;
             continue;
         }
-        let next = parse_use_node(text, i, prefix, out);
-        if next == i {
-            // Do not spin on a token this parser does not own.
-            i += 1;
-        } else {
-            i = next;
+        let Some((j, seg)) = read_ident(text, i) else {
+            return i;
+        };
+        let next = skip_trivia(text, j);
+        let more = text[next..].starts_with("::");
+        // Inside `use path::{self, ...}`, `self` is the prefix, not a segment.
+        if !(seg == "self" && !path.is_empty()) {
+            path.push(seg);
         }
+        if !more {
+            out.push(path.clone());
+            return skip_rename(text, next);
+        }
+        i = next + 2;
     }
 }
 
@@ -780,57 +784,42 @@ fn skip_tick(text: &str, i: usize) -> usize {
         if b.get(j) == Some(&b'\'') {
             j += 1;
         }
-        return j.min(b.len());
-    }
-    // `'a'` is a character. `'static` is a lifetime: more than one ident byte and no closer.
-    if b.get(j).map(|c| is_ident_start(*c)).unwrap_or(false) && b.get(j + 1) == Some(&b'\'') {
-        return (j + 2).min(b.len());
-    }
-    if b.get(j).map(|c| is_ident_start(*c)).unwrap_or(false) {
-        j += 1;
-        while j < b.len() && is_ident_continue(b[j]) {
+        // An escape of a character of many bytes ends inside it.
+        let mut j = j.min(b.len());
+        while !text.is_char_boundary(j) {
             j += 1;
         }
         return j;
     }
-    if b.get(j + 1) == Some(&b'\'') {
-        return (j + 2).min(b.len());
+    // `'a'` is a character. `'static` is a lifetime: a name and no closer.
+    let one = text[j..].chars().next().map_or(0, char::len_utf8);
+    if one > 0 && b.get(j + one) == Some(&b'\'') {
+        return j + one + 1;
+    }
+    if let Some((end, _)) = read_plain_ident(text, j) {
+        return end;
     }
     (i + 1).min(b.len())
 }
 
 fn read_ident(text: &str, i: usize) -> Option<(usize, String)> {
-    let b = text.as_bytes();
-    if i >= b.len() || !is_ident_start(b[i]) {
-        return None;
-    }
-    if b[i] == b'r'
-        && b.get(i + 1) == Some(&b'#')
-        && b.get(i + 2).map(|c| is_ident_start(*c)).unwrap_or(false)
-    {
+    let raw = text.get(i..)?.strip_prefix("r#");
+    if raw.is_some_and(|r| read_plain_ident(r, 0).is_some()) {
         return read_plain_ident(text, i + 2);
     }
     read_plain_ident(text, i)
 }
 
+/// A name from `i`: a letter or `_`, then letters, digits and `_`, of any
+/// alphabet. `None` inside a character.
 fn read_plain_ident(text: &str, i: usize) -> Option<(usize, String)> {
-    let b = text.as_bytes();
-    if i >= b.len() || !is_ident_start(b[i]) {
+    let rest = text.get(i..)?;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    if !rest.starts_with(|c: char| word(c) && !c.is_numeric()) {
         return None;
     }
-    let mut j = i + 1;
-    while j < b.len() && is_ident_continue(b[j]) {
-        j += 1;
-    }
-    Some((j, text[i..j].to_string()))
-}
-
-fn is_ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_'
-}
-
-fn is_ident_continue(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
+    let len = rest.find(|c| !word(c)).unwrap_or(rest.len());
+    Some((i + len, rest[..len].to_string()))
 }
 
 // ----- Python ---------------------------------------------------------------
@@ -848,22 +837,7 @@ fn python_refs<'a>(path: &str, text: &str, files: &'a BTreeSet<String>) -> Vec<R
     let mut out = Vec::new();
     for imp in python_imports(text) {
         match resolve_python(path, &imp, files) {
-            PyHit::Files(hits) => {
-                let mut any = false;
-                for h in hits {
-                    if h != path {
-                        any = true;
-                        if let Some(s) = files.get(h).map(String::as_str) {
-                            out.push(Ref::Edge(s));
-                        }
-                    } else {
-                        any = true;
-                    }
-                }
-                if !any {
-                    out.push(Ref::Unresolved);
-                }
-            }
+            PyHit::Files(hits) => out.extend(hits.into_iter().map(Ref::Edge)),
             PyHit::Miss => out.push(Ref::Unresolved),
         }
     }
@@ -917,7 +891,7 @@ fn absolute_roots(path: &str, files: &BTreeSet<String>) -> Vec<String> {
     let chain = package_chain(path, files);
     if let Some(top) = chain.last() {
         let above = parent(top);
-        if !above.is_empty() && !roots.contains(&above) {
+        if !above.is_empty() {
             roots.push(above);
         }
         for dir in chain.iter().rev() {
@@ -988,8 +962,7 @@ fn python_imports(text: &str) -> Vec<PyImport> {
             i = j;
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "from" {
                 let (k, imp) = parse_py_from(text, j);
                 if let Some(imp) = imp {
@@ -1083,9 +1056,6 @@ fn parse_py_names(text: &str, mut i: usize) -> (usize, Vec<String>) {
         if i >= text.len() {
             return (i, names);
         }
-        if depth > 0 && text[i..].starts_with(')') {
-            return (i + 1, names);
-        }
         if text[i..].starts_with(',') {
             i += 1;
             continue;
@@ -1100,9 +1070,6 @@ fn parse_py_names(text: &str, mut i: usize) -> (usize, Vec<String>) {
             names.push(name);
             i = skip_py_rename(text, j);
             continue;
-        }
-        if depth == 0 && (text[i..].starts_with('\n') || text[i..].starts_with(';')) {
-            return (i, names);
         }
         return (i, names);
     }
@@ -1243,8 +1210,7 @@ fn ts_refs<'a>(path: &str, text: &str, files: &'a BTreeSet<String>) -> Vec<Ref<'
             continue;
         }
         match resolve_ts(&dir, &spec, files) {
-            Some(hit) if hit != path => out.push(Ref::Edge(hit)),
-            Some(_) => {}
+            Some(hit) => out.push(Ref::Edge(hit)),
             None => out.push(Ref::Unresolved),
         }
     }
@@ -1298,8 +1264,7 @@ fn ts_specifiers(text: &str) -> Vec<String> {
             i = j;
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "require" {
                 let k = skip_trivia(text, j);
                 if text[k..].starts_with('(') {
@@ -1356,8 +1321,7 @@ fn ts_from_specifier(text: &str, mut i: usize) -> Option<String> {
         if depth == 0 && b[i] == b';' {
             return None;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i)?;
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "from" && depth == 0 {
                 return ts_string_after(text, j);
             }
@@ -1388,20 +1352,20 @@ fn ts_quoted(text: &str, i: usize) -> Option<String> {
     }
     let quote = b[i];
     let mut j = i + 1;
-    let mut s = String::new();
+    let mut s = Vec::new();
     while j < b.len() {
         if b[j] == b'\\' {
             if j + 1 < b.len() {
-                s.push(b[j + 1] as char);
+                s.push(b[j + 1]);
                 j += 2;
                 continue;
             }
             break;
         }
         if b[j] == quote {
-            return Some(s);
+            return Some(String::from_utf8_lossy(&s).into_owned());
         }
-        s.push(b[j] as char);
+        s.push(b[j]);
         j += 1;
     }
     None
@@ -1476,8 +1440,26 @@ fn git(root: &Path, args: &[&str]) -> Result<String, CheckoutFail> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// `git` in `root`, deaf to the variables that would point it elsewhere, and
+/// reading objects as they were written: none replaced, no grafts.
 fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, CheckoutFail> {
-    let output = Command::new("git")
+    let mut git = Command::new("git");
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+    ] {
+        git.env_remove(var);
+    }
+    let output = git
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .arg("-C")
         .arg(root)
         .args(args)
@@ -1492,4 +1474,401 @@ fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, CheckoutFail> {
         }));
     }
     Ok(output.stdout)
+}
+
+/// Each scanner on small sources, with the answer it must give.
+#[cfg(test)]
+mod scanners {
+    use super::*;
+
+    #[test]
+    fn a_rust_literal_is_skipped_to_its_closer() {
+        for (text, end) in [
+            (r#""a\"b" x"#, Some(6)),
+            (r#"r"a\" x"#, Some(5)),
+            (r##"r#"a"b"# x"##, Some(8)),
+            (r###"r##"a"#"## "###, Some(10)),
+            (r#"br"x" y"#, Some(5)),
+            (r#"b"x" y"#, Some(4)),
+            (r#"c"x" y"#, Some(4)),
+            ("b'x' y", Some(4)),
+            ("'a' y", Some(3)),
+            (r#""open"#, Some(5)),
+            (r#"r"open"#, Some(6)),
+            // A hash after the closer is not part of it.
+            (r##"r"a"# x"##, Some(4)),
+            ("r#type", None),
+            ("break", None),
+            ("x \"\"", None),
+            ("", None),
+        ] {
+            assert_eq!(try_skip_literal(text, 0), end, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_character_is_told_from_a_lifetime() {
+        for (text, end) in [
+            ("'a' x", 3),
+            ("'é' x", 4),
+            ("'static x", 7),
+            (r"'\n' x", 4),
+            (r"'\x41' x", 6),
+            (r"'\u{1F600}' x", 11),
+            (r"'\u{12", 6),
+            (r"'\é", 4),
+            (r"'\", 2),
+            ("'( x", 1),
+            ("'", 1),
+        ] {
+            assert_eq!(skip_tick(text, 0), end, "{text:?}");
+        }
+        // Away from the start of the text.
+        assert_eq!(skip_tick(r"ab'\x41' x", 2), 8);
+    }
+
+    #[test]
+    fn rust_comments_nest_and_are_blank() {
+        for (text, end) in [
+            ("  // c\n\t x", 9),
+            ("/* a /* b */ c */x", 17),
+            ("/*/ y */x", 8),
+            ("/**/x", 4),
+            ("/*a*b/c*/x", 9),
+            ("/x", 0),
+            ("/", 0),
+            ("/* open", 7),
+            ("// end", 6),
+        ] {
+            assert_eq!(skip_trivia(text, 0), end, "{text:?}");
+        }
+        assert_eq!(read_ident("r#type x", 0), Some((6, "type".into())));
+        assert_eq!(read_ident("r#1", 0), Some((1, "r".into())));
+        assert_eq!(read_ident("_a9é+", 0), Some((5, "_a9é".into())));
+        assert_eq!(read_ident("9a", 0), None);
+    }
+
+    #[test]
+    fn every_use_path_is_read_with_the_inline_modules_around_it() {
+        let text = r##"
+use crate::a;
+const S: &str = "use crate::no;";
+const R: &str = r#"use crate::no;"#;
+const C: char = '{';
+fn f<'a>(x: &'a str) { use super::b::{self, c as d, e::*}; }
+mod inner {
+    mod decl;
+    use self::f;
+    fn g() { let _ = '}'; }
+    use super::g;
+}
+use crate::h::{i::{j, k}, l as m, € n, };
+/* use crate::no; */
+// use crate::no;
+mod /* c */ second // c
+{
+    use super::o;
+}
+use ::lead::z;
+use crate::{p
+"##;
+        let got: Vec<String> = rust_use_paths(text)
+            .iter()
+            .map(|(inline, segs)| format!("{}|{}", inline.join("::"), segs.join("::")))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "|crate::a",
+                "|super::b",
+                "|super::b::c",
+                "|super::b::e",
+                "inner|self::f",
+                "inner|super::g",
+                "|crate::h::i::j",
+                "|crate::h::i::k",
+                "|crate::h::l",
+                "|crate::h::n",
+                "second|super::o",
+                "|lead::z",
+                "|crate::p",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_crate_of_a_file_is_its_nearest_root() {
+        for (path, is_root) in [
+            ("src/lib.rs", true),
+            ("src/main.rs", true),
+            ("build.rs", true),
+            ("src/bin/x.rs", true),
+            ("src/bin/x.py", false),
+            ("c/tests/x.rs", true),
+            ("benches/x.rs", true),
+            ("examples/x.rs", true),
+            ("tests/mod.rs", false),
+            ("tests/x.py", false),
+            ("src/x.rs", false),
+            ("mytests/x.rs", false),
+        ] {
+            assert_eq!(is_cargo_crate_root(path), is_root, "{path}");
+        }
+        assert_eq!(
+            ["a/lib.rs", "a/main.rs", "a/build.rs"].map(root_rank),
+            [2, 1, 0]
+        );
+        let roots: Vec<String> = [
+            "lib.rs",
+            "c/src/main.rs",
+            "c/src/lib.rs",
+            "d/tests/one.rs",
+            "d/tests/two.rs",
+            "sub/build.rs",
+        ]
+        .map(String::from)
+        .to_vec();
+        let ctx = |path: &str| {
+            let c = crate_context(path, &roots);
+            (c.mod_dir, c.root_file, c.file_mods.join("::"))
+        };
+        let s = |v: &str| v.to_string();
+        // The nearest folder with a root wins, and `lib.rs` over `main.rs`.
+        assert_eq!(
+            ctx("c/src/a/b.rs"),
+            (s("c/src"), Some(s("c/src/lib.rs")), s("a::b"))
+        );
+        // The same when `lib.rs` is listed first.
+        let sorted = crate_context("c/src/a.rs", &[s("c/src/lib.rs"), s("c/src/main.rs")]);
+        assert_eq!(sorted.root_file, Some(s("c/src/lib.rs")));
+        assert_eq!(ctx("c/x.rs"), (s(""), Some(s("lib.rs")), s("c::x")));
+        assert_eq!(ctx("sub.rs"), (s(""), Some(s("lib.rs")), s("sub")));
+        // Two roots of one rank: the folder is known, the root file is not.
+        assert_eq!(
+            ctx("d/tests/common/mod.rs"),
+            (s("d/tests"), None, s("common"))
+        );
+        assert_eq!(
+            ctx("c/src/main.rs"),
+            (s("c/src"), Some(s("c/src/main.rs")), s(""))
+        );
+        let lone = crate_context("a/b.rs", &[s("z/lib.rs")]);
+        assert_eq!((lone.mod_dir, lone.root_file), (s("a"), Some(s("a/b.rs"))));
+    }
+
+    #[test]
+    fn python_imports_are_read_outside_strings_and_comments() {
+        let text = "import os, sys as s, a . b\n\
+from . import x\n\
+from .. pkg.mod import (y as z,  # c\n    w, \\\n    v)\n\
+from a import *\n\
+x = \"import no\"\n\
+y = '''\nimport no\n'''\n\
+z = rb\"from no import q\" # import no\n\
+from b import c; import d\n\
+from e import f \\\n, g\n\
+from h import i\nj, k\n\
+from . l import (m)\n";
+        let got: Vec<String> = python_imports(text)
+            .iter()
+            .map(|p| format!("{}:{}:{}", p.dots, p.module.join("."), p.names.join(",")))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "0:os:",
+                "0:sys:",
+                "0:a.b:",
+                "1::x",
+                "2:pkg.mod:y,w,v",
+                "0:a:*",
+                "0:b:c",
+                "0:d:",
+                "0:e:f,g",
+                "0:h:i",
+                "1:l:m",
+            ]
+        );
+        // A file that stops inside a statement is read to its end.
+        for cut in ["from", "from .", "from a import (", "import"] {
+            assert!(
+                python_imports(cut).iter().all(|p| p.names.is_empty()),
+                "{cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_python_string_is_skipped_to_its_closer() {
+        for (text, end) in [
+            ("'a' x", Some(3)),
+            (r#""a\"b" x"#, Some(6)),
+            ("'''a'b''' x", Some(9)),
+            ("'''a'''", Some(7)),
+            (r#""""a\"""""#, Some(9)),
+            (r#""""x"#, Some(4)),
+            ("'ab\nx", Some(3)),
+            ("'ab", Some(3)),
+            ("rb'x' y", Some(5)),
+            ("f\"x\" y", Some(4)),
+            ("Rf'x' y", Some(5)),
+            ("u'y' x", Some(4)),
+            ("r = 1", None),
+            ("r", None),
+            ("x", None),
+            ("", None),
+        ] {
+            assert_eq!(try_skip_py_string(text, 0), end, "{text:?}");
+        }
+        for (text, end) in [(" \t x", 3), (" \\\n x", 4), (" \\x", 1), ("  ", 2)] {
+            assert_eq!(skip_py_space(text, 0), end, "{text:?}");
+        }
+        for (text, end) in [(" # c\n\r x", 7), ("\\\n x", 3), ("\\x", 0), ("#", 1)] {
+            assert_eq!(skip_py_gap(text, 0), end, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_python_root_is_the_repository_and_the_package_chain() {
+        let files: BTreeSet<String> = [
+            "a/__init__.py",
+            "a/b/__init__.py",
+            "a/b/c.py",
+            "top/pkg/__init__.py",
+            "top/pkg/m.py",
+            "__init__.py",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(package_chain("a/b/c.py", &files), ["a/b", "a", ""]);
+        assert_eq!(
+            absolute_roots("top/pkg/m.py", &files),
+            ["", "top", "top/pkg"]
+        );
+        assert_eq!(absolute_roots("x/y.py", &files), [""]);
+        assert_eq!(relative_base("a/b/c.py", 0), None);
+        assert_eq!(relative_base("a/b/c.py", 1), Some("a/b".into()));
+        assert_eq!(relative_base("a/b/c.py", 3), Some(String::new()));
+        assert_eq!(relative_base("a/b/c.py", 4), None);
+    }
+
+    #[test]
+    fn typescript_specifiers_are_read_outside_strings_and_comments() {
+        let text = r#"
+import x from './a';
+import { y, z } from "./b"
+import './c';
+export * from './d';
+export { from } from './e';
+const f = require ('./f');
+// import h from './no';
+/* require('./no') */
+const s = "require('./no') \" require('./no')";
+const t = `require('./no') \` ${x}`;
+export const k = 1; const from = './no';
+export default function () {} from;
+import q from './\'q';
+import(a, './no');
+require(name);
+"#;
+        assert_eq!(
+            ts_specifiers(text),
+            ["./a", "./b", "./c", "./d", "./e", "./f", "./'q"]
+        );
+    }
+
+    /// The module comment says which dynamic imports are read.
+    #[test]
+    fn a_dynamic_import_is_read_only_inside_another_statement() {
+        assert_eq!(
+            ts_specifiers("export const g = () => import('./g');"),
+            ["./g"]
+        );
+        assert!(ts_specifiers("const g = await import('./g');").is_empty());
+    }
+
+    #[test]
+    fn a_statement_ends_at_its_semicolon_or_its_window() {
+        assert!(ts_specifiers("export const a = 1; 'y';").is_empty());
+        let far = |spaces: usize| format!("export default a{}from 'x'", " ".repeat(spaces));
+        assert_eq!(ts_specifiers(&far(1900)), ["x"]);
+        assert!(ts_specifiers(&far(2100)).is_empty());
+    }
+
+    #[test]
+    fn a_python_string_is_read_to_its_closer_or_the_end() {
+        for (text, end) in [
+            (r"'abcd\'e' y", 9),
+            ("'''abc", 6),
+            ("'''ab'", 6),
+            ("'''a''", 6),
+        ] {
+            assert_eq!(try_skip_py_string(text, 0), Some(end), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_strings_are_skipped_and_read() {
+        for (text, end) in [
+            (r#""a\"b" x"#, Some(6)),
+            ("'a' x", Some(3)),
+            (r"`a\`b` x", Some(6)),
+            ("'open", Some(5)),
+            ("`open", Some(5)),
+            ("x", None),
+            ("", None),
+        ] {
+            assert_eq!(try_skip_ts_string_or_template(text, 0), end, "{text:?}");
+        }
+        for (text, read) in [
+            (r#""a\"b" x"#, Some("a\"b")),
+            ("'ab'", Some("ab")),
+            ("`ab`", None),
+            ("'ab", None),
+            (r"'ab\", None),
+            ("x", None),
+            ("", None),
+        ] {
+            assert_eq!(ts_quoted(text, 0).as_deref(), read, "{text:?}");
+        }
+        let files: BTreeSet<String> =
+            ["a/b.ts", "a/c.tsx", "a/d/index.ts", "a/e/index.tsx", "f.ts"]
+                .map(String::from)
+                .into();
+        let hit = |spec: &str| resolve_ts("a", spec, &files);
+        assert_eq!(hit("./b"), Some("a/b.ts"));
+        assert_eq!(hit("./c.tsx"), Some("a/c.tsx"));
+        assert_eq!(hit("./d"), Some("a/d/index.ts"));
+        assert_eq!(hit("./e"), Some("a/e/index.tsx"));
+        assert_eq!(hit("..//./f"), Some("f.ts"));
+        assert_eq!(hit("../../f"), None);
+    }
+
+    #[test]
+    fn an_extraction_is_written_and_a_git_folder_is_not_a_checkout() {
+        let ext = extract_sources(&[
+            Source {
+                path: "src/lib.rs",
+                bytes: b"use crate::a; use crate::Me; use self::gone::x;",
+            },
+            Source {
+                path: "src/a.rs",
+                bytes: b"use super::a;",
+            },
+        ]);
+        assert_eq!((ext.files, ext.edges, ext.unresolved), (2, 1, 2));
+        let dir = std::env::temp_dir().join(format!("om-bench-ext-{}", std::process::id()));
+        write_extraction(&dir, &ext).expect("written");
+        let read = |name: &str| fs::read_to_string(dir.join(name)).expect("read");
+        assert_eq!(read("code.edges"), "om-edges 1\nnodes 2\n0 1\n");
+        assert_eq!(read("code.nodes"), "src/a.rs\nsrc/lib.rs\n");
+        assert_eq!(read("counts.txt"), "files 2\nedges 1\nunresolved 2\n");
+        git(&dir, &["init", "-q"]).expect("git init");
+        let said = extract_checkout(&dir.join(".git"), "HEAD");
+        fs::remove_dir_all(&dir).expect("removed");
+        assert!(
+            matches!(said, Err(CheckoutFail::NotGitCheckout)),
+            "{said:?}"
+        );
+    }
 }

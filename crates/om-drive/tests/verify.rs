@@ -7,6 +7,7 @@
 
 mod common;
 use common::*;
+use om_drive::record::{ForwardLog, ForwardRecord, MAX_REQUEST_ID};
 use om_drive::run::{
     verify_run_with, ForwardEnv, RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS,
     FILE_MANIFEST, FILE_REGULATOR,
@@ -16,7 +17,10 @@ use om_ir::digest::Digest32;
 use om_ir::error::OmError;
 use om_ir::HoleId;
 use om_regulator::ir::regulator::Mode;
+use om_sched::log::{DecisionLog, InputBody, InputLog};
+use om_sched::record::{Decision, InputEvent};
 use std::fs;
+use std::path::Path;
 
 const FILES: [&str; 6] = [
     FILE_INPUTS,
@@ -501,4 +505,312 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
         assert!(e.contains("state_after"), "step {at}: {e}");
     }
     assert!(planted > 1, "{planted} of {steps} steps hold a state");
+}
+
+/// A record made where the accelerator probe answers otherwise is refused as
+/// that, with what each build saw, and not only as a record that differs.
+#[test]
+fn a_record_of_another_machine_is_refused_as_that() {
+    let f = Fixture::new(false);
+    let mut there = ForwardEnv::shipped().unwrap();
+    there.accelerator = match om_engine_sys::describe_accelerator() {
+        Ok(_) => Err(OmError::hole(HoleId::Accel01)),
+        Err(_) => Ok(None),
+    };
+    let dir = Dir::new("verify-other-machine");
+    let run = om_drive::run::run_with_env(
+        drive_config(&f, Shape::small(), Mode::Shadow),
+        &f.spec,
+        f.identity.clone(),
+        vec![request(1, prompt(1, 12), 4)],
+        &there,
+        &dir.file("run"),
+    )
+    .unwrap();
+    let e = verify_run(&run.record.dir, run.record.digest, &f.spec, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("recorded by another build or machine")
+            && e.contains("logged=")
+            && e.contains("replayed="),
+        "{e}"
+    );
+}
+
+/// A log's bytes made again over `bodies`, every number and link recomputed, as
+/// a forger would; the head with them.
+fn rechain<B: om_sched::log::Body>(header: Vec<u8>, bodies: Vec<B>) -> (Vec<u8>, Digest32) {
+    let (mut bytes, mut head) = (header, Digest32::ZERO);
+    for (n, mut body) in bodies.into_iter().enumerate() {
+        body.link(n as u64, head);
+        let encoded = body.encode();
+        head = om_sched::log::sha256(&encoded);
+        bytes.extend_from_slice(&u32::try_from(encoded.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&encoded);
+        bytes.extend_from_slice(&head.0);
+    }
+    (bytes, head)
+}
+
+/// Writes the run's decision log with `edit` applied to its bodies, and the
+/// manifest that binds it.
+fn redecide(
+    dir: &Path,
+    m: &mut RunManifest,
+    edit: impl FnOnce(&mut Vec<om_sched::log::DecisionBody>),
+) {
+    let path = dir.join(FILE_DECISIONS);
+    let log = DecisionLog::decode_verified(&fs::read(&path).unwrap(), m.heads.decision).unwrap();
+    let mut bodies: Vec<_> = log.receipts().iter().map(|r| r.body().clone()).collect();
+    edit(&mut bodies);
+    m.counts.decisions = bodies.len() as u64;
+    let (bytes, head) = rechain(DecisionLog::encode_header(), bodies);
+    m.heads.decision = head;
+    fs::write(path, bytes).unwrap();
+}
+
+/// A decision log made by hand may state a plan of no rows, whose cost is not
+/// divided by them; and drafts granted to a step that was then not planned are
+/// not the next step's.
+#[test]
+fn row_costs_reads_the_plans_the_decisions_state() {
+    let f = Fixture::new(false);
+    let run = small(&f, Mode::Shadow, "verify-rows");
+    let dir = &run.record.dir;
+    let costs = om_drive::run::row_costs(dir, &run.record.manifest).unwrap();
+    let decisions = fs::read(dir.join(FILE_DECISIONS)).unwrap();
+
+    let mut manifest = run.record.manifest;
+    redecide(dir, &mut manifest, |bodies| {
+        let at = bodies
+            .iter()
+            .position(|b| matches!(b.decision, Decision::Planned { .. }))
+            .unwrap();
+        let mut drafted = bodies[at].clone();
+        drafted.decision = Decision::Drafted { seq: 1, drafts: 7 };
+        let mut unplanned = drafted.clone();
+        unplanned.decision = Decision::NoPlan {
+            reason: om_sched::record::NoPlanReason::Idle,
+        };
+        bodies.splice(at..at, [drafted, unplanned]);
+    });
+    assert_eq!(om_drive::run::row_costs(dir, &manifest).unwrap(), costs);
+
+    fs::write(dir.join(FILE_DECISIONS), decisions).unwrap();
+    let mut manifest = run.record.manifest;
+    redecide(dir, &mut manifest, |bodies| {
+        for b in bodies {
+            if let Decision::Planned { entries, .. } = &mut b.decision {
+                entries.clear();
+            }
+        }
+    });
+    let e = om_drive::run::row_costs(dir, &manifest)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("a plan of no rows"), "{e}");
+}
+
+/// A serial run and its input events, to forge.
+fn serial_run(f: &Fixture, name: &str) -> (om_drive::RunRecord, Dir, Vec<InputEvent>) {
+    let mut d = open_serial(f, Shape::small(), Mode::Shadow);
+    for id in [1, 2] {
+        d.submit(request(id, prompt(id as u32, 9), 4)).unwrap();
+    }
+    run_checked(&mut d).unwrap();
+    let dir = Dir::new(name);
+    let record = d.finish(&dir.file("run")).unwrap();
+    let events = read_logs(&record)
+        .inputs
+        .receipts()
+        .iter()
+        .map(|r| r.body().event.clone())
+        .collect();
+    (record, dir, events)
+}
+
+/// Writes `events` as the run's input log, under the run's own policy.
+fn reinput(run: &om_drive::RunRecord, m: &mut RunManifest, events: &[InputEvent]) {
+    let policy = m.sched_policy;
+    let bodies: Vec<_> = events
+        .iter()
+        .map(|event| InputBody {
+            seq: 0,
+            prev: Digest32::ZERO,
+            policy,
+            event: event.clone(),
+        })
+        .collect();
+    m.counts.inputs = bodies.len() as u64;
+    let (bytes, head) = rechain(InputLog::encode_header(), bodies);
+    m.heads.input = head;
+    fs::write(run.dir.join(FILE_INPUTS), bytes).unwrap();
+}
+
+/// The first step result that sampled a token.
+fn sampled(events: &mut [InputEvent]) -> &mut om_sched::abi::StepResult {
+    events
+        .iter_mut()
+        .find_map(|e| match e {
+            InputEvent::StepResult(r) if !r.tokens.is_empty() => Some(r),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// An input log forged whole, chain and manifest with it: only the replay can
+/// tell, and each forgery is refused as what it is.
+#[test]
+fn a_forged_input_log_is_refused_by_what_was_forged() {
+    type Edit = fn(&mut Vec<InputEvent>);
+    let table: [(&str, Edit); 8] = [
+        ("oldest_in_flight=Some(", |e| sampled(e).plan_id += 100),
+        ("is not the logged one", |e| sampled(e).status += 1),
+        ("is not the logged one", |e| {
+            sampled(e).seqs[0].seq_id += 100
+        }),
+        ("is not the logged one", |e| sampled(e).tokens[0] ^= 1),
+        ("is not the logged one", |e| {
+            sampled(e).receipt_sha256[0] ^= 1
+        }),
+        ("a second Open", |e| e.insert(1, e[0].clone())),
+        ("plan_id=999, oldest_in_flight=Some(", |e| {
+            let at = e
+                .iter()
+                .position(|x| matches!(x, InputEvent::StepResult(_)))
+                .unwrap();
+            let (plan_id, status) = (999, 1);
+            e.insert(at, InputEvent::StepFailed { plan_id, status });
+        }),
+        ("result was never logged", |e| {
+            let at = e
+                .iter()
+                .rposition(|x| matches!(x, InputEvent::StepResult(_)))
+                .unwrap();
+            e.truncate(at);
+        }),
+    ];
+    let f = Fixture::new(false);
+    let (run, _dir, events) = serial_run(&f, "v-forged");
+    let mut m = run.manifest;
+    reinput(&run, &mut m, &events);
+    assert_eq!(m, run.manifest, "unedited, the log is the run's");
+    for (n, (want, edit)) in table.iter().enumerate() {
+        let mut forged = events.clone();
+        edit(&mut forged);
+        let mut m = run.manifest;
+        reinput(&run, &mut m, &forged);
+        fs::write(run.dir.join(FILE_MANIFEST), m.encode()).unwrap();
+        let e = verify_run(&run.dir, m.digest(), &f.spec, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(want), "row {n}: {e}");
+    }
+}
+
+/// Inputs and decisions cut after a step, consistent with each other, leave a
+/// regulator log that holds more than the replay makes.
+#[test]
+fn a_regulator_log_longer_than_the_replay_is_refused_as_that() {
+    let f = Fixture::new(false);
+    let (run, _dir, mut events) = serial_run(&f, "v-regulator");
+    let at = events
+        .iter()
+        .position(|e| matches!(e, InputEvent::StepResult(_)))
+        .unwrap();
+    events.truncate(at + 1);
+    let mut m = run.manifest;
+    reinput(&run, &mut m, &events);
+    redecide(&run.dir, &mut m, |bodies| {
+        bodies.retain(|b| b.input <= at as u64)
+    });
+    fs::write(run.dir.join(FILE_MANIFEST), m.encode()).unwrap();
+    let e = verify_run(&run.dir, m.digest(), &f.spec, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("receipts the replay did not make"), "{e}");
+}
+
+/// A forward record moved to another step is refused as that, its plan and its
+/// sequence each on their own.
+#[test]
+fn a_forward_record_of_another_step_is_refused_as_that() {
+    let f = Fixture::new(false);
+    let run = small(&f, Mode::Shadow, "v-step");
+    let path = run.record.dir.join(FILE_FORWARD);
+    let log =
+        ForwardLog::decode_verified(&fs::read(&path).unwrap(), run.record.manifest.heads.forward)
+            .unwrap();
+    type Edit = fn(&mut ForwardRecord);
+    let table: [Edit; 2] = [|r| r.plan_id += 100, |r| r.seq_id += 100];
+    for edit in table {
+        let mut records = log.records();
+        edit(&mut records[0]);
+        let forged = ForwardLog::from_records(log.mode(), records).unwrap();
+        fs::write(&path, forged.encode()).unwrap();
+        let mut m = run.record.manifest;
+        m.heads.forward = forged.head();
+        fs::write(run.record.dir.join(FILE_MANIFEST), m.encode()).unwrap();
+        let e = verify_run(&run.record.dir, m.digest(), &f.spec, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("is for another step"), "{e}");
+    }
+}
+
+/// What a run directory holds or lacks beside its logs: a closed run with its
+/// journal still there is closed, and seeds that cannot be read are not absent
+/// seeds. And a run of a request id past the limit is not made.
+#[test]
+fn what_stands_beside_the_logs_is_not_taken_for_something_else() {
+    let f = Fixture::new(false);
+    let run = small(&f, Mode::Shadow, "v-beside");
+    let dir = &run.record.dir;
+    fs::write(dir.join(om_drive::journal::FILE_CHECKPOINTS), b"left").unwrap();
+    let e = om_drive::run::verify_unclosed(dir, &f.spec, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("the run closed"), "{e}");
+
+    fs::create_dir(dir.join(om_drive::run::FILE_WIDTH_SEEDS)).unwrap();
+    let e = verify_run(dir, run.record.digest, &f.spec, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("cannot read the file"), "{e}");
+
+    for (id, taken) in [(MAX_REQUEST_ID, true), (MAX_REQUEST_ID + 1, false)] {
+        let scratch = Dir::new("v-id");
+        let out = om_drive::run::run_with_env(
+            drive_config(&f, Shape::small(), Mode::Shadow),
+            &f.spec,
+            f.identity.clone(),
+            vec![request(id, prompt(1, 5), 2)],
+            &ForwardEnv::shipped().unwrap(),
+            &scratch.file("run"),
+        );
+        match out {
+            Ok(_) => assert!(taken, "id={id}"),
+            Err(e) => assert!(!taken && e.to_string().contains("2^48"), "{e}"),
+        }
+    }
+}
+
+/// A manifest cut to its magic and version is still refused as its version,
+/// and one byte shorter as its length.
+#[test]
+fn a_short_manifest_is_refused_as_its_version_when_it_has_one() {
+    let f = Fixture::new(false);
+    let run = small(&f, Mode::Off, "v-short");
+    let mut bytes = run.record.manifest.encode();
+    bytes[21] = 99;
+    for (len, want) in [(22, "expected=389"), (23, "another version")] {
+        let e = RunManifest::decode(&bytes[..len]).unwrap_err().to_string();
+        assert!(e.contains(want), "length {len}: {e}");
+    }
+    let whole = run.record.manifest.encode();
+    let e = RunManifest::decode(&whole[..whole.len() - 1])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("expected=389"), "{e}");
 }

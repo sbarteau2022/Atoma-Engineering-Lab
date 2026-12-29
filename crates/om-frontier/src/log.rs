@@ -29,6 +29,7 @@ use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub const LOG_MAGIC: &[u8; 15] = b"om-frontier-log";
@@ -136,6 +137,19 @@ pub fn decode_frames(bytes: &[u8]) -> Result<Vec<Entry>, OmError> {
     Ok(out)
 }
 
+/// Whether `bytes` are no more than the start of a log: its head and at most
+/// one frame, whole or cut.
+fn never_begun(bytes: &[u8]) -> bool {
+    let head = LOG_MAGIC.len() + 2;
+    let magic = bytes.len().min(LOG_MAGIC.len());
+    let first = bytes.get(head..head + 4).map_or(bytes.len(), |n| {
+        let mut len = [0; 4];
+        len.copy_from_slice(n);
+        head + 4 + u32::from_le_bytes(len) as usize + 32
+    });
+    bytes[..magic] == LOG_MAGIC[..magic] && bytes.len() <= first
+}
+
 impl FrontierLog {
     pub fn log_path(dir: &Path) -> PathBuf {
         dir.join("log.bin")
@@ -153,6 +167,12 @@ impl FrontierLog {
             return Ok(None);
         }
         let bytes = fs::read(&lp).map_err(|e| refuse("cannot read the log", e))?;
+        // `HEAD` is written after the first frame is synced, so a log without
+        // it that holds no second frame was never begun: it is made again.
+        if !Self::head_path(dir).exists() && never_begun(&bytes) {
+            fs::remove_file(&lp).map_err(|e| refuse("cannot remove a log never begun", e))?;
+            return Ok(None);
+        }
         let mut frames = decode_frames(&bytes)?;
         let head_text =
             fs::read_to_string(Self::head_path(dir)).map_err(|e| refuse("cannot read HEAD", e))?;
@@ -175,7 +195,7 @@ impl FrontierLog {
                     keep.extend_from_slice(&body);
                     keep.extend_from_slice(&f.digest.0);
                 }
-                write_replace(&lp, &keep)?;
+                write_replace(&lp, &keep, None)?;
             } else {
                 return Err(refuse(
                     "the log does not end at HEAD",
@@ -255,6 +275,7 @@ impl FrontierLog {
         write_replace(
             &Self::head_path(&self.dir),
             format!("{}\n", hex(&digest)).as_bytes(),
+            None,
         )?;
         self.entries.push(Entry {
             seq,
@@ -271,11 +292,20 @@ impl FrontierLog {
     }
 }
 
-pub(crate) fn write_replace(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
-    let tmp = path.with_extension("tmp");
+/// Put `bytes` at `path` through a file beside it, so that `path` holds the old
+/// bytes or the new ones. With `mode`, the file has it from before its first
+/// byte is readable.
+pub(crate) fn write_replace(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), OmError> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".om-frontier-tmp");
+    let tmp = PathBuf::from(tmp);
     {
         let mut f = fs::File::create(&tmp)
             .map_err(|e| refuse("cannot write a file", format!("{}: {e}", tmp.display())))?;
+        if let Some(mode) = mode {
+            f.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|e| refuse("cannot write a file", e))?;
+        }
         f.write_all(bytes)
             .map_err(|e| refuse("cannot write a file", e))?;
         f.sync_all().map_err(|e| refuse("cannot sync a file", e))?;
@@ -293,7 +323,10 @@ pub struct Blobs {
 impl Blobs {
     pub fn open(loop_dir: &Path) -> Result<Blobs, OmError> {
         let dir = loop_dir.join("blobs");
-        fs::create_dir_all(&dir).map_err(|e| refuse("cannot create the blob folder", e))?;
+        // Blobs hold bytes of the target's files, private ones included.
+        fs::create_dir_all(&dir)
+            .and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)))
+            .map_err(|e| refuse("cannot create the blob folder", e))?;
         Ok(Blobs { dir })
     }
 
@@ -301,7 +334,7 @@ impl Blobs {
         let d = sha(bytes);
         let p = self.dir.join(hex(&d));
         if !p.exists() {
-            write_replace(&p, bytes)?;
+            write_replace(&p, bytes, None)?;
         }
         Ok(d)
     }
@@ -319,6 +352,136 @@ impl Blobs {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::types::EntryReason;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("om-frontier-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    fn open() -> Event {
+        Event::Open {
+            goal: Digest32::ZERO,
+            entry: EntryReason::Owner,
+            max_rounds: 1,
+            max_tokens: 0,
+            max_millis: 0,
+            skills: Vec::new(),
+        }
+    }
+
+    fn end(round: u32) -> Event {
+        Event::CycleEnd { round, strikes: 0 }
+    }
+
+    /// The bytes of a log of these bodies, each framed with its own digest.
+    fn framed(bodies: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = LOG_MAGIC.to_vec();
+        out.extend_from_slice(&LOG_VERSION.to_le_bytes());
+        for b in bodies {
+            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            out.extend_from_slice(b);
+            out.extend_from_slice(&sha(b).0);
+        }
+        out
+    }
+
+    #[test]
+    fn frames_are_read_whole_chained_and_opened_once() {
+        let first = body_of(&Digest32::ZERO, 0, &open());
+        let after = sha(&first);
+        let good = framed(&[first.clone(), body_of(&after, 1, &end(1))]);
+        assert_eq!(decode_frames(&good).unwrap().len(), 2);
+        assert_eq!(decode_frames(&framed(&[])).unwrap().len(), 0);
+        let says = |bytes: &[u8], want: &str| {
+            let e = format!("{:?}", decode_frames(bytes).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        };
+        says(&framed(&[])[..16], "magic");
+        let mut other = framed(&[]);
+        other[0] ^= 1;
+        says(&other, "magic");
+        let one = framed(std::slice::from_ref(&first));
+        says(&[&one[..], &[0, 0, 0]].concat(), "cut in its length");
+        says(&[&one[..], &[0, 0, 0, 0]].concat(), "cut or too long");
+        says(&one[..one.len() - 1], "cut or too long");
+        let mut flipped = one.clone();
+        *flipped.last_mut().unwrap() ^= 1;
+        says(&flipped, "SHA-256");
+        says(&framed(&[vec![0; 39]]), "shorter");
+        // Forty bytes are a whole header, refused for what follows it.
+        let e = format!("{:?}", decode_frames(&framed(&[vec![0; 40]])).unwrap_err());
+        assert!(!e.contains("shorter"), "{e}");
+        says(
+            &framed(&[first.clone(), body_of(&after, 2, &end(1))]),
+            "chain",
+        );
+        says(
+            &framed(&[first.clone(), body_of(&Digest32::ZERO, 1, &end(1))]),
+            "chain",
+        );
+        says(&framed(&[body_of(&Digest32::ZERO, 0, &end(1))]), "not Open");
+        says(
+            &framed(&[first, body_of(&after, 1, &open())]),
+            "second Open",
+        );
+        // A frame of the longest body is judged by what it holds, not by its length.
+        let mut longest = vec![0; MAX_BODY];
+        longest[32..40].copy_from_slice(&7u64.to_le_bytes());
+        says(&framed(&[longest]), "chain");
+        says(&framed(&[vec![0; MAX_BODY + 1]]), "cut or too long");
+    }
+
+    #[test]
+    fn a_log_not_past_its_first_frame_was_never_begun() {
+        let one = framed(&[body_of(&Digest32::ZERO, 0, &open())]);
+        for n in 0..=one.len() {
+            assert!(never_begun(&one[..n]), "{n} of {}", one.len());
+        }
+        assert!(!never_begun(&[&one[..], &[0]].concat()));
+        assert!(!never_begun(b"not"));
+        // A head and a cut length is the start of a log; more is not.
+        let mut long = framed(&[]);
+        long.extend_from_slice(&[1, 2, 3, 4]);
+        assert!(never_begun(&long));
+    }
+
+    #[test]
+    fn head_names_the_last_frame_or_the_one_before() {
+        let d = dir("head");
+        let mut log = FrontierLog::create(&d, open()).unwrap();
+        let mut heads = vec![log.head()];
+        for round in 1..5 {
+            heads.push(log.append(end(round)).unwrap());
+        }
+        assert_eq!(log.entries().len(), 5);
+        assert_eq!(log.bytes().unwrap(), fs::read(d.join("log.bin")).unwrap());
+        let head = |h: &Digest32| fs::write(d.join("HEAD"), hex(h)).unwrap();
+        head(&heads[2]);
+        assert!(FrontierLog::open(&d).is_err());
+        head(&heads[3]);
+        assert_eq!(FrontierLog::open(&d).unwrap().unwrap().entries().len(), 4);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_entry_of_one_mebibyte_is_the_longest() {
+        let d = dir("long");
+        let mut log = FrontierLog::create(&d, open()).unwrap();
+        let entry = |n: usize| Event::MergeIntent {
+            round: 1,
+            order: vec![0; n],
+            snapshot: Digest32::ZERO,
+            usage: Default::default(),
+        };
+        let fixed = body_of(&Digest32::ZERO, 1, &entry(0)).len();
+        assert!(log.append(entry(MAX_BODY - fixed + 1)).is_err());
+        log.append(entry(MAX_BODY - fixed)).unwrap();
+        assert_eq!(FrontierLog::open(&d).unwrap().unwrap().entries().len(), 2);
+        fs::remove_dir_all(&d).unwrap();
+    }
     use super::parse_hex;
 
     #[test]

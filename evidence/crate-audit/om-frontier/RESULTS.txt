@@ -1,0 +1,24 @@
+om-frontier: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions (PREREG.txt) on f031097f.
+
+STATUS: one independent review was made of the first fixes, for om-frontier, om-bench and om-freeze together: 26 findings, 3 of them high, all in
+the SITREP of their crate. What was fixed after it was checked by tests that failed before, not by a second reviewer.
+
+PREDICTIONS (list A)
+A1  HOLDS. The tests that were there pass; none of what they state was edited (their helpers gained two fields).
+A2  HOLDS. Three runs, two of them killed and resumed, write the same log before and after.
+A3  HALF. No byte of a log differs, but codec.rs lost 20 lines, not 40.
+A4  HOLDS. 414 MiB at the peak in a target with 100 MiB of build output, and 312 MiB after the first fixes; build output is no longer read since.
+List B is a forecast to the end of 2028 and stands open.
+
+TESTS: 60, none ignored. om-harness-model, its one dependent: 510 pass, 5 ignored.
+SIZE: src 3,724 lines before, 4,599 now, 641 more than after the fixes, nearly all of it tests.
+MATH: floats in the readings of gates; no certificate.
+PLANTED FAULTS: on GitHub, 121 of 507 went unnoticed. Checked here on those, 2 go unnoticed, and both change nothing: an empty
+approval reason where the reason is empty already, and `^` for `|` between two numbers with no bit in common. One more only makes a
+test hang. The two readers of a plain file name became one function, and a length bound that could not apply was removed.
+LIMITS, stated: the target is read before a merge and not locked. A gate word that holds a path inside a longer text is not seen. Over many
+merges a metric may fall by more than the baseline's noise. A copy keeps of a file's mode only whether it can be run: a file deleted and
+restored comes back 0644 or 0755.
+
+APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): all 60 tests pass (one asks nothing there: the file system refuses the name it is about).

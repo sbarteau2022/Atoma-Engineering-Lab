@@ -29,7 +29,7 @@ pub struct ExportedAtom {
 /// are not the line's digest and length.
 pub fn read_export(dir: &Path) -> Result<(Vec<ExportedAtom>, String), String> {
     let manifest_path = dir.join("atoms.txt");
-    let manifest = std::fs::read(&manifest_path)
+    let manifest = read_regular(&manifest_path, MAX_RECORD_BYTES)
         .map_err(|e| format!("--atoms {}: {e}", manifest_path.display()))?;
     let text = std::str::from_utf8(&manifest)
         .map_err(|e| format!("--atoms {}: {e}", manifest_path.display()))?;
@@ -52,7 +52,8 @@ pub fn read_export(dir: &Path) -> Result<(Vec<ExportedAtom>, String), String> {
                 )
             })?;
         let file = dir.join(format!("{id}.txt"));
-        let bytes = std::fs::read(&file).map_err(|e| format!("--atoms {}: {e}", file.display()))?;
+        let bytes = read_regular(&file, MAX_RECORD_BYTES)
+            .map_err(|e| format!("--atoms {}: {e}", file.display()))?;
         let got = om_ir::digest::hex(&Sha256::digest(&bytes));
         if got != *sha || bytes.len().to_string() != *len {
             return Err(format!(
@@ -97,6 +98,7 @@ pub fn build(params: Params, atoms: &[ExportedAtom], edge: &TextEdge) -> Result<
     Store::build_named(params, &streams, pieces, names).map_err(|e| e.to_string())
 }
 
+use crate::record_file::{read_regular, MAX_RECORD_BYTES};
 use om_drive::recall_source::RecallSource;
 use om_torus::recall_store::Rule;
 
@@ -115,8 +117,9 @@ pub fn sources(
     replies: &[Vec<u32>],
 ) -> Result<Vec<RecallSource>, String> {
     use om_drive::run::{FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR};
+    // A run's logs may honestly be large: only the kind of file is judged.
     let read = |f: &str| {
-        std::fs::read(run_dir.join(f))
+        read_regular(&run_dir.join(f), u64::MAX)
             .map_err(|e| format!("{e} (file={})", run_dir.join(f).display()))
     };
     let manifest =

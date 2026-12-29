@@ -864,3 +864,228 @@ fn whole(
         unsigned.words().join("\n- ")
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stand::{self, Stand};
+
+    /// The calculator's book of `agent` with one line that no second route
+    /// has reached.
+    fn book(stand: &Stand, agent: &str, path: &str) {
+        let json = br#"{"given":"a","value":"2","unit":"m","source":"s"}"#;
+        let line = om_calc::Entry::from_json(&om_json::parse(json).unwrap(), b"").unwrap();
+        let made = r#"{"line":"b","formula":"a + a","unit":"m"}"#;
+        let made = om_json::parse(made.as_bytes()).unwrap();
+        let made = om_calc::Entry::from_json(&made, b"").unwrap();
+        let (text, _) = om_calc::call("", om_calc::Action::Run, &[line, made], &[]).unwrap();
+        stand.desk.board.book(agent, path, &text);
+    }
+
+    #[test]
+    fn a_signer_reads_the_books_of_those_whose_work_it_signs() {
+        let stand = stand::desk("x");
+        stand.package("frame", &["/app/a"], &[], State::Working);
+        book(&stand, "frame", "/scratch/roof.jsonl");
+        book(&stand, LEAD, "/calc/main.jsonl");
+        book(&stand, "stranger", "/scratch/own.jsonl");
+        stand.desk.board.book("broken", "/b.jsonl", "not a book");
+
+        let (files, open) = workbooks(&stand.desk, |a| a == "frame" || a == "broken");
+        let at: Vec<&str> = files.iter().map(|(at, _)| at.as_str()).collect();
+        assert_eq!(
+            at,
+            [
+                "/workbook/broken-b.jsonl",
+                "/workbook/frame-scratch-roof.jsonl"
+            ]
+        );
+        assert!(
+            open[0].starts_with("/workbook/broken-b.jsonl does not read: "),
+            "{open:?}"
+        );
+        assert!(
+            open[1].starts_with("/workbook/frame-scratch-roof.jsonl, b: "),
+            "{open:?}"
+        );
+
+        let sheets = |agent| {
+            books_of(&stand.desk, agent)
+                .unwrap()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sheets("frame"), ["frame roof"]);
+        assert_eq!(sheets(LEAD), ["frame roof", "lead main"]);
+        for (path, name) in [("a/b.jsonl", "x b"), ("c.txt", "x c.txt")] {
+            assert_eq!(sheet_name("x", path), name);
+        }
+    }
+
+    #[test]
+    fn a_spreadsheet_is_held_against_what_the_calculator_writes() {
+        let stand = stand::desk("x");
+        book(&stand, LEAD, "/calc/main.jsonl");
+        let (_, sum) = spreadsheet(&stand.desk, LEAD).unwrap();
+        for path in ["/app/kept.xlsx", "/app/changed.xlsx"] {
+            stand.desk.board.export(path, LEAD, &sum).unwrap();
+        }
+        let sums = format!(
+            "{sum}  /app/kept.xlsx\nff  /app/changed.xlsx\nff  /app/own.xlsx\nff  /app/own.xlsm\nff  /app/own.ods\nff  /app/own.csv\n"
+        );
+        let (said, stale) = spreadsheets(&stand.desk, &sums).unwrap();
+        assert_eq!(stale, ["/app/changed.xlsx"]);
+        let starts = [
+            "/app/kept.xlsx is what the calculator writes",
+            "/app/changed.xlsx was written by the calculator and is no longer",
+            "/app/own.xlsx is a spreadsheet the calculator did not write",
+            "/app/own.xlsm is a spreadsheet the calculator did not write",
+            "/app/own.ods is a spreadsheet the calculator did not write",
+        ];
+        assert_eq!(said.len(), starts.len(), "{said:?}");
+        for (said, start) in said.iter().zip(starts) {
+            assert!(said.starts_with(start), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_findings_left_are_those_that_stop_nothing() {
+        let stand = stand::desk("x");
+        let finding = |id: &str, severity: &str, open| Finding {
+            id: id.to_string(),
+            severity: severity.to_string(),
+            place: "p".to_string(),
+            what: "w".to_string(),
+            evidence: "e".to_string(),
+            open,
+        };
+        let found = vec![
+            finding("F1", "minor", true),
+            finding("F2", "blocking", true),
+            finding("F3", "minor", false),
+        ];
+        stand
+            .desk
+            .board
+            .sign("frame", Seat::Qa, "a", found)
+            .unwrap();
+        let left = minor(&stand.desk, "frame", &[Seat::Qa, Seat::Auditor]);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].starts_with("qa_engineer: ") && left[0].contains("F1"));
+    }
+
+    #[test]
+    fn the_agents_of_a_call_leave_the_lead_a_third_of_the_time() {
+        let secs = Duration::from_secs;
+        assert_eq!(time(10, secs(5_400)), secs(600));
+        assert_eq!(time(100, secs(90)), secs(60));
+        assert_eq!(time(u64::MAX, secs(3)), secs(2));
+    }
+
+    #[test]
+    fn what_was_asked_for_and_no_package_made() {
+        let mut stand = stand::desk("x");
+        let files = ["/app/a.csv", "/app/out/b.csv", "/app/c.xlsx", "/app/d"];
+        stand.change().deliverables = files.map(String::from).to_vec();
+        stand.package(
+            "frame",
+            &["/app/a.csv", "/app/out"],
+            &[],
+            State::Integrated("s".into()),
+        );
+        stand.desk.board.export("/app/c.xlsx", LEAD, "s").unwrap();
+        assert_eq!(unpackaged(&stand.desk), ["/app/d"]);
+        assert_eq!(result_files(&stand.desk).len(), 5);
+    }
+
+    #[test]
+    fn nothing_is_given_out_or_signed_without_the_time_or_the_report() {
+        let stand = stand::desk("x");
+        let soon = || Instant::now() + Duration::from_secs(1);
+        let why = delegate(&stand.desk, Vec::new(), 10, soon()).unwrap_err();
+        assert!(why.contains("too little time"), "{why}");
+        let why = sign_off(&stand.desk, Vec::new(), 10, soon()).unwrap_err();
+        assert!(why.contains("no master report"), "{why}");
+        stand.report(
+            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"open":["none"]}"#,
+        );
+        let why = sign_off(&stand.desk, Vec::new(), 10, soon()).unwrap_err();
+        assert!(why.contains("too little time"), "{why}");
+        stand.package("frame", &["/app/a"], &[], State::Certified("s".into()));
+        let why = sign_off(&stand.desk, Vec::new(), 10, soon()).unwrap_err();
+        assert!(
+            why.contains("integrate what is certified first: frame"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_workspace_that_cannot_be_written_is_not_green() {
+        let stand = stand::desk("x");
+        let mut packet = stand.packet("frame", Role::Engineer, &[], "true");
+        green(&stand.desk, &packet).unwrap();
+        assert_eq!(stand.record("green").len(), 1);
+        packet.root = stand.file("plain", b"");
+        assert!(green(&stand.desk, &packet).is_err());
+    }
+
+    /// The reading of the whole result runs the checks of the packages that
+    /// are wired in, and no other's, and maps the code of the files that are
+    /// there.
+    #[test]
+    fn the_whole_is_read_with_the_checks_of_what_is_wired_in() {
+        let _held = stand::alone("result");
+        let mut stand = stand::desk("x");
+        let files = vec![
+            stand.file("a.py", b"def marker_77():\n    return 1\n"),
+            format!("{}/gone.py", stand.app()),
+        ];
+        for (name, check, state) in [
+            ("one", "test -s a.py", State::Integrated("s".into())),
+            ("two", "echo not-wired-in", State::Working),
+            ("three", "", State::Integrated("s".into())),
+        ] {
+            stand.package(name, &[], &[], state);
+            let mut package = stand.desk.board.packages().remove(name).unwrap();
+            package.check = check.to_string();
+            stand.desk.board.put(name, package).unwrap();
+        }
+        let asked = stand::model(&mut stand, |n, _| match n {
+            0 => ("run_check", "{}".to_string()),
+            _ => ("finish", stand::FINISH.to_string()),
+        });
+        let missing = files[1..].to_vec();
+        let sums = workspace::sums(&stand.desk.session, "", &files).unwrap();
+        let limit = Duration::from_secs(120);
+        whole(&stand.desk, 1, &[Seat::Qa], &files, &sums, &missing, limit).unwrap_err();
+        let asked = asked.lock().unwrap().join("\n");
+        assert!(asked.contains("( test -s a.py )"), "{asked}");
+        assert!(!asked.contains("not-wired-in") && !asked.contains("(  )"));
+        assert!(asked.contains("marker_77"), "{asked}");
+    }
+
+    /// A seat the lead asks for beside the usual ones is seated.
+    #[test]
+    fn a_seat_asked_for_is_seated_at_the_sign_off() {
+        let _held = stand::alone("result");
+        let mut stand = stand::desk("x");
+        let file = stand.file("a.csv", b"1\n");
+        stand.change().deliverables = vec![file];
+        stand.report(
+            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"open":["none"]}"#,
+        );
+        let asked = stand::model(&mut stand, |_, _| ("finish", stand::FINISH.to_string()));
+        let ends = Instant::now() + Duration::from_secs(3600);
+        sign_off(&stand.desk, vec![Seat::Security], 1, ends).unwrap();
+        let role = "You are the security and compliance reviewer.";
+        let until = Instant::now() + Duration::from_secs(60);
+        let seated = || asked.lock().unwrap().iter().any(|a| a.contains(role));
+        while !seated() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let seated = seated();
+        crate::team::end(&stand.desk);
+        assert!(seated, "no security reviewer was asked for");
+    }
+}

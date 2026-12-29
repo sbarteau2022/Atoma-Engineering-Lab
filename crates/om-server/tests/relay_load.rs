@@ -137,7 +137,8 @@ fn load_all(records: &[PathBuf]) -> Totals {
         for s in &load.served {
             let x = verified.exchanges.iter().find(|x| x.seq == s.seq).unwrap();
             assert_eq!(s.body.0, <[u8; 32]>::from(Sha256::digest(&x.request)));
-            let frame = edge.by_ticket(s.ticket).expect("a frame per ticket");
+            let frame = edge.frames.iter().find(|f| f.ticket == s.ticket);
+            let frame = frame.expect("a frame per ticket");
             assert_eq!(frame.body, s.body);
         }
         t.records += 1;

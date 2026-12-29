@@ -1,0 +1,30 @@
+om-freeze: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+The faults already seen are not predictions: crates/om-freeze/.10x/notes/SITREP.md.
+If this layer fails, a change that a gate should stop is merged.
+
+LIST A. Checked before the fixes are merged.
+
+A1. With the gates refusing the planted forms of FZ-1 to FZ-9 and FZ-12, the real
+    tree passes all eight checks with no file outside crates/om-freeze changed.
+    Wrong if one finding needs a change elsewhere.
+A2. One shared reader of sections and tables in place of the six and two there are
+    removes at least 80 lines net, with every existing test unchanged. Wrong if
+    fewer go or a test must change.
+A3. Reading every dependency form of FZ-3, or refusing it, takes under 40 added
+    lines and refuses no manifest of the workspace. Wrong if either fails.
+A4. A walk that also reports links and reads nested folders named target adds
+    under 10 % to the wall time of `check prov syn` on a tree with no build output
+    inside it. Wrong if it adds more.
+
+LIST B. Where the field goes, two years out. Not checkable now. The sources were
+read as search-result summaries only, not as papers.
+
+B1. By the end of 2028 (50 %), merge gates for agent-written work will be required
+    to ship planted violations they must refuse, run with the gate, because gates
+    that only check that evidence exists are reported to miss executed bugs
+    (VeriLoop, arXiv:2611.38363) and runs that pass every gate can still be wrong
+    (arXiv:2611.23250). Wrong if published gate frameworks then still report only
+    what they passed on real runs.

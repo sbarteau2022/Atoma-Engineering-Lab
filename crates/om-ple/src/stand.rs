@@ -1,0 +1,338 @@
+//! A desk for unit tests: the task's container stands on this machine, so a
+//! command of the harness runs in a real shell in a folder of the test's own.
+//!
+//! Provenance: written in this repository (packet PLE audit, 2026-12-29). No
+//! source file is carried.
+
+use crate::board::{Board, Package, Seat, Sitrep, State};
+use crate::egress::Proxies;
+use crate::meter::{Allocation, Meters};
+use crate::model::Settings;
+use crate::packet::{Packet, Role};
+use crate::plan::Desk;
+use crate::session::Session;
+use crate::workspace::Opening;
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use std::io::{BufRead, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tungstenite::{Message, WebSocket};
+
+/// A desk and the folder of its task, removed with it.
+pub struct Stand {
+    pub desk: Arc<Desk>,
+    /// Holds the working directory `app` and the records.
+    pub folder: PathBuf,
+}
+
+impl Drop for Stand {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Stand {
+    /// The working directory.
+    pub fn app(&self) -> String {
+        self.folder.join("app").display().to_string()
+    }
+
+    /// Writes a file of the working directory and gives its path.
+    pub fn file(&self, name: &str, text: &[u8]) -> String {
+        let path = self.folder.join("app").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    }
+
+    /// Changes the desk while nobody else holds it.
+    pub fn change(&mut self) -> &mut Desk {
+        Arc::get_mut(&mut self.desk).expect("the desk is shared")
+    }
+
+    /// Files a report written as the `sitrep` tool takes it.
+    pub fn report(&self, json: &str) {
+        let node = om_json::parse(json.as_bytes()).unwrap();
+        self.desk
+            .board
+            .report(Sitrep::read(&node).unwrap())
+            .unwrap();
+    }
+
+    /// Puts a package on the board.
+    pub fn package(&self, name: &str, owns: &[&str], requirements: &[&str], state: State) {
+        let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
+        let package = Package {
+            role: "software_engineer".to_string(),
+            task: "t".to_string(),
+            owns: strings(owns),
+            reads: Vec::new(),
+            givens: Vec::new(),
+            requirements: strings(requirements),
+            needs: Vec::new(),
+            gates: Vec::new(),
+            edges: Vec::new(),
+            check: "true".to_string(),
+            seats: vec![Seat::Qa],
+            excused: String::new(),
+            apps: false,
+            allocation: Allocation::default(),
+            round: 1,
+            state,
+        };
+        self.desk.board.put(name, package).unwrap();
+    }
+
+    /// The record's lines with `event`.
+    pub fn record(&self, event: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(self.folder.join("board.jsonl")).unwrap_or_default();
+        let head = format!("{{\"event\":\"{event}\"");
+        text.lines()
+            .filter(|l| l.starts_with(&head))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// A desk whose working directory is empty and whose task says `instruction`.
+pub fn desk(instruction: &str) -> Stand {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "om-ple-stand-{}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("app")).unwrap();
+    let mut said = Vec::new();
+    om_json::write_string(&mut said, instruction);
+    let mut workdir = Vec::new();
+    om_json::write_string(&mut workdir, &folder.join("app").display().to_string());
+    let task = format!(
+        "{{\"type\":\"task\",\"protocol\":1,\"session\":\"s\",\"instruction\":{},\"workdir\":{},\"limits\":{{\"agent_timeout_sec\":3600,\"exec_timeout_sec\":600,\"max_output_bytes\":100000,\"max_write_bytes\":1000000}}}}",
+        String::from_utf8(said).unwrap(),
+        String::from_utf8(workdir).unwrap()
+    );
+    let cwd = folder.join("app");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let stream = TcpStream::connect(address).unwrap();
+        let (mut ws, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
+        ws.send(Message::text(task)).unwrap();
+        evaluate(&mut ws, &cwd);
+    });
+    let (session, task, _owner) = Session::serve(listener.accept().unwrap().0).unwrap();
+    let env = |key: &str| match key {
+        "MODEL_NAME" => Some("gemini-test".to_string()),
+        "MODEL_BASE_URL" => Some("http://127.0.0.1:9".to_string()),
+        _ => None,
+    };
+    let walled = OnceLock::new();
+    let _ = walled.set(false);
+    let desk = Desk {
+        session,
+        task,
+        settings: Settings::read(env).unwrap(),
+        key: "test-key".to_string(),
+        proxies: Proxies {
+            https: None,
+            http: None,
+            none_for: None,
+        },
+        records: folder.clone(),
+        board: Board::new(folder.join("board.jsonl")),
+        deliverables: Vec::new(),
+        opening: Opening::default(),
+        runs: AtomicU64::new(0),
+        groups: AtomicU64::new(0),
+        documents: AtomicU64::new(0),
+        checks: Mutex::new(()),
+        users: AtomicU32::new(0),
+        walled,
+        meters: Meters::default(),
+        team: Mutex::new(None),
+        second: Mutex::new(None),
+    };
+    Stand {
+        desk: Arc::new(desk),
+        folder,
+    }
+}
+
+/// Holds `name` against every other test, in this process or another, until
+/// dropped. A workspace's folder is one for all who work under its name.
+pub fn alone(name: &str) -> std::fs::File {
+    let path = std::env::temp_dir().join(format!("om-ple-stand-{name}.lock"));
+    let file = std::fs::File::create(path).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+/// A model endpoint that answers its n-th request with the call of the tool
+/// and arguments that `reply` gives, and keeps what it was asked.
+pub fn model(
+    stand: &mut Stand,
+    reply: impl Fn(usize, &str) -> (&'static str, String) + Send + 'static,
+) -> Arc<Mutex<Vec<String>>> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    stand.change().settings.endpoint = format!("{base}/chat/completions");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for (n, stream) in listener.incoming().enumerate() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim_end().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.strip_prefix("Content-Length: ") {
+                    len = v.trim_end().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            let (name, arguments) = reply(n, &body);
+            kept.lock().unwrap().push(body);
+            let mut quoted = Vec::new();
+            om_json::write_string(&mut quoted, &arguments);
+            let quoted = String::from_utf8(quoted).unwrap();
+            let text = format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c{n}\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":{quoted}}}}}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":100,\"completion_tokens\":10}}}}\n\ndata: [DONE]\n\n"
+            );
+            let _ = write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    asked
+}
+
+/// The arguments of a `finish` that the loop takes.
+pub const FINISH: &str = r#"{"summary": "done", "answers": 0, "cause": "", "changes": ""}"#;
+
+/// Answers the harness's frames until it closes. Commands run in `cwd`. A
+/// file whose name begins `cut-` is said to be cut and vast, one whose name
+/// begins `part-` to be cut and comes half. A command that holds
+/// `stand-says-failed` or `stand-says-timed-out` is said to have done so, and
+/// one that holds `stand-says-noisy` has a line after its output. The last
+/// words are kept beside the folder, as `<folder>.done`. No page is served.
+fn evaluate(ws: &mut WebSocket<TcpStream>, cwd: &Path) {
+    while let Ok(message) = ws.read() {
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let frame = om_json::parse(text.as_str().as_bytes()).unwrap();
+        let text = |key: &str| {
+            frame
+                .get(key)
+                .and_then(|m| m.value.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let id = text("id");
+        let body = match text("type").as_str() {
+            "exec" => {
+                let ran = Command::new("bash")
+                    .arg("-c")
+                    .arg(text("command"))
+                    .current_dir(cwd)
+                    .output()
+                    .unwrap();
+                let mut said = ran.stdout;
+                said.extend(ran.stderr);
+                if text("command").contains("stand-says-noisy") {
+                    said.extend(b"noise\n");
+                }
+                let mut out = Vec::new();
+                om_json::write_string(&mut out, &String::from_utf8_lossy(&said));
+                let command = text("command");
+                format!(
+                    "\"ok\":true,\"exit_code\":{},\"output\":{},\"truncated\":false,\"timed_out\":{}",
+                    if command.contains("stand-says-failed") { 7 } else { ran.status.code().unwrap_or(-1) },
+                    String::from_utf8(out).unwrap(),
+                    command.contains("stand-says-timed-out")
+                )
+            }
+            "read_file" => match std::fs::read(cwd.join(text("path"))) {
+                Ok(bytes) => {
+                    let named = text("path");
+                    let name = named.rsplit('/').next().unwrap_or_default();
+                    let cut = name.starts_with("cut-");
+                    let part = name.starts_with("part-");
+                    let sent = if part { bytes.len() / 2 } else { bytes.len() };
+                    format!(
+                        "\"ok\":true,\"content_b64\":\"{}\",\"size\":{},\"truncated\":{}",
+                        B64.encode(&bytes[..sent]),
+                        if cut { 1 << 40 } else { bytes.len() as u64 },
+                        cut || part
+                    )
+                }
+                Err(_) => "\"ok\":false,\"error\":\"no such file\"".to_string(),
+            },
+            "write_file" => {
+                let bytes = B64.decode(text("content_b64")).unwrap();
+                let append = frame.get("append").and_then(|m| m.value.as_bool()) == Some(true);
+                let path = cwd.join(text("path"));
+                let _ = std::fs::create_dir_all(path.parent().unwrap());
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .append(append)
+                    .truncate(!append)
+                    .open(path)
+                    .and_then(|mut f| f.write_all(&bytes))
+                    .map_or_else(
+                        |e| format!("\"ok\":false,\"error\":\"{}\"", e.kind()),
+                        |()| format!("\"ok\":true,\"size\":{}", bytes.len()),
+                    )
+            }
+            "http" => "\"ok\":false,\"error\":\"no page\"".to_string(),
+            "done" => {
+                let _ = std::fs::write(
+                    cwd.parent().unwrap().with_extension("done"),
+                    text("final_message"),
+                );
+                return;
+            }
+            _ => continue,
+        };
+        let answer = format!("{{\"type\":\"result\",\"id\":\"{id}\",{body}}}");
+        if ws.send(Message::text(answer)).is_err() {
+            return;
+        }
+    }
+}
+
+impl Stand {
+    /// A packet whose workspace is a folder of this stand.
+    pub fn packet(&self, scope: &str, role: Role, owns: &[String], check: &str) -> Packet {
+        let root = self.folder.join(scope).display().to_string();
+        std::fs::create_dir_all(format!("{root}{}", self.desk.task.workdir)).unwrap();
+        std::fs::create_dir_all(format!("{root}/scratch")).unwrap();
+        Packet {
+            scope: scope.to_string(),
+            role,
+            round: 1,
+            brief: String::new(),
+            owns: owns.to_vec(),
+            check: check.to_string(),
+            root,
+            apps: false,
+            uid: None,
+            sums: "s1".to_string(),
+            allocation: Allocation::default(),
+        }
+    }
+}

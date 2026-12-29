@@ -955,7 +955,7 @@ pub fn stands(given: &Given, readings: &[Reading], claim: Option<&Claim>, anew: 
     }
     // The instructions against a document of the project is no matter of
     // opinion: only words of the instructions themselves can turn it.
-    let ours = given.document == BRIEF || (claim.is_some() && !given.file());
+    let ours = claim.is_some() && !given.file();
     let filed = readings.iter().any(Reading::file);
     let overruled = ours && filed && !given.outright();
     if readings.len() > 1 && anew && !given.because.is_empty() && !overruled {
@@ -1086,6 +1086,8 @@ mod tests {
             ("P-1,P-2,140,250,0.6,2.7", "140"),
             ("P-1,P-2,140,250,0.6,2.7", "250"),
             ("P-1,P-2,140,250,0.6,2.7", "0.6"),
+            // Thousands set apart by a space, after a short word.
+            ("a span of 14 200 mm", "14200"),
         ] {
             assert!(holds(quote, value), "{quote} {value}");
         }
@@ -1098,9 +1100,12 @@ mod tests {
             ("3,5 m", "5"),
             ("bays of 14 20 m", "1420"),
             ("listed in tender 4", "10"),
+            ("a depth of 5 m", "-5"),
         ] {
             assert!(!holds(quote, value), "{quote} {value}");
         }
+        assert!(quoted_in("see no.5", "see no") && quoted_in("4. 5", "4"));
+        assert!(!quoted_in("Flow 460.25 gpm", "25 gpm"));
         assert!(quoted_in("a\n| Flow  | 460 |\n", "Flow | 460"));
         assert!(!quoted_in("Flow 46", "Flow 460") && !quoted_in("x", " | "));
         // Part of a number is another number.
@@ -1109,6 +1114,12 @@ mod tests {
         }
         assert!(quoted_in("| 46 | 0.5 |", "46") && quoted_in("Flow 46.\n", "Flow 46"));
         assert!(quoted_in("Flow 460, Flow 46", "Flow 46"));
+        // A point that stands apart from the number before it ends nothing.
+        assert!(quoted_in("4 .5", "5"));
+        // Only three digits go on from a number before them.
+        assert!(in_words_or_spaced("set 5 10 apart").is_empty());
+        // And only digits begin one.
+        assert!(in_words_or_spaced("run -5 200").is_empty());
     }
 
     #[test]
@@ -1301,6 +1312,38 @@ mod tests {
         ));
     }
 
+    /// A value the given puts to a standard is still the instructions' to
+    /// answer for, when a claim of theirs names it: no reason settles it
+    /// against a file.
+    #[test]
+    fn a_claim_of_the_brief_is_not_settled_away_from_a_file() {
+        let read = reading("24", "h", "/app/requirements.docx");
+        let twice = [read.clone(), read];
+        let mut g = given("8", "h", STANDARD);
+        g.because = "the sentence is an order".to_string();
+        let said = claim("9", "h", 1);
+        let got = stands(&g, &twice, Some(&said), true);
+        assert!(matches!(got, Standing::Disputed(_)), "{got:?}");
+        let got = stands(&g, &twice, None, true);
+        assert!(matches!(got, Standing::Settled(_)), "{got:?}");
+    }
+
+    #[test]
+    fn a_claim_says_whether_the_files_bear_it_out() {
+        let stated = claim("8", "h", 1).others[0].clone();
+        for (same, others, how) in [
+            (0, 1, "THE FILES SAY OTHERWISE"),
+            (1, 0, "found in the files"),
+            (0, 0, "not found in the files"),
+        ] {
+            let mut said = claim("8", "h", others);
+            said.same = vec![stated.clone(); same];
+            let head = said.render();
+            let head = head.lines().next().unwrap();
+            assert!(head.ends_with(&format!(": {how}")), "{head}");
+        }
+    }
+
     /// A live run: "The tank has to last 8 h" stood against 24 h in the
     /// client's requirements, the auditor read 24 h twice, and the principal
     /// called the sentence an order and gave the 8 h out.
@@ -1425,5 +1468,223 @@ mod tests {
         assert!(bare(&[claim("5", "kPa", 0)], &["report at 5 kPa"]).is_ok());
         assert_eq!(unanswered(&claims, &[]).len(), 1);
         assert!(unanswered(&claims, &[q]).is_empty());
+    }
+
+    #[test]
+    fn a_given_and_a_reading_are_refused_where_a_part_is_missing() {
+        let given = |what: &str, value: &str, document: &str, quote: &str| {
+            let json = format!(
+                r#"{{"name": "q", "what": "{what}", "value": "{value}", "unit": "m",
+                    "document": "{document}", "place": "p", "quote": "{quote}"}}"#
+            );
+            Given::read(&node(&json))
+        };
+        assert!(given("span of bay 4", "4", "brief", "4 m").is_ok());
+        assert!(given("span of 14 m bay", "14", "brief", "14 m").is_err());
+        assert!(given("span", "4", "a.md", "").is_err());
+        assert!(given("span", "4", "standard", "").is_ok());
+
+        let reading = |value: &str, document: &str, place: &str, quote: &str| {
+            let json = format!(
+                r#"{{"name": "q", "value": "{value}", "document": "{document}",
+                    "place": "{place}", "quote": "{quote}"}}"#
+            );
+            Reading::read(&node(&json))
+        };
+        for (value, document, place, quote, taken) in [
+            ("4", "a.md", "1", "4 m", true),
+            ("4", "", "1", "4 m", false),
+            ("4", "a.md", "", "4 m", false),
+            ("4", "a.md", "1", "", false),
+            ("4", "standard", "1", "", true),
+        ] {
+            let said = reading(value, document, place, quote);
+            assert_eq!(said.is_ok(), taken, "{document:?} {place:?} {quote:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_read_in_no_file_owes_what_a_file_states() {
+        for (value, document, conflict, owed) in [
+            ("", STANDARD, "", false),
+            ("4", "a.md", "", false),
+            ("4", CALC, "", false),
+            ("4", STANDARD, "", true),
+            ("4", BRIEF, "", true),
+            ("4", BRIEF, "none", false),
+            ("4", BRIEF, "5 m in a.md", false),
+            ("4", BRIEF, "4 m in a.md", true),
+        ] {
+            let mut said = reading(value, "m", document);
+            said.conflict = conflict.to_string();
+            let said = said.owes();
+            assert_eq!(
+                said.is_some(),
+                owed,
+                "{value} {document} {conflict}: {said:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_standing_has_its_word_and_says_what_a_deliverable_owes() {
+        let other = || "5 m".to_string();
+        for (standing, word, openly) in [
+            (Standing::Claimed, "claimed", None),
+            (Standing::Confirmed, "confirmed", None),
+            (
+                Standing::Corrected(other()),
+                "corrected",
+                Some("another value"),
+            ),
+            (
+                Standing::BriefOnly,
+                "brief only",
+                Some("instructions state it"),
+            ),
+            (Standing::Worked, "worked", None),
+            (Standing::Recalled, "recalled", Some("recalled")),
+            (
+                Standing::Alone(other()),
+                "recalled by one",
+                Some("recalled"),
+            ),
+            (
+                Standing::Settled(other()),
+                "settled",
+                Some("more than one way"),
+            ),
+            (Standing::Disputed(other()), "disputed", None),
+        ] {
+            assert_eq!(standing.word(), word);
+            let mut held = given("4", "m", "a.md");
+            held.standing = standing;
+            let said = held.openly();
+            assert_eq!(said.is_some(), openly.is_some(), "{word}");
+            assert!(
+                said.unwrap_or_default().contains(openly.unwrap_or("")),
+                "{word}"
+            );
+        }
+        let four = given("4", "m", "a.md");
+        assert!(four.same_value(&given("4", "m", "b.md")));
+        assert!(!four.same_value(&given("5", "m", "a.md")));
+        assert!(!four.same_value(&given("4", "mm", "a.md")));
+    }
+
+    #[test]
+    fn units_and_the_names_of_counted_things() {
+        for (unit, written) in [("kN/m²", "kN/m^2"), ("m2", "m^2"), ("2m", "2m")] {
+            assert_eq!(for_calc(unit), written);
+        }
+        for (unit, counted) in [
+            ("anchors", true),
+            ("anchor bolts", true),
+            ("kPa", false),
+            ("metres", false),
+            ("kN/m", false),
+            ("set", false),
+        ] {
+            assert_eq!(counts(unit), counted, "{unit}");
+        }
+        assert!(agree(("16", "PN"), ("PN 16", ""), false));
+        assert!(!agree(("16", "PN"), ("PN 16", "bar"), false));
+    }
+
+    #[test]
+    fn the_numbers_of_a_text_however_they_are_written() {
+        for (text, value) in [
+            ("2.1 × 10⁵ MPa", "210000"),
+            ("1 × 10⁻³ m", "0.001"),
+            ("−4 °C", "-4"),
+            ("⁻4", "-4"),
+            ("six anchors", "6"),
+            ("14 200 mm", "14200"),
+            ("1 234 567", "1234567"),
+        ] {
+            let value = Rat::parse(value).unwrap();
+            assert!(numbers(text).contains(&value), "{text}: {value:?}");
+        }
+        // A word that is no number starts no number with spaced thousands.
+        assert!(!numbers("M12 200 mm").contains(&Rat::int(12_200)));
+        assert!(!numbers("a - b").iter().any(|n| *n != Rat::int(0)));
+        assert_eq!(named("C30/37", "30").as_deref(), Some("C30/37"));
+        assert_eq!(named("DN1.2/x", "1.2").as_deref(), Some("DN1.2"));
+    }
+
+    /// A quote is not found where it starts or ends inside a number.
+    #[test]
+    fn a_number_is_not_quoted_in_part() {
+        for (text, quote, there) in [
+            ("12 m", "2 m", false),
+            ("12 m", "1", false),
+            ("2.5 m", "5 m", false),
+            ("2,5 m", "5 m", false),
+            ("12.5 m", "5 m", false),
+            ("2.5 m", "2", false),
+            ("x = 2.5 m", "x = 2", false),
+            ("2. 5 m", "5 m", true),
+            ("2 .5 m", "2", true),
+            ("see 2.x", "see 2", true),
+            ("no.5 m", "5 m", true),
+            (".5 m", "5 m", true),
+            ("5 m", "5 m", true),
+            ("DN400 mm", "400 mm", true),
+            ("M 5, then", "5", true),
+            ("5 m", "", false),
+        ] {
+            assert_eq!(quoted_in(text, quote), there, "{quote:?} in {text:?}");
+        }
+        for (text, named) in [
+            ("use 5 m here", true),
+            ("use 15 m here", false),
+            ("use .5 m here", false),
+            ("use ,5 m here", false),
+            ("use 5 mm here", false),
+        ] {
+            assert_eq!(mentions(text, "5 m"), named, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_claim_of_three_letters_must_be_covered_where_it_is_repeated() {
+        let claim = |quote: &str| Claim {
+            id: "C1".to_string(),
+            quote: quote.to_string(),
+            sentence: String::new(),
+            value: "5".to_string(),
+            unit: "m".to_string(),
+            same: Vec::new(),
+            others: Vec::new(),
+        };
+        let words = ["pour 5 m of it, at 5"];
+        assert!(may_rest(&[], &words, &[], &[], &[claim("5 m")]).is_err());
+        assert!(may_rest(&[], &words, &[], &[], &[claim("5")]).is_ok());
+        assert!(may_rest(&[], &[], &[], &[], &[claim("5 m")]).is_ok());
+        assert!(claim("5 m").render().contains("not found in the files"));
+    }
+
+    #[test]
+    fn a_reading_from_the_calculator_agrees_as_worked_values_do() {
+        let near = stands(
+            &given("2.01", "m", "a.md"),
+            &[reading("2", "m", CALC)],
+            None,
+            false,
+        );
+        assert_eq!(near, Standing::Confirmed);
+        let far = stands(
+            &given("2.01", "m", "a.md"),
+            &[reading("2", "m", "b.md")],
+            None,
+            false,
+        );
+        assert!(matches!(far, Standing::Disputed(_)), "{far:?}");
+        // What two readers recall otherwise, a reason may settle.
+        let mut recalled = given("4", "m", STANDARD);
+        recalled.because = "the edition in force".to_string();
+        let two = [reading("5", "m", "a.md"), reading("5", "m", "a.md")];
+        let said = stands(&recalled, &two, None, true);
+        assert!(matches!(said, Standing::Settled(_)), "{said:?}");
     }
 }

@@ -20,6 +20,7 @@ use om_regulator::ir::proposal::{ProposalKind, ProposalVerdict};
 use om_regulator::ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
 use om_sched::InputLog;
+use om_server::atom_store;
 use om_server::reference::ReferenceConfig;
 use om_torus::recall_store::{Pieces, Rule, Store, CARD_PARAMS};
 use std::sync::Arc;
@@ -89,6 +90,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             },
         )
         .await;
+        let mut replies = Vec::new();
         for (i, (p, n)) in reqs.iter().enumerate() {
             let stream = i % 2 == 1;
             let a = post_json(
@@ -111,6 +113,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             };
             let want = oracle(&srv.spec, &srv.identity, &plain, p, *n, &[]).0;
             assert_eq!(got, want, "{rule:?} request {i}");
+            replies.push(got);
         }
         let (end, dir, spec) = srv.shutdown().await;
         let rec = end.record.unwrap();
@@ -132,6 +135,18 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             })
             .count();
         assert!(admitted > 0, "{rule:?}: no recall proposal was admitted");
+        // Each admitted draft is traced to the stream of the store it came
+        // from, given one reply for each request and no other count. A scope
+        // read cannot be traced from the record.
+        if rule != Rule::Scope {
+            let read = |r: &[Vec<u32>]| atom_store::sources(&rec.dir, store, rule, r);
+            assert_eq!(read(&replies).unwrap().len(), admitted, "{rule:?}");
+            let e = read(&replies[1..]).unwrap_err();
+            assert!(
+                e.ends_with("submitted 4 requests and 3 replies were given"),
+                "{e}"
+            );
+        }
         // Every proposal of the run is lane R's, of kind Recall.
         let key = om_regulator::proposal::lane_key(om_drive::lane::RECALL_LANE);
         for r in reg.receipts() {

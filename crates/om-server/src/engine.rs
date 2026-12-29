@@ -27,6 +27,7 @@
 //! model's output and carries no label.
 
 use crate::edge_log::Gated;
+use om_gate::CredentialDigest;
 use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_ir::text::Span;
@@ -186,23 +187,45 @@ pub struct BackendInfo {
 /// reports an end (nothing is watched): only the backend that spawned the
 /// driver thread watches it.
 #[derive(Clone, Default)]
-pub struct Liveness(Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>);
+pub struct Liveness {
+    engine: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    record: RecordClosed,
+}
+
+/// Set once, with the reason, when a run record can take no more: the server
+/// then refuses work before doing it, and `/healthz` answers 503. The reason
+/// names no path.
+pub(crate) type RecordClosed = Arc<std::sync::OnceLock<&'static str>>;
 
 impl Liveness {
     /// Watches the driver thread behind `handle`.
     pub fn watching(handle: om_drive::ServiceHandle) -> Self {
-        Self(Some(Arc::new(move || handle.stopped_why())))
+        Self::from_fn(move || handle.stopped_why())
     }
 
     /// Reads the engine's state from `read`: for an edge test that needs an
     /// engine that has stopped without stopping one.
     pub fn from_fn(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
-        Self(Some(Arc::new(read)))
+        Self {
+            engine: Some(Arc::new(read)),
+            record: RecordClosed::default(),
+        }
     }
 
     /// `None` while the engine runs; why it ended once it has.
     pub fn stopped_why(&self) -> Option<String> {
-        self.0.as_ref().and_then(|read| read())
+        self.engine.as_ref().and_then(|read| read())
+    }
+
+    /// `None` while the run record takes entries; why it does not once it
+    /// stopped.
+    pub fn record_closed(&self) -> Option<&'static str> {
+        self.record.get().copied()
+    }
+
+    /// The backend's end of [`Liveness::record_closed`].
+    pub(crate) fn record(&self) -> RecordClosed {
+        Arc::clone(&self.record)
     }
 }
 
@@ -305,6 +328,9 @@ pub struct Submission {
     pub events: mpsc::Sender<Event>,
     /// What the edge log states beside the ticket.
     pub asked: Asked,
+    /// Whose prefix cache the request reads and fills, where a server tells
+    /// principals apart ([`crate::auth`]); `None`: everyone's one.
+    pub(crate) owner: Option<CredentialDigest>,
     /// Set by the backend to the driver's ticket once the driver admitted
     /// the request, before its first event is sent (packet SEAL).
     pub ticket: Ticket,
@@ -412,6 +438,17 @@ impl EngineHandle {
         event_buffer: usize,
         asked: Asked,
     ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
+        self.try_submit_owned(request, event_buffer, asked, None)
+    }
+
+    /// The same, saying whose prefix cache the request is for.
+    pub(crate) fn try_submit_owned(
+        &self,
+        request: GenerateRequest,
+        event_buffer: usize,
+        asked: Asked,
+        owner: Option<CredentialDigest>,
+    ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
             Link::Linked(tx) | Link::Driven(tx, _) => tx,
@@ -431,8 +468,22 @@ impl EngineHandle {
             request,
             events,
             asked,
+            owner,
             ticket: Arc::clone(&ticket),
         });
         Ok((id, rx, ticket))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Liveness;
+
+    #[test]
+    fn what_closes_the_record_is_read_back() {
+        let watch = Liveness::default();
+        assert_eq!(watch.record_closed(), None);
+        watch.record().set("full").unwrap();
+        assert_eq!(watch.record_closed(), Some("full"));
     }
 }
