@@ -48,6 +48,19 @@ pub mod index;
 pub mod ledger;
 mod served;
 
+pub use om_task::prices::{Prices, FILE_PRICES};
+
+/// Reads and parses a price list (packet ENERGY-1).
+pub fn read_prices(path: &Path) -> Result<Prices, String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        fault(
+            "the price list cannot be read",
+            format!("path={}, error=\"{e}\"", path.display()),
+        )
+    })?;
+    Prices::parse(&bytes)
+}
+
 use om_ares::view::{EventBody, EventSource};
 use om_coord::CoordLog;
 use om_harness::ir::harness_loop::bus::CoordKind;
@@ -255,8 +268,19 @@ fn as_coordinated(dir: &Path) -> Result<(Digest32, Vec<Entry>), String> {
 /// Compiles the report of the task in `dir` into `out`, a new folder of this
 /// account's own that is not inside the task's or a server record's.
 pub fn compile(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, String> {
+    compile_priced(dir, records, None, out)
+}
+
+/// [`compile`], the cost taken from the price list `prices` (packet
+/// ENERGY-1), which the report keeps as `prices.txt`.
+pub fn compile_priced(
+    dir: &Path,
+    records: &[PathBuf],
+    prices: Option<&Prices>,
+    out: &Path,
+) -> Result<Digest32, String> {
     outside(dir, records, out)?;
-    let files = read(dir, records)?.files()?;
+    let files = read(dir, records)?.files_priced(prices)?;
     om_private::keep_empty(out).map_err(|e| match e {
         om_private::NotKept::Holds => fault("--out holds something already", out.display()),
         om_private::NotKept::Refused(why) => why,
@@ -278,8 +302,15 @@ pub fn compile(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, 
 
 /// Compiles the report again and holds the one in `out` to it, byte for byte
 /// and file for file.
+/// A report compiled with a price list holds it as `prices.txt`, and is
+/// checked with that list.
 pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, String> {
-    let files = read(dir, records)?.files()?;
+    let kept = out.join(FILE_PRICES);
+    let prices = match std::fs::symlink_metadata(&kept) {
+        Err(_) => None,
+        Ok(_) => Some(read_prices(&kept)?),
+    };
+    let files = read(dir, records)?.files_priced(prices.as_ref())?;
     let found = names(out, "")?;
     if let Some(extra) = found.iter().find(|n| !files.contains_key(*n)) {
         return Err(fault("the report holds a file it did not write", extra));

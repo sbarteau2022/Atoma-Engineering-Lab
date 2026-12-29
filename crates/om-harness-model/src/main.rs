@@ -697,6 +697,7 @@ use om_harness_model::handback::{HandbackVerifier, HANDBACK, MAX_HANDBACK_BYTES}
 use om_harness_model::http::Url;
 use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
 use om_harness_model::mcp_http::HostedPost;
+use om_harness_model::meter;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
     WORKSPACE_NAME,
@@ -4127,6 +4128,10 @@ fn run_in(
             .map_err(|e| e.to_string())?;
         port.set_times(log);
     }
+    // Packet ENERGY-1: the model's name for the price list, and the
+    // machine's energy counters, beside the chain from here to the close.
+    meter::write_model_name(&out, port.identity(), &args.model)?;
+    let mut energy = Some(meter::start_energy(&out, sha256(&plan.encode()))?);
 
     let engine = if args.no_executor || args.work_plans {
         match mcp_executor {
@@ -4353,11 +4358,14 @@ fn run_in(
     // before the loop's own result is looked at, so a loop that could not
     // run still leaves what was sent and received.
     let exchanges = port.take_exchanges();
-    let times = match port.close_times() {
+    let mut times = match port.close_times() {
         None => String::new(),
         Some(Ok(head)) => format!("times_head: {head}\n"),
         Some(Err(e)) => format!("times: not whole: {e}\n"),
     };
+    times.push_str(&meter::energy_line(
+        energy.take().map(om_energy::Recorder::stop),
+    ));
     let mut sums = String::new();
     for (i, ex) in exchanges.iter().enumerate() {
         let n = i + 1;
