@@ -55,7 +55,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - run: scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/8
+      # All its processes together stay under the machine's 16 GB: several faults that ask for memory without end, at once,
+      # are the likely cause of a machine GitHub lost (run 52443850752, om-calc 5).
+      - run: >
+          sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 --uid="$(id -u)" --gid="$(id -g)"
+          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" nice
+          scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/8
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -78,7 +83,7 @@ jobs:
       - run: |
           for c in $CRATES; do
               echo "== $c"
-              for i in $(seq 0 5); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
+              for i in $(seq 0 7); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
               echo "tried $(cat faults/faults-$c-*/tried.txt | paste -sd+ | bc)"
               echo "out of time:"; cat faults/faults-$c-*/timeout.txt | sort
               echo "not noticed: $(cat faults/faults-$c-*/missed.txt | wc -l)"; cat faults/faults-$c-*/missed.txt | sort

@@ -49,10 +49,12 @@ MATH CERTIFICATE: no float (clippy::float_arithmetic is denied, scripts/checks/c
 point on them, so the same digits on every machine by construction. All tests pass on ARM64 and on big-endian s390x (crate_bits.sh om-calc).
 
 PLANTED FAULTS (GitHub run 52443850752, eight machines). The first run left 20 of about 930 unnoticed; each was tested, removed or shown to
-change nothing. The second, after the review's fixes: 14 of 874 unnoticed (1.6 %) on seven machines; the eighth had not ended when this was
-written. Three of the 14 could be seen and have a test now: a constant in place of a power's text, which made min(x**2, y) and min(x**3, y) one
+change nothing. The second, after the review's fixes: 14 of 874 unnoticed (1.6 %) on seven machines; GitHub lost contact
+with the eighth, most likely starved of memory, and its part was run again with less memory for each fault: 3 of 110 unnoticed, 5 out of time. In all 17 of 984 (1.7 %).
+Three of the first 14 could be seen and have a test now: a constant in place of a power's text, which made min(x**2, y) and min(x**3, y) one
 formula, and a value of exactly 40 characters. The other eleven change nothing but time or places past those promised: a sign multiplied or
-divided by one, a limit met exactly where both sides give the same value, fewer halvings before a series that converges either way.
+divided by one, a limit met exactly where both sides give the same value, fewer halvings before a series that converges either way; the
+last three are of the same kind (a width already refused at zero, a sign that is never zero, one halving fewer at the limit).
 
 LIMITS, stated: a sheet cannot tell a value under 1e-9 in its line's own unit from zero. Whether a second formula is good engineering, and whether
 a source is real, nothing here can see.
