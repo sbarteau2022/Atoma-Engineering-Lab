@@ -186,7 +186,7 @@ pub(super) fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
 }
 
 /// What `om-loop acp` says as it refuses `extra`.
-fn acp_refuses(peer: &Peer, sessions: &std::path::Path, extra: &[&str]) -> String {
+pub(super) fn acp_refuses(peer: &Peer, sessions: &std::path::Path, extra: &[&str]) -> String {
     let out = names_no_proxy(&mut Command::new(recorder_path()))
         .arg("acp")
         .arg("--sessions")

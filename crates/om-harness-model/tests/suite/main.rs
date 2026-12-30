@@ -62,6 +62,7 @@ mod reference_model;
 mod relay_e2e;
 mod report;
 mod run_folder;
+mod run_guards;
 mod seal_e2e;
 mod shell_jail;
 mod slice_plan;
