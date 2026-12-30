@@ -231,6 +231,12 @@ pub fn relative(read: &[f64], tapped: &[f64]) -> Result<f64, String> {
     Ok((miss / size).sqrt())
 }
 
+/// The first layer whose whole-block control is over [`FULL_STOP`], if any:
+/// then stage (a) is void and no read is scored.
+pub fn void_at(full: &[Score]) -> Option<usize> {
+    full.iter().position(|s| s.p95 > FULL_STOP)
+}
+
 /// The verdict lines of a scored teacher: a line a layer, then the total.
 pub fn verdict(layers: &[Layer]) -> String {
     let mut text = String::new();
@@ -322,7 +328,7 @@ pub fn run(args: &ScoreArgs) -> Result<String, String> {
         let got = b.errors(&set, l, Select::All, args.threads)?;
         full.push(keep(&mut text, l, "full", b.cost, got));
     }
-    if let Some(l) = full.iter().position(|s| s.p95 > FULL_STOP) {
+    if let Some(l) = void_at(&full) {
         let _ = writeln!(text, "stage-a VOID full control over its stop at layer {l}");
         write(&text)?;
         return Ok(text);

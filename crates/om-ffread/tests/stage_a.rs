@@ -6,7 +6,9 @@
 //! counterpart.
 
 use om_ffread::capture::window;
-use om_ffread::score::{percentile, random_units, relative, verdict, Layer, Score};
+use om_ffread::score::{
+    percentile, random_units, relative, verdict, void_at, Layer, Score, FULL_STOP,
+};
 use om_ffread::set::{key, to_bf16, Sample, Set, Writer};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -165,4 +167,17 @@ fn one_passing_layer_passes_the_teacher_and_none_kills_it() {
         "stage-a PASS layers_passed 1 of 2 fewer_bits_no_worse 0 bytes_saved_a_token 400\n"
     ));
     assert!(verdict(&[no]).contains("stage-a NO GAIN layers_passed 0 of 1"));
+}
+
+#[test]
+fn the_full_control_voids_the_stage_only_over_its_stop() {
+    let s = |p95: f64| Score {
+        median: 0.0,
+        p95,
+        bytes: 1200,
+    };
+    // At the stop the control stands; just over it, at any layer, the stage is void.
+    assert_eq!(void_at(&[s(0.005), s(FULL_STOP)]), None);
+    assert_eq!(void_at(&[s(0.005), s(0.0201), s(0.5)]), Some(1));
+    assert_eq!(void_at(&[]), None);
 }
