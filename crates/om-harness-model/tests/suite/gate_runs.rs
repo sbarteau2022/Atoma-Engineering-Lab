@@ -625,6 +625,12 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
         text.contains("\nrun C0-off t2 exit=none no_record: "),
         "{text}"
     );
+    // The run with no record is counted as one.
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("C0-off "))
+        .unwrap_or("");
+    assert!(row.ends_with(" 1"), "{text}");
     assert_eq!(
         lines_with(&text, "run-folder"),
         [
@@ -1178,6 +1184,9 @@ fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
         text.contains(&format!("receipt {}\n", sha(&receipt))),
         "{text}"
     );
+    // The atoms are kept with the trajectory through them.
+    let kept = ok_stdout(&om_loop_args(&["mind", "open", "--dir", s(&mind)]));
+    assert!(kept.contains("\ntrajectories 1\n"), "{kept}");
     // Not knowledge: the gate never passed.
     let (out, text) = go("stalled", &[attempt("f0", 0)], "1");
     assert!(!text.contains("outcome: Finished"), "{text}");
@@ -1293,4 +1302,7 @@ fn a_failed_attempt_is_answered_only_by_the_attempt_that_names_it() {
     for line in ["failures_without_an_answer 1", "failure-with-reason 1"] {
         assert!(receipt.contains(line), "{line:?} not in {receipt}");
     }
+    // The attempt that was answered is the one the passing one names.
+    let failure = e.atoms.iter().find(|a| a.turns.len() == 2).unwrap();
+    assert_eq!(failure.turns, [3, 5]);
 }

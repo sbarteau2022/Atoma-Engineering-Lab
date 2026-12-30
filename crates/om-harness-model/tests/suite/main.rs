@@ -34,6 +34,7 @@ mod dispatch;
 mod dispatch_faults;
 mod enrol;
 mod gate_bounds;
+mod faults_enrol;
 mod faults_journal;
 mod faults_kit;
 mod faults_past;

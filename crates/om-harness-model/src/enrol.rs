@@ -486,10 +486,6 @@ fn derive<S: DeliverableStore>(
         };
         let cause = load(store, &b.cause, "stated cause")?;
         let changes = load(store, &b.changes, "stated change")?;
-        if cause.is_empty() || changes.is_empty() {
-            unexplained += 1;
-            continue;
-        }
         let findings = load(store, findings, "findings")?;
         atoms.push(TextAtom {
             kind: Kind::FailureWithReason,
