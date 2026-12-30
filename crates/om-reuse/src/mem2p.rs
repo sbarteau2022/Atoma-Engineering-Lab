@@ -456,6 +456,9 @@ mod tests {
         assert_eq!(*pos, 27);
         assert_eq!((arms["TH"], arms["SP"], arms["W"]), (5, 25, 25));
         assert_eq!(recorded_walk(text)["s010"], (15.6, 3248.1));
+        // Only a `cost session` line holds the walk.
+        let others = "cost\nother session s1 W 1 W_edge_ends 2\ncost lookup s2 W 1 W_edge_ends 2";
+        assert!(recorded_walk(others).is_empty());
         assert!(recorded("session s1 held lookups 1 TH=x/2 (0bp)").is_err());
         assert!(recorded("session s1 held lookups 1 TH=1/2 (0bp) W=1/3 (0bp)").is_err());
     }
