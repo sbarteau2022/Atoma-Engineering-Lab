@@ -648,7 +648,7 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     let mut lookups_by_cell = [0u64; CELLS];
     let held_lookups = all.iter().filter(|l| held(&l.0)).count();
     let mut held_without = 0u64;
-    for (k, p) in per.iter().filter(|(k, _)| held(k)) {
+    for (_, p) in per.iter().filter(|(k, _)| held(k)) {
         pooled.add(&p.tally);
         for (sum, n) in lookups_by_cell.iter_mut().zip(p.by_cell) {
             *sum += n;
