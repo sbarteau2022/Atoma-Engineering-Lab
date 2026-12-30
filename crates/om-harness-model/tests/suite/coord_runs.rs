@@ -990,7 +990,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
             shown(&o)
         );
     }
-    // With no jail, the cells that have a shell are said to reach the key.
+    // With no jail, the cells that have a shell are said to reach the key. A
+    // Mac can hide it from nothing of this user, and says that of every run.
     let keyed = [
         &gate[..],
         &["--stall-limit", "1", "--unjailed-shell"],
@@ -1013,7 +1014,11 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&o.stderr);
-    assert!(said.contains("the shell (--unjailed-shell)"), "{said}");
+    let reach = match MAC {
+        true => NOT_HIDDEN,
+        false => "the shell (--unjailed-shell)",
+    };
+    assert!(said.contains(reach), "{said}");
 }
 
 /// The same child, whose first command opens the directory above the

@@ -4,7 +4,7 @@
 //!
 //! Provenance: written in this repository (2026-12-30).
 
-use super::common::{om_loop_args, TempDir};
+use super::common::{om_loop_args, TempDir, MAC};
 use super::dispatch::{
     code, decomposition, dispatch, edits, forge, record, repo, s, shown, template_with, verify_err,
     RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT, SLICES, TASK_A, TASK_B,
@@ -133,7 +133,8 @@ fn dispatch_refuses_these_arguments() {
 }
 
 /// A child stopped at its wall while its call still runs had processes that
-/// were ended with it, and its line says so.
+/// were ended with it, and its line says so. A Mac ends and checks only the
+/// child's process group and counts nobody.
 #[test]
 fn the_summary_says_that_processes_were_left_over() {
     let dir = TempDir::new("dispatch-strays");
@@ -149,10 +150,8 @@ fn the_summary_says_that_processes_were_left_over() {
     assert_eq!(code(&o), 3, "{}", shown(&o));
     let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
     let line = |name: &str| summary.lines().find(|l| l.starts_with(name)).unwrap();
-    assert!(
-        line("slice packet-a:").contains(" strays-ended="),
-        "{summary}"
-    );
+    let counted = line("slice packet-a:").contains(" strays-ended=");
+    assert_eq!(counted, !MAC, "{summary}");
     assert!(!line("slice packet-b:").contains("strays"), "{summary}");
 }
 
