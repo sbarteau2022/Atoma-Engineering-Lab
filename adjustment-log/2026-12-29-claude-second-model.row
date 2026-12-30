@@ -1,1 +1,0 @@
-| 2026-12-29 | `scripts/ple/claude_proxy.yaml` also serves `claude-haiku-5-5`, with its prices in the header | The competition rubric scores a test on at least two models; Haiku is the cheap second model on the same key. No model has run through the file yet |
