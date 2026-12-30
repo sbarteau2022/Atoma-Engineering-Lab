@@ -72,14 +72,33 @@ The open-import cache of CD-12 is gone: without it the same graphs, in the same 
 
 MARGIN: the most a tracked tree charges is 53,600,000 units (e5ce33f2), a margin of 11; other recorded commits about 17,000,000; the most
 of a registry crate about 6,000,000. The 1 GB is of what the budget lets the link make. Parsed input is apart from it (windows-0.62.2,
-1.4 GB, did not finish in 120 s before and links now).
+1.4 GB and 43 s alone, gives the same graph in both builds).
 BYTES: the trees at 99b69a3, 16de2c2, 5827e91, 3c874dc and e5ce33f2 link to the same graph bytes. Index digests of 25 registry crates with C
 files and of 894 of 896 with .rs files are the same. quick-xml-0.42.0 differs because src/de/mod.rs, refused at line 1365 for its inner
 doc lines, is now parsed (its graph differs for that). unicode-normalization-0.1.26 differs in one refusal: its tables file is still
 refused, one line later, because attributes no longer count. Every other registry crate that linked before links to the same graph. Refused before and linked now:
-ammonia-4.2.6, ed25519-dalek-2.2.0, h2-0.4.21, libm-0.2.15 and 0.2.16, parking_lot-0.12.5 and 0.13.0, quick_cache-0.6.24 and 0.7.0,
-windows-0.62.2. Newly refused or changed: the budget; a qualified name over 65,536 bytes; declarators counted all; a linked Cargo.toml
+ammonia-4.2.6, ed25519-dalek-2.2.0, h2-0.4.21, libm-0.2.15 and 0.2.16, parking_lot-0.12.5 and 0.13.0, quick_cache-0.6.24 and 0.7.0. Newly refused or changed: the budget; a qualified name over 65,536 bytes; declarators counted all; a linked Cargo.toml
 refuses `contract check`; a chain of globs past 128 says ReexportDepth in every order of its uses.
 NOT DONE: no solving of the glob graph; no permutation generator for the order of references (two cases and one generated program);
 generated programs differ from e5ce33f2 only in the reasons given where the compiler refuses the program.
 TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226, 1 ignored. om-ares 76; om-harness-model 510, 5 ignored.
+
+RECHECK (2026-12-30) of the review round. It held on 1-3, 5-8, 10 and 11. Four things, each checked here first.
+4     The declarator cap was per declaration and nothing bounded the file: 200 declarations of 1,024 names (820 KB of C) ran over 100 s,
+      30 lines of 1,024 four-parameter functions 21 s, 200,000 comments in one definition over 60 s. Now one count over the file of the
+      bytes of the nodes that symbols read, MAX_C_RENDERED_BYTES, 8 MiB, past which the file is at file level; a function definition's
+      children are read by the cursor. The same files take 0.3 to 2.4 s. The most a tracked C file reads is 868,000 bytes, a registry
+      one 409,000. Newly at file level: a file whose namespaces and symbols share more than that. The declarator cap itself is gone.
+A     A glob's targets were skipped with no charge: 20,000 `mod a{}`, one `use a::*;` and 20,000 unknown calls took 44 s. Charged: 1.4 s.
+      Going over every loop found two more that were slow: a file placed 20,000 times with 100,000 macro calls (33 s; over 120 s at
+      60,000) and 3,000 candidates copied from a memo 3,000 times (10 s). Both are refused now. The comment at LINK_BUDGET says which
+      charge covers which loop. A library was looked for among all crates, one for each C file; it is in a map now.
+B     True: the order of two `mod` lines decides whether a `use` in a cycle is proven (SITREP, Limits). e5ce33f2 does the same. Left: the
+      small change that was looked at could prove a link to a glob's target where the named import shadows it. No sentence here says any
+      more that answers never depend on order; "in every order of its uses" above is of that chain of globs only.
+C     True: 400 integration tests with `mod common;` of 3,280 lines charge 793,000,000 units and are refused (e5ce33f2: 5.8 s, 579 MB;
+      the reviewer's 3,539 lines: 9 s, 736 MB). The charge is near the cost. Budget kept: shapes just inside it already take 815 MB.
+MARGIN: e5ce33f2 charges 54,000,000 units now (margin 11); the most of a registry crate 6,000,000.
+BYTES: the five recorded trees link to the bytes of e5ce33f2; every registry crate links to the graph it did after the review round;
+index digests as stated above.
+TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226 passed, 1 ignored.
