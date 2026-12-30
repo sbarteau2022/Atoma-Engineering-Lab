@@ -491,8 +491,9 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
 
     // The control: the same run with the directory above left alone is whole.
     let out = above.join("control");
+    let grant = given(&out);
     let peer = Peer::start(&[&shell("chmod 777 ..; echo rc=$?"), "finish-call"]);
-    ok(&record(&peer, &out, &task, &ARGS));
+    ok(&record(&peer, &out, &task, &with(&grant)));
     assert_eq!(folder_lines(&run_txt(&out)), [OPENED]);
 }
 

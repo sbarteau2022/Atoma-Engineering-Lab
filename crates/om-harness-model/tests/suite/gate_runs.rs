@@ -850,7 +850,8 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let dir = TempDir::new("gate-arms-777-above");
     let out = dir.path().join("out");
     let last = format!("chmod 777 {} && {B_SCRIPT}", s(dir.path()));
-    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &[]);
+    let grant = may_chmod(dir.path());
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &grant);
     assert_eq!(code(&o), 1, "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");
