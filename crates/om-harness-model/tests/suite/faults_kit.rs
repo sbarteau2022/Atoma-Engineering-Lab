@@ -122,6 +122,30 @@ fn a_trial_is_repeated_at_least_once_and_no_more_than_the_bound() {
     ]);
     let why = refused(&o, 1);
     assert!(!why.contains("--repeats is"), "{why}");
+    // `--parallel` is a number from 1.
+    for (n, code) in [("0", 2), ("1", 1), ("2", 1)] {
+        let o = om_kit(&[
+            "trial",
+            "nowhere",
+            "p",
+            "--runner",
+            "r",
+            "--template",
+            s(&held),
+            "--task-set",
+            s(&held),
+            "--out",
+            "o",
+            "--parallel",
+            n,
+        ]);
+        let why = refused(&o, code);
+        assert_eq!(
+            why.contains("--parallel is a number from 1"),
+            code == 2,
+            "{n}: {why}"
+        );
+    }
 }
 
 /// The ledger's entries as they stand, from `kit.record`.

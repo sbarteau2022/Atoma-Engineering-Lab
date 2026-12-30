@@ -75,10 +75,37 @@ array costs 58 MiB at 1 MiB and 913 MiB at 31 MiB: 30 to 40 bytes for each byte,
 MATH CERTIFICATE: two uses of floating point, the seconds of a run written into the campaign receipt and the seconds in one message of a work
 plan. Nothing decides or compares with either.
 
-LIMITS, stated: the planted faults are not run; the new bounds and the opener were tried on Linux only.
+LIMITS, stated: the new bounds and the opener were tried on Linux only. The planted faults are below.
 
 INDEPENDENT REVIEW of the 19 commits of the fixes, and what was done. It found no new hole; two behaviour regressions (the bound after a
 work step failed legitimate steps; a protected file that was a link or over 4 MiB read as changed); a stream bound that refused long streams
 of short replies, under a comment that was not true; a usage test that did not see the --coord-* options; reads that waited at a pipe among the files of
 runs, dispatches, records and kits; run.txt with two modes; and repeated text. All are fixed, with tests for the two regressions, the stream,
 a folder that cannot be searched (tried as an ordinary user: it failed the whole call) and the reader.
+
+PLANTED FAULTS, the whole crate. GitHub run 52645177715, 40 parts: 4,334 tried, 689 unnoticed.
+
+One agent's files, 300 of the 689 (three lots: 59 in parts 3, 11 and 16; 227 and 14 in the other parts, by source file):
+                                        59    227     14    total
+  the code was redundant, now gone       3      9      0       12
+  noticed now by a test                 49    187     12      248
+  change nothing seen, or only wording   5     12      0       17
+  left, with the reason below            2     19      2       23
+Each new test was tried with its fault planted and failed. Of the noticed, 9 are in the enrolment's mint call and at its close
+(enrol.rs) and are noticed only with the feature `mind`, which CI does not build: a run of CI's kind will list them again.
+No fault showed a wrong behaviour of the program.
+
+Left, 23, a refusal, bound or record with no test:
+- a race or a timing: step_command.rs:173; dispatch.rs:1753; steps.rs:193, 194 (3), 195.
+- not reachable through the program, or no way to set it up here: record_lines.rs:133, 528 (2); journal.rs:122; slice_plan.rs:251 (3, the
+  symbol lists never hold one span twice).
+- needs a folder root cannot read or write (the tests run as root): steps.rs:82 (2); kit.rs:466.
+- needs a machine whose shell has no pipefail: shell.rs:383.
+- needs a second program or set-up not built here: aggregate.rs:154 (a stand-in om-report); memory.rs:90 (2); enrol.rs:210 (one check
+  sent through both an MCP tool and the shell).
+- seen only on macOS: shell.rs:177 (the Linux jail keeps no control files).
+
+Source lines: 39,666 before these tests, 39,640 after (the planted-fault work of the other agent not counted).
+One refusal reads differently: an oversized kit file is "longer than N bytes", not "more than". No recorded byte or number changed.
+
+other files: see below

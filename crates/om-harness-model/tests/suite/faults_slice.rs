@@ -34,6 +34,12 @@ fn a_verb_takes_each_argument_once_and_no_unknown_one() {
         ("plan", &["out", "more"], 2, "one OUT file, got a second"),
         (
             "plan",
+            &["--max-lines", "1", "--max-lines", "2"],
+            2,
+            "--max-lines is given twice",
+        ),
+        (
+            "plan",
             &["--max-slices", "1", "--max-slices", "2"],
             2,
             "--max-slices is given twice",

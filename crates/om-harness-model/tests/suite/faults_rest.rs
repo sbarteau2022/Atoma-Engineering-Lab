@@ -29,6 +29,9 @@ fn a_map_argument_is_written_with_commas_between_its_members_only() {
     let member = |k: &str, v| (k.as_bytes().to_vec(), ArgValue::Int(v));
     let map = ArgValue::Map(vec![member("a", 1), member("b", 2)]);
     assert_eq!(wire::render_argument(&map).unwrap(), r#"{"a":1,"b":2}"#);
+    let list = ArgValue::List(vec![ArgValue::Int(1), ArgValue::Int(2)]);
+    let map = ArgValue::Map(vec![(b"a".to_vec(), list)]);
+    assert_eq!(wire::render_argument(&map).unwrap(), r#"{"a":[1,2]}"#);
 }
 
 #[test]
@@ -77,6 +80,13 @@ fn a_model_name_file_is_read_only_with_a_name_of_its_form() {
         std::fs::write(&file, text).unwrap();
         assert!(read_model_name(dir.path()).is_err(), "{tail:?}");
     }
+    // Only a run without the file has no name: one that cannot be read is
+    // a fault.
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(read_model_name(dir.path()), Ok(None));
+    std::fs::create_dir(&file).unwrap();
+    let why = read_model_name(dir.path()).unwrap_err();
+    assert!(why.contains("cannot be read"), "{why}");
 }
 
 #[test]
@@ -269,6 +279,22 @@ fn a_trial_with_an_empty_arm_is_void_and_a_bad_run_line_is_refused() {
          verdict void: 1 baseline and 1 candidate runs left no record that replays\n"
     );
     assert_eq!(parse_receipt(&text).unwrap().verdict, "void");
+    // Four tasks of one repeat are not two tasks of two, though the run
+    // lines number the same.
+    let mut text = head
+        .replace("tasks=1", "tasks=2")
+        .replace("repeats 1", "repeats 2");
+    for arm in ["baseline", "candidate"] {
+        for task in 1..=4 {
+            text += &format!("run {arm} t{task} 1 exit=none no_record: x\n");
+        }
+    }
+    for arm in ["baseline", "candidate"] {
+        text += &format!("arm {arm} runs=4 passed=0 tokens=0 changed_calls=0 no_record=4\n");
+    }
+    text += "verdict void: 4 baseline and 4 candidate runs left no record that replays\n";
+    let why = parse_receipt(&text).unwrap_err();
+    assert!(why.contains("do not cover the declared tasks"), "{why}");
 }
 
 /// `--parallel` is a number from 1 to the bound, or the command is refused.
@@ -316,6 +342,18 @@ fn a_log_of_only_its_opening_stopped_at_open() {
     drop(journal);
     let one = recover_bytes(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(stopped(&one.log).last_kind, "Open");
+    // Zeros that reach no sector's end, then bytes no frame starts with,
+    // are damage and not a torn end.
+    let mut damaged = std::fs::read(&file).unwrap();
+    assert!(damaged.len() % 512 < 500, "{}", damaged.len());
+    damaged.push(0);
+    damaged.extend([0xff; 8]);
+    assert!(recover_bytes(&damaged).is_err());
+    // Zeros up to a sector's end are what an interrupted append leaves.
+    let mut torn = std::fs::read(&file).unwrap();
+    torn.resize(torn.len().next_multiple_of(512), 0);
+    torn.extend([0xff; 40]);
+    assert!(recover_bytes(&torn).is_ok());
 }
 
 /// Without the edge memory a run that asks for it is refused by name.

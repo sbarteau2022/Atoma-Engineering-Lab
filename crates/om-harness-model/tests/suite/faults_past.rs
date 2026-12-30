@@ -306,3 +306,28 @@ fn check(file: &std::path::Path, trigger: &str) -> String {
     }
     ok_stdout(&om_loop_args(&args))
 }
+
+/// The cached price is 0 to 1000 thousandths of the whole price.
+#[test]
+fn past_runs_takes_a_cached_price_of_at_most_the_whole_price() {
+    let dir = TempDir::new("past-price");
+    let out = dir.path().join("past");
+    for (price, taken) in [("1000", true), ("1001", false)] {
+        let o = om_loop_args(&[
+            "past-runs",
+            "--paper",
+            "--out",
+            s(&out),
+            "--cached-price-permille",
+            price,
+            "--run",
+            s(&dir.path().join("none")),
+        ]);
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(
+            !said.contains("--cached-price-permille is 0 to 1000"),
+            taken,
+            "{price}: {said}"
+        );
+    }
+}
