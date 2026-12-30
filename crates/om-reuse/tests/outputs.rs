@@ -244,6 +244,53 @@ fn sig2_reads_its_committed_fits_as_recorded() {
     assert_eq!(out, text_of(&format!("{dir}/sig2/read.txt")));
 }
 
+/// The index of the files linked in three crates, asked with their source
+/// files. The lines of times are left out, as are the times in the rest.
+#[test]
+fn well_probe_of_three_crates() {
+    let d = Dir::new("well");
+    let code = code_repo(&d);
+    let ls = Command::new("git")
+        .arg("-C")
+        .arg(&code)
+        .args(["ls-files", "*.rs"])
+        .output()
+        .unwrap();
+    let files = String::from_utf8(ls.stdout).unwrap();
+    // c2 asks for every source file, c3 for those of om-server.
+    let c2: String = files.lines().map(|f| format!("c2 {f}\n")).collect();
+    let c3: String = files
+        .lines()
+        .filter(|f| f.starts_with("crates/om-server/"))
+        .map(|f| format!("c3 {f}\n"))
+        .collect();
+    let paths = d.file("paths.txt", &(c2 + &c3));
+    let o = Command::new(env!("CARGO_BIN_EXE_om-reuse"))
+        .args(["well-probe", "HEAD", &paths])
+        .current_dir(&code)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let out: String = String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.contains("median_ns"))
+        .map(|l| {
+            let kept: Vec<&str> = l
+                .split(' ')
+                .filter(|w| !w.contains("_ms=") && !w.contains("_us="))
+                .collect();
+            kept.join(" ") + "\n"
+        })
+        .collect();
+    let said = String::from_utf8(o.stderr).unwrap();
+    pinned(
+        &format!("{said}{out}"),
+        "29ad46268122cf34a4d7d05a1fe72c57c4bb2eb3aff7057b8cfa50675ccb95ee",
+        &["linked_files=36 edges=50 largest=18"],
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The recorded sessions of c1.
 
@@ -319,6 +366,41 @@ fn tokenizer(d: &Dir) -> String {
     dir.to_str().unwrap().to_string()
 }
 
+/// A repository of three crates as they stood at c1's pin, committed in `d`:
+/// the whole repository's graph takes a test build 45 s a run.
+fn code_repo(d: &Dir) -> PathBuf {
+    let code = d.0.join("code");
+    std::fs::create_dir_all(&code).unwrap();
+    let tree = d.path("code.tar");
+    let git = |at: &Path, args: &[&str]| {
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(at)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {o:?}");
+    };
+    let out = format!("--output={tree}");
+    let crates = ["crates/om-ir", "crates/om-server", "crates/om-transduce"];
+    git(
+        &repo(),
+        &[&["archive", &out, "661ec0e5"][..], &crates].concat(),
+    );
+    let unpacked = Command::new("tar")
+        .arg("-C")
+        .arg(&code)
+        .args(["-xf", &tree])
+        .status()
+        .unwrap();
+    assert!(unpacked.success());
+    git(&code, &["init", "-q"]);
+    git(&code, &["add", "-A"]);
+    git(&code, &["commit", "-qm", "code"]);
+    code
+}
+
 /// Four recorded sessions of c1, unpacked: s20 reads files s02 read, and s23
 /// files s10 read, and both walk seams.
 const SESSIONS: [&str; 4] = ["s02", "s10", "s20", "s23"];
@@ -352,37 +434,7 @@ impl Load {
             .collect();
         let tok = tokenizer(&d);
         let split = d.file("split.txt", &split);
-        // The code graph of a repository of three crates as they stood at c1's
-        // pin: the whole repository's graph takes a test build 45 s a run.
-        let code = d.0.join("code");
-        std::fs::create_dir_all(&code).unwrap();
-        let tree = d.path("code.tar");
-        let git = |at: &Path, args: &[&str]| {
-            let o = Command::new("git")
-                .arg("-C")
-                .arg(at)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "git {args:?}: {o:?}");
-        };
-        let out = format!("--output={tree}");
-        let crates = ["crates/om-ir", "crates/om-server", "crates/om-transduce"];
-        git(
-            &repo(),
-            &[&["archive", &out, "661ec0e5"][..], &crates].concat(),
-        );
-        let unpacked = Command::new("tar")
-            .arg("-C")
-            .arg(&code)
-            .args(["-xf", &tree])
-            .status()
-            .unwrap();
-        assert!(unpacked.success());
-        git(&code, &["init", "-q"]);
-        git(&code, &["add", "-A"]);
-        git(&code, &["commit", "-qm", "code"]);
+        let code = code_repo(&d);
         let args = [
             "--sessions",
             s.to_str().unwrap(),
