@@ -18,6 +18,7 @@ use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fmt;
+#[cfg(feature = "edge")]
 use std::path::Path;
 
 /// Version of this crate's layout of the folder: payload keys, id derivation,
@@ -56,6 +57,9 @@ pub(crate) const LANGUAGE: &str = "english";
 
 /// Hashed first in the configuration digest; it names the scheme.
 const CONFIG_SCHEME: &str = "om-memory-config-v1";
+/// More than any identity record is long.
+#[cfg(feature = "edge")]
+const MAX_RECORD: u64 = 4096;
 /// First line of the identity file.
 const IDENTITY_MAGIC: &str = "om-memory-identity";
 
@@ -157,16 +161,36 @@ impl Identity {
     }
 
     /// Reads the record at `dir`/[`IDENTITY_FILE`]; `Ok(None)` when there is
-    /// none.
+    /// none. A regular file, no link, of a bounded size; a pipe or a device
+    /// there does not hold the open. Its mode is not judged: a directory of
+    /// version 1 may hold a record others can read.
+    #[cfg(feature = "edge")]
     pub(crate) fn read(dir: &Path, site: &str) -> Result<Option<Identity>, OmError> {
-        let path = dir.join(IDENTITY_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Identity::decode(&text, site).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(OmError::Refused(format!(
-                "{site}: the identity record cannot be read: {e} (file={IDENTITY_FILE})"
-            ))),
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let cannot = |why: &dyn fmt::Display| {
+            OmError::Refused(format!(
+                "{site}: the identity record cannot be read: {why} (file={IDENTITY_FILE})"
+            ))
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dir.join(IDENTITY_FILE));
+        let file = match file {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(cannot(&e)),
+        };
+        if !file.metadata().map_err(|e| cannot(&e))?.is_file() {
+            return Err(cannot(&"not a regular file"));
         }
+        let mut text = String::new();
+        file.take(MAX_RECORD)
+            .read_to_string(&mut text)
+            .map_err(|e| cannot(&e))?;
+        // A record that is cut here does not decode.
+        Identity::decode(&text, site).map(Some)
     }
 }
 

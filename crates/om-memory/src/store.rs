@@ -53,6 +53,7 @@ use qdrant_edge::{
     VectorInternal, VectorStructInternal, Vectors, WithPayloadInterface, WithVector,
 };
 use std::cmp::Ordering;
+use std::fs::{File, TryLockError};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -63,6 +64,10 @@ use std::sync::{Arc, OnceLock};
 /// (R22 card, 3.1), so this is a stated cap, not a measured optimum. It is a
 /// tunable of the shard and not part of the identity.
 const SEARCH_THREADS: usize = 2;
+
+/// How often a migration makes a summary's search terms again before it says
+/// a stored value is none of them.
+const EMBEDDINGS: usize = 64;
 
 /// Points read per page when a scan walks the whole shard.
 const SCAN_PAGE: usize = 1024;
@@ -105,11 +110,17 @@ pub struct Memory {
     /// What the ledger on disk records.
     recorded: Totals,
     /// True from the moment a write reaches the engine until the ledger records
-    /// it; left true by a write that failed, and then only an open can settle.
+    /// it; left true by a write that failed, and then only an open can settle,
+    /// but for the case below.
     unfinished: bool,
+    /// The ledger of a write the engine took and could not yet flush. The
+    /// next write flushes and records it first.
+    unrecorded: Option<Totals>,
     migrated: Option<usize>,
     /// Cleared by a flush, set by everything that changes the shard.
     unflushed: AtomicBool,
+    /// The lock on the directory. The last field: the shard is closed first.
+    _lock: File,
 }
 
 impl std::fmt::Debug for Memory {
@@ -119,7 +130,7 @@ impl std::fmt::Debug for Memory {
 }
 
 /// The BM25 model of the configuration the identity digests.
-fn bm25_model() -> Result<EdgeBm25, OmError> {
+pub(crate) fn bm25_model() -> Result<EdgeBm25, OmError> {
     let number = |site: &str, v: f64| {
         NotNan::new(v).map_err(|_| refused("open", "a BM25 constant is NaN", site))
     };
@@ -178,6 +189,43 @@ fn unpanicked<T>(site: &str, dir: &Path, call: impl FnOnce() -> T) -> Result<T, 
     })
 }
 
+/// The lock one process holds on the directory, on its descriptor, so no file
+/// is added. It is taken before any record is read, and let go by the system
+/// when the process ends.
+fn lock(dir: &Path) -> Result<File, OmError> {
+    let cannot = |what: &dyn std::fmt::Display| {
+        refused(
+            "open",
+            format!("the directory cannot be locked: {what}"),
+            format!("dir={}", dir.display()),
+        )
+    };
+    let held = File::open(dir).map_err(|e| cannot(&e))?;
+    match held.try_lock() {
+        Ok(()) => Ok(held),
+        Err(TryLockError::WouldBlock) => Err(refused(
+            "open",
+            "the directory is open already, in this process or in another process",
+            format!("dir={}", dir.display()),
+        )),
+        Err(TryLockError::Error(e)) => Err(cannot(&e)),
+    }
+}
+
+/// The identity record of `dir`, refused unless this build opens it.
+fn accepted(dir: &Path) -> Result<Option<Identity>, OmError> {
+    let expected = Identity::current();
+    let found = Identity::read(dir, "om-memory open")?;
+    match found.filter(|f| *f != expected && *f != Identity::previous()) {
+        Some(other) => Err(refused(
+            "open",
+            "the directory was made under another schema or configuration and is not reopened",
+            format!("found={other}, expected={expected}"),
+        )),
+        None => Ok(found),
+    }
+}
+
 /// Opens the memory at `dir`, creating it when `dir` holds none.
 ///
 /// A new directory gets a ledger, an identity record (schema version and
@@ -196,16 +244,14 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
     let expected = Identity::current();
     // A link to the directory is followed here: `keep` refuses one.
     let dir = &dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    // The record and the ledger are read before anything is changed.
-    let found = Identity::read(dir, "om-memory open")?;
+    // Refused before anything, the directory's mode too, is changed.
+    accepted(dir)?;
+    // The memory holds what past runs said: only this account may enter it.
+    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
+    let lock = lock(dir)?;
+    // What the open goes by is read under the lock.
+    let found = accepted(dir)?;
     let old = found == Some(Identity::previous());
-    if let Some(found) = found.filter(|f| *f != expected && !old) {
-        return Err(refused(
-            "open",
-            "the directory was made under another schema or configuration and is not reopened",
-            format!("found={found}, expected={expected}"),
-        ));
-    }
     let shard_path = dir.join(SHARD_DIR);
     let (mut recorded, mut next) = (Totals::default(), None);
     if found == Some(expected) {
@@ -225,8 +271,6 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
             ));
         }
     }
-    // The memory holds what past runs said: only this account may enter it.
-    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
     if found.is_none() {
         if shard_path.exists() {
             return Err(refused(
@@ -244,6 +288,7 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
                 format!("dir={}", dir.display()),
             ));
         }
+        stop::point();
         // The ledger first: a directory with this record always has one.
         write_file(dir, LEDGER_FILE, &recorded.encode())?;
         remove_file(dir, NEXT_FILE)?;
@@ -284,9 +329,11 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
         broken: OnceLock::new(),
         recorded,
         unfinished: false,
+        unrecorded: None,
         migrated: None,
         // The engine may have replayed its log.
         unflushed: AtomicBool::new(true),
+        _lock: lock,
     };
     let settled = if old {
         memory.migrate()
@@ -440,6 +487,34 @@ fn read_point(
     Ok((entry_id, entry))
 }
 
+fn no_terms(site: &str, id: EntryId) -> OmError {
+    refused(
+        site,
+        "the stored search terms are not the summary's, so a recall could pass the entry over",
+        format!("point={id}"),
+    )
+}
+
+/// The stored BM25 vector of point `id`.
+fn stored_terms<'a>(
+    site: &str,
+    id: EntryId,
+    vector: Option<&'a VectorStructInternal>,
+) -> Result<&'a SparseVector, OmError> {
+    match vector {
+        Some(VectorStructInternal::Named(named)) => match named.get(TEXT_VECTOR) {
+            Some(VectorInternal::Sparse(terms)) => Ok(terms),
+            _ => Err(no_terms(site, id)),
+        },
+        _ => Err(no_terms(site, id)),
+    }
+}
+
+/// [`ledger::entry_digest`] of an entry and its stored terms.
+fn entry_digest(content: Digest32, terms: &SparseVector) -> Digest32 {
+    ledger::entry_digest(content, &terms.indices, &terms.values)
+}
+
 fn receipt_filter(receipt: Digest32) -> Result<Filter, OmError> {
     let key: JsonPath = KEY_RECEIPT.parse().map_err(|()| {
         refused(
@@ -476,11 +551,11 @@ impl Memory {
         }
     }
 
-    /// Reads every point back and checks it: its payload as a recall does, and
-    /// its stored BM25 vector against the one its summary gives (a changed
-    /// vector makes a recall pass the entry over without a word). Returns what
-    /// the shard adds up to.
-    fn scan(&self, site: &str) -> Result<Totals, OmError> {
+    /// Reads every point back, checks its payload as a recall does, and adds
+    /// up what the ledger adds up: the content and the stored search terms. A
+    /// migration has no ledger to hold the terms against, so it asks whether
+    /// the summary can give them.
+    fn scan(&self, site: &str, migrating: bool) -> Result<Totals, OmError> {
         let mut totals = Totals::default();
         let mut offset: Option<PointId> = None;
         loop {
@@ -494,24 +569,11 @@ impl Memory {
             let (page, next) = self.call(site, |shard| shard.scroll(request.build()))?;
             for record in &page {
                 let (id, entry) = read_point(site, &record.id, record.payload.as_ref())?;
-                let stored = match &record.vector {
-                    Some(VectorStructInternal::Named(named)) => named.get(TEXT_VECTOR),
-                    _ => None,
-                };
-                let wanted = self.bm25.embed_document(entry.summary());
-                let same = matches!(stored, Some(VectorInternal::Sparse(v))
-                    if v.indices == wanted.indices
-                        && v.values.iter().map(|x| x.to_bits())
-                            .eq(wanted.values.iter().map(|x| x.to_bits())));
-                if !same {
-                    return Err(refused(
-                        site,
-                        "the stored search terms are not the summary's, so a recall could pass \
-                         the entry over",
-                        format!("point={id}"),
-                    ));
+                let terms = stored_terms(site, id, record.vector.as_ref())?;
+                if migrating && !self.gives(entry.summary(), terms) {
+                    return Err(no_terms(site, id));
                 }
-                totals = totals.with(entry.content_digest());
+                totals = totals.with(entry_digest(entry.content_digest(), terms));
             }
             match next {
                 Some(from) => offset = Some(from),
@@ -520,9 +582,32 @@ impl Memory {
         }
     }
 
+    /// Whether an embedding of `summary` can give `stored`: the same token
+    /// ids, and each value one that id gets in some embedding. Where two words
+    /// share an id the value differs between embeddings ([`EMBEDDINGS`] of
+    /// them miss one of two counts once in 2^64); everywhere else the first
+    /// embedding settles it.
+    fn gives(&self, summary: &str, stored: &SparseVector) -> bool {
+        let mut made = self.bm25.embed_document(summary);
+        if stored.indices != made.indices || stored.values.len() != made.values.len() {
+            return false;
+        }
+        let mut seen = vec![false; stored.values.len()];
+        for _ in 0..EMBEDDINGS {
+            for ((seen, a), b) in seen.iter_mut().zip(&stored.values).zip(&made.values) {
+                *seen |= a.to_bits() == b.to_bits();
+            }
+            if seen.iter().all(|&s| s) {
+                return true;
+            }
+            made = self.bm25.embed_document(summary);
+        }
+        false
+    }
+
     /// [`Memory::scan`], with a failure naming the directory and both counts.
     fn scan_against(&self, site: &str, wanted: Totals) -> Result<Totals, OmError> {
-        self.scan(site).map_err(|e| {
+        self.scan(site, false).map_err(|e| {
             let found = self
                 .len()
                 .map_or_else(|_| "unknown".to_string(), |n| n.to_string());
@@ -582,7 +667,7 @@ impl Memory {
     /// version 2 in its record. A stop before the record leaves version 1, and
     /// the next open does it all again.
     fn migrate(&mut self) -> Result<(), OmError> {
-        let found = self.scan("open")?;
+        let found = self.scan("open", true)?;
         self.flush()?;
         stop::point();
         remove_file(&self.dir, NEXT_FILE)?;
@@ -620,6 +705,15 @@ impl Memory {
         Ok(())
     }
 
+    /// Before a write: one whose flush failed is finished now, so a caller
+    /// that sends it again is answered only once it is on disk.
+    fn caught_up(&mut self, site: &str) -> Result<(), OmError> {
+        if let Some(next) = self.unrecorded {
+            self.finish(site, next)?;
+        }
+        self.settled(site)
+    }
+
     /// One write, in the order the head of this file gives. `next` is what the
     /// shard adds up to after `operation`.
     fn write(
@@ -640,8 +734,15 @@ impl Memory {
         self.unfinished = true;
         self.unflushed.store(true, AtomicOrdering::SeqCst);
         self.call(site, |shard| shard.update(operation))?;
+        self.unrecorded = Some(next);
         stop::point();
+        self.finish(site, next)
+    }
+
+    /// Steps 3 and 4 of a write.
+    fn finish(&mut self, site: &str, next: Totals) -> Result<(), OmError> {
         self.flush()?;
+        self.unrecorded = None;
         stop::point();
         self.promote(site, next)?;
         stop::point();
@@ -681,7 +782,7 @@ impl Memory {
                 entry.sources().len()
             )));
         }
-        self.settled("commit")?;
+        self.caught_up("commit")?;
         let id = entry.id();
         let request = RetrieveRequestBuilder::new(vec![point_id(id)])
             .with_payload(WithPayloadInterface::Bool(true))
@@ -707,6 +808,9 @@ impl Memory {
                 "om-memory commit: the summary has no indexable terms, so it could never be recalled (point={id})"
             )));
         }
+        let next = self
+            .recorded
+            .with(entry_digest(entry.content_digest(), &terms));
         let point = PointStruct::new(
             point_id(id),
             Vectors::new_named([(TEXT_VECTOR, Vector::from(terms))]),
@@ -715,7 +819,6 @@ impl Memory {
         let upsert = UpdateOperation::PointOperation(PointOperations::UpsertPoints(
             PointInsertOperations::PointsList(vec![point.into()]),
         ));
-        let next = self.recorded.with(entry.content_digest());
         self.write("commit", next, upsert)?;
         Ok(Committed {
             id,
@@ -827,7 +930,7 @@ impl Memory {
                 "om-memory withdraw: the receipt digest is zero (receipt=zero)".to_string(),
             ));
         }
-        self.settled("withdraw")?;
+        self.caught_up("withdraw")?;
         let filter = receipt_filter(receipt)?;
         let mut next = self.recorded;
         let mut ids: Vec<PointId> = Vec::new();
@@ -836,14 +939,16 @@ impl Memory {
             let mut request = ScrollRequestBuilder::new()
                 .limit(SCAN_PAGE)
                 .filter(filter.clone())
-                .with_payload(WithPayloadInterface::Bool(true));
+                .with_payload(WithPayloadInterface::Bool(true))
+                .with_vector(WithVector::Bool(true));
             if let Some(from) = offset {
                 request = request.offset(from);
             }
             let (page, more) = self.call("withdraw", |shard| shard.scroll(request.build()))?;
             for record in page {
-                let (_, entry) = read_point("withdraw", &record.id, record.payload.as_ref())?;
-                next = next.without(entry.content_digest());
+                let (id, entry) = read_point("withdraw", &record.id, record.payload.as_ref())?;
+                let terms = stored_terms("withdraw", id, record.vector.as_ref())?;
+                next = next.without(entry_digest(entry.content_digest(), terms));
                 ids.push(record.id);
             }
             match more {
@@ -861,10 +966,10 @@ impl Memory {
         Ok(count)
     }
 
-    /// Reads every point, checks it as a recall does, checks its stored search
-    /// terms and that its id is its content digest's prefix, and compares what
-    /// they add up to with the ledger on disk; returns how many points there
-    /// are. The first failure ends it with an error naming the directory and
+    /// Reads every point, checks it as a recall does (its id is its content
+    /// digest's prefix among that), and compares what the points and their
+    /// stored search terms add up to with the ledger on disk; returns how many
+    /// points there are. The first failure ends it with an error naming the directory and
     /// the found and wanted counts. After a shard that does not add up, this
     /// `Memory` refuses every call. [`open`] does the same, so call this for a
     /// memory that has stayed open.

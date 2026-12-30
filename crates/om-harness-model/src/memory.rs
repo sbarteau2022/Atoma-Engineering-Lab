@@ -3,7 +3,7 @@
 //!
 //! Provenance: written in this repository (packet LOOP-2, 2026-12-18),
 //! against `om-memory`'s public API as it is on this branch (`open`,
-//! `Memory::{identity, commit, recall, flush}`, `Entry::new`). No code is
+//! `Memory::{identity, commit, recall}`, `Entry::new`). No code is
 //! carried from another repository.
 //!
 //! The store itself is behind `om-memory`'s Cargo feature `edge`, which this
@@ -13,12 +13,8 @@
 //!
 //! # Durability rule
 //!
-//! `om-memory` writes a committed entry to its shard but makes it durable
-//! only at `flush` (or drop). The port flushes after every commit and before
-//! it answers, so an entry the run's record names is on disk. That holds for
-//! an entry already held too: the flush that should have taken it there may
-//! have failed. A flush costs a synced write (about 2.4 ms on the M1, MEM-1's
-//! measurement).
+//! `om-memory`'s `commit` returns once the entry is on disk and in its ledger,
+//! so an entry the run's record names is durable and the port adds nothing.
 //!
 //! The run's record never depends on the shard: every answer is kept in the
 //! run's own store by digest and replay reads it from there (the loop does
@@ -110,7 +106,6 @@ impl MemoryPort for ShardMemory {
         })?;
         let entry = om_memory::Entry::new(text, receipt, sources.to_vec())?;
         let committed = self.memory.commit(&entry)?;
-        self.memory.flush()?;
         Ok(MemoryAnswer::Committed {
             entry: committed.id.0,
             content: entry.content_digest(),

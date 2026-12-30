@@ -2,8 +2,9 @@
 //! crate audit; the owner decided the change of the folder's format).
 //!
 //! The ledger: what the shard has to hold. It is the number of entries and the
-//! sum of their content digests modulo 2^256, in integers, beside the
-//! identity record. The engine can drop or change entries without a word when
+//! sum of their entry digests modulo 2^256, in integers, beside the identity
+//! record. An entry digest covers the content and the search terms stored for
+//! it. The engine can drop or change entries without a word when
 //! one of its files is damaged; what it then returns does not add up to this.
 //! The ledger is a check against damage, not against a writer of the folder,
 //! who can write a ledger too.
@@ -34,7 +35,7 @@ const VERSION: u32 = 1;
 /// The length of a ledger file.
 pub(crate) const LEDGER_BYTES: usize = 16 + 4 + 8 + 32 + 32;
 
-/// A count of entries and the sum of their content digests modulo 2^256.
+/// A count of entries and the sum of their entry digests modulo 2^256.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Totals {
     pub(crate) count: u64,
@@ -51,6 +52,25 @@ fn add(a: [u8; 32], b: [u8; 32], mut carry: u8) -> [u8; 32] {
         carry = high;
     }
     out
+}
+
+/// What one entry adds to the sum: SHA-256 over its content digest and its
+/// stored BM25 vector, as stored (how many indices, the indices, the values'
+/// bits; integers big-endian). The vector cannot be made again from the
+/// summary: two words may share a token id, and which count the engine keeps
+/// then differs from one embedding to the next.
+pub(crate) fn entry_digest(content: Digest32, indices: &[u32], values: &[f32]) -> Digest32 {
+    let mut h = Sha256::new();
+    h.update(b"om-memory-entry\0");
+    h.update(content.0);
+    h.update((indices.len() as u64).to_be_bytes());
+    for index in indices {
+        h.update(index.to_be_bytes());
+    }
+    for value in values {
+        h.update(value.to_bits().to_be_bytes());
+    }
+    Digest32(h.finalize().into())
 }
 
 impl Totals {
@@ -183,6 +203,26 @@ mod tests {
         let mut bytes = [rest; 32];
         bytes[31] = last;
         Digest32(bytes)
+    }
+
+    #[test]
+    fn an_entry_digest_covers_the_content_and_every_bit_of_the_terms() {
+        let content = Digest32([7; 32]);
+        let base = entry_digest(content, &[1, 2], &[1.0, 2.0]);
+        assert_eq!(base, entry_digest(content, &[1, 2], &[1.0, 2.0]));
+        for other in [
+            entry_digest(Digest32([8; 32]), &[1, 2], &[1.0, 2.0]),
+            entry_digest(content, &[1, 3], &[1.0, 2.0]),
+            entry_digest(
+                content,
+                &[1, 2],
+                &[1.0, f32::from_bits(2.0f32.to_bits() ^ 1)],
+            ),
+            entry_digest(content, &[1], &[1.0, 2.0]),
+            entry_digest(content, &[], &[]),
+        ] {
+            assert_ne!(base, other);
+        }
     }
 
     #[test]

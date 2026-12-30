@@ -47,8 +47,9 @@
 //! - A search is not a replayable input. The harness keeps the answer digest
 //!   in its receipt and replay never asks the shard (H-LIB-2).
 //!
-//! One process owns a shard directory: the engine locks its log, and a second
-//! process that opens the same directory is refused.
+//! One process owns a shard directory: [`open`] locks the directory before it
+//! reads anything in it, and a second open, in this process or in another, is
+//! refused at once.
 //!
 //! Damage. The engine can panic on a damaged shard file. That becomes a refusal
 //! that names the folder and the engine's words, and a [`Memory`] that has seen
@@ -56,10 +57,9 @@
 //! process keeps the shard's lock until it ends. The engine can also drop or
 //! change entries without a word when a file of it is damaged. The crate keeps
 //! its own account for that: a ledger beside the identity record holds the
-//! number of entries and the sum of their content digests modulo 2^256, and
-//! [`open`] and [`Memory::verify`] refuse a shard that does not add up to it, or
-//! whose stored search terms are not those of its summaries. So every entry is
-//! read at each open. The order of a write, which lets a stop at any point be
+//! number of entries and the sum, modulo 2^256, of a digest of each entry's
+//! content and stored search terms, and [`open`] and [`Memory::verify`] refuse a
+//! shard that does not add up to it. So every entry is read at each open. The order of a write, which lets a stop at any point be
 //! told from damage, is at the head of `store.rs`.
 //!
 //! Not covered: a damaged file on which the engine aborts the process (a failed

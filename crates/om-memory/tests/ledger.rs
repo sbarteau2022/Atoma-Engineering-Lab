@@ -7,11 +7,14 @@ mod common;
 
 use common::{corpus_text, digest_of, make_v1, overwrite, TempDir, V1_IDENTITY};
 use om_ir::OmError;
-use om_memory::{open, Entry, Memory, IDENTITY_FILE, LEDGER_FILE, NEXT_FILE, SHARD_DIR};
+use om_memory::{
+    open, Entry, Memory, IDENTITY_FILE, LEDGER_FILE, NEXT_FILE, SHARD_DIR, TEXT_VECTOR,
+};
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
     EdgeShard, PointId, PointInsertOperations, PointOperations, PointStruct,
-    RetrieveRequestBuilder, UpdateOperation, Vector, Vectors, WithPayloadInterface, WithVector,
+    RetrieveRequestBuilder, UpdateOperation, Vector, VectorInternal, VectorStructInternal, Vectors,
+    WithPayloadInterface, WithVector,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -204,22 +207,40 @@ fn stored_search_terms_that_are_not_the_summarys_are_refused() {
             .build();
         shard.retrieve(request).unwrap().remove(0)
     };
-    let mine = read(dir, &entry(2));
-    let theirs = read(other.path(), &entry(5));
-    let point = PointStruct::new(
-        mine.id,
-        Vectors(theirs.vector.unwrap()),
-        Value::Object(mine.payload.unwrap().0),
-    );
+    let swapped = |mine: qdrant_edge::Record| {
+        let theirs = read(other.path(), &entry(5));
+        PointStruct::new(
+            mine.id,
+            Vectors(theirs.vector.unwrap()),
+            Value::Object(mine.payload.unwrap().0),
+        )
+    };
+    let point = swapped(read(dir, &entry(2)));
     behind(
         dir,
         PointOperations::UpsertPoints(PointInsertOperations::PointsList(vec![point.into()])),
     );
     let text = refusal(dir);
+    assert!(text.contains("changed or replaced"), "{text}");
+    // A version 1 folder has no ledger to hold them against: the summary does.
+    let old = TempDir::new("terms-v1");
+    let dir = old.path();
+    filled(dir, 0..5);
+    make_v1(dir);
+    behind(
+        dir,
+        PointOperations::UpsertPoints(PointInsertOperations::PointsList(vec![swapped(read(
+            dir,
+            &entry(2),
+        ))
+        .into()])),
+    );
+    let text = refusal(dir);
     assert!(text.contains("search terms"), "{text}");
     assert!(text.contains(&entry(2).id().to_string()), "{text}");
     // No vector at all, as a damaged bitmap of deleted vectors gives. A
-    // refused folder stays locked until the process ends, so another one.
+    // refused folder keeps the engine's lock until the process ends, so
+    // another one.
     let bare = TempDir::new("terms-none");
     let dir = bare.path();
     filled(dir, 0..5);
@@ -405,4 +426,79 @@ fn a_folder_of_a_newer_version_is_refused_and_left_as_it_is() {
     assert!(before == files(dir));
     let mode = std::fs::metadata(dir).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o755);
+}
+
+/// The engine's token id is 31 bits of a hash, and two words of this summary
+/// share one. Which of their counts the engine keeps changes from one
+/// embedding to the next, so the stored vector is not one an open can make
+/// again.
+const TWO_WORDS_ONE_ID: &str = "ref6188 ref12754 ref12754 ref12754 about glaze";
+
+#[test]
+fn a_summary_with_two_words_under_one_id_is_kept_and_withdrawn() {
+    let temp = TempDir::new("collide");
+    let dir = temp.path();
+    let pair = Entry::new(TWO_WORDS_ONE_ID, digest_of("receipt", 1), vec![]).unwrap();
+    {
+        let mut memory = open(dir).unwrap();
+        assert!(!memory.commit(&pair).unwrap().already_present);
+    }
+    for round in 0..20 {
+        let mut memory = open(dir).unwrap_or_else(|e| panic!("open {round}: {e:?}"));
+        assert_eq!(memory.verify().unwrap(), 1, "open {round}");
+        assert_eq!(memory.recall("glaze", 1).unwrap().hits().len(), 1);
+        memory.optimize().unwrap();
+        assert_eq!(memory.verify().unwrap(), 1, "open {round}, optimized");
+    }
+    let mut memory = open(dir).unwrap();
+    assert_eq!(memory.withdraw(pair.receipt()).unwrap(), 1);
+    drop(memory);
+    assert!(open(dir).unwrap().is_empty().unwrap());
+}
+
+#[test]
+fn a_version_1_folder_with_two_words_under_one_id_is_migrated_every_time() {
+    let pair = Entry::new(TWO_WORDS_ONE_ID, digest_of("receipt", 1), vec![]).unwrap();
+    for round in 0..20 {
+        let temp = TempDir::new("collide-v1");
+        let dir = temp.path();
+        open(dir).unwrap().commit(&pair).unwrap();
+        make_v1(dir);
+        let memory = open(dir).unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+        assert_eq!(memory.migrated(), Some(1), "round {round}");
+        assert_eq!(memory.verify().unwrap(), 1);
+    }
+}
+
+#[test]
+fn a_version_1_value_that_no_embedding_gives_is_refused() {
+    let temp = TempDir::new("value-v1");
+    let dir = temp.path();
+    let pair = Entry::new(TWO_WORDS_ONE_ID, digest_of("receipt", 1), vec![]).unwrap();
+    open(dir).unwrap().commit(&pair).unwrap();
+    make_v1(dir);
+    let shard = EdgeShard::load(&dir.join(SHARD_DIR), None).unwrap();
+    let request = RetrieveRequestBuilder::new(vec![point_id(&pair)])
+        .with_payload(WithPayloadInterface::Bool(true))
+        .with_vector(WithVector::Bool(true))
+        .build();
+    let record = shard.retrieve(request).unwrap().remove(0);
+    drop(shard);
+    let Some(VectorStructInternal::Named(mut named)) = record.vector else {
+        panic!("named vectors");
+    };
+    let Some(VectorInternal::Sparse(mut terms)) = named.remove(TEXT_VECTOR) else {
+        panic!("a sparse vector");
+    };
+    terms.values[0] = f32::from_bits(terms.values[0].to_bits() ^ 1);
+    let point = PointStruct::new(
+        record.id,
+        Vectors::new_named([(TEXT_VECTOR, Vector::from(terms))]),
+        Value::Object(record.payload.unwrap().0),
+    );
+    behind(
+        dir,
+        PointOperations::UpsertPoints(PointInsertOperations::PointsList(vec![point.into()])),
+    );
+    assert!(refusal(dir).contains("search terms"));
 }

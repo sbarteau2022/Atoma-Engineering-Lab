@@ -3821,6 +3821,7 @@ dependencies = [
 name = "om-memory"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "om-ir",
  "om-private",
  "qdrant-edge",

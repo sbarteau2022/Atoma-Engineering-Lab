@@ -28,8 +28,9 @@ pub(crate) fn point() {
     }
     let dir = PathBuf::from(std::env::var_os(DIR).expect("armed with a directory"));
     std::fs::write(mark(&dir), b"here").expect("the mark is written");
-    loop {
-        std::thread::sleep(Duration::from_secs(60));
+    // Until killed, or until a test takes the mark away to let it go on.
+    while mark(&dir).exists() {
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -67,9 +68,19 @@ fn entry(i: u64) -> Entry {
     .unwrap()
 }
 
+/// The ledger of `ids`. No two words of these summaries share a token id, so
+/// the terms made here are the stored ones.
 fn totals(ids: impl IntoIterator<Item = u64>) -> Totals {
-    ids.into_iter()
-        .fold(Totals::default(), |t, i| t.with(entry(i).content_digest()))
+    let bm25 = crate::store::bm25_model().unwrap();
+    ids.into_iter().fold(Totals::default(), |t, i| {
+        let entry = entry(i);
+        let terms = bm25.embed_document(entry.summary());
+        t.with(crate::ledger::entry_digest(
+            entry.content_digest(),
+            &terms.indices,
+            &terms.values,
+        ))
+    })
 }
 
 struct Temp(PathBuf);
@@ -132,6 +143,11 @@ fn the_killed_process() {
         return;
     };
     let dir = PathBuf::from(dir);
+    if op == "second" {
+        let e = open(&dir).unwrap_err().to_string();
+        assert!(e.contains("another process"), "{e}");
+        return;
+    }
     let at: i64 = std::env::var(AT).map_or(-1, |v| v.parse().unwrap());
     if op == "make" || op == "migrate" {
         ARMED.store(at, Ordering::SeqCst);
@@ -314,6 +330,33 @@ fn a_directory_whose_making_was_killed_opens_empty() {
         }
         holds(&dir, &[], &[], &format!("making killed at point {at}"));
     }
+}
+
+/// A directory has one owner: a second process is refused by name, and one
+/// that arrives while the first is still making the directory cannot lead it
+/// to write an empty ledger over entries.
+#[test]
+fn a_second_process_is_refused_while_the_first_holds_the_directory() {
+    let _alone = alone();
+    let temp = Temp::new("two");
+    let dir = temp.0.join("memory");
+    let mut first = start(&dir, "make", Some(0));
+    let started = Instant::now();
+    while !mark(&dir).exists() {
+        assert!(started.elapsed() < Duration::from_secs(120));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // This process, while the other is paused inside its first open.
+    let meanwhile = open(&dir).map(|mut m| m.commit(&entry(1)).map(drop));
+    std::fs::remove_file(mark(&dir)).unwrap();
+    let first = first.wait().unwrap();
+    let memory = open(&dir).unwrap_or_else(|e| panic!("the directory is lost: {e:?}"));
+    let e = meanwhile.expect_err("two processes opened it").to_string();
+    assert!(e.contains("another process"), "{e}");
+    assert!(first.success(), "{first}");
+    // The other way round: this process holds it.
+    assert!(start(&dir, "second", None).wait().unwrap().success());
+    drop(memory);
 }
 
 /// Kills that fall anywhere, inside the engine's own writes too.
