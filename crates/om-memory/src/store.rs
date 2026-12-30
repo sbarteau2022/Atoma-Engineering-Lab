@@ -302,24 +302,15 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
         }
     })?;
     let shard = engine("open", shard)?;
-    {
-        let config = shard.config();
-        let sparse_ok = config.sparse_vectors.len() == 1
-            && config
-                .sparse_vectors
-                .get(TEXT_VECTOR)
-                .is_some_and(|p| p.modifier == Some(Modifier::Idf));
-        if !config.vectors.is_empty() || !sparse_ok {
-            return Err(refused(
-                "open",
-                "the shard's stored configuration is not the one the identity record names",
-                format!(
-                    "dense={}, sparse={}, expected_sparse={TEXT_VECTOR}+idf",
-                    config.vectors.len(),
-                    config.sparse_vectors.len()
-                ),
-            ));
-        }
+    // The load above refuses a shard whose sparse field is not the one of
+    // `shard_config`; a dense vector stored beside it, it takes over.
+    let dense = shard.config().vectors.len();
+    if dense != 0 {
+        return Err(refused(
+            "open",
+            "the shard's stored configuration is not the one the identity record names",
+            format!("dense={dense}"),
+        ));
     }
     let mut memory = Memory {
         shard: Arc::new(shard),
@@ -789,8 +780,9 @@ impl Memory {
             .build();
         let existing = self.call("commit", |shard| shard.retrieve(request))?;
         if let Some(record) = existing.first() {
-            let (stored_id, stored) = read_point("commit", &record.id, record.payload.as_ref())?;
-            if stored_id != id || stored != *entry {
+            // `read_point` holds the id it was asked by to the stored content.
+            let (_, stored) = read_point("commit", &record.id, record.payload.as_ref())?;
+            if stored != *entry {
                 return Err(refused(
                     "commit",
                     "the stored point under this id is not this entry",
@@ -1034,3 +1026,6 @@ fn id_bytes(point: &ScoredPoint) -> [u8; 16] {
         PointId::NumId(_) => [0xff; 16],
     }
 }
+
+#[cfg(test)]
+mod tests;

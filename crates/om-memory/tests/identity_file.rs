@@ -29,6 +29,7 @@ fn a_pipe_or_a_device_at_the_identity_record_is_refused_at_once() {
         let e = heard
             .recv_timeout(Duration::from_secs(20))
             .unwrap_or_else(|e| panic!("{what}: the open did not return ({e})"));
-        assert!(e.contains("identity record"), "{what}: {e}");
+        // The link to the device is not followed, and is not "no record".
+        assert!(e.contains("identity record cannot be read"), "{what}: {e}");
     }
 }

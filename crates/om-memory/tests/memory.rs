@@ -846,7 +846,10 @@ fn an_identity_record_that_cannot_be_read_is_not_taken_for_none() {
 /// The identity record is this build's and the shard under it is not.
 #[test]
 fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
-    use qdrant_edge::{EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, Modifier};
+    use qdrant_edge::{
+        Distance, EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, EdgeVectorParamsBuilder,
+        Modifier,
+    };
     let sparse = |modifier: Option<Modifier>| {
         let params = EdgeSparseVectorParamsBuilder::new();
         match modifier {
@@ -862,6 +865,14 @@ fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
         EdgeConfigBuilder::new()
             .sparse_vector(text, sparse(Some(Modifier::Idf)))
             .sparse_vector("another", sparse(None))
+            .build(),
+        // The engine's load takes a stored dense vector over; `open` refuses it.
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(Some(Modifier::Idf)))
+            .vector(
+                "dense",
+                EdgeVectorParamsBuilder::new(4, Distance::Dot).build(),
+            )
             .build(),
     ];
     for config in wrong {

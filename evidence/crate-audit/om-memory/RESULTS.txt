@@ -81,3 +81,26 @@ Not covered: a network file system, a power cut, an older build opening a migrat
 
 CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f (the crate without its ledger)
 By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").
+
+PLANTED FAULTS (GitHub run 52719186628, `edge` on: 189 tried, 31 unnoticed), taken up 2026-12-30 on b36f1126.
+
+18 are in src/absent.rs, which a build with `edge` leaves out.  Without `edge` no value of `Memory` can exist, so `open` is the
+only call there is, and tests/feature_off.rs has its refusal.  Planted one by one in that build: 14 cannot be seen by any test
+(no value to call them on) and 4 do not compile (`open`, `identity`, `commit`, `recall`: no default value).
+
+The other 13:
+  identity.rs  `|` to `^` in the open flags: the two flags share no bit, the value is the same.
+  identity.rs  every open error read as "no record": noticed, tests/identity_file.rs now asks for "cannot be read".
+  store.rs     six BM25 settings deleted: each equals the engine's default (read in bm25_embed.rs), so the model is the same.
+               store/tests.rs pins one embedding, so that a changed default of those, the tokenizer, the stopwords or the
+               stemmer is seen.
+  store.rs     the two conditions on the stored configuration: the sparse half could not be false, the engine's load refuses a
+               missing Idf modifier and another or a second field first.  Removed; a stored dense vector is what reaches the
+               check, and that case is now in the test of another configuration.
+  store.rs     commit, `||` to `&&`: `stored_id != id` could not be true, `read_point` holds the id asked for.  Removed; the
+               comparison of the entry stays.
+  store.rs     verify, `||` to `&&`: both halves are needed and neither was asked alone.  store/tests.rs now deletes a point
+               under an open memory, once leaving the ledger and once rewriting it to match the shard.
+  store.rs     `optimize` answers false: noticed, store/tests.rs makes a segment the engine rewrites.
+So: 3 noticed by a test now, 3 removed with the redundant condition, 7 cannot be seen.  Each noticing test was run with its
+fault planted and failed.  The folder format is unchanged.
