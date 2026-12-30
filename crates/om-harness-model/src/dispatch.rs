@@ -207,7 +207,8 @@
 //! whose number is one less, so a path that leads back to the attempt
 //! itself is refused); and it runs the merge again from the submissions and
 //! requires the recorded merged digest, merge text and seams, and the
-//! manifest of OUT/merged. Every failure names the slice or file. It
+//! manifest of OUT/merged. The record must also hold one entry for each
+//! slice of the plan, and the plan each slice of the decomposition. It
 //! starts no child and asks no model.
 //!
 //! The merged tree is written with each file's permission bits taken from
@@ -2971,6 +2972,17 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
                 written.digest()
             ));
         }
+    }
+    // One entry for each slice, none missing and none twice, and the plan
+    // lists the same: every slice of a dispatch is recorded, started or not.
+    let mut all = names.clone();
+    all.sort_unstable();
+    let listed = plan.all("slice");
+    let listed = listed.iter().map(|l| l.split(' ').next().unwrap_or(l));
+    let entered = report.iter().map(|(n, _)| n.as_bytes());
+    let listed = listed.map(str::as_bytes);
+    if !entered.eq(all.iter().copied()) || !listed.eq(all.iter().copied()) {
+        return Err("the record does not hold one entry for each slice of its plan".to_string());
     }
     Ok(Verified {
         head,

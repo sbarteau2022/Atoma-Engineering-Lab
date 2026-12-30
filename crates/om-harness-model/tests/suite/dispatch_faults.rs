@@ -1,6 +1,6 @@
-//! What a dispatch's record and summary hold to: a record with no slice is
-//! refused, a slice carried once stays carried, and the summary says when
-//! processes were left over and only then.
+//! What a dispatch's record and summary hold to: a record holds one entry
+//! for each slice, a slice carried once stays carried, and the summary says
+//! when processes were left over and only then.
 //!
 //! Provenance: written in this repository (2026-12-30).
 
@@ -11,6 +11,7 @@ use super::dispatch::{
 };
 use om_harness_model::dispatch::verify;
 
+type Altered = &'static dyn Fn(&mut Vec<String>);
 const TASKS: [(&str, &str); 2] = [("packet-a", TASK_A), ("packet-b", TASK_B)];
 
 /// Two slices that change nothing merge to the base; a record forged to hold
@@ -33,6 +34,45 @@ fn a_record_with_no_slice_entry_is_refused() {
     });
     let e = verify_err(&out);
     assert!(e.contains("holds no slice entry"), "{e}");
+}
+
+/// A record chained again without the entry of its failed slice is
+/// consistent in every digest and is refused, as is one that also drops the
+/// plan's line for it, and one that holds a slice's entry twice.
+#[test]
+fn a_record_whose_entries_are_not_its_slices_is_refused() {
+    let dir = TempDir::new("dispatch-dropped");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // packet-b writes the ledger, which is only its boundary.
+    let bad = edits(&format!("{B_SCRIPT} && printf x >> ledger.md"));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, bad)]);
+    let tpl = template_with(dir.path(), "t", &peer.base(), 120, &TASKS, &[]);
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    verify(&out).unwrap();
+    let as_written = ["dispatch.record", "dispatch.head"]
+        .map(|f| (out.join(f), std::fs::read(out.join(f)).unwrap()));
+    let cases: [Altered; 3] = [
+        &|bodies| bodies.retain(|b| !b.starts_with("kind slice\nname packet-b\n")),
+        &|bodies| {
+            bodies.retain(|b| !b.starts_with("kind slice\nname packet-b\n"));
+            bodies[0] = bodies[0]
+                .split_inclusive('\n')
+                .filter(|l| !l.starts_with("slice packet-b "))
+                .collect();
+        },
+        &|bodies| bodies.insert(1, bodies[1].clone()),
+    ];
+    for (n, altered) in cases.into_iter().enumerate() {
+        for (file, bytes) in &as_written {
+            std::fs::write(file, bytes).unwrap();
+        }
+        forge(&out, altered);
+        let e = verify_err(&out);
+        assert!(e.contains("one entry for each slice"), "case {n}: {e}");
+    }
 }
 
 /// A child stopped at its wall while its call still runs had processes that
