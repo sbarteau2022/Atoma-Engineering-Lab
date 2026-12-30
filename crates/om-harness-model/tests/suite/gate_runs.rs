@@ -816,7 +816,9 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let cell = out.join("C0-off");
     let [first, last] =
         [A_SCRIPT, B_SCRIPT].map(|script| format!("chmod 777 {} && {script}", s(&cell)));
-    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &[]);
+    // A Mac's run changes a mode only in what it was given; the arms folder,
+    // which holds the cell's, stands before the first run.
+    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &may_chmod(&out));
     assert_eq!(code(&o), code(&control), "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");

@@ -1300,8 +1300,18 @@ fn the_way_to_a_held_directory_does_not_go_by_its_name() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
     set(&top, 0o077);
     let written = fs::write(way.join("again"), b"there");
+    let asked = held.way();
     set(&top, 0o755);
-    written.unwrap_or_else(|e| panic!("{}: not written under a closed folder: {e}", way.display()));
+    // macOS asks for the right to enter the folders above even of a path by
+    // inode: an owner who took it from itself has no way, and is told none.
+    if cfg!(target_os = "macos") && !root() {
+        let refused = written.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(asked, None);
+        fs::write(way.join("again"), b"there").unwrap();
+    } else {
+        written.unwrap_or_else(|e| panic!("{}: not written: {e}", way.display()));
+    }
     assert_eq!(fs::read(away.join("again")).unwrap(), b"there");
     fs::remove_dir_all(&top).unwrap();
 }

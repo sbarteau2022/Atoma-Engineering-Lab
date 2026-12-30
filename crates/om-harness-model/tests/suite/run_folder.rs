@@ -406,13 +406,30 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
     let said = refused(&result, 1);
     let lost =
         "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
-    let text = std::fs::read_to_string(out.join("run.txt"))
-        .unwrap_or_else(|e| panic!("no run.txt ({e}), and the run said: {said}"));
-    let lines = folder_lines(&text);
-    assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
-    assert!(lines[1].starts_with(lost), "{text}");
-    assert!(out.join("transcript.sha256").is_file());
     assert!(!said.contains("is not closed"), "{said}");
+    // A limit of macOS: it asks for the right to enter the folders above
+    // even of the path that names a held folder by its inode. There an
+    // ordinary user's run, shut out of the folder above, has no way left to
+    // its own: it writes no record and says so.
+    let no_way = MAC && !root();
+    if no_way {
+        assert!(said.contains(&format!("om-loop: {OPENED}")), "{said}");
+        assert!(said.contains(&format!("om-loop: {lost}")), "{said}");
+        assert!(
+            said.contains("nothing more is written into the folder ")
+                && said.contains("and this system gives no other way to it: "),
+            "{said}"
+        );
+        assert!(!out.join("run.txt").exists(), "{said}");
+        assert!(!out.join("transcript.sha256").exists(), "{said}");
+    } else {
+        let text = std::fs::read_to_string(out.join("run.txt"))
+            .unwrap_or_else(|e| panic!("no run.txt ({e}), and the run said: {said}"));
+        let lines = folder_lines(&text);
+        assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
+        assert!(lines[1].starts_with(lost), "{text}");
+        assert!(out.join("transcript.sha256").is_file());
+    }
     if root() {
         assert!(said.contains(CLOSED_NAME_LOST), "{said}");
         eprintln!(
@@ -421,8 +438,9 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
              all the same. Root enters whatever the mode says. Run this test as an ordinary user \
              to check it."
         );
-    } else {
+    } else if !no_way {
         assert!(said.contains("the loop could not finish: "), "{said}");
+        let text = run_txt(&out);
         assert!(text.starts_with("outcome: none (the loop ended"), "{text}");
     }
 

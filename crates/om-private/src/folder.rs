@@ -154,9 +154,11 @@ impl Held {
     /// the name ([`Lost::Name`]). It lasts as long as this hold, or until
     /// [`Held::keep_again`] answers [`Again::Made`]. On macOS the path is
     /// `/.vol/DEVICE/INODE`, which names the directory itself; it is not
-    /// this process's alone, and it gives no right a name would not. `None`
-    /// where the system has no such path (no `/proc` on Linux, a volume
-    /// that answers no `/.vol` name on macOS, or another system).
+    /// this process's alone, and it gives no right a name would not: macOS
+    /// still asks for the right to enter the folders above, so an owner that
+    /// took it from itself has no way there. `None` where no such path leads
+    /// to the directory (that case, no `/proc` on Linux, a volume that
+    /// answers no `/.vol` name, or another system).
     pub fn way(&self) -> Option<PathBuf> {
         way(&self.handle)
     }
