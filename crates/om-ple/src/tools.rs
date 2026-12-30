@@ -515,7 +515,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::SecondRoute => (
             "second_route",
-            "Have the whole task worked again by an engineer who gets the task and its files and sees nothing of your work, and wait for it. A script then compares its values with those in your JSON files and lists what differs, with its report of the inputs it used. It can be used once: call it when a first complete version stands, with time left to settle what differs.",
+            "Have the whole task worked again by an engineer who gets the task and its files and sees nothing of your work, and wait for it. A script then compares its values with those in your JSON files, including explicitly listed JSON members of ZIPs, and lists what differs, with its report of the inputs it used. It can be used once: call it when a first complete version stands, with time left to settle what differs.",
             vec![minutes("The time it may take. At most three fifths of your own time left is given.")],
         ),
         Kind::FileGivens => (
@@ -686,6 +686,7 @@ pub struct PleTools {
     sent_out: u32,
     /// Commands the lead ran with nothing given out, and how often it was
     /// told so.
+    invited: bool,
     alone: u32,
     told: u32,
     started: Instant,
@@ -739,6 +740,7 @@ impl PleTools {
             checked: None,
             calls: 0,
             sent_out: 0,
+            invited: false,
             alone: 0,
             told: 0,
             started: Instant::now(),
@@ -1392,6 +1394,16 @@ impl PleTools {
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
         }
+        if !self.desk.brigade() {
+            let left = self.ends.saturating_duration_since(Instant::now());
+            return match call {
+                Call::Delegate(..) | Call::CertifyGivens(..) if !self.desk.can_expand(left) =>
+                    Some("Work solo. The latest lead prompt still fits or too little budget remains to delegate.".into()),
+                Call::SignOff(..) | Call::Integrate(..) | Call::Team(..) =>
+                    Some("Work solo until an engineer has started.".into()),
+                _ => None,
+            };
+        }
         if let Some(names) = team::at_work(&self.desk) {
             let reads = matches!(
                 call,
@@ -1624,6 +1636,10 @@ impl ToolTransport for PleTools {
         put(&self.limits.max_write_bytes.to_le_bytes());
         put(format!("{:?}", self.packet).as_bytes());
         put(format!("{:?}", self.desk.settings.subagents).as_bytes());
+        if self.desk.settings.adaptive {
+            put(b"context-routing-v1");
+            put(&self.desk.trigger().to_le_bytes());
+        }
         for client in &self.mcp {
             put(client.server.name.as_bytes());
             put(client.server.url.as_bytes());
@@ -1679,6 +1695,24 @@ impl ToolTransport for PleTools {
         }
         if let Some(notice) = self.watch.as_mut().and_then(|w| w.notice(&self.session)) {
             text.push_str(&notice);
+        }
+        if self.packet.is_none() && self.desk.settings.adaptive && !self.desk.brigade() {
+            let ready = self
+                .desk
+                .can_expand(self.ends.saturating_duration_since(Instant::now()));
+            if ready && !self.invited {
+                let notice = crate::plan::expansion_notice();
+                if (text.len() + notice.len()) as u64 <= limits.max_output_bytes {
+                    text.push_str(notice);
+                    self.invited = true;
+                    self.session.log(&format!(
+                        "om-ple: delegation available, lead prompt={}",
+                        self.session.lead_prompt()
+                    ));
+                }
+            } else if !ready {
+                self.invited = false;
+            }
         }
         if text.len() as u64 > limits.max_output_bytes {
             return Ok(TransportReply::OutputLimit);
@@ -1771,6 +1805,25 @@ mod tests {
     }
 
     const HOUR: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn adaptive_locks_child_calls_but_never_blocks_solo_writes() {
+        let mut lab = stand::desk("Write `out.zip` and `report.md`.");
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let mut lead = tools(&lab, None, HOUR);
+        let delegate = Call::Delegate(Vec::new(), 10);
+        for _ in 0..20 {
+            assert_eq!(lead.hold(&Call::Write("out.zip", "data")), None);
+        }
+        assert!(lead.hold(&delegate).is_some());
+        assert!(lead.hold(&Call::CertifyGivens(10)).is_some());
+        assert!(lead.hold(&Call::SignOff(vec![], 10)).is_some());
+        lab.desk.session.usage("test", lab.desk.trigger(), 0, 0);
+        assert_eq!(lead.hold(&delegate), None);
+        lab.desk.session.start_engineering();
+        assert!(lead.hold(&Call::Write("out.zip", "data")).is_some());
+    }
 
     /// What the lead of a brigade is refused, and how often.
     #[test]

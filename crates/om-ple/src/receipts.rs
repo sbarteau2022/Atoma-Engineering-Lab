@@ -141,6 +141,12 @@ pub fn close(desk: &Desk, session: &Session, ended: &Result<String, String>) -> 
         ("model", desk.settings.model.as_str().into()),
         ("window", desk.settings.window.into()),
         ("subagents", desk.settings.subagents.into()),
+        ("adaptive", u32::from(desk.settings.adaptive).into()),
+        ("prompt_trigger", desk.trigger().into()),
+        (
+            "engineering_started",
+            u32::from(desk.session.engineering()).into(),
+        ),
         ("blind_check", u32::from(desk.settings.blind_check).into()),
         ("task", sha256(desk.task.instruction.as_bytes()).into()),
         ("answer", ended.clone().into()),

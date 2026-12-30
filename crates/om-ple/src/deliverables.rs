@@ -68,7 +68,11 @@ const FILE_TYPES: [&str; 33] = [
 /// into it. A relative name that ends an absolute one is the same file.
 pub fn named(instruction: &str, workdir: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
-    for block in blocks(instruction) {
+    let mut listed_zip = false;
+    let top = crate::delivery::inventory(instruction, |owner, _| {
+        listed_zip |= owner.to_ascii_lowercase().ends_with(".zip");
+    });
+    for block in blocks(&top) {
         for sentence in sentences(&block.text) {
             if block.asked || asks(sentence) {
                 tokens.extend(candidates(sentence));
@@ -76,7 +80,7 @@ pub fn named(instruction: &str, workdir: &str) -> Vec<String> {
         }
     }
     let archive = |t: &str| t.to_ascii_lowercase().ends_with(".zip");
-    let packed = tokens.iter().any(|t| archive(t));
+    let packed = !listed_zip && tokens.iter().any(|t| archive(t));
     let mut paths = Vec::new();
     for token in &tokens {
         let path = if token.starts_with('/') {
@@ -543,6 +547,14 @@ mod tests {
 
     #[test]
     fn what_goes_into_an_archive_is_not_asked_for_beside_it() {
+        for owner in ["out/", "pack.zip"] {
+            let task =
+                format!("## Deliverables\n\n`{owner}` holding:\n- `result.json`\n\nSave `log.md`.");
+            assert_eq!(
+                named(&task, "/app"),
+                vec![format!("/app/{owner}"), "/app/log.md".into()]
+            );
+        }
         let task = "## Deliverables\n\n`out/pack.zip` holding:\n\n- `loads.csv`\n- `sheets/`\n\nSave your log to `/app/log.md`.";
         assert_eq!(
             named(task, "/app"),

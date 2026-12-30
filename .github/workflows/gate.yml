@@ -405,6 +405,12 @@ jobs:
       - name: bench.py tests
         run: python3 -I -B scripts/ple/tests/test_bench.py
 
+      - name: PLE adversarial delivery tests
+        run: python3 -I -B scripts/ple/tests/test_delivery.py
+
+      - name: PLE release tests
+        run: python3 -I -B scripts/ple/tests/test_release.py
+
       # The classes of the document readers' tests that need no library (the
       # model reader and what a reader says of a file it cannot open among them,
       # ONE_MIND §8.4.82). Those that need one (Docx, Tables, Pdf, Dxf) are run

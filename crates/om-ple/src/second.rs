@@ -23,6 +23,7 @@
 
 use crate::coordinate::watched;
 use crate::delegate::{green, list, readable, run};
+use crate::deliverables::quoted;
 use crate::meter::Allocation;
 use crate::packet::{absolute, clip, within, Packet, Role};
 use crate::plan::Desk;
@@ -253,6 +254,45 @@ pub(crate) fn values(desk: &Desk, path: &str, bytes: &[u8]) -> Result<Leaves, St
     Ok(read.map(|(name, text)| (name, word(text.trim()))).collect())
 }
 
+fn members<'a>(desk: &'a Desk, path: &str) -> Vec<&'a str> {
+    if !path.to_ascii_lowercase().ends_with(".zip") {
+        return Vec::new();
+    }
+    crate::delivery::required(&desk.task.instruction, path)
+        .into_iter()
+        .filter(|name| name.to_ascii_lowercase().ends_with(".json"))
+        .collect()
+}
+
+/// Use the logical output name for inventory lookup in either workspace.
+fn read_values(desk: &Desk, session: &Session, path: &str, place: &str) -> Result<Leaves, String> {
+    if comparable(desk, path) {
+        let file = session.read_whole(place).map_err(|e| e.to_string())?;
+        if file.truncated {
+            return Err("too long to compare".into());
+        }
+        return values(desk, path, &file.bytes);
+    }
+    let names = members(desk, path);
+    if names.is_empty() {
+        return Err("no explicit JSON inventory".into());
+    }
+    let mut cmd = format!(
+        "python3 -I -S -c {} results {}",
+        quoted(crate::delivery::CHECK),
+        quoted(place)
+    );
+    for name in names {
+        cmd.push(' ');
+        cmd.push_str(&quoted(name));
+    }
+    let run = session.exec(&cmd, 30).map_err(|e| e.to_string())?;
+    if run.timed_out || run.truncated || run.exit_code != 0 || !run.output.starts_with('{') {
+        return Err("could not read complete ZIP results".into());
+    }
+    leaves(run.output.as_bytes())
+}
+
 /// Whether the entry has each answer worked again.
 pub fn wanted(desk: &Desk) -> bool {
     desk.settings.blind_check && !desk.deliverables.is_empty()
@@ -269,13 +309,7 @@ fn kept(desk: &Desk) -> Option<Second> {
 fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, String> {
     let mut out = Compared::default();
     for (path, theirs) in &second.files {
-        let file = session
-            .read_whole(path)
-            .map_err(|e| format!("{path}: {e}"))?;
-        if file.truncated {
-            return Err(format!("{path} is too long to compare"));
-        }
-        let mine = values(desk, path, &file.bytes).map_err(|e| format!("{path}: {e}"))?;
+        let mine = read_values(desk, session, path, path).map_err(|e| format!("{path}: {e}"))?;
         let one = compare(&mine, theirs);
         // The file's name only where it tells two apart.
         let named = |name: String| match second.files.len() {
@@ -353,7 +387,7 @@ pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, Str
     let owns: Vec<String> = desk
         .standing()
         .into_iter()
-        .filter(|p| comparable(desk, p))
+        .filter(|p| comparable(desk, p) || !members(desk, p).is_empty())
         .collect();
     let mut packet = Packet {
         scope: SECOND.to_string(),
@@ -426,8 +460,7 @@ pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, Str
     };
     for path in &packet.owns {
         let place = packet.place(path);
-        let read = session.read_whole(&place).map_err(|e| e.to_string());
-        match read.and_then(|file| values(desk, path, &file.bytes)) {
+        match read_values(desk, session, path, &place) {
             Ok(values) => drop(second.files.insert(path.clone(), values)),
             // Its finish was taken with every one of them whole.
             Err(e) if second.broke.is_none() => return Err(format!("its {path}: {e}")),
@@ -828,5 +861,39 @@ mod tests {
         assert!(why.contains("nothing to compare"), "{why}");
         assert!(stand.desk.second.lock().unwrap().is_none());
         let _ = std::fs::remove_dir_all(Packet::root_of(SECOND));
+    }
+
+    #[test]
+    fn valid_zip_with_a_wrong_motor_differs_from_blind_result() {
+        let lab =
+            crate::stand::desk("Required members of `design.zip`:\n- `result.json`\n- `basis.csv`");
+        let path = format!("{}/design.zip", lab.app());
+        let s = &lab.desk.session;
+        let write = |power: &str| {
+            let code = format!(
+                r#"import zipfile,json
+with zipfile.ZipFile('design.zip','w') as z:
+    z.writestr('result.json',json.dumps(dict(motor_kW={power})))
+    z.writestr('basis.csv','rev,C')"#
+            );
+            assert_eq!(
+                s.exec(&format!("python3 -I -c {}", quoted(&code)), 10)
+                    .unwrap()
+                    .exit_code,
+                0
+            );
+        };
+        write("5.5");
+        let mut second = Second::default();
+        second.files.insert(
+            path.clone(),
+            read_values(&lab.desk, s, &path, &path).unwrap(),
+        );
+        write("4.0");
+        let (bad, unknown) = crate::delivery::review(&lab.desk, s, &[path], true);
+        assert!(bad.is_empty() && unknown.is_empty());
+        let diff = against(&lab.desk, s, &second).unwrap();
+        assert_eq!(diff.differ.len(), 1);
+        assert_eq!(diff.differ[0].0, "result.json.motor_kW");
     }
 }

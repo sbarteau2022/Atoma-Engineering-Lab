@@ -1,0 +1,1 @@
+| 2026-12-30 | PLE dev evaluation uses the official kit through om-ple. The packed entry includes a README. The local release review checks the committed export, dev roster and harness provenance. | A partial checkpoint can be complete for a subset. The report separates measured zeros, evaluator failures and absent tasks. No dev score was obtained in the local rehearsal. |

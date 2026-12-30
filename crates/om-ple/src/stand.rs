@@ -149,6 +149,7 @@ pub fn desk(instruction: &str) -> Stand {
         deliverables: Vec::new(),
         loose: Vec::new(),
         templates: Vec::new(),
+        copies: Default::default(),
         opening: Opening::default(),
         runs: AtomicU64::new(0),
         groups: AtomicU64::new(0),

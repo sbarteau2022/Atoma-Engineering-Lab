@@ -21,6 +21,7 @@ pub mod context;
 pub mod coordinate;
 pub mod delegate;
 pub mod deliverables;
+pub mod delivery;
 pub mod documents;
 pub mod egress;
 pub mod fit;
@@ -123,6 +124,7 @@ impl Server {
                 deliverables: Vec::new(),
                 loose: Vec::new(),
                 templates: Vec::new(),
+                copies: Default::default(),
                 opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),
