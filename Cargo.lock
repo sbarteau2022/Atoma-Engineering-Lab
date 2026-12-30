@@ -3844,6 +3844,7 @@ dependencies = [
  "om-ir",
  "om-mind",
  "om-private",
+ "om-tile",
  "sha2 0.10.9",
  "surrealdb",
  "tokio",
@@ -3918,9 +3919,11 @@ dependencies = [
  "om-dag",
  "om-discover",
  "om-ir",
+ "om-mind",
  "om-sched",
  "om-server",
  "om-telemetry",
+ "om-tile",
  "om-transduce",
  "serde_json",
  "sha2 0.10.9",
@@ -4006,6 +4009,10 @@ dependencies = [
  "om-ir",
  "rusqlite",
 ]
+
+[[package]]
+name = "om-tile"
+version = "0.1.0"
 
 [[package]]
 name = "om-times"

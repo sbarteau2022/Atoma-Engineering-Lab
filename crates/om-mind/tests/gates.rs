@@ -428,16 +428,15 @@ fn the_command_mints_shows_opens_and_withdraws() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// ONE_MIND.md §3.7.25 Part 4: atoms minted with no place are in no tile.
+/// ONE_MIND.md §3.7.25 Part 4: atoms minted with no place are in no well.
 /// Minting them again with a place keeps their ids and replaces their
-/// records, `find` then reads them by tile and by touching tiles, `show`
-/// prints the tile, and the same holds after a reopen. A later mint that
-/// would put the older address back is refused and changes nothing.
+/// records, `find` then reads them by well, by cell and under a cell, `show`
+/// prints the well coordinate, and the same holds after a reopen. A later
+/// mint that would put the older address back is refused and changes nothing.
 #[test]
-fn an_unplaced_atom_is_placed_by_minting_it_again_and_found_by_its_tile() {
+fn an_unplaced_atom_is_placed_by_minting_it_again_and_found_by_its_well() {
     use om_mind::command::{parse, run, Args};
-    use om_mind::tile::middle_point;
-    use om_mind::TileWord;
+    use om_mind::tile::Well;
     let dir = scratch("place");
     let f1 = dir.join("one.txt");
     let f2 = dir.join("two.txt");
@@ -464,65 +463,71 @@ fn an_unplaced_atom_is_placed_by_minting_it_again_and_found_by_its_tile() {
 
     let first = run("mint", &mint(vec![])).unwrap();
     assert_eq!(first.len(), 2);
-    assert_eq!(find(&["--tile", "-"]), vec!["tile - atoms 0".to_string()]);
+    assert_eq!(find(&["--well", "0"]), vec!["well 0 atoms 0".to_string()]);
 
-    let place = |word: &str, pos: u64| Address {
-        tile: TileWord::parse(word).unwrap(),
-        point: middle_point(pos, 4).unwrap(),
-        phase: [0, 0],
+    // Well 0. The first atom is in the cell 6, 2 of octave -1 (cells of
+    // width 1/2); the second is two octaves down, in a cell under it.
+    let place = |p: [f64; 3]| Address {
+        well: Some(Well::encode(0, p).unwrap()),
         version: 1,
+        ..Address::UNPLACED
     };
-    let e = run("mint", &mint(vec![place("01", 0)])).unwrap_err();
+    let (a1, a2) = (place([3.25, 1.0, 0.5]), place([3.3, 1.1, 0.125]));
+    let text = |a: &Address| {
+        let w = a.well.unwrap();
+        let ((c, o, [x, y]), [r, s, t]) = (w.key(), w.residual());
+        format!("well {c} octave {o} cell {x} {y} fraction {r} {s} {t}")
+    };
+    assert!(text(&a1).starts_with("well 0 octave -1 cell 6 2 fraction 2147483648 0 0"));
+    assert!(text(&a2).starts_with("well 0 octave -3 cell 26 8 fraction "));
+    let e = run("mint", &mint(vec![a1])).unwrap_err();
     assert!(e.contains("addresses=1, files=2"), "{e}");
-    let again = run("mint", &mint(vec![place("01", 0), place("011", 3)])).unwrap();
+    let again = run("mint", &mint(vec![a1, a2])).unwrap();
     assert_eq!(first, again, "a place is not part of an atom's id");
     let (one, two) = (
         first[0].strip_prefix("atom ").unwrap(),
         first[1].strip_prefix("atom ").unwrap(),
     );
+    let (line1, line2) = (
+        format!("atom {one} {}", text(&a1)),
+        format!("atom {two} {}", text(&a2)),
+    );
 
     let opened = run("open", &args(&["--dir", &mind_dir])).unwrap();
     assert!(opened.contains(&"atoms 2".to_string()), "{opened:?}");
     let shown = run("show", &args(&["--dir", &mind_dir, "--atom", two])).unwrap();
-    assert!(shown.contains(&"tile 011".to_string()), "{shown:?}");
+    assert!(shown.contains(&text(&a2)), "{shown:?}");
     assert!(shown.iter().any(|l| l.ends_with(" version 1")), "{shown:?}");
 
+    // The whole well, the finest octave first; a cell with what is under
+    // it; a finer cell; a cell beside it; another well.
     assert_eq!(
-        find(&["--tile", "0"]),
-        vec![
-            "tile 0 atoms 2".to_string(),
-            format!("atom {one} tile 01"),
-            format!("atom {two} tile 011"),
-        ]
+        find(&["--well", "0"]),
+        vec!["well 0 atoms 2".to_string(), line2.clone(), line1.clone()]
     );
     assert_eq!(
-        find(&["--tile", "011"]),
-        vec![
-            "tile 011 atoms 1".to_string(),
-            format!("atom {two} tile 011")
-        ]
-    );
-    assert_eq!(find(&["--tile", "1"]), vec!["tile 1 atoms 0".to_string()]);
-    // `01` touches its child `011`; `0`, a crossing back, holds no atom.
-    assert_eq!(
-        find(&["--tile", "01", "--touching"]),
-        vec![
-            "tile 01 atoms 2".to_string(),
-            format!("atom {one} tile 01"),
-            format!("atom {two} tile 011"),
-        ]
+        find(&["--well", "0", "--cell", "-1:6:2"]),
+        vec!["cell 0 -1 6 2 atoms 2".to_string(), line2.clone(), line1]
     );
     assert_eq!(
-        find(&["--tile", "0", "--touching"]),
-        vec!["tile 0 atoms 1".to_string(), format!("atom {one} tile 01")]
+        find(&["--well", "0", "--cell", "-3:26:8"]),
+        vec!["cell 0 -3 26 8 atoms 1".to_string(), line2]
     );
+    assert_eq!(
+        find(&["--well", "0", "--cell", "-1:7:2"]),
+        vec!["cell 0 -1 7 2 atoms 0".to_string()]
+    );
+    assert_eq!(find(&["--well", "1"]), vec!["well 1 atoms 0".to_string()]);
     let e = run("find", &args(&["--dir", &mind_dir])).unwrap_err();
-    assert!(e.contains("--tile is required"), "{e}");
+    assert!(
+        e.contains("one of --paper, --text, --run and --well"),
+        "{e}"
+    );
 
     let e = run("mint", &mint(vec![])).unwrap_err();
     assert!(e.contains("holds a higher address version"), "{e}");
     assert!(e.contains("held=1, asked=0"), "{e}");
-    assert_eq!(find(&["--tile", "-"])[0], "tile - atoms 2");
+    assert_eq!(find(&["--well", "0"])[0], "well 0 atoms 2");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

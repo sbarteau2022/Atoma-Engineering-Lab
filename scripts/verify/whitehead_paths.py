@@ -6,26 +6,32 @@ kernel"), in a cloud analysis session, and committed as it ran. Ours; nothing co
 the classical one for Schottky-type groups (Klein 1883; Maskit, Kleinian Groups, 1988, ch. VII). Standard library
 and numpy.
 
-No atom of the mind is placed here: this is the check of the numbers `crates/om-mind/src/tile.rs` and
-`crates/om-harness-model/src/place.rs` rest on. A context path is a word of face crossings; its tile is the
-product of the faces' exact 2x2 Gaussian-integer matrices, up to sign. Everything that decides is exact (integers
-and fractions). Distances are floats, printed to 4 places, and decide nothing.
+Sections 1 to 9 are the walks: what a word of face crossings names, exactly. No rule of the build writes a walk
+today: atoms are placed in the root tile, in the chart of a well, by the rule `om-place 1`
+(`crates/om-mind/src/place.rs`), and the address is the TIT experiments' (`crates/om-tile`). Sections 10 to 12
+redo that rule in whole numbers and check what ONE_MIND says of it. A context path is a word of face crossings;
+its tile is the product of the faces' exact 2x2 Gaussian-integer matrices, up to sign. Everything that decides is
+exact (integers and fractions). Distances are floats, printed to 4 places, and decide nothing.
 
 Sections: 1 the faces: gluing, kind, and which outer half-spaces are disjoint, exact; 2 the ping-pong sets and
 the free groups they prove; 3 the same by counting, reduced words to length 9; 4 two faces as a one-way alphabet,
 all 24, counted to 16 crossings; 5 three faces: the first two paths that collide; 6 how far apart two paths land,
 by their distance in the tree; 7 tiles of two paths that touch although the paths are not parent and child;
-8 the size of the matrix entries per crossing; 9 the middle of a tile: its corner balls, its faces, and the ball
-about the hub that the places of `tile.rs` lie in, exact; 10 the chance that two papers or two runs are given one
-tile when 64 crossings name each.
+8 the size of the matrix entries per crossing; 9 the middle of a tile: its corner balls, its faces and its edges,
+exact; 10 the rule om-place 1 redone: the address of a span against the exact point, the cells it lies under, and
+that distinct spans have distinct addresses; 11 distance in one chart: the formula against the hyperboloid, what
+it is for two spans of one line, and that the well probe's score ranks by it; what a 64-bit float keeps of an
+address; 12 the paper library placed: papers, cells, the longest text, and the chance that two names are given
+one cell.
 
 Reads whitehead_cell.json (the eight face matrices, written by whitehead_cell.py): the first argument, or
 evidence/d2-attention/linux-x86_64/whitehead_cell.json. Writes whitehead_paths.json beside it, or into the
-folder given as the second argument.
+folder given as the second argument. Reads the paper library's manifest (ids and byte counts; no text): the third
+argument, or evidence/mint/corpus/manifest.txt.
 
 Run:  python3 scripts/verify/whitehead_paths.py > evidence/d2-attention/linux-x86_64/whitehead_paths.txt
 """
-import hashlib, itertools, json, math, os, sys, time
+import hashlib, itertools, json, math, os, random, sys, time
 from collections import Counter
 from fractions import Fraction as Fr
 import numpy as np
@@ -33,6 +39,7 @@ import numpy as np
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CELL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(_HERE, '..', '..', 'evidence', 'd2-attention', 'linux-x86_64', 'whitehead_cell.json')
 OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(os.path.abspath(CELL))
+MANIFEST = sys.argv[3] if len(sys.argv) > 3 else os.path.join(_HERE, '..', '..', 'evidence', 'mint', 'corpus', 'manifest.txt')
 T0 = time.time()
 _raw = open(CELL, 'rb').read()
 print(f"python {sys.version.split()[0]}, numpy {np.__version__}")
@@ -289,7 +296,7 @@ for lab, v in sorted(g8.items()):
 OUT['entry_bits_per_crossing'] = {lab: [min(v), max(v)] for lab, v in g8.items()}
 OUT['entry_bound_bits_per_crossing'] = math.log2(frob)
 
-print("\n9. THE MIDDLE OF A TILE: CORNER BALLS, FACES, AND THE BALL ABOUT THE HUB THAT HOLDS THE PLACES, EXACT")
+print("\n9. THE MIDDLE OF A TILE: CORNER BALLS, FACES AND EDGES, EXACT")
 # A corner ball is a horoball: at infinity { t >= h }, at a finite corner p the ball of Euclidean diameter D[p]
 # that touches the plane t = 0 at p. Two of them touch when |p-q|^2 = D[p] D[q] (finite, finite) or D[p] = h.
 EDGES = [(u, v) for u in range(6) for v in range(u+1, 6) if [u, v] not in DAT['opposite'] and [v, u] not in DAT['opposite']]
@@ -337,44 +344,165 @@ CH2 = sorted(set(edge_cosh2(u, v) for u, v in EDGES))
 print(f"   hub to each corner ball: exp(2d) in {[str(x) for x in E2D]} (d = {math.log(float(E2D[0]))/2:.6f})")
 print(f"   hub to each face: sinh(d)^2 in {[str(x) for x in SH2]} (d = {math.asinh(math.sqrt(float(SH2[0]))):.6f})")
 print(f"   hub to each of the {len(EDGES)} points where two corner balls touch: cosh(d)^2 in {[str(x) for x in CH2]}"
-      f" (d = {math.acosh(math.sqrt(float(CH2[-1]))):.6f}); tile.rs reads x0*x0 <= {CH2[-1]} as 'in the middle'")
-# The places of tile.rs: ball coordinate u about the hub, |u| < U. A ball about the hub of radius d has
-# exp(d) = (1+U)/(1-U) and sinh(d) = 2U/(1-U^2). It is inside the tile when it reaches no face, and inside the
-# middle when it also reaches no corner ball: true in every direction, so no frame has to be fixed for it.
-U = Fr(1, 6)
-e2d = ((1+U)/(1-U))**2; sh2 = (2*U/(1-U*U))**2; x0 = (1+U*U)/(1-U*U)
-ok_ball, ok_face = e2d < E2D[0], sh2 < SH2[0]
-print(f"   the ball |u| <= {U}: exp(2d) = {e2d} < {E2D[0]}: {ok_ball}; sinh(d)^2 = {sh2} < {SH2[0]}: {ok_face}; "
-      f"its x0 is at most {x0} = {float(x0):.6f}")
-assert ok_ball and ok_face
-umax = (math.sqrt(float(E2D[0])) - 1) / (math.sqrt(float(E2D[0])) + 1)
-print(f"   the largest such ball has |u| = {umax:.6f} (the corner balls end it, before the faces); 1/6 = {float(U):.6f}")
-# The rounding of tile.rs, redone here in whole numbers for a few counts: x0 and x1 of place pos of n, in Q32.31.
-def q31(num, den): return (2*(num << 31) + den) // (2*den)
-def place(pos, n):
-    a = 2*pos + 1 - n; m = 6*n; den = m*m - a*a
-    return q31(m*m + a*a, den), q31(2*a*m, den)
-worst = 0
-for n in (1, 2, 3, 7, 100, 4099, 1 << 20, (1 << 32) - 1, 1 << 32):
-    for pos in sorted(p for p in {0, 1, n//3, n//2, n-2, n-1} if 0 <= p < n):
-        X0, X1 = place(pos, n)
-        worst = max(worst, abs(X0*X0 - X1*X1 - (1 << 62)))
-        assert X0*35 <= 37*(1 << 31) + 35 and X0*X0 <= 2 << 62
-        assert X0 >= 1 << 31 and abs(X0*X0 - X1*X1 - (1 << 62)) <= 4*(X0 + abs(X1)) + (1 << 22)     # record.rs's tolerance
-print(f"   places redone in whole numbers: every x0 at most one unit past {x0}, and |x0^2 - x1^2 - 1| at most "
-      f"{worst} / 2^62 = {worst / 2**62:.3e}, inside the tolerance record.rs holds a point to")
+      f" (d = {math.acosh(math.sqrt(float(CH2[-1]))):.6f})")
 OUT['middle'] = dict(ball_exp2d=[str(x) for x in E2D], face_sinh2=[str(x) for x in SH2], edge_cosh2=[str(x) for x in CH2],
-                     u=str(U), u_exp2d=str(e2d), u_sinh2=str(sh2), u_x0=str(x0), u_max=umax, lorentz_defect=worst)
+                     ball_height_at_infinity=str(DIAM[INF]))
 
-print("\n10. TWO PAPERS, OR TWO RUNS, ON ONE TILE: 64 CROSSINGS NAME EACH (place.rs)")
-# The 64 crossings are the first 64 bits of a SHA-256. Taking those bits as uniform, the chance that some two of
-# n names agree is 1 - prod(1 - k/2^64), k < n; printed with the bound n(n-1)/2^65 beside it.
-NAMES = {}
-for n in (498, 10**4, 10**6, 10**9):
-    p = -math.expm1(sum(math.log1p(-k / 2.0**64) for k in range(n))) if n <= 10**6 else -math.expm1(-n*(n-1) / 2.0**65)
+# The paper library's manifest, read once: `text ID SHA256 BYTES LINES LICENCE URL` a line. Sections 11 and 12 use it.
+_man = open(MANIFEST, 'rb').read()
+rows = [l.split(' ') for l in _man.decode().splitlines() if l.startswith('text ')]
+LONGEST = max(int(r[3]) for r in rows)
+
+print("\n10. THE RULE om-place 1 (crates/om-mind/src/place.rs), REDONE IN WHOLE NUMBERS")
+# The same arithmetic as place.rs, line for line. A span start..end of a line of `of` units, the line lying in
+# the unit cell (x, y) of octave 0: k is the least k >= 1 with (end-start) 2^k >= 2 of; the octave is -k.
+ALONG, ACROSS, MAX_LINE = 18, 36, 1 << 24
+def line_of(digest):
+    bits = int.from_bytes(digest[:8], 'big')
+    return bits >> (64 - ALONG), (bits >> (64 - ALONG - ACROSS)) & ((1 << ACROSS) - 1)
+def paper_line(paper): return line_of(hashlib.sha256(b"om-place 1 paper\n" + paper.encode()).digest())
+def over_span(x, y, start, end, of):
+    assert 0 <= start < end <= of <= MAX_LINE
+    ln, two = end - start, 2*of
+    k = 1
+    while (ln << k) < two: k += 1
+    along = (start + end) << k
+    return (-k, ((x << k) + along // two, (y << k) + (1 << (k-1))),
+            (((along % two) << 32) // two, 0, (((ln << k) - two) << 32) // two))
+def decode(w):                          # om-tile's decode, in fractions: what the stored integers say, exactly
+    o, cell, res = w; unit = Fr(2)**o
+    return ((cell[0] + Fr(res[0], 1 << 32))*unit, (cell[1] + Fr(res[1], 1 << 32))*unit, (1 + Fr(res[2], 1 << 32))*unit)
+def exact(x, y, start, end, of):        # the point the rule means: over the middle, at the half length
+    return (x + Fr(start + end, 2*of), y + Fr(1, 2), Fr(end - start, 2*of))
+RNG = random.Random(20261230)
+def spans(n):
+    yield from [(0, 1, 1), (0, 1, 2), (1, 2, 3), (0, 77, 77), (5, 6, MAX_LINE), (0, MAX_LINE, MAX_LINE),
+                (MAX_LINE-1, MAX_LINE, MAX_LINE), (0, MAX_LINE-1, MAX_LINE), (1, MAX_LINE, MAX_LINE)]
+    for _ in range(n):
+        of = RNG.choice([RNG.randint(1, 64), RNG.randint(1, 4096), RNG.randint(1, 1 << 20), RNG.randint(1, MAX_LINE)])
+        a = RNG.randrange(of); b = RNG.randint(a + 1, min(of, a + RNG.choice([1, 8, 200, of])))
+        yield a, b, of
+checked = 0; worst_x = worst_h = Fr(0); octs = Counter()
+for a, b, of in spans(200000):
+    x, y = RNG.randrange(1 << (ALONG + 1)), 2*RNG.randrange(1 << ACROSS)
+    w = over_span(x, y, a, b, of); o, cell, res = w; k = -o
+    P, D = exact(x, y, a, b, of), decode(w)
+    assert all(0 <= r < 1 << 32 for r in res) and 1 <= k <= 25
+    assert Fr(2)**o <= P[2] < Fr(2)**(o+1)                                  # the octave is the height's
+    assert 0 <= P[0] - D[0] < Fr(2)**o / (1 << 32) and D[1] == P[1] and 0 <= P[2] - D[2] < Fr(2)**o / (1 << 32)
+    assert (cell[0] >> k, cell[1] >> k) == (x, y)                           # under the line's cell of octave 0
+    assert (cell[0] >> (k+1), cell[1] >> (k+1)) == (x >> 1, y >> 1)         # and under the cell of octave 1 over it
+    worst_x = max(worst_x, (P[0] - D[0]) / P[2]); worst_h = max(worst_h, (P[2] - D[2]) / P[2])
+    octs[o] += 1; checked += 1
+print(f"   {checked} spans (lines of 1 to {MAX_LINE} units): the octave is the octave of the half length, the cell is under")
+print(f"   the line's cell and the cell over it, and the stored point is the exact one floored: it is short of the")
+print(f"   middle by at most {float(worst_x):.3e} of the span's half length, and of the half length by {float(worst_h):.3e} of it")
+print(f"   octaves met: {min(octs)} to {max(octs)} (a whole line is at -1; one unit of {MAX_LINE} is at {over_span(0, 0, 5, 6, MAX_LINE)[0]})")
+# Distinct spans, distinct addresses. Two middles differ by at least 1/(2 of) and two half lengths too, and a
+# cell of octave -k is 2^-k wide with 2^32 places, so the floors differ whenever 2 of <= 2^32: of <= 2^24 holds it.
+total = 0
+for of in list(range(1, 65)) + [1000]:
+    seen = {over_span(3, 8, a, b, of) for a in range(of) for b in range(a + 1, of + 1)}
+    assert len(seen) == of*(of + 1)//2; total += len(seen)
+near = 0
+for _ in range(20000):
+    a = RNG.randrange(MAX_LINE - 3); b = RNG.randint(a + 1, MAX_LINE - 2)
+    four = {over_span(3, 8, *sp, MAX_LINE) for sp in [(a, b), (a + 1, b + 1), (a, b + 1), (a + 1, b + 1 if b == a + 1 else b)]}
+    assert len(four) == len({(a, b), (a + 1, b + 1), (a, b + 1), (a + 1, b + 1 if b == a + 1 else b)}); near += 1
+print(f"   every span of every line of 1 to 64 units and of 1000 units: {total} spans, {total} addresses;")
+print(f"   {near} spans of a line of {MAX_LINE} units and the spans one unit off them: all distinct")
+OUT['place'] = dict(spans_checked=checked, worst_middle_error_of_half_length=float(worst_x),
+                    worst_height_error_of_half_length=float(worst_h), octaves=[min(octs), max(octs)],
+                    exhaustive_spans=total, near_spans=near)
+
+print("\n11. DISTANCE IN ONE CHART, AND WHAT THE WELL PROBE RANKS BY")
+# Upper half space (x, y, h) to the hyperboloid: X0 = (x^2+y^2+h^2+1)/(2h), X1 = x/h, X2 = y/h,
+# X3 = (x^2+y^2+h^2-1)/(2h), with -X0^2+X1^2+X2^2+X3^2 = -1 and cosh d = X0 Y0 - X1 Y1 - X2 Y2 - X3 Y3.
+def hyp(p):
+    x, y, h = p; n = x*x + y*y + h*h
+    return ((n + 1)/(2*h), x/h, y/h, (n - 1)/(2*h))
+def cosh_chart(p, q): return 1 + ((p[0]-q[0])**2 + (p[1]-q[1])**2 + (p[2]-q[2])**2) / (2*p[2]*q[2])
+def rnd(): return (Fr(RNG.randint(-10**6, 10**6), RNG.randint(1, 10**4)), Fr(RNG.randint(-10**6, 10**6), RNG.randint(1, 10**4)),
+                   Fr(RNG.randint(1, 10**6), RNG.randint(1, 10**6)))
+same = 0
+for _ in range(5000):
+    p, q = rnd(), rnd(); X, Y = hyp(p), hyp(q)
+    assert -X[0]**2 + X[1]**2 + X[2]**2 + X[3]**2 == -1
+    assert cosh_chart(p, q) == X[0]*Y[0] - X[1]*Y[1] - X[2]*Y[2] - X[3]*Y[3]; same += 1
+print(f"   cosh d = 1 + (dx^2 + dy^2 + dh^2) / (2 h1 h2) equals the hyperboloid's product, exactly, on {same} pairs of")
+print("   rational points; on one vertical line it is cosh(ln(h1/h2)):",
+      all(cosh_chart((0, 0, Fr(a)), (0, 0, Fr(b))) == (Fr(a, b) + Fr(b, a))/2 for a in range(1, 30) for b in range(1, 30)))
+# Two spans of one line, by middle m and half length r: cosh d = 1 + ((m1-m2)^2 + (r1-r2)^2) / (2 r1 r2).
+def span_cosh(s1, s2, of):
+    return cosh_chart(exact(0, 0, *s1, of), exact(0, 0, *s2, of))
+REL = {}
+for name, s1, s2 in [("a span and itself", (1200, 1300), (1200, 1300)),
+                     ("a span and its first half", (1200, 1300), (1200, 1250)),
+                     ("a span and its middle half", (1200, 1300), (1225, 1275)),
+                     ("a span and the next one of its length", (1200, 1300), (1300, 1400)),
+                     ("a span and the one two further on", (1200, 1300), (1400, 1500)),
+                     ("a span and the one ten further on", (1200, 1300), (2200, 2300)),
+                     ("a span and a span of twice its length that starts with it", (1200, 1300), (1200, 1400)),
+                     ("a span of 100 and the whole line of 4000 it starts", (0, 100), (0, 4000))]:
+    c = span_cosh(s1, s2, 4000)
+    # the same relation in another line and place: shifted by 7 units and stretched 3 times, in a line of 50000
+    t = lambda sp: (3*sp[0] + 7, 3*sp[1] + 7)
+    assert span_cosh(t(s1), t(s2), 50000) == c
+    REL[name] = c
+    print(f"   {name}: cosh d = {c} (d = {math.acosh(float(c)):.4f})")
+print("   each is the same after the line is shifted and stretched: True (asserted above)")
+print("   j spans of one length apart: cosh d = 1 + 2 j^2:", all(span_cosh((0, 10), (10*j, 10*j + 10), 1000) == 1 + 2*j*j for j in range(1, 60)))
+print(f"   the whole abstract and the whole full text of one paper: cosh d = {cosh_chart(exact(0, 0, 0, 5, 5), exact(1, 0, 0, 9, 9))}")
+# The well probe's score (om-reuse, well_probe.rs): score(q, p) = |q - p|^2 / p_h. For one query q it is
+# 2 q_h (cosh d - 1), so it ranks a bank as the distance does.
+rank = 0
+for _ in range(300):
+    q = rnd(); bank = [rnd() for _ in range(40)]
+    by_score = sorted(range(40), key=lambda i: (sum((q[j]-bank[i][j])**2 for j in range(3)) / bank[i][2], i))
+    by_dist = sorted(range(40), key=lambda i: (cosh_chart(q, bank[i]), i))
+    assert by_score == by_dist
+    assert all(sum((q[j]-b[j])**2 for j in range(3)) / b[2] == 2*q[2]*(cosh_chart(q, b) - 1) for b in bank); rank += 1
+print(f"   the probe's score |q - p|^2 / p_h is 2 q_h (cosh d - 1) and orders a bank as the distance does: {rank} queries of 40 points")
+# What a 64-bit float keeps. om-tile's decode is (cell + fraction) * unit in binary64; the probe reads that.
+def decode64(w):
+    o, cell, res = w; unit = 2.0**o
+    return ((float(cell[0]) + res[0] / 4294967296.0) * unit, (float(cell[1]) + res[1] / 4294967296.0) * unit, (1.0 + res[2] / 4294967296.0) * unit)
+def loss(x, y, of, ln, n=4000):
+    worst = Fr(0)
+    for _ in range(n):
+        a = RNG.randrange(of - ln + 1); w = over_span(x, y, a, a + ln, of)
+        D, F = decode(w), decode64(w)
+        assert Fr(F[1]) == D[1]
+        worst = max(worst, abs(Fr(F[0]) - D[0]) / D[2], abs(Fr(F[2]) - D[2]) / D[2])
+    return float(worst)
+# Lines whose length is no power of two, so that the middles are no binary fractions; the farthest line a name can
+# be given, and the same spans read from their line's own cell (the line's cell taken off in whole numbers first).
+FAR_X, FAR_Y, ODD = (1 << (ALONG + 1)) - 1, 2*((1 << ACROSS) - 1), MAX_LINE - 1
+LOSS = {f"one unit of a line of {ODD}, the farthest line": loss(FAR_X, FAR_Y, ODD, 1),
+        f"100 bytes of the library's longest text ({LONGEST} bytes), the farthest line": loss(FAR_X, FAR_Y, LONGEST, 100),
+        f"one unit of a line of {ODD}, read from its line's own cell": loss(0, 0, ODD, 1)}
+for name, v in LOSS.items(): print(f"   float decode, {name}: off by at most {v:.3e} of the span's half length")
+OUT['chart'] = dict(formula_pairs=same, relations={k: str(v) for k, v in REL.items()}, score_queries=rank, float_loss=LOSS)
+
+print("\n12. THE PAPER LIBRARY PLACED, AND TWO NAMES IN ONE CELL")
+papers = sorted({r[1].rsplit('/', 1)[0] for r in rows}); parts = Counter(r[1].rsplit('/', 1)[1] for r in rows)
+cells = {paper_line(p) for p in papers}; longest = LONGEST
+print(f"   manifest: {len(_man)} bytes, sha256 {hashlib.sha256(_man).hexdigest()}")
+print(f"   texts {len(rows)} ({dict(sorted(parts.items()))}), papers {len(papers)}, paper cells {len(cells)}: every paper in a cell of its own: {len(cells) == len(papers)}")
+print(f"   longest text {longest} bytes, within the rule's {MAX_LINE}: {longest <= MAX_LINE}; a quote of 100 bytes in it is at octave {over_span(0, 0, 0, 100, longest)[0]}")
+assert set(parts) <= {'abstract', 'full'}
+# A name is ALONG + ACROSS = 54 bits of a SHA-256. Taking them as uniform, the chance that some two of n names
+# are given one cell is 1 - prod(1 - k/2^54), k < n; the bound n(n-1)/2^55 beside it.
+BITS = ALONG + ACROSS; NAMES = {}
+for n in (len(papers), 10**4, 10**6, 10**8, 10**9):
+    lam = n*(n-1) / 2.0**(BITS + 1)
+    p = -math.expm1(sum(math.log1p(-k / 2.0**BITS) for k in range(n))) if n <= 10**6 else -math.expm1(-lam)
     NAMES[n] = p
-    print(f"   n = {n:>10}: chance of any two on one tile {p:.3e} (bound {n*(n-1) / 2.0**65:.3e})")
-OUT['one_tile_chance'] = {str(n): p for n, p in NAMES.items()}
+    print(f"   n = {n:>10}: chance that some two share a cell {p:.3e} (pairs expected {lam:.3e})")
+print(f"   half the names' worth: the chance passes 1/2 near n = {math.sqrt(2*math.log(2)*2.0**BITS):.3e}")
+OUT['library'] = dict(texts=len(rows), papers=len(papers), paper_cells=len(cells), longest_text_bytes=longest,
+                      manifest_sha256=hashlib.sha256(_man).hexdigest(), name_bits=BITS,
+                      one_cell_chance={str(n): p for n, p in NAMES.items()})
 
 RESULT = os.path.join(OUT_DIR, 'whitehead_paths.json')
 json.dump(OUT, open(RESULT, 'w'), indent=1, sort_keys=True)

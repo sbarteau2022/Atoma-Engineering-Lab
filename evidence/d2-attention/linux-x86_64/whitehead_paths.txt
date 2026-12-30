@@ -70,20 +70,49 @@ input whitehead_cell.json: 1420 bytes, sha256 96c02a9d3e9f9e759e994a5ce19ac9f0c2
       same set, lox+lox: largest entry after 16 crossings is 12.38 to 12.66 bits (0.774 to 0.791 bits per crossing)
       same set, par+par: largest entry after 16 crossings is 12.60 to 12.66 bits (0.787 to 0.791 bits per crossing)
 
-9. THE MIDDLE OF A TILE: CORNER BALLS, FACES, AND THE BALL ABOUT THE HUB THAT HOLDS THE PLACES, EXACT
+9. THE MIDDLE OF A TILE: CORNER BALLS, FACES AND EDGES, EXACT
    edges of the tile: 12; corner balls: height 1 at infinity, diameters {'(1+i)/2': '1/2', '1+i': '1', '0': '1', 'i': '1', '1': '1'}
    the balls of the two corners of every edge touch: True ; the balls of opposite corners are apart: True
    hub to each corner ball: exp(2d) in ['2'] (d = 0.346574)
    hub to each face: sinh(d)^2 in ['1/2'] (d = 0.658479)
-   hub to each of the 12 points where two corner balls touch: cosh(d)^2 in ['2'] (d = 0.881374); tile.rs reads x0*x0 <= 2 as 'in the middle'
-   the ball |u| <= 1/6: exp(2d) = 49/25 < 2: True; sinh(d)^2 = 144/1225 < 1/2: True; its x0 is at most 37/35 = 1.057143
-   the largest such ball has |u| = 0.171573 (the corner balls end it, before the faces); 1/6 = 0.166667
-   places redone in whole numbers: every x0 at most one unit past 37/35, and |x0^2 - x1^2 - 1| at most 2142407221 / 2^62 = 4.646e-10, inside the tolerance record.rs holds a point to
+   hub to each of the 12 points where two corner balls touch: cosh(d)^2 in ['2'] (d = 0.881374)
 
-10. TWO PAPERS, OR TWO RUNS, ON ONE TILE: 64 CROSSINGS NAME EACH (place.rs)
-   n =        498: chance of any two on one tile 6.709e-15 (bound 6.709e-15)
-   n =      10000: chance of any two on one tile 2.710e-12 (bound 2.710e-12)
-   n =    1000000: chance of any two on one tile 2.711e-08 (bound 2.711e-08)
-   n = 1000000000: chance of any two on one tile 2.674e-02 (bound 2.711e-02)
+10. THE RULE om-place 1 (crates/om-mind/src/place.rs), REDONE IN WHOLE NUMBERS
+   200009 spans (lines of 1 to 16777216 units): the octave is the octave of the half length, the cell is under
+   the line's cell and the cell over it, and the stored point is the exact one floored: it is short of the
+   middle by at most 2.322e-10 of the span's half length, and of the half length by 2.317e-10 of it
+   octaves met: -25 to -1 (a whole line is at -1; one unit of 16777216 is at -25)
+   every span of every line of 1 to 64 units and of 1000 units: 546260 spans, 546260 addresses;
+   20000 spans of a line of 16777216 units and the spans one unit off them: all distinct
 
-wrote whitehead_paths.json; 7.8 s
+11. DISTANCE IN ONE CHART, AND WHAT THE WELL PROBE RANKS BY
+   cosh d = 1 + (dx^2 + dy^2 + dh^2) / (2 h1 h2) equals the hyperboloid's product, exactly, on 5000 pairs of
+   rational points; on one vertical line it is cosh(ln(h1/h2)): True
+   a span and itself: cosh d = 1 (d = 0.0000)
+   a span and its first half: cosh d = 3/2 (d = 0.9624)
+   a span and its middle half: cosh d = 5/4 (d = 0.6931)
+   a span and the next one of its length: cosh d = 3 (d = 1.7627)
+   a span and the one two further on: cosh d = 9 (d = 2.8873)
+   a span and the one ten further on: cosh d = 201 (d = 5.9964)
+   a span and a span of twice its length that starts with it: cosh d = 3/2 (d = 0.9624)
+   a span of 100 and the whole line of 4000 it starts: cosh d = 1561/40 (d = 4.3572)
+   each is the same after the line is shifted and stretched: True (asserted above)
+   j spans of one length apart: cosh d = 1 + 2 j^2: True
+   the whole abstract and the whole full text of one paper: cosh d = 3
+   the probe's score |q - p|^2 / p_h is 2 q_h (cosh d - 1) and orders a bank as the distance does: 300 queries of 40 points
+   float decode, one unit of a line of 16777215, the farthest line: off by at most 9.765e-04 of the span's half length
+   float decode, 100 bytes of the library's longest text (692331 bytes), the farthest line: off by at most 4.030e-07 of the span's half length
+   float decode, one unit of a line of 16777215, read from its line's own cell: off by at most 1.863e-09 of the span's half length
+
+12. THE PAPER LIBRARY PLACED, AND TWO NAMES IN ONE CELL
+   manifest: 166013 bytes, sha256 1a7dbd15f64e52dea8abf77df96dd8c350b8fc96866dccde363932374f876c06
+   texts 768 ({'abstract': 498, 'full': 270}), papers 498, paper cells 498: every paper in a cell of its own: True
+   longest text 692331 bytes, within the rule's 16777216: True; a quote of 100 bytes in it is at octave -14
+   n =        498: chance that some two share a cell 6.870e-12 (pairs expected 6.870e-12)
+   n =      10000: chance that some two share a cell 2.775e-09 (pairs expected 2.775e-09)
+   n =    1000000: chance that some two share a cell 2.776e-05 (pairs expected 2.776e-05)
+   n =  100000000: chance that some two share a cell 2.424e-01 (pairs expected 2.776e-01)
+   n = 1000000000: chance that some two share a cell 1.000e+00 (pairs expected 2.776e+01)
+   half the names' worth: the chance passes 1/2 near n = 1.580e+08
+
+wrote whitehead_paths.json; 15.3 s

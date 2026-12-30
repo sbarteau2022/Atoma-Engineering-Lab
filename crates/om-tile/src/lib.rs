@@ -1,6 +1,16 @@
 //! Provenance: written in this repository for the offline TIT experiments (ONE_MIND.md §8.4.52).
 //! Local coordinates for memory tiles. The caller supplies the face path and
 //! chart. Face words identify walks, not canonical equivalence classes.
+//!
+//! Moved here from `om-reuse` (`memory_tile.rs`) on 2026-12-30, packet CITE-1
+//! (ONE_MIND.md §3.7.25 Part 4), so that the store (`om-mind`) places a
+//! minted atom at one of these addresses and the well probe of `om-reuse`
+//! reads the same codec: one address format in the repository. It is a crate
+//! of its own because the store's math is certified integer only and the
+//! chart functions here take and give `f64`. Added with the move, and nothing
+//! else changed: `Copy` and `Hash` on [`Local`] and [`Well`], and
+//! [`Well::from_parts`], which builds a well coordinate from its integers so
+//! that the store's placement rule uses no float.
 const UNIT: f64 = 4294967296.0;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
@@ -51,7 +61,7 @@ pub struct Address {
     pub local: Local,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Local {
     Middle([i32; 3]),
     Well(Well),
@@ -76,7 +86,7 @@ impl Local {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Well {
     corner: u8,
     octave: i32,
@@ -113,6 +123,24 @@ impl Well {
             cell,
             residual,
         })
+    }
+    /// The same coordinate from its integers: the corner, the octave, the
+    /// two cells and the three fractions in units of 2^-32, as [`Well::key`]
+    /// and [`Well::residual`] give them. `None` for what
+    /// [`Address::from_bytes`] does not read: a corner past the sixth, an
+    /// octave no normal height has, a cell so far out that its coordinate is
+    /// not finite.
+    pub fn from_parts(corner: u8, octave: i32, cell: [i64; 2], residual: [u32; 3]) -> Option<Self> {
+        if corner >= 6 || !(-1022..=1023).contains(&octave) {
+            return None;
+        }
+        let well = Self {
+            corner,
+            octave,
+            cell,
+            residual,
+        };
+        well.decode().iter().all(|x| x.is_finite()).then_some(well)
     }
     pub fn decode(&self) -> [f64; 3] {
         let unit = f64::from_bits(((self.octave + 1023) as u64) << 52);
@@ -240,6 +268,30 @@ impl Address {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_well_from_its_integers_is_the_well_the_chart_encodes() {
+        // Added with `Well::from_parts` (2026-12-30).
+        for (corner, p) in [
+            (0, [3.25, -0.5, 0.5]),
+            (5, [-4.2, 2.1, 0.125]),
+            (2, [1e6, 7.75, 3.]),
+        ] {
+            let w = Well::encode(corner, p).unwrap();
+            let (c, octave, cell) = w.key();
+            assert_eq!(Well::from_parts(c, octave, cell, w.residual()), Some(w));
+        }
+        assert!(Well::from_parts(6, 0, [0, 0], [0; 3]).is_none());
+        assert!(Well::from_parts(0, 1024, [0, 0], [0; 3]).is_none());
+        assert!(Well::from_parts(0, -1023, [0, 0], [0; 3]).is_none());
+        // What the bytes keep is what the integers gave.
+        let w = Well::from_parts(1, -3, [-9, 40], [1, 2, u32::MAX]).unwrap();
+        let a = Address {
+            tile: TileWord::default(),
+            local: Local::Well(w),
+        };
+        assert_eq!(Address::from_bytes(&a.to_bytes().unwrap()), Some(a));
+    }
 
     #[test]
     fn persisted_addresses_reject_truncation_and_aliases() {

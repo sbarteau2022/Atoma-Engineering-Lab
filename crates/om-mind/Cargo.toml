@@ -24,6 +24,8 @@ fault-hooks = []
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-private = { path = "../om-private", optional = true }
+# The tile address an atom is placed at (packet CITE-1): the TIT experiments' codec. Only its integer side is used here.
+om-tile = { path = "../om-tile" }
 sha2 = "0.10.9"
 surrealdb = { version = "=4.1.2", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt", "time"], optional = true }

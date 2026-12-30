@@ -1,115 +1,211 @@
-//! Where a minted atom is placed: its tile and its point in the tile.
+//! Where a minted atom is placed: a well of the root tile, and the octave,
+//! cell and place in the cell that the span it was read from gives it.
 //!
 //! Provenance: written in this repository (packet CITE-1, 2026-12-30; design
 //! ONE_MIND.md §3.7.25 Part 4, on the owner's word of 2026-12-29: "Use the
-//! white head address and the tile lookups"). No source file is carried.
+//! white head address and the tile lookups done in the tit experiment
+//! system"). The address is the TIT experiments' (crate `om-tile`); the rule
+//! that fills it is written here, in integers. No source file is carried.
 //!
-//! The rule, `om-place 1`. An atom is placed by what it was read from, its
-//! context, and nothing is fitted:
+//! The rule, `om-place 1`. An atom is placed by what it was read from, and
+//! nothing is fitted:
 //!
-//! - a statement that rests on a quote of a text of the paper library goes
-//!   to the tile of that text: crossing 0, then 64 crossings that name the
-//!   paper (the first 64 bits of the SHA-256 of `om-place 1 paper`, a line
-//!   feed and the paper's id), then one crossing for the part of the paper
-//!   (0 its abstract, 1 its full text). So the two texts of one paper are in
-//!   the two tiles a crossing further from the paper's tile, and every atom
-//!   of a paper is under the paper's word;
-//! - an atom of a run's own work goes to the tile of the run: crossing 1,
-//!   then the first 64 bits of the run's digest.
+//! - *The tile.* The walk is empty: every atom is in the root tile, as every
+//!   memory of the TIT experiments is. The codec leaves the face gluings to
+//!   its caller and a walk is not a canonical name of a tile, so no rule of
+//!   this build writes one.
+//! - *The well.* A statement that rests on a quote of a text of the paper
+//!   library is in well [`READING`]; an atom of a run's own work is in well
+//!   [`WORK`]. The other four wells are empty.
+//! - *The point.* A well's chart is the upper half space over a sheet, with
+//!   the well's corner at infinity: sheet coordinates x and y, and a height
+//!   h. What an atom was read from is a span of a line: the bytes of its
+//!   quote among the bytes of the text, or the turn it was first read from
+//!   among the turns up to the finish. With the line laid along x over one
+//!   unit, a span from `a` to `b` is the point over its middle at the height
+//!   of its half length: x = (a + b) / 2, h = (b - a) / 2. A span of the
+//!   whole line is at height 1/2; a short quote is low over its own words.
+//! - *The line.* Where a line lies in the sheet is bits of a hash and says
+//!   nothing: the first [`ALONG_BITS`] bits give `px` and the next
+//!   [`ACROSS_BITS`] give `py` (for a paper, of the SHA-256 of
+//!   `om-place 1 paper`, a line feed and the paper's id; for a run, of the
+//!   run's digest). The abstract of a paper lies from x = 2 px to 2 px + 1
+//!   and its full text from 2 px + 1 to 2 px + 2, both at y = 2 py + 1/2; a
+//!   run lies from x = 2 px to 2 px + 1 at the same y.
 //!
-//! Inside the tile an atom is at the place its context gives it on one line
-//! through the middle ([`crate::tile::middle_point`]): for a statement, the
-//! byte its quote starts at among the bytes of the text; for an atom of work,
-//! the first turn it was read from among the turns to the finish. Atoms read
-//! from neighbouring places are neighbours on the line.
+//! So, in the codec's cells (octave `o` has cells of width 2^o): a paper is
+//! the cell of octave 1 at (px, py), its two texts are the two cells of
+//! octave 0 under it, a run is one cell of octave 0, and every atom is in a
+//! finer cell under the cell of its text or run ([`paper_cell`],
+//! [`text_cell`], [`run_cell`]; `MindView::atoms_under`).
 //!
-//! What the tile says and does not say. The crossings that name a paper or a
-//! run are bits of a hash: two papers whose words share some of them share
-//! them by chance, and nothing is to be read from that. A lookup is by a
-//! whole part of the path: every placed atom from a text of the library
-//! (word `0`), a paper, a text, every atom of work (word `1`), a run. Two
-//! papers get one word only if 64 bits of their hashes agree. The rule reads
-//! the atom's own run and source, so a second enrolment of a run gives the
-//! same addresses, and an atom that was minted unplaced is placed by
-//! enrolling its run again: its id does not change, and its address version
-//! goes from 0 to 1.
+//! What nearness says and does not say. In one chart the distance `d` of
+//! two points is given by cosh d = 1 + (dx² + dy² + dh²) / (2 h₁ h₂). For
+//! two spans of one line that is 1 + ((m₁ - m₂)² + (r₁ - r₂)²) / (2 r₁ r₂)
+//! with middles m and half lengths r: it does not change when the line is
+//! shifted or stretched, it is 0 only for the same span, and it grows as the
+//! spans move apart or differ in size. So the nearest atoms to a statement
+//! are the statements whose quotes cover nearly the same words, which is
+//! what the well lookup of the TIT experiments ranks by
+//! (`om-reuse well-probe`). Between two lines the distance says nothing, a
+//! lookup never compares two wells, and the points are in one chart a well
+//! with no face gluing, as in those experiments. The rule reads the atom's
+//! own run and source, so a second enrolment of a run gives the same
+//! addresses, and an atom that was minted unplaced is placed by enrolling
+//! its run again: its id does not change, and its address version goes from
+//! 0 to 1.
+//!
+//! The arithmetic is exact. With `of` the line's length and `k` the least
+//! k ≥ 1 with (b - a) 2^k ≥ 2 of, the octave is -k and the cell and the
+//! fractions are floors of integer quotients, so no rounding is in an
+//! address and every machine gives the same bytes.
 
 use crate::canon::sha256;
 use crate::record::Address;
-use crate::tile::{middle_point, TileWord};
 use om_ir::digest::Digest32;
+use om_tile::Well;
 
 /// The version an address placed by this rule carries.
 pub const VERSION: u32 = 1;
 
-/// The crossings that name one paper or one run.
-pub const NAME_BITS: u8 = 64;
+/// The well of statements that rest on a quote of a library text.
+pub const READING: u8 = 0;
+/// The well of atoms of a run's own work.
+pub const WORK: u8 = 1;
+
+/// The bits of a name's hash that say where its line starts along x.
+pub const ALONG_BITS: u32 = 18;
+/// The bits after them that say where it lies across, in y.
+pub const ACROSS_BITS: u32 = 36;
+/// The longest line the rule places a span of: bytes of a text, or turns.
+pub const MAX_LINE: u64 = 1 << 24;
+
+/// A cell of a well: the corner, the octave, and the cell's two indices at
+/// that octave, as `om_tile::Well::key` gives them.
+pub type Cell = (u8, i32, [i64; 2]);
 
 /// What an atom was read from, and where in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// A quote of a text of the paper library: the text's id, the byte the
-    /// quote starts at, and the text's length in bytes.
-    Text { id: String, at: u64, of: u64 },
+    /// A quote of a text of the paper library: the text's id, the bytes of
+    /// the quote in the text (`start .. end`), and the text's length in
+    /// bytes.
+    Text {
+        id: String,
+        start: u64,
+        end: u64,
+        of: u64,
+    },
     /// The run's own work: the first turn the atom was read from, and the
     /// number of turns up to and with the finish.
     Run { turn: u64, of: u64 },
 }
 
-fn first_64(d: &Digest32) -> u64 {
+/// `(px, py)` of a name's hash.
+fn line_of(name: &Digest32) -> (u64, u64) {
     let mut b = [0u8; 8];
-    b.copy_from_slice(&d.0[..8]);
-    u64::from_be_bytes(b)
+    b.copy_from_slice(&name.0[..8]);
+    let bits = u64::from_be_bytes(b);
+    (
+        bits >> (64 - ALONG_BITS),
+        (bits >> (64 - ALONG_BITS - ACROSS_BITS)) & ((1 << ACROSS_BITS) - 1),
+    )
 }
 
-/// The tile of a paper, and with `part` the tile of one of its texts.
-pub fn paper_tile(paper: &str, part: Option<&str>) -> Result<TileWord, String> {
-    if paper.is_empty() {
-        return Err("om-place: a text's id names no paper (paper=)".to_string());
-    }
-    let mut named = b"om-place 1 paper\n".to_vec();
-    named.extend_from_slice(paper.as_bytes());
-    let tile = TileWord::ROOT
-        .child(false)
-        .and_then(|t| t.extend(first_64(&sha256(&named)), NAME_BITS))
-        .map_err(|e| e.to_string())?;
-    let bit = match part {
-        None => return Ok(tile),
-        Some("abstract") => false,
-        Some("full") => true,
-        Some(other) => {
+/// A text's id is `PAPER/PART`; the part is the unit of the paper's cell
+/// its line lies in.
+fn paper_and_part(text: &str) -> Result<(&str, u64), String> {
+    let (paper, part) = text
+        .rsplit_once('/')
+        .ok_or_else(|| format!("om-place: a text's id is PAPER/PART (text={text})"))?;
+    let part = match part {
+        "abstract" => 0,
+        "full" => 1,
+        other => {
             return Err(format!(
                 "om-place: rule 1 places the parts abstract and full of a paper \
                  (paper={paper}, part={other})"
             ))
         }
     };
-    tile.child(bit).map_err(|e| e.to_string())
+    Ok((paper, part))
 }
 
-/// The tile of a run's own work.
-pub fn run_tile(run: &Digest32) -> Result<TileWord, String> {
-    TileWord::ROOT
-        .child(true)
-        .and_then(|t| t.extend(first_64(run), NAME_BITS))
-        .map_err(|e| e.to_string())
+fn paper_line(paper: &str) -> Result<(u64, u64), String> {
+    if paper.is_empty() {
+        return Err("om-place: a text's id names no paper (paper=)".to_string());
+    }
+    let mut named = b"om-place 1 paper\n".to_vec();
+    named.extend_from_slice(paper.as_bytes());
+    Ok(line_of(&sha256(&named)))
+}
+
+/// The cell of a paper: every statement read from either of its texts is in
+/// a cell under it.
+pub fn paper_cell(paper: &str) -> Result<Cell, String> {
+    let (px, py) = paper_line(paper)?;
+    Ok((READING, 1, [px as i64, py as i64]))
+}
+
+/// The cell of one text of a paper.
+pub fn text_cell(text: &str) -> Result<Cell, String> {
+    let (paper, part) = paper_and_part(text)?;
+    let (px, py) = paper_line(paper)?;
+    Ok((READING, 0, [(2 * px + part) as i64, (2 * py) as i64]))
+}
+
+/// The cell of a run's own work.
+pub fn run_cell(run: &Digest32) -> Cell {
+    let (px, py) = line_of(run);
+    (WORK, 0, [(2 * px) as i64, (2 * py) as i64])
+}
+
+/// The point over the span `start .. end` of a line of `of` units that lies
+/// in the unit cell `(x, y)` of octave 0.
+fn over_span(corner: u8, [x, y]: [i64; 2], start: u64, end: u64, of: u64) -> Result<Well, String> {
+    if start >= end || end > of || of > MAX_LINE {
+        return Err(format!(
+            "om-place: a span is start < end <= of, on a line of at most {MAX_LINE} \
+             (start={start}, end={end}, of={of})"
+        ));
+    }
+    let (len, two_of) = (end - start, 2 * of);
+    // The half length is len / (2 of), at most 1/2: its octave is -k.
+    let mut k = 1u32;
+    while (len << k) < two_of {
+        k += 1;
+    }
+    // The middle (start + end) / (2 of) in cells of width 2^-k.
+    let along = (start + end) << k;
+    let cell = [
+        (x << k) + (along / two_of) as i64,
+        (y << k) + (1 << (k - 1)),
+    ];
+    let residual = [
+        ((along % two_of) << 32) / two_of,
+        0,
+        (((len << k) - two_of) << 32) / two_of,
+    ];
+    Well::from_parts(corner, -(k as i32), cell, residual.map(|r| r as u32)).ok_or_else(|| {
+        format!("om-place: the codec does not hold this cell (octave=-{k}, cell={cell:?})")
+    })
 }
 
 /// The address of an atom of `run` read from `place`.
 pub fn address(run: &Digest32, place: &Place) -> Result<Address, String> {
-    let (tile, pos, of) = match place {
-        Place::Text { id, at, of } => {
-            let (paper, part) = id
-                .rsplit_once('/')
-                .ok_or_else(|| format!("om-place: a text's id is PAPER/PART (text={id})"))?;
-            (paper_tile(paper, Some(part))?, *at, *of)
+    let well = match place {
+        Place::Text { id, start, end, of } => {
+            let (corner, _, cell) = text_cell(id)?;
+            over_span(corner, cell, *start, *end, *of)
         }
-        Place::Run { turn, of } => (run_tile(run)?, *turn, *of),
-    };
-    let point = middle_point(pos, of).map_err(|e| format!("{e} (place={place:?})"))?;
+        Place::Run { turn, of } => {
+            let (corner, _, cell) = run_cell(run);
+            over_span(corner, cell, *turn, turn.saturating_add(1), *of)
+        }
+    }
+    .map_err(|e| format!("{e} (place={place:?})"))?;
     Ok(Address {
-        tile,
-        point,
+        well: Some(well),
         version: VERSION,
         ..Address::UNPLACED
     })
@@ -119,89 +215,163 @@ pub fn address(run: &Digest32, place: &Place) -> Result<Address, String> {
 mod tests {
     use super::*;
 
-    fn text(id: &str, at: u64, of: u64) -> Place {
+    const PAPER: &str = "arxiv:1802.08802v1";
+
+    fn text(part: &str, start: u64, end: u64, of: u64) -> Place {
         Place::Text {
-            id: id.to_string(),
-            at,
+            id: format!("{PAPER}/{part}"),
+            start,
+            end,
             of,
         }
     }
 
-    #[test]
-    fn a_paper_its_two_texts_and_a_run_each_have_their_own_tile() {
-        let run = Digest32([7; 32]);
-        let paper = paper_tile("arxiv:1802.08802v1", None).unwrap();
-        let abs = address(&run, &text("arxiv:1802.08802v1/abstract", 0, 100)).unwrap();
-        let full = address(&run, &text("arxiv:1802.08802v1/full", 0, 100)).unwrap();
-        assert_eq!(paper.len(), 65);
-        assert_eq!(paper.bit(0), Some(false));
-        assert_eq!((abs.tile.len(), full.tile.len()), (66, 66));
-        assert_eq!(abs.tile.parent(), Some(paper));
-        assert_eq!(full.tile.parent(), Some(paper));
-        assert_eq!(
-            (abs.tile.bit(65), full.tile.bit(65)),
-            (Some(false), Some(true))
-        );
-        assert_eq!(abs.tile.tree_distance(&full.tile), 2);
+    fn well(run: &Digest32, place: &Place) -> Well {
+        let a = address(run, place).unwrap();
+        a.check().unwrap();
+        assert_eq!((a.version, a.phase), (VERSION, [0, 0]));
+        assert_eq!(a.point, crate::record::HyperPoint::ORIGIN);
+        a.well.unwrap()
+    }
 
-        // The 64 crossings are the first 64 bits of the named hash.
-        let hash = sha256(b"om-place 1 paper\narxiv:1802.08802v1");
-        let bits: String = hash.0[..8].iter().map(|b| format!("{b:08b}")).collect();
-        assert_eq!(paper.to_string(), format!("0{bits}"));
-
-        // Another paper, and another version of the same paper, are elsewhere.
-        for other in ["arxiv:1806.11532v2", "arxiv:1802.08802v2"] {
-            let t = paper_tile(other, None).unwrap();
-            assert!(!t.starts_with(&paper) && !paper.starts_with(&t), "{other}");
-        }
-
-        let work = address(&run, &Place::Run { turn: 3, of: 9 }).unwrap();
-        assert_eq!(work.tile, run_tile(&run).unwrap());
-        assert_eq!(work.tile.to_string(), format!("1{}", "00000111".repeat(8)));
-        assert_ne!(run_tile(&Digest32([8; 32])).unwrap(), work.tile);
-        // A statement is in its paper's tile whichever run cited it.
-        let again = address(
-            &Digest32([8; 32]),
-            &text("arxiv:1802.08802v1/abstract", 0, 100),
-        );
-        assert_eq!(again.unwrap(), abs);
+    /// Whether the cell `under` holds the well's cell.
+    fn is_under(w: &Well, (corner, octave, cell): Cell) -> bool {
+        let (c, o, at) = w.key();
+        c == corner && o <= octave && at.map(|v| v >> (octave - o)) == cell
     }
 
     #[test]
-    fn an_address_is_stored_and_read_back_and_keeps_the_order_of_its_context() {
+    fn a_paper_its_two_texts_and_a_run_each_have_their_own_cell() {
         let run = Digest32([7; 32]);
-        let mut last = i64::MIN;
-        for at in [0, 40, 41, 5000, 9999] {
-            let a = address(&run, &text("arxiv:1802.08802v1/full", at, 10_000)).unwrap();
-            a.check().unwrap();
-            assert_eq!(a.version, VERSION);
-            assert_eq!(a.phase, [0, 0]);
-            assert!(a.point.0[1].0 > last, "byte {at}");
-            last = a.point.0[1].0;
+        let paper = paper_cell(PAPER).unwrap();
+        let (abs, full) = (
+            text_cell(&format!("{PAPER}/abstract")).unwrap(),
+            text_cell(&format!("{PAPER}/full")).unwrap(),
+        );
+        // The cell is the first 18 and the next 36 bits of the named hash.
+        let hash = sha256(b"om-place 1 paper\narxiv:1802.08802v1");
+        let bits: String = hash.0[..8].iter().map(|b| format!("{b:08b}")).collect();
+        let (px, py) = (
+            i64::from_str_radix(&bits[..18], 2).unwrap(),
+            i64::from_str_radix(&bits[18..54], 2).unwrap(),
+        );
+        assert_eq!(paper, (READING, 1, [px, py]));
+        assert_eq!(abs, (READING, 0, [2 * px, 2 * py]));
+        assert_eq!(full, (READING, 0, [2 * px + 1, 2 * py]));
+
+        // Every quote of a text is under the text's cell and the paper's,
+        // and not under the other text's.
+        for (start, end) in [(0, 1), (0, 100), (40, 60), (99, 100), (3, 7)] {
+            let a = well(&run, &text("abstract", start, end, 100));
+            let f = well(&run, &text("full", start, end, 100));
+            for w in [&a, &f] {
+                assert!(is_under(w, paper), "{start}..{end}");
+            }
+            assert!(is_under(&a, abs) && !is_under(&a, full));
+            assert!(is_under(&f, full) && !is_under(&f, abs));
+            // A statement is where its quote is, whichever run cited it.
             assert_eq!(
-                a,
-                address(&run, &text("arxiv:1802.08802v1/full", at, 10_000)).unwrap()
+                address(&Digest32([8; 32]), &text("full", start, end, 100)).unwrap(),
+                address(&run, &text("full", start, end, 100)).unwrap()
             );
         }
-        // One turn of one: the hub.
-        let one = address(&run, &Place::Run { turn: 0, of: 1 }).unwrap();
-        assert_eq!(one.point, crate::record::HyperPoint::ORIGIN);
-        one.check().unwrap();
+
+        // Another paper, and another version of the same paper, are elsewhere.
+        for other in ["arxiv:1806.11532v2", "arxiv:1802.08802v2"] {
+            assert_ne!(paper_cell(other).unwrap(), paper, "{other}");
+        }
+
+        // A run's work is in the other well, under the run's cell.
+        let cell = run_cell(&run);
+        assert_eq!(cell, (WORK, 0, [2 * 0b00_0001_1100_0001_1100, cell.2[1]]));
+        for (turn, of) in [(0, 1), (3, 9), (8, 9)] {
+            let w = well(&run, &Place::Run { turn, of });
+            assert!(is_under(&w, cell), "turn {turn} of {of}");
+            assert!(!is_under(&w, run_cell(&Digest32([8; 32]))));
+        }
+    }
+
+    #[test]
+    fn a_span_is_the_point_over_its_middle_at_its_half_length() {
+        let run = Digest32([7; 32]);
+        let (_, _, [x0, y0]) = text_cell(&format!("{PAPER}/full")).unwrap();
+        // Spans whose middle and half length are binary fractions: the
+        // chart's own encoding of that point is the same coordinate.
+        for (start, end, of) in [
+            (0u64, 1024u64, 1024u64),
+            (0, 512, 1024),
+            (512, 1024, 1024),
+            (256, 320, 1024),
+            (1023, 1024, 1024),
+            (5, 6, 8),
+            (0, 3, 4),
+        ] {
+            let w = well(&run, &text("full", start, end, of));
+            let (m, r) = (
+                (start + end) as f64 / (2 * of) as f64,
+                (end - start) as f64 / (2 * of) as f64,
+            );
+            // Relative to the text's cell, so that an f64 holds it exactly.
+            let local = Well::encode(READING, [m, 0.5, r]).unwrap();
+            let (_, octave, cell) = w.key();
+            let (_, o, c) = local.key();
+            assert_eq!(octave, o, "{start}..{end} of {of}");
+            assert_eq!(
+                cell,
+                [c[0] + (x0 << -o), c[1] + (y0 << -o)],
+                "{start}..{end} of {of}"
+            );
+            assert_eq!(w.residual(), local.residual(), "{start}..{end} of {of}");
+        }
+        // A span of the whole line is at height 1/2, octave -1; a byte of
+        // 2^24 is 25 octaves down.
+        assert_eq!(well(&run, &text("full", 0, 77, 77)).key().1, -1);
+        assert_eq!(well(&run, &text("full", 0, 77, 77)).residual(), [0; 3]);
+        let low = well(&run, &text("full", 5, 6, MAX_LINE));
+        assert_eq!((low.key().1, low.residual()[2]), (-25, 0));
+
+        // A middle that is no binary fraction: the floor of the exact
+        // quotient. Span 1..2 of 3 has middle 1/2 and half length 1/6.
+        let w = well(&run, &text("full", 1, 2, 3));
+        let (_, octave, cell) = w.key();
+        assert_eq!(octave, -3);
+        assert_eq!(cell, [(x0 << 3) + 4, (y0 << 3) + 4]);
+        // 1/6 is 4/3 of 2^-3: the height's fraction is a third of 2^32.
+        assert_eq!(w.residual(), [0, 0, ((1u64 << 32) / 3) as u32]);
+
+        // Distinct spans are distinct points, in the order of their middles.
+        let mut seen = std::collections::BTreeSet::new();
+        for start in 0..40 {
+            for end in start + 1..=40 {
+                let w = well(&run, &text("abstract", start, end, 40));
+                assert!(seen.insert((w.key(), w.residual())), "{start}..{end}");
+            }
+        }
     }
 
     #[test]
     fn a_place_the_rule_does_not_know_is_refused_by_name() {
         let run = Digest32([7; 32]);
+        let bad = |id: &str, start, end, of| Place::Text {
+            id: id.to_string(),
+            start,
+            end,
+            of,
+        };
         for (place, word) in [
-            (text("arxiv:1802.08802v1", 0, 10), "PAPER/PART"),
-            (text("arxiv:1802.08802v1/figure", 0, 10), "part=figure"),
-            (text("/abstract", 0, 10), "names no paper"),
-            (text("arxiv:1802.08802v1/full", 10, 10), "place=10"),
-            (text("arxiv:1802.08802v1/full", 0, 0), "count=0"),
-            (Place::Run { turn: 4, of: 4 }, "place=4"),
+            (bad(PAPER, 0, 1, 10), "PAPER/PART"),
+            (bad("arxiv:1802.08802v1/figure", 0, 1, 10), "part=figure"),
+            (bad("/abstract", 0, 1, 10), "names no paper"),
+            (text("full", 4, 4, 10), "start=4, end=4"),
+            (text("full", 4, 11, 10), "end=11, of=10"),
+            (text("full", 0, 1, MAX_LINE + 1), "at most 16777216"),
+            (Place::Run { turn: 4, of: 4 }, "start=4, end=5, of=4"),
+            (Place::Run { turn: 0, of: 0 }, "of=0"),
         ] {
             let e = address(&run, &place).unwrap_err();
             assert!(e.contains(word), "{e}");
         }
+        assert!(paper_cell("").is_err());
+        assert!(text_cell("arxiv:1802.08802v1").is_err());
     }
 }

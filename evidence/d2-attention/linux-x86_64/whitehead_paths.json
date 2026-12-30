@@ -1,4 +1,23 @@
 {
+ "chart": {
+  "float_loss": {
+   "100 bytes of the library's longest text (692331 bytes), the farthest line": 4.029896809549271e-07,
+   "one unit of a line of 16777215, read from its line's own cell": 1.8626450382086612e-09,
+   "one unit of a line of 16777215, the farthest line": 0.0009765233262465402
+  },
+  "formula_pairs": 5000,
+  "relations": {
+   "a span and a span of twice its length that starts with it": "3/2",
+   "a span and its first half": "3/2",
+   "a span and its middle half": "5/4",
+   "a span and itself": "1",
+   "a span and the next one of its length": "3",
+   "a span and the one ten further on": "201",
+   "a span and the one two further on": "9",
+   "a span of 100 and the whole line of 4000 it starts": "1561/40"
+  },
+  "score_queries": 300
+ },
  "classes": [
   {
    "faces": [
@@ -117,28 +136,32 @@
   "tiles": 39365,
   "words": 39365
  },
+ "library": {
+  "longest_text_bytes": 692331,
+  "manifest_sha256": "1a7dbd15f64e52dea8abf77df96dd8c350b8fc96866dccde363932374f876c06",
+  "name_bits": 54,
+  "one_cell_chance": {
+   "10000": 2.7752800019561593e-09,
+   "1000000": 2.775516267891201e-05,
+   "100000000": 0.2423666771936775,
+   "1000000000": 0.9999999999991172,
+   "498": 6.8696714982983164e-12
+  },
+  "paper_cells": 498,
+  "papers": 498,
+  "texts": 768
+ },
  "middle": {
   "ball_exp2d": [
    "2"
   ],
+  "ball_height_at_infinity": "1",
   "edge_cosh2": [
    "2"
   ],
   "face_sinh2": [
    "1/2"
-  ],
-  "lorentz_defect": 2142407221,
-  "u": "1/6",
-  "u_exp2d": "49/25",
-  "u_max": 0.17157287525380996,
-  "u_sinh2": "144/1225",
-  "u_x0": "37/35"
- },
- "one_tile_chance": {
-  "10000": 2.7102343806669675e-12,
-  "1000000": 2.7105026839742543e-08,
-  "1000000000": 0.026741008873954666,
-  "498": 6.708663572579909e-15
+  ]
  },
  "pair_nearest": {
   "0_1": [
@@ -405,6 +428,17 @@
    4.605070170984757,
    4.867475273605342
   ]
+ },
+ "place": {
+  "exhaustive_spans": 546260,
+  "near_spans": 20000,
+  "octaves": [
+   -25,
+   -1
+  ],
+  "spans_checked": 200009,
+  "worst_height_error_of_half_length": 2.3168622576008602e-10,
+  "worst_middle_error_of_half_length": 2.3223241486750305e-10
  },
  "three_faces": {
   "alphabets": 32,

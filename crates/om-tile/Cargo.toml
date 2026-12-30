@@ -1,0 +1,10 @@
+[package]
+name = "om-tile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The tile address of the TIT experiments (ONE_MIND.md §8.4.52, §3.7.25 Part 4): a face walk, and local coordinates in the middle of a tile or in one of its six wells, with its stored bytes. Read by the store (om-mind) and by the offline well probe (om-reuse)."
+
+[lints]
+workspace = true

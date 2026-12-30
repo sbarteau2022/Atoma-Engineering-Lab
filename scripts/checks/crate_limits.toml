@@ -353,3 +353,10 @@ dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
 [om-harness-model]
 src_lines = 40600
 dependents = ["om-ple", "om-report", "om-task"]
+
+# Packet CITE-1 (ONE_MIND.md §3.7.25 Part 4), 2026-12-30: the tile address of the TIT experiments, moved here from
+# om-reuse so that the store (om-mind) and the offline well probe (om-reuse) read one codec. Two dependents is below
+# the count that needs an entry; it has one so that a third reader is a reviewed line. 384 lines, 117 of them tests.
+[om-tile]
+src_lines = 450
+dependents = ["om-mind", "om-reuse"]

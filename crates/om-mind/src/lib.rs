@@ -13,11 +13,12 @@
 //! What it is:
 //! - typed records with one canonical encoding each ([`record`]): atoms (W, H,
 //!   X), typed links with a Beta belief, trajectories, withdrawals;
-//! - an address per atom (a tile of §3.7.25's space, [`tile`]; a Lorentz
-//!   point of H³ in Q32.31 in that tile's frame; a T² phase), kept out of
-//!   the atom's identity (rule 4: coordinates name, hashes authorize), and
-//!   the rule that gives a minted atom its address from the paper or the run
-//!   it was read from ([`place`]);
+//! - an address per atom (a well coordinate of the root tile of §3.7.25's
+//!   space, in the form the TIT experiments store it, crate `om-tile`; a
+//!   Lorentz point of H³ in Q32.31; a T² phase), kept out of the atom's
+//!   identity (rule 4: coordinates name, hashes authorize), and the rule
+//!   that gives a minted atom its address from the quote or the turn it was
+//!   read from ([`place`]);
 //! - payload bytes in content-addressed files ([`blob`]), never in the
 //!   database, and so never at a home: a home holds rows only;
 //! - a local SurrealKV copy cloned from a canonical home and written behind to
@@ -28,7 +29,7 @@
 //!   other served atom names;
 //! - an in-memory view ([`view`]) that every read goes to, with no store
 //!   handle, so no read reaches the store (rule 1), and that finds placed
-//!   atoms by their tile.
+//!   atoms by their well, octave and cell.
 //!
 //! What it is not. It does not rank: ranking (rule 5, the DAG-4 address
 //! lookup, R-050) is not in this crate, and no code reads the view to rank
@@ -49,7 +50,6 @@ mod canon;
 pub mod command;
 pub mod place;
 pub mod record;
-pub mod tile;
 pub mod view;
 
 #[cfg(feature = "surreal")]
@@ -65,11 +65,11 @@ pub mod withdraw;
 mod absent;
 
 pub use canon::sha256;
+pub use om_tile as tile;
 pub use record::{
     Address, Atom, AtomClass, BetaCounts, HyperPoint, Link, LinkKind, Record, Table, Trajectory,
     Withdrawal,
 };
-pub use tile::TileWord;
 pub use view::{Loose, MindView};
 
 #[cfg(feature = "surreal")]

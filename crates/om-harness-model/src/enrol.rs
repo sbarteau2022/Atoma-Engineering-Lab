@@ -725,7 +725,7 @@ pub struct Cited {
     pub quote: String,
     pub citation: Citation,
     /// The length in bytes of the text the quote stands in: with the
-    /// citation's start it places the statement's atom.
+    /// citation's start and end it places the statement's atom.
     pub text_bytes: u64,
 }
 
@@ -835,7 +835,8 @@ fn sourced(c: &Cited) -> TextAtom {
         turns: vec![c.turn],
         place: Place::Text {
             id: c.citation.text.clone(),
-            at: c.citation.start,
+            start: c.citation.start,
+            end: c.citation.end,
             of: c.text_bytes,
         },
     }

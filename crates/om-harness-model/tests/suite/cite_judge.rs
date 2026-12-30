@@ -665,33 +665,54 @@ fn a_judged_run_mints_its_supported_statement_and_the_minds_export_is_rechecked(
         format!("library {manifest}\natoms 1 sourced 1\nstand 1\nfailed 0\n")
     );
 
-    // ONE_MIND.md §3.7.25 Part 4: the statement was minted on the tile of
-    // its paper's abstract and is found there, under the paper, and not on
-    // the side of the tree that holds runs.
-    let find = |mind: &Path, tile: &str| {
-        ok_stdout(&om_loop_args(&[
-            "mind",
-            "find",
-            "--dir",
-            mind.to_str().unwrap(),
-            "--tile",
-            tile,
-        ]))
+    // ONE_MIND.md §3.7.25 Part 4: the statement was minted in the well of
+    // reading, at the point over its quote in the paper's abstract, and is
+    // found by the text, by the paper and in the whole well, and not under
+    // the paper's other text or in the well of work.
+    let find = |mind: &Path, by: &[&str]| {
+        let dir = mind.to_str().unwrap();
+        ok_stdout(&om_loop_args(
+            &[&["mind", "find", "--dir", dir], by].concat(),
+        ))
     };
-    let paper = om_mind::place::paper_tile("arxiv:2401.00001v2", None).unwrap();
-    let text = om_mind::place::paper_tile("arxiv:2401.00001v2", Some("abstract")).unwrap();
+    let paper = ID.strip_suffix("/abstract").unwrap();
+    let (_, _, [x, y]) = om_mind::place::text_cell(ID).unwrap();
+    let (_, _, [px, py]) = om_mind::place::paper_cell(paper).unwrap();
+    let start = ABSTRACT.find(QUOTE).unwrap() as u64;
+    let placed = om_mind::place::address(
+        &om_ir::digest::Digest32([0; 32]),
+        &om_mind::place::Place::Text {
+            id: ID.to_string(),
+            start,
+            end: start + QUOTE.len() as u64,
+            of: ABSTRACT.len() as u64,
+        },
+    )
+    .unwrap()
+    .well
+    .unwrap();
+    let ((_, octave, [cx, cy]), [r, s, t]) = (placed.key(), placed.residual());
     let id = listed.split(' ').nth(1).unwrap();
+    let atom = format!("atom {id} well 0 octave {octave} cell {cx} {cy} fraction {r} {s} {t}\n");
     assert_eq!(
-        find(&mind, &text.to_string()),
-        format!("tile {text} atoms 1\natom {id} tile {text}\n")
+        find(&mind, &["--text", ID]),
+        format!("cell 0 0 {x} {y} atoms 1\n{atom}")
     );
     assert_eq!(
-        find(&mind, &paper.to_string()),
-        format!("tile {paper} atoms 1\natom {id} tile {text}\n")
+        find(&mind, &["--paper", paper]),
+        format!("cell 0 1 {px} {py} atoms 1\n{atom}")
     );
-    assert_eq!(find(&mind, "1"), "tile 1 atoms 0\n");
+    assert_eq!(
+        find(&mind, &["--well", "0"]),
+        format!("well 0 atoms 1\n{atom}")
+    );
+    assert_eq!(
+        find(&mind, &["--text", &format!("{paper}/full")]),
+        format!("cell 0 0 {} {y} atoms 0\n", x + 1)
+    );
+    assert_eq!(find(&mind, &["--well", "1"]), "well 1 atoms 0\n");
 
-    // The stored run read again mints the same atom on the same tile, into
+    // The stored run read again mints the same atom at the same place, into
     // a new mind and into the one that holds it.
     for (n, into) in [dir.path().join("mind-again"), mind.clone()]
         .iter()
@@ -709,8 +730,8 @@ fn a_judged_run_mints_its_supported_statement_and_the_minds_export_is_rechecked(
             into.to_str().unwrap(),
         ]));
         assert_eq!(
-            find(into, "-"),
-            format!("tile - atoms 1\natom {id} tile {text}\n")
+            find(into, &["--well", "0"]),
+            format!("well 0 atoms 1\n{atom}")
         );
     }
 }

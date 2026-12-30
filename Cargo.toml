@@ -37,6 +37,7 @@ members = [
     "crates/om-contract",
     "crates/om-hosted",
     "crates/om-mind",
+    "crates/om-tile",
     "crates/om-ple",
     "crates/om-calc",
     "crates/om-seal",

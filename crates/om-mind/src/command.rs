@@ -10,7 +10,8 @@
 //! om-loop mind withdraw    --dir DIR --run HEX --receipt HEX
 //! om-loop mind write-behind --dir DIR --home URL
 //! om-loop mind show        --dir DIR --atom HEX
-//! om-loop mind find        --dir DIR --tile WORD [--touching]
+//! om-loop mind find        --dir DIR (--paper ID | --text ID | --run HEX |
+//!                          --well CORNER [--cell OCTAVE:X:Y])
 //! om-loop mind export      --dir DIR --out NEWDIR
 //! ```
 //!
@@ -25,12 +26,19 @@
 //! atoms in the mind this way; a plain `om-loop` run with `--enrol-mind DIR`
 //! also mints through [`run`] at a verified close, and gives each atom the
 //! address it is placed at ([`Args::addresses`]; the command line has no
-//! flag for one). `find` (packet CITE-1) reads placed atoms by their tile
-//! ([`crate::tile`]): WORD is `-` for the root tile or one `0` or `1` a
-//! crossing; it prints `tile WORD atoms N` and then `atom ID tile WORD` for
-//! every atom in WORD's tile or a tile whose word goes on from it, tile
-//! after tile, and with `--touching` for the atoms of WORD's own tile, the
-//! tile a crossing back and the two a crossing further.
+//! flag for one). `find` (packet CITE-1) reads placed atoms by the well,
+//! octave and cell of their address (crate `om-tile`; the rule that places
+//! them is [`crate::place`]): `--paper ID` is every statement read from a
+//! paper of the library, `--text ID` from one of its texts (`PAPER/abstract`
+//! or `PAPER/full`), `--run HEX` every atom of a run's own work, `--well
+//! CORNER` (0 to 5) a whole well, and with `--cell OCTAVE:X:Y` that cell of
+//! it and every finer cell under it. It prints `cell CORNER OCTAVE X Y
+//! atoms N` (`well CORNER atoms N` for a whole well) and then, for each
+//! atom, octave by octave from the finest, `atom ID well CORNER octave O
+//! cell X Y fraction A B C`: the whole coordinate in integers, the place in
+//! the cell and the height above the octave in units of 2^-32. `show`
+//! prints the same after `well`, or `well none` for an atom that is not
+//! placed.
 //! `export` (packet CIRC-2) writes every text atom the mind serves to a new
 //! or empty directory, one file per atom named by its id (`<id>.txt`, the payload's
 //! bytes, read back against their digest), and `atoms.txt`, one line per
@@ -51,7 +59,7 @@ const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
        om-loop mind withdraw --dir DIR --run HEX --receipt HEX\n\
        om-loop mind write-behind --dir DIR --home URL\n\
        om-loop mind show --dir DIR --atom HEX\n\
-       om-loop mind find --dir DIR --tile WORD [--touching]\n\
+       om-loop mind find --dir DIR (--paper ID | --text ID | --run HEX | --well CORNER [--cell OCTAVE:X:Y])\n\
        om-loop mind export --dir DIR --out NEWDIR";
 
 /// Parses 64 lowercase hex characters.
@@ -81,10 +89,67 @@ pub struct Args {
     /// in the order of the files. Empty mints every atom unplaced; any other
     /// length than the files' is refused.
     pub addresses: Vec<crate::Address>,
-    /// `--tile`: the tile `find` reads.
-    pub tile: Option<crate::TileWord>,
-    /// `--touching`: `find` reads the tile and the tiles that touch it.
-    pub touching: bool,
+    /// `--paper`: `find` reads the cell of this paper of the library.
+    pub paper: Option<String>,
+    /// `--text`: `find` reads the cell of this text of a paper.
+    pub text: Option<String>,
+    /// `--well`: the well `find` reads, 0 to 5.
+    pub well: Option<u8>,
+    /// `--cell OCTAVE:X:Y`: the cell of `--well` that `find` reads.
+    pub cell: Option<(i32, [i64; 2])>,
+}
+
+/// A cell of a well without its corner: the octave and the two cell numbers.
+type OctaveCell = (i32, [i64; 2]);
+
+/// `OCTAVE:X:Y`, three integers.
+fn parse_cell(s: &str) -> Result<OctaveCell, String> {
+    let bad = || format!("--cell is OCTAVE:X:Y, three integers (got {s})");
+    let mut parts = s.split(':');
+    let mut next = || parts.next().ok_or_else(bad);
+    let octave = next()?.parse().map_err(|_| bad())?;
+    let x = next()?.parse().map_err(|_| bad())?;
+    let y = next()?.parse().map_err(|_| bad())?;
+    if parts.next().is_some() {
+        return Err(bad());
+    }
+    Ok((octave, [x, y]))
+}
+
+/// The cell `find` reads, or the whole well when the cell is `None`.
+#[cfg(any(feature = "surreal", test))]
+fn find_cell(a: &Args) -> Result<(u8, Option<OctaveCell>), String> {
+    let asked = [
+        a.paper.is_some(),
+        a.text.is_some(),
+        a.run.is_some(),
+        a.well.is_some(),
+    ];
+    if asked.iter().filter(|b| **b).count() != 1 {
+        return Err("find reads one of --paper, --text, --run and --well".to_string());
+    }
+    if a.cell.is_some() && a.well.is_none() {
+        return Err("--cell names a cell of --well".to_string());
+    }
+    let whole = |(corner, octave, cell): crate::place::Cell| (corner, Some((octave, cell)));
+    if let Some(paper) = &a.paper {
+        return crate::place::paper_cell(paper).map(whole);
+    }
+    if let Some(text) = &a.text {
+        return crate::place::text_cell(text).map(whole);
+    }
+    if let Some(run) = &a.run {
+        return Ok(whole(crate::place::run_cell(run)));
+    }
+    Ok((a.well.unwrap_or_default(), a.cell))
+}
+
+/// `well C octave O cell X Y fraction A B C`: a well coordinate in integers.
+#[cfg(any(feature = "surreal", test))]
+fn well_text(w: &om_tile::Well) -> String {
+    let (corner, octave, [x, y]) = w.key();
+    let [a, b, c] = w.residual();
+    format!("well {corner} octave {octave} cell {x} {y} fraction {a} {b} {c}")
 }
 
 /// Parses the flags after the subcommand name.
@@ -113,12 +178,19 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
             }
             "--trajectory" => a.trajectory = true,
             "--out" => a.out = Some(val("--out")?.into()),
-            "--tile" => {
-                let word = val("--tile")?;
-                a.tile =
-                    Some(crate::TileWord::parse(&word).map_err(|why| format!("--tile: {why}"))?)
+            "--paper" => a.paper = Some(val("--paper")?),
+            "--text" => a.text = Some(val("--text")?),
+            "--well" => {
+                let corner = val("--well")?;
+                a.well = Some(
+                    corner
+                        .parse()
+                        .ok()
+                        .filter(|c| *c < 6)
+                        .ok_or_else(|| format!("--well is a corner, 0 to 5 (got {corner})"))?,
+                )
             }
-            "--touching" => a.touching = true,
+            "--cell" => a.cell = Some(parse_cell(&val("--cell")?)?),
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             file => a.files.push(file.into()),
         }
@@ -323,26 +395,30 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
                     a.address.phase[1],
                     a.address.version
                 ),
-                format!("tile {}", a.address.tile),
+                a.address
+                    .well
+                    .map_or_else(|| "well none".to_string(), |w| well_text(&w)),
                 format!("out_links {}", m.view().out_links(&id).len()),
                 format!("in_links {}", m.view().in_links(&id).len()),
             ])
         }
         "find" => {
-            let tile = need(&args.tile, "--tile")?;
+            let (corner, cell) = find_cell(args)?;
             let (m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
             let view = m.view();
-            let ids = if args.touching {
-                view.atoms_touching(&tile)
-            } else {
-                view.atoms_under(&tile)
+            let (head, ids) = match cell {
+                Some((octave, [x, y])) => (
+                    format!("cell {corner} {octave} {x} {y}"),
+                    view.atoms_under((corner, octave, [x, y])),
+                ),
+                None => (format!("well {corner}"), view.atoms_in_well(corner)),
             };
-            let mut out = vec![format!("tile {tile} atoms {}", ids.len())];
+            let mut out = vec![format!("{head} atoms {}", ids.len())];
             for id in ids {
-                let a = view
-                    .atom(&id)
-                    .ok_or_else(|| format!("atom {id} is in the tile index and not in the mind"))?;
-                out.push(format!("atom {id} tile {}", a.address.tile));
+                let w = view
+                    .well_of(&id)
+                    .ok_or_else(|| format!("atom {id} is in the well index and not placed"))?;
+                out.push(format!("atom {id} {}", well_text(&w)));
             }
             Ok(out)
         }
@@ -416,14 +492,46 @@ mod tests {
         assert!(parse(&["--run".into(), "AB".repeat(32)]).is_err());
         assert!(parse(&["--run".into(), "ab".into()]).is_err());
         assert!(parse(&["--class".into(), "q".into()]).is_err());
-        let a = parse(&["--tile".into(), "0110".into(), "--touching".into()]).unwrap();
-        assert_eq!(a.tile.map(|t| t.to_string()), Some("0110".to_string()));
-        assert!(a.touching);
+        let flags = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let a = flags(&["--well", "5", "--cell", "-3:26:-8"]).unwrap();
+        assert_eq!((a.well, a.cell), (Some(5), Some((-3, [26, -8]))));
+        assert_eq!(find_cell(&a), Ok((5, Some((-3, [26, -8])))));
+        assert_eq!(find_cell(&flags(&["--well", "0"]).unwrap()), Ok((0, None)));
+        for bad in [
+            &["--well", "6"][..],
+            &["--well", "x"],
+            &["--cell", "1:2"],
+            &["--cell", "1:2:3:4"],
+            &["--cell", "a:2:3"],
+        ] {
+            assert!(flags(bad).is_err(), "{bad:?}");
+        }
+        // One of the four, and a cell only of a well.
+        let paper = "arxiv:1802.08802v1";
+        let text = format!("{paper}/full");
+        let cell = |(c, o, at): crate::place::Cell| Ok((c, Some((o, at))));
         assert_eq!(
-            parse(&["--tile".into(), "-".into()]).unwrap().tile,
-            Some(crate::TileWord::ROOT)
+            find_cell(&flags(&["--paper", paper]).unwrap()),
+            cell(crate::place::paper_cell(paper).unwrap())
         );
-        assert!(parse(&["--tile".into(), "012".into()]).is_err());
+        assert_eq!(
+            find_cell(&flags(&["--text", &text]).unwrap()),
+            cell(crate::place::text_cell(&text).unwrap())
+        );
+        assert_eq!(
+            find_cell(&flags(&["--run", &hex]).unwrap()),
+            cell(crate::place::run_cell(&Digest32([0xab; 32])))
+        );
+        for bad in [
+            &[][..],
+            &["--paper", paper, "--well", "0"],
+            &["--paper", paper, "--cell", "0:0:0"],
+            &["--text", paper],
+        ] {
+            assert!(find_cell(&flags(bad).unwrap()).is_err(), "{bad:?}");
+        }
+        let w = om_tile::Well::from_parts(1, -3, [26, -8], [1, 2, 3]).unwrap();
+        assert_eq!(well_text(&w), "well 1 octave -3 cell 26 -8 fraction 1 2 3");
         assert!(parse(&["--nope".into()]).is_err());
     }
 

@@ -5,8 +5,9 @@
 //! ONE_MIND.md §3.5.4). The atom classes W, H and X are the distillation
 //! carry's (`evidence/intake/distillation/CARRY.txt`); the H³×T² address is
 //! the owner's (MetaHackathon `hypermind-nested-kv`, read as reference only);
-//! the tile of an address is ONE_MIND.md §3.7.25's ([`crate::tile`], packet
-//! CITE-1, 2026-12-30). No source file is carried.
+//! the well coordinate of an address is the TIT experiments' (crate `om-tile`,
+//! ONE_MIND.md §3.7.25 Part 4, packet CITE-1, 2026-12-30). No source file is
+//! carried.
 //!
 //! Identity and placement are kept apart (§3.5.1 rule 4, "coordinates name,
 //! hashes authorize"): an atom's id is the SHA-256 of what it IS (class,
@@ -15,10 +16,10 @@
 //! a new address version, without changing the id.
 
 use crate::canon::{sha256, Reader, Writer};
-use crate::tile::{in_middle, TileWord};
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_tile::{self as tile, Local, TileWord, Well};
 
 /// The four tables of the mind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -148,13 +149,16 @@ impl HyperPoint {
     }
 }
 
-/// Where an atom is placed: a tile of the space of §3.7.25, a Lorentz point
-/// of H³ in that tile's own frame (the tile's hub is the origin), and a phase
-/// on T² (two angles, each in units of a whole turn as in `om-torus`).
+/// Where an atom is placed: a well coordinate of the root tile of §3.7.25's
+/// space ([`om_tile::Well`]) for an atom a placement rule has placed, a
+/// Lorentz point of H³, and a phase on T² (two angles, each in units of a
+/// whole turn as in `om-torus`). Rule `om-place 1` ([`crate::place`]) sets the
+/// well coordinate and leaves the point and the phase where they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Address {
-    /// The tile. The root tile for an atom that is not placed.
-    pub tile: TileWord,
+    /// The corner, octave, cell and place in the cell. `None` for an atom
+    /// that is not placed.
+    pub well: Option<Well>,
     pub point: HyperPoint,
     pub phase: [u32; 2],
     /// For whoever places or re-places the atom to raise: where two minds
@@ -163,43 +167,47 @@ pub struct Address {
 }
 
 impl Address {
-    /// The hub of the root tile at phase zero, version 0: where an atom sits
+    /// No well, the origin at phase zero, version 0: where an atom sits
     /// before it is placed.
     pub const UNPLACED: Address = Address {
-        tile: TileWord::ROOT,
+        well: None,
         point: HyperPoint::ORIGIN,
         phase: [0, 0],
         version: 0,
     };
 
-    /// Checks the point is on the hyperboloid and, for an atom in a tile
-    /// other than the root, that the address has a version above 0 (so it
-    /// replaces the unplaced copy another mind may hold) and that the point
-    /// is in the middle of the tile, the only part a point is stored for.
+    /// Checks the point is on the hyperboloid and, for an atom in a well,
+    /// that the address has a version above 0, so it replaces the unplaced
+    /// copy another mind may hold.
     pub fn check(&self) -> Result<(), OmError> {
         self.point.check()?;
-        if self.tile.is_empty() {
-            return Ok(());
+        match self.well {
+            Some(w) if self.version == 0 => Err(OmError::Invalid(format!(
+                "om-mind address: an atom placed in a well needs an address version above 0 \
+                 (well={:?}, version=0)",
+                w.key()
+            ))),
+            _ => Ok(()),
         }
-        if self.version == 0 {
-            return Err(OmError::Invalid(format!(
-                "om-mind address: an atom placed in a tile needs an address version above 0 \
-                 (tile={}, version=0)",
-                self.tile
-            )));
-        }
-        if !in_middle(&self.point) {
-            return Err(OmError::Invalid(format!(
-                "om-mind address: the point is outside the middle of its tile, x0 above the \
-                 square root of 2 (tile={}, x0_raw={}, limit_squared_q62={})",
-                self.tile,
-                self.point.0[0].0,
-                2i128 << 62
-            )));
-        }
-        Ok(())
+    }
+
+    /// The well coordinate as the bytes of the TIT address codec
+    /// ([`tile::Address::to_bytes`]): the root tile's empty walk and the well.
+    fn well_bytes(w: Well) -> Vec<u8> {
+        let a = tile::Address {
+            tile: TileWord::default(),
+            local: Local::Well(w),
+        };
+        let bytes = a.to_bytes().expect("an empty walk has a length");
+        debug_assert_eq!(bytes.len(), WELL_BYTES);
+        bytes
     }
 }
+
+/// The length of a well coordinate of the root tile in the TIT address codec:
+/// its version, a walk of no crossings, the corner tag, the octave, two cells
+/// and three fractions.
+const WELL_BYTES: usize = 1 + 4 + 1 + 4 + 16 + 12;
 
 /// An atom of knowledge. Its payload bytes live in a content-addressed file
 /// ([`crate::blob`]), never in the database.
@@ -222,7 +230,8 @@ const LINK_MAGIC: &[u8; 4] = b"OMLK";
 const TRAJ_MAGIC: &[u8; 4] = b"OMTR";
 const WDRAW_MAGIC: &[u8; 4] = b"OMWD";
 const V1: u8 = 1;
-/// An atom with a tile word (packet CITE-1). Only an atom is written as it.
+/// An atom with a well coordinate (packet CITE-1). Only an atom is written
+/// as it.
 const V2: u8 = 2;
 
 /// The most atoms one trajectory may list.
@@ -257,13 +266,13 @@ impl Atom {
         self.address.check()
     }
 
-    /// The stored bytes. An atom in the root tile is written as version 1,
-    /// byte for byte what this crate wrote before an address had a tile; an
-    /// atom in any other tile is version 2, the same fields and then the
-    /// tile word ([`TileWord::raw`]).
+    /// The stored bytes. An atom with no well is written as version 1, byte
+    /// for byte what this crate wrote before an address had one; an atom in a
+    /// well is version 2, the same fields and then the well coordinate as the
+    /// TIT address codec writes it ([`tile::Address::to_bytes`]).
     pub fn encode(&self) -> Vec<u8> {
-        let tile = self.address.tile;
-        let mut w = Writer::new(ATOM_MAGIC, if tile.is_empty() { V1 } else { V2 });
+        let well = self.address.well;
+        let mut w = Writer::new(ATOM_MAGIC, if well.is_some() { V2 } else { V1 });
         w.u8(self.class.code());
         w.digest(&self.payload);
         w.u64(self.payload_len);
@@ -275,16 +284,18 @@ impl Atom {
         w.u32(self.address.phase[0]);
         w.u32(self.address.phase[1]);
         w.u32(self.address.version);
-        if !tile.is_empty() {
-            let (len, hi, lo) = tile.raw();
-            w.u8(len);
-            w.u64(hi);
-            w.u64(lo);
+        if let Some(well) = well {
+            for b in Address::well_bytes(well) {
+                w.u8(b);
+            }
         }
         w.finish()
     }
 
     /// Reads [`Atom::encode`]'s bytes and runs [`Atom::check`] on the result.
+    /// A version 2 atom holds a well coordinate of the root tile: a walk of
+    /// one crossing or more, or a point in the middle of a tile, is an
+    /// address no placement rule of this build writes, and is refused.
     pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
         let (mut r, written) = Reader::open_one_of("atom", bytes, ATOM_MAGIC, &[V1, V2])?;
         let class = AtomClass::from_code(r.u8()?)?;
@@ -295,18 +306,33 @@ impl Atom {
         let point = HyperPoint([r.q()?, r.q()?, r.q()?, r.q()?]);
         let phase = [r.u32()?, r.u32()?];
         let version = r.u32()?;
-        let tile = if written == V2 {
-            let tile = TileWord::from_raw(r.u8()?, r.u64()?, r.u64()?)?;
-            if tile.is_empty() {
-                return Err(OmError::Refused(
-                    "om-mind decode: an atom in the root tile is written as version 1 \
-                     (found=2, want=1)"
-                        .to_string(),
-                ));
+        let well = if written == V2 {
+            let mut blob = [0u8; WELL_BYTES];
+            for b in &mut blob {
+                *b = r.u8()?;
             }
-            tile
+            match tile::Address::from_bytes(&blob) {
+                Some(tile::Address {
+                    tile,
+                    local: Local::Well(w),
+                }) if tile.steps() == 0 => Some(w),
+                Some(a) => {
+                    return Err(OmError::Refused(format!(
+                        "om-mind decode: an atom's address is a well coordinate of the root \
+                         tile and this one is not (crossings={}, well={})",
+                        a.tile.steps(),
+                        matches!(a.local, Local::Well(_))
+                    )))
+                }
+                None => {
+                    return Err(OmError::Refused(format!(
+                        "om-mind decode: the {WELL_BYTES} bytes after an atom's address version \
+                         are not a tile address (bytes={blob:02x?})"
+                    )))
+                }
+            }
         } else {
-            TileWord::ROOT
+            None
         };
         r.end()?;
         let a = Atom {
@@ -316,7 +342,7 @@ impl Atom {
             run,
             receipt,
             address: Address {
-                tile,
+                well,
                 point,
                 phase,
                 version,
@@ -691,7 +717,7 @@ mod tests {
 
     #[test]
     fn an_unplaced_atom_keeps_its_version_1_bytes_and_a_placed_one_is_version_2() {
-        // Version 1, field by field, as it was before an address had a tile.
+        // Version 1, field by field, as it was before an address had a well.
         let a = atom(1);
         let mut v1 = b"OMAT\x01\x03".to_vec();
         v1.extend([1u8; 32]);
@@ -704,24 +730,30 @@ mod tests {
         assert_eq!(a.encode(), v1);
         assert_eq!(v1.len(), 154);
 
+        // Corner 1, height 1/2: octave -1, cells of width 1/2, so x = 3.25
+        // is half way through cell 6 and y = -0.5 is the start of cell -1.
+        let well = Well::encode(1, [3.25, -0.5, 0.5]).unwrap();
         let mut placed = a;
         placed.address = Address {
-            tile: TileWord::parse("0110").unwrap(),
-            point: crate::tile::middle_point(1, 3).unwrap(),
-            phase: [0, 0],
+            well: Some(well),
             version: 1,
+            ..Address::UNPLACED
         };
         let v2 = placed.encode();
-        assert_eq!((v2[4], v2.len()), (2, 154 + 17));
+        assert_eq!((v2[4], v2.len()), (2, 154 + 38));
         assert_eq!(
             v2[5..154 - 4],
             v1[5..154 - 4],
             "the fields before the address version"
         );
-        assert_eq!(
-            v2[154..],
-            [4, 0, 0, 0, 0, 0, 0, 0, 0x60, 0, 0, 0, 0, 0, 0, 0, 0]
-        );
+        // The TIT codec's bytes: version 1, no crossings, tag 1 + corner,
+        // octave, two cells, three fractions.
+        let mut tit = vec![1, 0, 0, 0, 0, 2, 0xff, 0xff, 0xff, 0xff];
+        tit.extend(6i64.to_le_bytes());
+        tit.extend((-1i64).to_le_bytes());
+        tit.extend((1u32 << 31).to_le_bytes());
+        tit.extend([0u8; 8]);
+        assert_eq!(v2[154..], tit);
         assert_eq!(Atom::decode(&v2).unwrap(), placed);
         assert_eq!(placed.id(), a.id());
 
@@ -729,15 +761,11 @@ mod tests {
             let e = Atom::decode(bytes).unwrap_err().to_string();
             assert!(e.contains(word), "{e}");
         };
-        // Version 2 with no crossing, a set bit past the crossings, a short
-        // and a long record, and a version this build does not read.
-        let mut root = v1.clone();
-        root[4] = 2;
-        root.extend([0u8; 17]);
-        refused(&root, "root tile");
-        let mut stray = v2.clone();
-        stray[154 + 9] = 1;
-        refused(&stray, "past its 4 crossings");
+        // A corner tag the codec does not know, a short and a long record,
+        // and a version this build does not read.
+        let mut tag = v2.clone();
+        tag[154 + 5] = 9;
+        refused(&tag, "not a tile address");
         refused(&v2[..v2.len() - 1], "atom");
         let mut long = v2.clone();
         long.push(0);
@@ -745,29 +773,33 @@ mod tests {
         let mut v3 = v1.clone();
         v3[4] = 3;
         refused(&v3, "reads only [1, 2]");
-        // Version 1 holds no tile word: the same bytes after it are trailing.
+        // Version 1 holds no well: the same bytes after it are trailing.
         let mut old = v1.clone();
         old.extend(&v2[154..]);
         refused(&old, "trailing");
+        // The codec also writes a walk and a point in the middle of a tile.
+        // 52 crossings and a middle point are 38 bytes as well, and no rule
+        // of this build places an atom there.
+        let mut walk = TileWord::default();
+        for _ in 0..52 {
+            walk.push(1).unwrap();
+        }
+        let middle = tile::Address {
+            tile: walk,
+            local: Local::middle([0.25, 0., 0.]).unwrap(),
+        }
+        .to_bytes()
+        .unwrap();
+        assert_eq!(middle.len(), 38);
+        let mut walked = v2[..154].to_vec();
+        walked.extend(middle);
+        refused(&walked, "crossings=52");
 
-        // A placed atom needs a version above 0 and a point in the middle.
+        // A placed atom needs a version above 0.
         let mut v0 = placed;
         v0.address.version = 0;
         assert!(v0.check().is_err());
         refused(&v0.encode(), "version above 0");
-        let mut far = placed;
-        // (17/8, 15/8, 0, 0) is on the hyperboloid, and 17/8 is past √2.
-        far.address.point = HyperPoint([
-            Q32_31(17 << 28),
-            Q32_31(15 << 28),
-            Q32_31::ZERO,
-            Q32_31::ZERO,
-        ]);
-        far.address.point.check().unwrap();
-        refused(&far.encode(), "outside the middle");
-        // The same point with no tile is where this crate always allowed it.
-        far.address.tile = TileWord::ROOT;
-        far.check().unwrap();
     }
 
     #[test]

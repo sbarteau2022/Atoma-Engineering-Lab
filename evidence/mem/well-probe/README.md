@@ -1,7 +1,7 @@
 # Tile addresses and offline memory lookup
 
 This experiment tests the two-part address proposed for memory tiles.
-The [Rust codec](../../../crates/om-reuse/src/memory_tile.rs) represents an
+The [Rust codec](../../../crates/om-tile/src/lib.rs) represents an
 exact walk and local coordinates. It leaves the choice of chart, the six
 corner labels and the face transitions to the caller. Two different walks
 may identify the same geometric location. There is no group reduction,
