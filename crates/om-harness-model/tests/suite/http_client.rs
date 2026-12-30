@@ -664,35 +664,42 @@ fn a_stream_with_much_framing_and_a_short_reply_is_read() {
     server.join().unwrap();
 }
 
-/// A reply no run could record is not read: the port stops at the most raw
-/// bytes the harness takes, and does not hold and parse more.
+/// The port takes a reply of the most raw bytes a run records, to the byte.
+/// One more is not read: the port stops and does not hold and parse more.
 #[test]
 fn a_reply_longer_than_the_harness_takes_is_not_read() {
     use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (mut peer, _) = listener.accept().unwrap();
-        let mut request = [0; 65536];
-        let _ = peer.read(&mut request).unwrap();
-        let body = vec![b' '; MAX_RAW_REPLY_BYTES + 1];
-        let head = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
-            body.len()
-        );
-        // The port may close before all of it is taken.
-        let _ = peer
-            .write_all(head.as_bytes())
-            .and_then(|()| peer.write_all(&body));
-    });
-    let mut config = HttpConfig::new(&base, "m");
-    config.context_window = Some(8192);
-    let mut port = HttpModelPort::connect(config).unwrap().0;
-    let refused = port.complete(&request(), 60_000).unwrap_err();
-    let said = format!("{refused:?}");
-    assert!(said.contains("33554432"), "{said}");
-    server.join().unwrap();
+    for more in [0, 1] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let mut request = [0; 65536];
+            let _ = peer.read(&mut request).unwrap();
+            let mut body = br#"{"choices":[{"index":0,"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#.to_vec();
+            body.resize(MAX_RAW_REPLY_BYTES + more, b' ');
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            // The port may close before all of it is taken.
+            let _ = peer
+                .write_all(head.as_bytes())
+                .and_then(|()| peer.write_all(&body));
+        });
+        let mut config = HttpConfig::new(&base, "m");
+        config.context_window = Some(8192);
+        let mut port = HttpModelPort::connect(config).unwrap().0;
+        match port.complete(&request(), 60_000) {
+            Ok(reply) => assert!(more == 0 && reply.text == b"hi", "{more}"),
+            Err(refused) => {
+                let said = format!("{refused:?}");
+                assert!(more == 1 && said.contains("33554432"), "{more}: {said}");
+            }
+        }
+        server.join().unwrap();
+    }
 }
 
 /// Neither a header's name nor its value can end the line it goes on.

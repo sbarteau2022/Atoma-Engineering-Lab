@@ -1229,18 +1229,14 @@ const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
 const TURN_CALL_MAX_OUTPUT_BYTES: u64 = 1 << 20;
 
 /// `--mcp-env KEY=VALUE`: KEY is the text before the first `=`, so it holds
-/// no `=`; it must not be empty, and neither may hold a NUL byte.
+/// no `=`; it must not be empty. The text is a command line argument (a
+/// template may not give this option), so it holds no NUL byte.
 fn mcp_env_pair(text: &str) -> Result<(String, String), String> {
     let Some((key, value)) = text.split_once('=') else {
         return Err(format!("--mcp-env needs KEY=VALUE, got {text:?} (no =)"));
     };
     if key.is_empty() {
         return Err(format!("--mcp-env {text:?} has an empty KEY"));
-    }
-    if key.contains('\0') || value.contains('\0') {
-        return Err(format!(
-            "--mcp-env KEY={key:?}: a NUL byte cannot be passed in an environment"
-        ));
     }
     Ok((key.to_string(), value.to_string()))
 }
