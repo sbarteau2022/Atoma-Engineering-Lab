@@ -17,7 +17,7 @@ fn a_path_with_nothing_there_is_told_from_one_that_cannot_be_looked_at() {
         assert_eq!(said, Err(WorkspaceFault::Missing), "{path}");
     }
     // A name longer than any file system takes is not a name of nothing.
-    let long = format!("src/{}", "a".repeat(5000));
+    let long = format!("src/{}", "a".repeat(300));
     let said = at.read(long.as_bytes(), 8);
     assert!(
         matches!(said, Err(WorkspaceFault::Unreadable(_))),
