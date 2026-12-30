@@ -1390,6 +1390,23 @@ fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
     std::fs::write(copy.join("plan/past-runs.txt"), past.replace("90000", "1")).unwrap();
     let e = verify(&copy).err().unwrap();
     assert!(e.contains("not the one the policy names"), "{e}");
+    // A coordinator of this policy that did not close is recovered with its
+    // model answerer opened again from the kept file, the answer taken from
+    // the journal: the head and the closing entry are taken away.
+    let cut = dir.path().join("unclosed");
+    copy_tree(&out, &cut);
+    std::fs::remove_file(cut.join("coord/coord.head")).unwrap();
+    let journal = cut.join("coord/coord.log");
+    let bytes = std::fs::read(&journal).unwrap();
+    let (mut last, mut at) = (0, om_coord::log::COORD_LOG_MAGIC.len() + 2);
+    while at < bytes.len() {
+        last = at;
+        at += 36 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    std::fs::write(&journal, &bytes[..last]).unwrap();
+    let o = om_loop_args(&["dispatch", "recover-coord", s(&cut)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(coord_log(&cut).closed());
 }
 
 /// Cuts the last whole frame off a tap.

@@ -376,3 +376,27 @@ fn the_outcome_is_the_one_without_the_store() {
     assert_eq!((some + used, none), (all, 0));
     assert!(used >= 5, "{used}");
 }
+
+/// Which checks on the untouched workspace ran alone, and so are a result:
+/// every one of a plan whose solutions run in turn, and of solutions beside
+/// each other only a list all of them share.
+#[test]
+fn an_untouched_check_is_a_result_where_it_ran_alone() {
+    for (name, order, lists, alone) in [
+        ("turn-two", "one_at_a_time", ["a", "b"], true),
+        ("beside-one", "parallel", ["a", "a"], true),
+        ("beside-two", "parallel", ["a", "b"], false),
+    ] {
+        let mut b = Bench::new(&format!("recall-untouched-{name}"));
+        let of = |said: &str| check(&says(&format!("echo {said}")), &["z"]);
+        let solutions = ["1", "2"]
+            .iter()
+            .zip(lists)
+            .map(|(n, said)| vec![edit("n.txt", "two", n), of(said)])
+            .collect();
+        let (passed, report) = b.call(plan(order, &["n.txt"], solutions));
+        assert!(!passed, "{name}: {report}");
+        let (_, report) = b.call(look(vec![check(&says("echo a"), &[])]));
+        assert_eq!(report.contains("(not run: "), alone, "{name}: {report}");
+    }
+}
