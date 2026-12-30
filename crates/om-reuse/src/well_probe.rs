@@ -442,11 +442,42 @@ mod tests {
             ids: Vec::with_capacity(3),
             children: Vec::new(),
         };
-        assert_eq!(cell.bound([3., -4., 5.]), 29. / 2.);
+        assert_eq!(cell.bound([4., -4., 5.]), 34. / 2.);
         assert_eq!(cell.bytes(), 3 * size_of::<usize>());
         let mut over = Cell::make(&points, Vec::new(), 0);
         over.children = Vec::with_capacity(2);
         over.children.push(cell);
         assert_eq!(over.bytes(), 2 * size_of::<Cell>() + 3 * size_of::<usize>());
+    }
+
+    /// The split is by both sides of the square, and stops below level -32.
+    #[test]
+    fn a_cell_splits_by_both_sides_down_to_its_last_level() {
+        let column: Vec<Point> = (0..13).map(|i| [0., f64::from(i) * 0.25, 1.5]).collect();
+        let split = Cell::make(&column, (0..13).collect(), 0);
+        assert_eq!(split.children.len(), 4);
+        let same = vec![[0., 0., 1.]; 13];
+        let last = Cell::make(&same, (0..13).collect(), -32);
+        assert_eq!(last.children.len(), 1);
+        assert_eq!(last.children[0].ids.len(), 13);
+        let below = Cell::make(&same, (0..13).collect(), -33);
+        assert_eq!((below.ids.len(), below.children.len()), (13, 0));
+    }
+
+    /// Points on a ring are as far from one another in pairs, so rounding the
+    /// coordinates, or the other form of the distance, puts some pairs the
+    /// other way round, and each such query is counted.
+    #[test]
+    fn a_ring_of_ties_counts_both_kinds_of_reordering() {
+        let rows: BTreeMap<String, Vec<f64>> = (0..48)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / 48.;
+                (format!("p{i:02}"), vec![a.cos(), a.sin(), 0.5])
+            })
+            .collect();
+        let mut stats: [Stats; 3] = Default::default();
+        bench(&rows, &BTreeSet::new(), "c2 p00\nc3 p01\n", &mut stats).unwrap();
+        let all = &stats[2];
+        assert_eq!((all.count, all.quantized, all.disagreements), (48, 41, 30));
     }
 }
