@@ -128,8 +128,7 @@ fn cmd_corpus(args: &[String]) -> Result<(), OmError> {
     let tok = opt(args, "--tokenizer").unwrap_or_else(|| usage("--tokenizer"));
     let split = opt(args, "--split").unwrap_or_else(|| usage("--split"));
     let out = opt(args, "--out").unwrap_or_else(|| usage("--out"));
-    let splits = std::fs::read_to_string(split)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
+    let splits = corpus::read_text(split)?;
     // Every folder's split is asked for before the tokenizer is loaded.
     let words = args::of("corpus").and_then(|spec| args::words(&spec, args).ok());
     let mut named = Vec::new();

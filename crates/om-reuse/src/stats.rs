@@ -122,4 +122,13 @@ mod tests {
         assert_eq!(boot_median(&v, 2_000, 7).0, 0.0);
         assert_eq!(boot_mean(&[5.0; 4], 100, 1), (5.0, 5.0, 5.0));
     }
+
+    /// Ten values far apart, 1,000 resamples: the ends are the 26th and the
+    /// 976th of the sorted means, computed apart from this code (the 25th,
+    /// 27th, 975th and 977th are 21.0, 22.0, 215.4 and 218.4).
+    #[test]
+    fn the_interval_is_read_at_the_two_percentiles() {
+        let v: Vec<f64> = (0..10).map(|i| f64::from(1 << i)).collect();
+        assert_eq!(boot_mean(&v, 1_000, 7), (102.3, 21.3, 217.0));
+    }
 }

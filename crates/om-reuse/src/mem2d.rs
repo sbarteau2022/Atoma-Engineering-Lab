@@ -30,7 +30,8 @@ use crate::mem2x::{events, graph, keep, rank, scored, sort_by_score, Arm, Ev, Lo
 use crate::opt;
 use crate::reads::Session;
 use crate::report::{
-    budget_is_slack, excluded, held_positives, left_out, mean_gap, per_session, positives,
+    budget_is_slack, excluded, held_positives, left_out, mean_gap, most_are_over, per_session,
+    positives,
 };
 use om_bench::signature::distance;
 use om_ir::OmError;
@@ -472,7 +473,7 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
         let slack = budget_is_slack(&mut out, &all, &sessions, budget);
         positives(&mut out, &all, budget);
         let (held_pos, held_over) = held_positives(&mut out, &all, &sessions, budget);
-        let oversize = held_over * 2 > held_pos;
+        let oversize = most_are_over((held_pos, held_over));
         // The files most often a positive, with their cost: what the lookups are asked for.
         let mut asked: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
         for (_, _, l) in &all {

@@ -3,7 +3,7 @@
 //! Compare like-for-like top ten on a frozen H3 fit, using file paths from
 //! c2 and c3 as query seeds. No changes to preregistered arms.
 use crate::memory_tile::Well;
-use crate::{corpus::bad, mem2::code_pairs, mem2c::embed_dim};
+use crate::{corpus::bad, corpus::read_text, mem2::code_pairs, mem2c::embed_dim};
 use om_ir::OmError;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +15,7 @@ pub fn run(args: &[String]) -> Result<(), OmError> {
     let [commit, paths] = args else {
         return Err(bad("well-probe COMMIT PATHS".into()));
     };
-    let paths = std::fs::read_to_string(paths).map_err(|e| bad(format!("{paths}: {e}")))?;
+    let paths = read_text(paths)?;
     if commit == "--recall" {
         let (bank, queries): (Vec<Point>, Vec<Point>) =
             serde_json::from_str(&paths).map_err(|e| bad(e.to_string()))?;

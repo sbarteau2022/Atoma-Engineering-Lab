@@ -26,7 +26,7 @@
 //! script, and the step (user messages so far, less one) when its result was
 //! read. That is the [`Track`]; a [`Session`] is unchanged by it.
 
-use crate::corpus::{answered, bad, json, sha, Edge, Split};
+use crate::corpus::{answered, bad, json, read, sha, Edge, Split};
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -276,8 +276,7 @@ impl ShellReads<'_> {
             return Ok(None);
         };
         let p = self.tree.join(path);
-        let bytes = std::fs::read(&p)
-            .map_err(|e| bad(format!("{PIN_TREE_FAULT}: {} ({e})", p.display())))?;
+        let bytes = read(&p).map_err(|e| bad(format!("{PIN_TREE_FAULT}: {e}")))?;
         let mut framed = format!("blob {}\0", bytes.len()).into_bytes();
         framed.extend_from_slice(&bytes);
         let got = om_ir::digest::hex(&sha(&framed));

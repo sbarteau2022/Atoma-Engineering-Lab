@@ -34,6 +34,7 @@ use om_ir::OmError;
 use om_transduce::TransducerProgram;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::Path;
 
 pub const MAGIC: &str = "om-reuse-corpus v1";
@@ -111,9 +112,35 @@ fn sha_hex(bytes: &[u8]) -> String {
     om_ir::digest::hex(&sha(bytes))
 }
 
+/// The most bytes this crate reads of one file. The largest a recorded command
+/// reads is the tokenizer, 19,989,343 bytes.
+const MOST_FILE: u64 = 1 << 28;
+
+/// The bytes of a file, refused by name past [`MOST_FILE`]. A pipe is read as
+/// a file is.
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, OmError> {
-    std::fs::read(path)
-        .map_err(|e| OmError::Refused(format!("om-reuse: cannot read {} ({e})", path.display())))
+    read_at_most(path, MOST_FILE)
+}
+
+fn read_at_most(path: &Path, most: u64) -> Result<Vec<u8>, OmError> {
+    let name = path.display();
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(most + 1).read_to_end(&mut bytes))
+        .map_err(|e| OmError::Refused(format!("om-reuse: cannot read {name} ({e})")))?;
+    if bytes.len() as u64 > most {
+        return Err(OmError::Refused(format!(
+            "om-reuse: {name} holds more than {most} bytes"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// [`read`], of a file that is text.
+pub(crate) fn read_text(path: impl AsRef<Path>) -> Result<String, OmError> {
+    let path = path.as_ref();
+    String::from_utf8(read(path)?)
+        .map_err(|e| OmError::Refused(format!("om-reuse: {} ({e})", path.display())))
 }
 
 /// The checkpoint's tokenizer and template, loaded as the text edge loads them.
@@ -181,9 +208,9 @@ fn reply_of(edge: &Edge, body: &serde_json::Value) -> Result<(u32, Vec<Call>), O
 /// The answered calls of a session folder's relay record, in order: each
 /// request body with its reply. `relay.log` says which calls were answered
 /// (status 200) and names each file by its digest; a file that is cut, changed
-/// or gone ends the run, as does a reply without a message or a log that has
-/// lost lines. A call the upstream refused or that ended in a fault has no
-/// reply and is no request the engine would serve.
+/// or gone ends the run, as does a log that has lost lines or a request with no
+/// line in it. A call the upstream refused, one that ended in a fault and one
+/// whose whole reply holds no message are no requests the engine would serve.
 ///
 /// `om_server::relay::verify` checks more, and cannot be used here: the
 /// committed sessions of corpus c1 were packed without their forwarded bodies.
@@ -236,11 +263,13 @@ pub(crate) fn answered(dir: &Path) -> Result<Vec<(Vec<u8>, serde_json::Value)>, 
             Ok(bytes)
         };
         let request = file("request.json", "request")?;
-        let reply = json(&file("response.body", "response")?, &ex)?;
-        if reply["choices"][0]["message"].is_null() {
-            return Err(said(format!("exchange {count} holds no reply message")));
+        let reply = file("response.body", "response")?;
+        // A whole body with no reply message, an error say, is a call that
+        // gave nothing.
+        let reply = serde_json::from_slice::<serde_json::Value>(&reply).ok();
+        if let Some(reply) = reply.filter(|r| !r["choices"][0]["message"].is_null()) {
+            out.push((request, reply));
         }
-        out.push((request, reply));
     }
     if requests != count {
         return Err(said(format!(
@@ -281,7 +310,7 @@ pub fn convert_session(
             replies.len()
         )));
     }
-    let run_head = std::fs::read_to_string(run.join("loop.head"))
+    let run_head = read_text(run.join("loop.head"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "-".into());
     let mut requests = Vec::with_capacity(calls.len());
@@ -613,7 +642,7 @@ mod tests {
     const SAID: &str = r#"{"choices":[{"message":{"content":"a"}}]}"#;
 
     /// REU-6: which calls were answered is what the record says, and a reply
-    /// that is cut, gone or empty ends the run; none is passed over.
+    /// that is cut or gone ends the run.
     #[test]
     fn a_damaged_reply_ends_the_run_and_a_refused_call_is_no_request() {
         let refused = reply(429, "slow down");
@@ -633,20 +662,85 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(answered(&dir).unwrap().len(), 2);
-        let log = dir.join("record/relay.log");
-        let text = std::fs::read_to_string(&log).unwrap();
-        let cut: String = text.lines().take(3).map(|l| format!("{l}\n")).collect();
-        std::fs::write(&log, cut).unwrap();
-        assert!(answered(&dir).is_err(), "a cut log was passed over");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
 
-        for bad in ["<html>", "{}"] {
-            let dir = session("empty-reply", &[reply(200, SAID), reply(200, bad)]);
-            assert!(answered(&dir).is_err(), "{bad} was passed over");
+    /// A reply the relay recorded whole and that holds no message, an error
+    /// say, is a call that gave nothing: the digests are what finds damage.
+    #[test]
+    fn a_whole_reply_without_a_message_is_no_request() {
+        for empty in [r#"{"error":{"message":"overloaded"}}"#, "{}", "<html>"] {
+            let dir = session("empty-reply", &[reply(200, empty), reply(200, SAID)]);
+            let got = answered(&dir).unwrap();
+            assert_eq!(got.len(), 1, "{empty}");
+            assert_eq!(got[0].0, b"{\"n\":1}", "{empty}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
-        let dir = session("none", &[reply(429, "slow down")]);
-        assert!(answered(&dir).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        for none in [reply(429, "slow down"), reply(200, "{}")] {
+            let dir = session("none", &[none]);
+            assert!(answered(&dir).is_err());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_past_the_bound_is_refused_by_name() {
+        let p = std::env::temp_dir().join(format!("om-reuse-bound-{}", std::process::id()));
+        std::fs::write(&p, "1234").unwrap();
+        assert_eq!(read_at_most(&p, 4).unwrap(), b"1234");
+        let said = read_at_most(&p, 3).unwrap_err().to_string();
+        assert!(
+            said.contains(&format!("{} holds more than 3 bytes", p.display())),
+            "{said}"
+        );
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    /// Each check of the record alone: what it guards is changed and the
+    /// rest left as recorded.
+    #[test]
+    fn each_check_of_the_record_refuses_on_its_own() {
+        const OTHER: &str = r#"{"choices":[{"message":{"content":"b"}}]}"#;
+        type Change<'a> = &'a dyn Fn(String) -> String;
+        let edit = |file: &str, change: Change| {
+            let dir = session("checks", &[reply(200, SAID), reply(200, SAID)]);
+            let p = dir.join("record").join(file);
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            std::fs::write(&p, change(text)).unwrap();
+            let got = answered(&dir).map_err(|e| e.to_string());
+            std::fs::remove_dir_all(&dir).unwrap();
+            got.expect_err(file)
+        };
+        let cases: [(&str, Change, &str); 5] = [
+            (
+                "exchanges/000001.request.json",
+                &|_| "{\"n\":7}".into(),
+                "000001.request.json is not the file",
+            ),
+            (
+                "exchanges/000002.response.body",
+                &|_| OTHER.into(),
+                "000002.response.body is not the file",
+            ),
+            (
+                "relay.head",
+                &|_| "0".repeat(64),
+                "does not end where relay.head says",
+            ),
+            (
+                "relay.log",
+                &|log| log.replacen("seq=1\t", "seq=7\t", 1),
+                "exchange 1 is not in its place",
+            ),
+            (
+                "exchanges/000003.request.json",
+                &|_| "{}".into(),
+                "2 exchanges and there are 3 requests",
+            ),
+        ];
+        for (file, change, says) in cases {
+            let said = edit(file, change);
+            assert!(said.contains(says), "{file}: {said}");
+        }
     }
 }

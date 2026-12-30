@@ -2,7 +2,7 @@ om-reuse: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs with other
 work running.
 
-STATUS: built and tested by one author; no second reviewer yet. Planted faults are left to GitHub (the crate is over 3,000 lines).
+STATUS: built by one author, read by an independent reviewer (no changed number on any recorded input), one fix round made. Planted faults are left to GitHub (the crate is over 3,000 lines).
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS: the c1 arms of mem7-sched.txt, and its c3 arms, print every line as recorded (all 18 blocks).
@@ -36,7 +36,8 @@ REU-7   unknown options ignored, bad numbers replaced by defaults, a     refused
 REU-8   sig2 run --only nope did nothing with exit 0; a raw file         refused
         without component_nodes read as 0 nodes
 Now also refused, where a number was printed before: mem4 on a corpus in which no prompt repeats anything of the one before (it printed
-NaN). The loader's refusal texts for a damaged record are new; they can appear in a `left_out` line of a run with --excluded. No
+NaN); a session whose record holds a request with no line in relay.log, answered or not ("12 exchanges and there are 13 requests");
+a file of more than 268,435,456 bytes. The loader's refusal texts for a damaged record are new; they can appear in a `left_out` line of a run with --excluded. No
 recorded run has one.
 
 RECORDS. Run after the fixes and compared byte for byte; `before` means the same command on the code as audited.
@@ -63,8 +64,24 @@ src/well_probe.rs (396), the well-probe command of evidence/mem/well-probe. With
 tests). On the joined tree the command prints run.txt again (all but the four timed fields) and scripts/bench/tit/tiled_recall.py writes
 trajectories.csv again byte for byte. Changed: well-probe has its line in args.rs, and its refusal for an unreadable file names the file.
 Seen and left: of memory_tile only Well::encode and Well::decode are run by the command; TileWord, Address, Local, key, residual and
-shared_level are run by their tests alone, and `pub mod` in a binary keeps the compiler from saying so. The crate's loaders, these two
-included, read whole files with no bound on their size.
+shared_level are run by their tests alone, and `pub mod` in a binary keeps the compiler from saying so.
+
+Independent review. No changed number on any recorded input. Seven points, each checked before the change:
+1  A reply recorded whole (its digest agrees) that holds no message, an error say, ended the run; before the audit it was a call that
+   gave nothing. It is passed over again, a body that is no JSON too: the digests are what finds a damaged file.
+2  A request with no line in relay.log ends the run. Kept, and named above.
+3  Six of the fixes could be taken out with every test passing: the request and reply digests, relay.head, the seq, the request count,
+   the --piece bound and mem4's refusal. Each has a test, and each test was seen to fail with its check removed.
+4  The joined copies were held by the long record runs alone. Small tests with worked values now: BM25 and the order of equal scores,
+   the quarter guard, --excluded, the slack and held-positive rules, the order of the gap lines and the counts above and below, the
+   graph files, the two percentiles. Eight changes to the shared code were each seen to fail one of them.
+5  pieces refused an exact fit that rounding left below 0 (--ms 64:11.2,128:5.6,256:2.8,512:1.4 at 1024 tokens). Taken as 0.
+6  No bound on a read. Now one reader and one constant (corpus.rs, 268,435,456 bytes); the largest file a recorded command reads is the
+   tokenizer, 19,989,343 bytes. What om-discover, om-telemetry and om-bench read for this program keeps their own rules.
+7  The parts of memory_tile that only tests run: one line in its head says they wait for the experiment.
+After the round: corpus on c1 and c3, mem1, mem4, pieces, mem2 --budget and --arms --diag, mem2x --arms and tiled_recall.py give the
+same bytes as before it. The other long runs were not made again. src is 11,631 lines (8,420 outside the inline tests); 110 unit tests,
+tests/cli.rs 324 lines (12 tests).
 
 LIMITS, stated: the chain digests of a relay record are not recomputed (om-server keeps that function to itself), so a log rewritten
 together with its head is taken. The f64 of the arms uses the platform's ln, log2, powi and cos; x86_64 and aarch64 Linux agree on mem1,

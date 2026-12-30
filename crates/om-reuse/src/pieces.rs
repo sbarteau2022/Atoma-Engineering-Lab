@@ -51,8 +51,12 @@ fn fit(tokens: u32, ms: &[(u32, f64)]) -> (f64, f64) {
     );
     let sxy: f64 = xs.iter().zip(ms).map(|(x, m)| (x - mx) * (m.1 - my)).sum();
     let sxx: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
-    let each = sxy / sxx;
-    (each, (my - each * mx) / f64::from(tokens))
+    // Times that are exactly a time a piece can leave either number a hair
+    // below 0 by rounding: that is nothing.
+    let near = |v: f64, ms: f64| if v < 0.0 && ms > -1e-9 * my { 0.0 } else { v };
+    let each = near(sxy / sxx, sxy / sxx * mx);
+    let rest = my - each * mx;
+    (each, near(rest, rest) / f64::from(tokens))
 }
 
 /// Tokens computed, pieces run and states made for all prompts in order.

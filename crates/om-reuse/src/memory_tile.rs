@@ -1,6 +1,8 @@
 //! Provenance: written in this repository for the offline TIT experiments (ONE_MIND.md §8.4.52).
 //! Local coordinates for memory tiles. The caller supplies the face path and
 //! chart. Face words identify walks, not canonical equivalence classes.
+//! The program runs only `Well::encode` and `Well::decode`; the rest waits
+//! for the experiment and is run by its tests alone.
 const UNIT: f64 = 4294967296.0;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]

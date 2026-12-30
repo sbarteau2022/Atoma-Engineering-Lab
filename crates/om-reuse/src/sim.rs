@@ -39,7 +39,7 @@
 //! or for 120 s after its last finished one (the M6 gate's window). Pressure = peak demand /
 //! capacity, valid in 1.5..=4.0.
 
-use crate::corpus::{Corpus, Split};
+use crate::corpus::{read_text, Corpus, Split};
 use crate::s0::S0;
 use crate::stats::{boot_median, Mix};
 use crate::{number, opt};
@@ -577,8 +577,7 @@ type Mem1Inputs = (String, Corpus, Option<Split>, Params, Vec<u64>, Vec<Arm>);
 pub fn parse_mem1_args(args: &[String]) -> Result<Mem1Inputs, OmError> {
     let path = opt(args, "--corpus")
         .ok_or_else(|| OmError::Refused("om-reuse mem1: --corpus is required".into()))?;
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| OmError::Refused(format!("om-reuse mem1: {path} ({e})")))?;
+    let text = read_text(path)?;
     let corpus = Corpus::parse(&text)?;
     let split = match opt(args, "--split").unwrap_or("all") {
         "dev" => Some(Split::Dev),

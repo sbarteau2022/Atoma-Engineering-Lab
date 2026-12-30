@@ -11,7 +11,7 @@
 //! lookups, positives, the budget, the arms' rankings, the kept sets, the
 //! recall per session and the gaps with their G-STAT intervals.
 
-use crate::corpus::{bad, Edge, Split};
+use crate::corpus::{bad, read_text, Edge, Split};
 use crate::opt;
 use crate::reads::{load_session_tracked, Session, ShellReads, Track};
 use crate::report::{bm25, budget_for, median_gaps, write_graph};
@@ -497,8 +497,7 @@ pub(crate) fn load_split_tracked(
     let tok = opt(args, "--tokenizer").ok_or_else(|| bad("--tokenizer DIR".into()))?;
     let repo = opt(args, "--code-repo").ok_or_else(|| bad("--code-repo REPO".into()))?;
     let split = opt(args, "--split").ok_or_else(|| bad("--split FILE".into()))?;
-    let text = std::fs::read_to_string(split)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
+    let text = read_text(split)?;
     let edge = Edge::load(Path::new(tok))?;
     // The code graph is read at corpus c1's pin unless the corpus names its own.
     let commit = opt(args, "--code-commit").unwrap_or(C1_COMMIT);

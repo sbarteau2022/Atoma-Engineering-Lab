@@ -12,13 +12,13 @@
 //!
 //! It is a labelled reading on corpora already read: it takes no ledger row.
 
-use crate::corpus::{bad, Split};
+use crate::corpus::{bad, read_text, Split};
 use crate::mem2::load_split;
 use crate::mem2c::BUDGET_IDS;
 use crate::mem2d::{verdict2, BUDGET_WORK};
 use crate::mem2x::{events, keep, rank, scored, sort_by_score, Arm, Lookup};
 use crate::opt;
-use crate::report::{budget_is_slack, excluded, held_positives, left_out, mean_gap};
+use crate::report::{budget_is_slack, excluded, held_positives, left_out, mean_gap, most_are_over};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -190,11 +190,8 @@ pub fn walk_reading(word: &str) -> &'static str {
 
 /// `om-reuse mem2p LOAD [--excluded FILE] [--recorded FILE]`.
 pub fn cmd_mem2p(args: &[String]) -> Result<(), OmError> {
-    let read = |f: &str| {
-        std::fs::read_to_string(f).map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))
-    };
     let (excluded, tolerant) = excluded(args)?;
-    let rec_text = opt(args, "--recorded").map(read).transpose()?;
+    let rec_text = opt(args, "--recorded").map(read_text).transpose()?;
     let rec = rec_text.as_deref().map(recorded).transpose()?;
     let rec_walk = rec_text.as_deref().map(recorded_walk).unwrap_or_default();
     let (sessions, code, skipped) = load_split(args, &excluded, tolerant)?;
@@ -209,7 +206,7 @@ pub fn cmd_mem2p(args: &[String]) -> Result<(), OmError> {
     let _ = writeln!(out, "budget_used {budget}");
     let slack = budget_is_slack(&mut out, &all, &sessions, budget);
     let (held_pos, held_over) = held_positives(&mut out, &all, &sessions, budget);
-    let oversize = held_over * 2 > held_pos;
+    let oversize = most_are_over((held_pos, held_over));
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     let (mut pairs_held, mut lookups_held) = (0usize, 0usize);
     let (mut walk_nodes, mut walk_ends, mut walk_n) = (0.0, 0.0, 0usize);

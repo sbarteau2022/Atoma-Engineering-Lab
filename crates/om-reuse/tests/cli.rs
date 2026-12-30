@@ -273,3 +273,52 @@ fn sig2_does_not_pass_over_what_it_was_asked() {
     std::fs::write(&raw, cut.join("\n")).unwrap();
     refused(&["sig2", "read", dir], "component_nodes");
 }
+
+#[test]
+fn a_piece_longer_than_the_bound_is_refused() {
+    let d = Dir::new("piece");
+    let c = d.file("c.txt", &corpus());
+    for piece in ["16777217", "4294967296"] {
+        refused(
+            &[
+                "mem4-sched",
+                "--corpus",
+                &c,
+                "--budget-gb",
+                "4",
+                "--piece",
+                piece,
+            ],
+            "--piece",
+        );
+    }
+}
+
+#[test]
+fn mem4_refuses_a_split_that_repeats_nothing() {
+    let d = Dir::new("nothing");
+    let c = d.file(
+        "c.txt",
+        "om-reuse-corpus v1\ntokenizer t\ntemplate t\nsession a dev -\n\
+         req 5 2 0 0 2\nids 1 2\nspans 0:0:2\nreq 0 2 0 0 2\nids 3 4\nspans 0:0:2\nend\n",
+    );
+    refused(&["mem4", "--corpus", &c], "repeats anything");
+}
+
+/// Times that are exactly a time a piece leave nothing for a token; rounding
+/// makes that a little below 0, which is not a refusal.
+#[test]
+fn a_token_time_below_zero_by_rounding_is_nothing() {
+    let d = Dir::new("rounding");
+    let c = d.file("c.txt", &corpus());
+    let pieces = |ms: &str| run(&["pieces", "--corpus", &c, "--tokens", "1024", "--ms", ms]);
+    let (code, out, err) = pieces("64:11.2,128:5.6,256:2.8,512:1.4");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.starts_with("a piece takes 0.70 ms and 0.0000 ms a token\n"),
+        "{out}"
+    );
+    // A time a token truly below zero is still refused.
+    let (code, _, err) = pieces("64:11.2,128:4.0");
+    assert_eq!(code, Some(2), "{err}");
+}
