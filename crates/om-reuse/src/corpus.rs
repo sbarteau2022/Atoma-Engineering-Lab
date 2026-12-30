@@ -743,4 +743,51 @@ mod tests {
             assert!(said.contains(says), "{file}: {said}");
         }
     }
+
+    /// Every refusal of a line names that line, counted from 1.
+    #[test]
+    fn a_refused_line_is_named_by_its_number() {
+        let good = "om-reuse-corpus v1\ntokenizer t\ntemplate t\n\
+                    session a dev -\nreq 0 1 0 0 2\nids 5 6\nspans 0:0:2\ncall f {}\n\
+                    req 0 1 0 2 1\nids 7\nspans 0:0:3\nend\n";
+        assert!(Corpus::parse(good).is_ok());
+        let said = |from: &str, to: &str| {
+            let text = good.replacen(from, to, 1);
+            assert_ne!(text, good);
+            format!("{:?}", Corpus::parse(&text).unwrap_err())
+        };
+        for (from, to, line) in [
+            ("session a dev -", "session a dev - x", 4),
+            ("session a dev -", "sessions a dev -", 4),
+            ("req 0 1 0 0 2", "req x 1 0 0 2", 5),
+            ("ids 5 6", "idx 5 6", 6),
+            ("spans 0:0:2", "spans 0:0", 7),
+            ("call f {}\nreq 0 1 0 2 1", "call f {}\nrex 0 1 0 2 1", 9),
+            ("ids 7", "ids 7 8", 10),
+            ("spans 0:0:3", "spans 0:0:x", 11),
+        ] {
+            let why = said(from, to);
+            assert!(
+                why.contains(&format!("line {line}:")),
+                "{from} -> {to}: {why}"
+            );
+        }
+        assert!(
+            said("req 0 1 0 0 2", "call f {}\nreq 0 1 0 0 2").contains("line 5: call before req")
+        );
+    }
+
+    #[test]
+    fn a_think_time_and_a_reply_at_their_bounds_are_taken() {
+        let of = |think: u64, reply: u64| {
+            let (t, r) = (think.to_string(), reply.to_string());
+            parse_req_header(&["req", &t, &r, "1", "0", "0"], 9, 0)
+        };
+        assert_eq!(
+            of(MOST_THINK_MS, MOST_REPLY_IDS).unwrap(),
+            (MOST_THINK_MS, MOST_REPLY_IDS, true, 0, 0)
+        );
+        assert!(of(MOST_THINK_MS + 1, 1).is_err());
+        assert!(of(1, MOST_REPLY_IDS + 1).is_err());
+    }
 }
