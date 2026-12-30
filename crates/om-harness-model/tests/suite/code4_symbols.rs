@@ -30,7 +30,7 @@ pub fn is_a(k: &Kind) -> bool {
 /// One cargo workspace of one member: an enum, a match over it with no
 /// catch-all arm in another file, one with a catch-all arm in a third, and
 /// one C file.
-fn repo(dir: &TempDir, name: &str) -> PathBuf {
+pub(super) fn repo(dir: &TempDir, name: &str) -> PathBuf {
     let root = dir.path().join(name);
     write(
         &root,
@@ -58,7 +58,7 @@ fn repo(dir: &TempDir, name: &str) -> PathBuf {
     root
 }
 
-fn code_args<'a>(command: &'a str, root: &'a Path) -> Vec<&'a str> {
+pub(super) fn code_args<'a>(command: &'a str, root: &'a Path) -> Vec<&'a str> {
     vec![
         "code",
         command,

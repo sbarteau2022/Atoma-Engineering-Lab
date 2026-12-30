@@ -24,6 +24,8 @@ mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;
 mod code4_symbols;
+mod code_cost;
+mod coord_rules;
 mod coord_runs;
 mod ctx1b_options;
 mod ctx2_options;
