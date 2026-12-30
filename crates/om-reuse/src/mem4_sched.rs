@@ -306,6 +306,28 @@ fn same_bytes(
     }
 }
 
+/// The folders tried: a fifth, a tenth and a twentieth of `all` bytes, the
+/// files raw, the pages coded 1.395 to 1, or the states coded 1.13 to 1 too.
+fn folders(all: u64) -> impl Iterator<Item = (u64, &'static str, Disk)> {
+    let pages = PAGE_BYTES * 1000 / 1395;
+    [5, 10, 20].into_iter().flat_map(move |part| {
+        [
+            ("raw", PAGE_BYTES, STATE_BYTES),
+            ("pages coded", pages, STATE_BYTES),
+            ("both coded", pages, STATE_BYTES * 100 / 113),
+        ]
+        .map(|(name, page, state)| {
+            let budget = all / part;
+            let disk = Disk {
+                budget,
+                page,
+                state,
+            };
+            (part, name, disk)
+        })
+    })
+}
+
 /// Packet MEM-3, prediction N5: the same pools with a folder of restore points
 /// that holds a part of what is written with room for all, its files raw or
 /// coded. A coded size is a number here: no byte is coded.
@@ -328,29 +350,13 @@ fn on_disk(
         "  a state every {each} pages, room for all: {pages} pages and {states} states written, {all} bytes: resumed {}",
         resumed(prompt, &s)
     );
-    for part in [5, 10, 20] {
-        for (name, page, state) in [
-            ("raw", PAGE_BYTES, STATE_BYTES),
-            ("pages coded", PAGE_BYTES * 1000 / 1395, STATE_BYTES),
-            (
-                "both coded",
-                PAGE_BYTES * 1000 / 1395,
-                STATE_BYTES * 100 / 113,
-            ),
-        ] {
-            let budget = all / part;
-            let disk = Disk {
-                budget,
-                page,
-                state,
-            };
-            let (s, _) = run(&arm, Some(disk), groups)?;
-            println!(
-                "    1/{part} of it, {name}: resumed {} preempted {}",
-                resumed(prompt, &s),
-                s.preemptions
-            );
-        }
+    for (part, name, disk) in folders(all) {
+        let (s, _) = run(&arm, Some(disk), groups)?;
+        println!(
+            "    1/{part} of it, {name}: resumed {} preempted {}",
+            resumed(prompt, &s),
+            s.preemptions
+        );
     }
     Ok(())
 }
@@ -516,6 +522,9 @@ mod tests {
         assert_eq!(out.ids, [1, 2, 90, 70, 91, 71, 3, 4, 90, 70, 91, 71]);
         assert_eq!(out.spans, [span(0, 2), span(2, 7), span(7, 12)]);
         assert_eq!(without_thoughts(&out), out);
+        // A span wholly inside a thought is left with nothing, and is dropped.
+        r.spans = vec![span(0, 2), span(3, 5), span(9, 14)];
+        assert_eq!(without_thoughts(&r).spans, [span(0, 2), span(7, 12)]);
     }
 
     /// Packet MEM-7. Prompts of one session, each with the reply before it: a
@@ -583,5 +592,17 @@ mod tests {
             budget: None,
         };
         assert!(run(&a, None, &[&[&s]]).is_err());
+    }
+
+    /// 786,432 x 1000 / 1395 and 20,201,472 x 100 / 113, rounded down.
+    #[test]
+    fn the_folders_tried_by_hand() {
+        let tried: Vec<_> = folders(1_000)
+            .map(|(part, name, d)| (part, name, d.budget, d.page, d.state))
+            .collect();
+        assert_eq!(tried.len(), 9);
+        assert_eq!(tried[0], (5, "raw", 200, 786_432, 20_201_472));
+        assert_eq!(tried[4], (10, "pages coded", 100, 563_750, 20_201_472));
+        assert_eq!(tried[8], (20, "both coded", 50, 563_750, 17_877_408));
     }
 }
