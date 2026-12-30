@@ -58,3 +58,41 @@ The standalone entry includes om-calc, om-harness, om-telemetry and the reader s
 The CAD rehearsal uses CadQuery with OpenCascade to generate and reopen a solid. Its nine through holes, bounding box, volume and edge clearance are checked. An equal-volume part with a shifted bolt pattern must fail. The synthetic plate has no vendor interface approval, load rating, material certification or fabrication tolerances. The portable entry can screen STEP framing and STL damage without that kernel. It cannot guarantee STEP geometry or mesh topology in an arbitrary task world.
 
 Use the kit on a provisioned evaluation host for official artifacts. The offline exercise supplies no competition score.
+
+## Clearance trial
+
+This synthetic regression measures whether the first finish decision agrees
+with a separate drawing check. Run it from the repository root with a new
+directory. Use a local Cargo target or set CARGO_TARGET_DIR.
+
+```sh
+cargo build --locked --offline -p om-ple -p om-telemetry --bins --example run_times
+export OM_PLE_MICRO=/path/to/new-output
+cargo test --locked --offline -p om-ple --lib clearance_micro_trial -- --ignored
+python3 -B scripts/ple/clearance_score.py "$OM_PLE_MICRO" --bin "${CARGO_TARGET_DIR:-target}/debug" > clearance-results.json
+```
+
+The endpoint scripts a drawing revision, checks a formula in calc and reports
+82,000 prompt tokens in a 100,000 token window. The lead retrieves SITREP after
+archiving or resetting. The challenged reset also attempts a wrong readback and
+an early write. The fixture saves the first submission before asking to finish.
+After a refusal it supplies a correct repair. The grader reads side and rim from
+the released CSV and checks the dimension, unit, citation and Boolean decision.
+
+Count one point per valid first submission accepted or invalid one refused.
+The ten cases include three valid controls above, below and at the threshold.
+The seven faults are a missing file, malformed JSON, an unsupported value,
+a superseded result, wrong units, a stale citation and an inverted decision.
+Three further probes check 12 mm, 13 mm and a different field's 18 mm value.
+Keep these probes outside the score. Each arm sees the same cases. Do not
+pool arms as independent observations. A clean replay verifies the execution
+record. It cannot establish that an engineering decision is correct.
+
+On the cloud run against 3b152a14, each arm scored 6/10, accepting all three
+valid controls and stopping the first three faults. All 39 records replayed.
+The challenged runs refused the premature write in 13/13 trials. The 12 mm
+and 18 mm probes got through and 13 mm was refused. The timing audit flagged
+every reset arm. In the trace, restate has no elapsed duration in the agent
+report and a zero in run_times. Inspect the problems list separately from
+the score. Synthetic usage and scripted repairs give no model quality or
+cost estimate.

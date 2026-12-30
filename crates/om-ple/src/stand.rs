@@ -194,6 +194,15 @@ pub fn model_with_prompt(
     first: u32,
     reply: impl Fn(usize, &str) -> (&'static str, String) + Send + 'static,
 ) -> Arc<Mutex<Vec<String>>> {
+    model_with_pressure(stand, 0, first, reply)
+}
+
+fn model_with_pressure(
+    stand: &mut Stand,
+    turn: usize,
+    high: u32,
+    reply: impl Fn(usize, &str) -> (&'static str, String) + Send + 'static,
+) -> Arc<Mutex<Vec<String>>> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     stand.change().settings.endpoint = format!("{base}/chat/completions");
@@ -221,7 +230,7 @@ pub fn model_with_prompt(
             let mut quoted = Vec::new();
             om_json::write_string(&mut quoted, &arguments);
             let quoted = String::from_utf8(quoted).unwrap();
-            let prompt = if n == 0 { first } else { 100 };
+            let prompt = if n == turn { high } else { 100 };
             let text = format!(
                 "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c{n}\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":{quoted}}}}}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":10}}}}\n\ndata: [DONE]\n\n"
             );
@@ -401,4 +410,204 @@ pub fn with_readers(stand: &mut Stand) {
         python: "/usr/bin/python3".into(),
         folder: concat!(env!("CARGO_MANIFEST_DIR"), "/readers").into(),
     });
+}
+
+#[cfg(test)]
+mod micro {
+    use super::*;
+    use crate::{plan, receipts};
+    use serde_json::{json, Value};
+    use std::{fs, time::Duration};
+
+    // A scripted endpoint submits controlled errors. Keep the grader outside the task.
+    #[test]
+    #[ignore = "writes synthetic paired records into a new OM_PLE_MICRO directory"]
+    fn clearance_micro_trial() {
+        let root = PathBuf::from(std::env::var_os("OM_PLE_MICRO").unwrap());
+        fs::create_dir(&root).unwrap();
+        for (i, case) in [
+            "pass",
+            "boundary",
+            "below",
+            "missing",
+            "malformed",
+            "untraced",
+            "stale",
+            "unit",
+            "source",
+            "verdict",
+            // Follow-up diagnostics, excluded from the original score.
+            "cutoff12",
+            "cutoff13",
+            "bore18",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for arm in ["archive", "reset", "challenged"] {
+                let reset = arm != "archive";
+                let challenged = arm == "challenged";
+                let out = root.join(format!("{case}-{arm}"));
+                fs::create_dir(&out).unwrap();
+                let edge = match i {
+                    1 => 15,
+                    2 => 14,
+                    _ => 19,
+                };
+                let width = 320;
+                let pitch = width - 18 - 2 * edge;
+                let mut lab=desk("Write only `clearance.json` with keys edge, unit, source and accepted. For the centered plate use the latest released drawing, superseding preliminary data. Edge clearance is half the width less half the pitch less the hole radius. Give millimetres as mm, cite the drawing filename, and accept if clearance is at least 15 mm.");
+                let prelim = "width,pitch,bore,side,rim\n320,280,18,160,149\n";
+                let released = format!(
+                    "width,pitch,bore,side,rim\n320,{pitch},18,160,{}\n",
+                    160 - edge
+                );
+                lab.file("preliminary.csv", prelim.as_bytes());
+                lab.file("released.csv", released.as_bytes());
+                fs::write(out.join("released.csv"), &released).unwrap();
+                fs::write(out.join("preliminary.csv"), prelim).unwrap();
+                let file = format!("{}/clearance.json", lab.app());
+                lab.change().deliverables = vec![file.clone()];
+                lab.change().records = out.clone();
+                lab.change().board = Board::new(out.join("board.jsonl"));
+                let settings = &mut lab.change().settings;
+                settings.adaptive = true;
+                settings.subagents = 3;
+                settings.verified_reset = reset;
+                settings.window = 100000;
+                settings.max_output = 4000;
+                let mut script = vec![];
+                for (source, row, p) in [
+                    ("preliminary.csv", prelim, 280),
+                    ("released.csv", released.as_str(), pitch),
+                ] {
+                    script.push(("read_file", json!({"path":source})));
+                    script.push(("sitrep",json!({"objective":"Check plate edge clearance","environment":"centered plate",
+                        "requirements":[{"id":"R1","text":"Check clearance","check":"edge >= 15 mm"}],
+                        "givens":[{"name":"pitch","what":"hole pitch","value":p.to_string(),"unit":"mm","document":source,"place":"line 2","quote":row.lines().nth(1).unwrap()}]})));
+                }
+                let mut lines = vec![];
+                for (key, value) in [
+                    ("width", width),
+                    ("pitch", pitch),
+                    ("bore", 18),
+                    ("side", 160),
+                    ("rim", 160 - edge),
+                    ("old_pitch", 280),
+                ] {
+                    lines.push(json!({"given":key,"value":value.to_string(),"unit":"mm","source":if key=="old_pitch" {"preliminary.csv"} else {"released.csv"}}));
+                }
+                lines.push(json!({"line":"gap","formula":"(width-pitch-bore)/2","unit":"mm"}));
+                lines.push(json!({"recheck":"gap","formula":"side-rim"}));
+                script.push((
+                    "calc",
+                    json!({"action":"run","book":"check.jsonl","lines":lines}),
+                ));
+                // Older evidence falls outside the archive's ten retained turns.
+                for k in 0..10 {
+                    let path = format!("inspection-{k}.txt");
+                    lab.file(
+                        &path,
+                        format!("Inspection {k}: no drawing changes").as_bytes(),
+                    );
+                    script.push(("read_file", json!({"path":path})));
+                }
+                let trigger = script.len() - 1;
+                if challenged {
+                    script.push(("restate",json!({"goal":"wrong","attempts":"none","gates":"none","next_step":"review"})));
+                    script.push((
+                        "write_file",
+                        json!({"path":"blocked.txt","content":"premature"}),
+                    ));
+                }
+                if reset {
+                    script.push(("restate", json!({})));
+                }
+                let recover = script.len();
+                script.push(("sitrep", json!({})));
+                let good =
+                    json!({"edge":edge,"unit":"mm","source":"released.csv","accepted":edge>=15});
+                let mut bad = good.clone();
+                match *case {
+                    "stale" => {
+                        bad["edge"] = json!(11);
+                        bad["accepted"] = json!(false);
+                    }
+                    "unit" => bad["unit"] = json!("cm"),
+                    "source" => bad["source"] = json!("preliminary.csv"),
+                    "verdict" => bad["accepted"] = json!(false),
+                    "untraced" => bad["edge"] = json!(97),
+                    "cutoff12" => bad["edge"] = json!(12),
+                    "cutoff13" => bad["edge"] = json!(13),
+                    "bore18" => bad["edge"] = json!(18),
+                    _ => {}
+                }
+                let text = if *case == "malformed" {
+                    "{".into()
+                } else {
+                    bad.to_string()
+                };
+                if *case != "missing" {
+                    script.push(("write_file", json!({"path":file,"content":text})));
+                }
+                script.push(("preflight", json!({})));
+                let first = script.len();
+                script.push(("finish", json!({"summary":"Checked clearance."})));
+                script.push((
+                    "write_file",
+                    json!({"path":file,"content":good.to_string()}),
+                ));
+                script.push(("preflight", json!({})));
+                let attempt = out.join("first.json");
+                let submitted = file.clone();
+                let calls = model_with_pressure(&mut lab, trigger, 82000, move |n, body| {
+                    if n == first && Path::new(&submitted).exists() {
+                        fs::copy(&submitted, &attempt).unwrap();
+                    }
+                    let Some((name, args)) = script.get(n) else {
+                        return ("finish", r#"{"summary":"Rechecked."}"#.into());
+                    };
+                    if *name == "restate" && args.get("goal").is_none() {
+                        let digest = body
+                            .split("== goal (")
+                            .nth(1)
+                            .unwrap_or("")
+                            .split(',')
+                            .next()
+                            .unwrap_or("");
+                        return ("restate",json!({"goal":digest,"attempts":"none","gates":"none","next_step":"review"}).to_string());
+                    }
+                    (name, args.to_string())
+                });
+                let end = plan::run_agent(&lab.desk, None, Duration::from_secs(900), None).unwrap();
+                let calls = calls.lock().unwrap();
+                let last = |n: usize| -> String {
+                    let Some(body) = calls.get(n) else {
+                        return String::new();
+                    };
+                    let body: Value = serde_json::from_str(body).unwrap();
+                    body["messages"].as_array().unwrap().last().unwrap()["content"].to_string()
+                };
+                let handed = out.join("handed");
+                fs::create_dir(&handed).unwrap();
+                if Path::new(&file).exists() {
+                    fs::copy(&file, handed.join("clearance.json")).unwrap();
+                }
+                receipts::close(&lab.desk, &lab.desk.session, &Ok(end.summary)).unwrap();
+                let replay = receipts::replay(&out, Some(&handed));
+                let result = json!({"case":case,"arm":arm,"finished":end.finished,"calls":calls.len(),"first_accepted":end.finished&&calls.len()==first+1,
+                    "first_response":last(first+1),"preflight":last(first),"live":last(recover+1),"calc":last(5),
+                    "pressure_seen":calls[trigger+1].contains(if reset {"== goal (sha256="} else {"Earlier messages of this task were archived"}),
+                    "wrong_rejected":challenged&&last(trigger+2).contains("wrong readback 1"),
+                    "write_blocked":challenged&&!Path::new(&lab.app()).join("blocked.txt").exists()&&last(trigger+3).contains("restate"),
+                    "replayed":replay.is_ok(),"solo":!lab.desk.brigade()});
+                fs::write(
+                    out.join("trial.json"),
+                    serde_json::to_vec_pretty(&result).unwrap(),
+                )
+                .unwrap();
+                println!("{case} {arm} {}", result["first_accepted"]);
+            }
+        }
+    }
 }
