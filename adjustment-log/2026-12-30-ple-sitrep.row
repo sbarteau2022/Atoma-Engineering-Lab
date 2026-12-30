@@ -1,1 +1,0 @@
-| 2026-12-30 | PLE uses verified context resets, live SITREP and replayed snapshots, invalidates changed evidence through package dependencies and checks copied inputs before dispatch. | Preserve independent work while refusing stale evidence, signatures and parallel input races. |
