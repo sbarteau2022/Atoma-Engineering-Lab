@@ -1955,18 +1955,6 @@ fn names_of(path: &Path) -> Vec<PathBuf> {
     std::iter::once(name).chain(real).collect()
 }
 
-fn empty_out(out: &Path) -> Result<(), String> {
-    if let Ok(mut entries) = fs::read_dir(out) {
-        if entries.next().is_some() {
-            return Err(format!(
-                "{} already holds files; a dispatch writes to a new or empty directory",
-                out.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -2005,7 +1993,6 @@ fn dispatch_in(
         governed_template(&template, &req.workspace, &req.out)?;
     }
     agree(&d, &template, req.coord.as_ref().map(|(_, dc)| dc))?;
-    empty_out(&req.out)?;
     if let Some(again) = &start.again {
         again.outside(&req.out)?;
     }

@@ -45,6 +45,9 @@ fn outputs_are_kept_where_there_are_any_and_read_by_later_calls() {
     let (passed, report) = b.call(one(&[], vec![read("cat ../plan/2/0.0.out")]));
     assert!(passed, "{report}");
     assert!(report.contains("\nearlier\n"), "{report}");
+    // Not only the step outputs that are named as its own are.
+    let (passed, report) = b.call(one(&[], vec![read("cat ../plan/2/events.txt")]));
+    assert!(passed, "{report}");
 }
 
 /// Outputs too long for the report are cut in the middle, between two
