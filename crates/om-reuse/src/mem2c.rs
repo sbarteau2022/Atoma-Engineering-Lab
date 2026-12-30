@@ -632,6 +632,9 @@ mod tests {
             assert!((norm(&row[A_HYP..]) - norm(&q[A_HYP..])).abs() < 1e-9);
         }
         assert_ne!(s.x, r.x);
+        // The directions are of both signs, as normal draws are.
+        let signs: BTreeSet<bool> = r.x.values().map(|v| v[0] > 0.0).collect();
+        assert_eq!(signs.len(), 2);
         assert_eq!(r.x, random_directions(&s, 7).x);
     }
 
@@ -796,6 +799,7 @@ mod tests {
     fn over_one_tenth_unfit_is_strictly_over() {
         assert!(!over_tenth(0, 10) && !over_tenth(1, 10) && over_tenth(2, 10));
         assert!(!over_tenth(9, 96) && over_tenth(10, 96));
+        assert!(over_tenth(2, 19));
     }
 
     #[test]
@@ -939,6 +943,26 @@ mod tests {
         assert!(at("y") < at("x"));
         // Fusing an order with itself keeps it.
         assert_eq!(fuse(&o1, &o1, &l), o1);
+        // f is 1st and 120th, g 31st twice: with 60 and ranks from 1, g wins
+        // (2/91 > 1/61 + 1/180); one less in the constant and f would.
+        let names: Vec<&'static str> = (0..120)
+            .map(|i| &*Box::leak(format!("n{i:03}").into_boxed_str()))
+            .collect();
+        let c: Vec<(&'static str, usize)> =
+            names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let mut o1 = names.clone();
+        o1.swap(30, 1);
+        let (f, g) = (o1[0], o1[30]);
+        let mut o2: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| *n != f && *n != g)
+            .collect();
+        o2.insert(30, g);
+        o2.push(f);
+        let out = fuse(&o1, &o2, &look(&c));
+        let at = |n: &str| out.iter().position(|v| *v == n).expect("present");
+        assert!(at(g) < at(f));
     }
 
     #[test]
