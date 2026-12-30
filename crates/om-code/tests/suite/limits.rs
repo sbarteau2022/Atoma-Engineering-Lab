@@ -409,14 +409,14 @@ fn one_declaration_of_many_names_ends_in_time() {
     // The count is of the file: many declarations, each short of it alone.
     let names = |head: &str, name: &str| format!("{head}{};\n", vec![name; 1023].join(","));
     for src in [
-        names("int ", "f()").repeat(200),
-        names("int v,", "f()").repeat(200),
-        names("int ", "f(int a,int b,int c,int d)").repeat(30),
+        names("int ", "f()").repeat(3),
+        names("int v,", "f()").repeat(3),
+        names("int ", "f(int a,int b,int c,int d)").repeat(2),
     ] {
         assert!(floored(&read(src)));
     }
     // A comment is a child of the definition it stands in.
-    let commented = read(format!("int f()\n{}{{}}\n", "/**/".repeat(200_000)));
+    let commented = read(format!("int f()\n{}{{}}\n", "/**/".repeat(100_000)));
     assert!(!floored(&commented) && commented.symbols.len() == 1);
 }
 

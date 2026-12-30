@@ -1245,6 +1245,14 @@ impl<'s> Collector<'s> {
             .children_by_field_name("declarator", &mut cur)
             .collect();
         let chosen: Vec<Node<'t>> = ds.iter().copied().filter(|d| makes(*d)).collect();
+        // Each of them will be charged the whole of `node`: a declaration
+        // that cannot fit is not rendered at all.
+        let cost = chosen
+            .len()
+            .saturating_mul(node.end_byte() - node.start_byte());
+        if self.rendered.saturating_add(cost) > bounds::MAX_C_RENDERED_BYTES {
+            return self.fail(FloorReason::NotModelled, span);
+        }
         let mut others: HashSet<usize> = ds.iter().map(|d| d.id()).collect();
         for d in chosen {
             others.remove(&d.id());
