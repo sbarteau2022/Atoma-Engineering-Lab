@@ -149,7 +149,7 @@ use crate::code_link::{
     claimed_bytes, crate_root, hole_bytes, proven_bytes, symbol_cmp, ClaimedLink, CodeGraph,
     FileHole, GraphCrate, GraphSymbol, GraphUnit, HoleKind, Hop, LinkKind, ProvenLink, Reason,
     Site, Standing, TargetKind, UnitStanding, C_FAMILY_PACKAGE, MAX_HOPS, MAX_NAME_BYTES,
-    REEXPORT_DEPTH,
+    MAX_QPATH_BYTES, REEXPORT_DEPTH,
 };
 use crate::manifest::{Extern, Workspace};
 use crate::{line_of_starts, render, symbol_id};
@@ -421,7 +421,7 @@ enum Res {
 enum ImpState {
     Todo,
     Visiting,
-    Done(Res),
+    Done(Res, usize),
 }
 
 /// A claimed link's standing before the symbols are sorted.
@@ -450,6 +450,39 @@ type Member = (Option<Res>, bool);
 /// No identifier holds this byte: the key of a name no scope binds.
 const UNBOUND: &[u8] = &[0];
 
+/// A cut at the depth bound ([`MAX_DEPTH`]); [`usize::MAX`] is a scope
+/// lookup cut at its own cycle, any smaller number an import being resolved.
+const DEEP: usize = usize::MAX - 1;
+
+/// The one budget of the link step, for what it makes that the input does
+/// not pay for: each placement of a unit after its first (a file that
+/// `#[path]` declares N times, with M lines, is N times M), qualified names
+/// past their first [`ITEM_COST`] bytes, every candidate kept past the first
+/// (N definitions of one name and M calls of it) and every step of a lookup.
+/// A unit is about a byte held, and a step is [`STEP_COST`]. A bound on the
+/// input holds none of these.
+pub const LINK_BUDGET: usize = 600_000_000;
+
+/// The charge of one symbol, reference or crate made, before its bytes.
+const ITEM_COST: usize = 256;
+/// The charge of one candidate kept, before its hops.
+const CAND_COST: usize = 32;
+/// The charge of one step of a lookup.
+const STEP_COST: usize = 8;
+
+/// The charge of `cands`: all but the first, which the input pays for.
+fn cost_of(cands: &[Cand]) -> usize {
+    cands
+        .iter()
+        .skip(1)
+        .map(|c| CAND_COST + 16 * c.via.len())
+        .sum()
+}
+
+/// A member found inside an open cycle: the answer, the imports cut at while
+/// it was found, and the depth it needed.
+type OpenMember = (Member, Vec<usize>, usize);
+
 struct Linker<'a> {
     units: &'a [LinkUnit],
     syms: Vec<GSym>,
@@ -462,7 +495,7 @@ struct Linker<'a> {
     named: HashMap<(usize, Vec<u8>), Vec<usize>>,
     globs: HashMap<usize, Vec<usize>>,
     imp_state: Vec<ImpState>,
-    member_memo: HashMap<(usize, Vec<u8>), Member>,
+    member_memo: HashMap<(usize, Vec<u8>), (Member, usize)>,
     member_active: HashSet<(usize, Vec<u8>)>,
     /// Cycle cuts: imports skipped because they were being resolved, and
     /// `usize::MAX` for a scope lookup cut short by its own cycle. A result
@@ -471,19 +504,24 @@ struct Linker<'a> {
     /// What was found across a cut, with the cuts: it stands until the
     /// lookup that began all of this has its answer, so a cycle is walked
     /// once and not once for every way round it.
-    open_imports: HashMap<usize, (Res, Vec<usize>)>,
-    open_members: HashMap<(usize, Vec<u8>), (Member, Vec<usize>)>,
+    open_members: HashMap<(usize, Vec<u8>), OpenMember>,
     /// How many imports and scopes are being looked into, each from inside
     /// the one before (at most [`MAX_DEPTH`]).
     depth: usize,
+    /// The deepest of them the lookup under way has gone. A remembered
+    /// answer carries how far down it went, and is used only where that
+    /// much room is left, so that it is the answer the walk would give.
+    deepest: usize,
     /// Every name some scope binds. All other names have one answer in a
     /// scope, which is found once.
     bound: HashSet<Vec<u8>>,
-    /// The placements made, as crate, unit and module path.
-    placed_at: HashSet<(usize, usize, Vec<u8>)>,
-    /// Placements and the symbols they made, against [`Self::most`].
-    work: usize,
-    most: usize,
+    /// The placements made, as crate, unit, module path and the directory
+    /// its `mod m;` start from.
+    placed_at: HashSet<(usize, usize, Vec<u8>, String)>,
+    /// The units placed at least once.
+    placed_units: Vec<bool>,
+    /// What has been charged against [`LINK_BUDGET`].
+    spent: usize,
     without_file: HashSet<usize>,
     /// Modules that hold an item-level macro call.
     macro_modules: HashSet<usize>,
@@ -651,6 +689,25 @@ impl<'a> Linker<'a> {
         });
     }
 
+    fn charge(&mut self, cost: usize) {
+        self.spent = self.spent.saturating_add(cost);
+    }
+
+    /// The error of a spent budget, naming the file the step was at.
+    fn within_budget(&self, file: &str) -> Result<(), LinkError> {
+        if self.spent <= LINK_BUDGET {
+            return Ok(());
+        }
+        Err(LinkError {
+            file: file.to_string(),
+            line: 1,
+            what: format!(
+                "the link step's budget is spent ({} units charged, budget {LINK_BUDGET}): too much is made from this tree (a file declared into many modules, very long qualified names, or many candidates for many references)",
+                self.spent
+            ),
+        })
+    }
+
     fn new_sym(&mut self, s: GSym) -> usize {
         self.syms.push(s);
         self.syms.len() - 1
@@ -680,19 +737,21 @@ impl<'a> Linker<'a> {
         let facts = &u.facts;
         let base_q = self.syms[module].qpath.clone();
         // `mod s;` under each of two `cfg`s is one module of one file.
-        if !self.placed_at.insert((krate, unit, base_q.clone())) {
+        let at = (krate, unit, base_q.clone(), mod_dir.clone());
+        if !self.placed_at.insert(at) {
             return Ok(());
         }
-        self.work = self.work.saturating_add(1 + facts.symbols.len());
-        if self.work > self.most {
-            return Err(LinkError {
-                file: u.path.clone(),
-                line: 1,
-                what: format!(
-                    "the files are placed into modules too many times (bound {} placements and symbols; a file that `#[path]` declares again and again?)",
-                    self.most
-                ),
-            });
+        // The first placement of a unit is as large as the unit is; each
+        // later one is made from nothing the input holds.
+        let again = std::mem::replace(&mut self.placed_units[unit], true);
+        if again {
+            for r in &facts.references {
+                let bytes: usize = r.path.segments.iter().map(Vec::len).sum();
+                self.charge(2 * ITEM_COST + bytes);
+            }
+            let arms: usize = facts.matches.iter().map(|m| m.arms.len()).sum();
+            self.charge(ITEM_COST * (1 + arms + facts.abi.len()));
+            self.within_budget(&u.path)?;
         }
         let root = self.crates[krate].root.clone();
         let mut local = Vec::with_capacity(facts.symbols.len());
@@ -702,6 +761,21 @@ impl<'a> Linker<'a> {
                 line: 0,
                 what: format!("symbol {i} has no in-file path (the facts break a rule)"),
             })?;
+            let len = base_q.len() + 2 + in_file.len();
+            if len > MAX_QPATH_BYTES {
+                return Err(LinkError {
+                    file: u.path.clone(),
+                    line: line_of_starts(&u.line_starts, s.span.start),
+                    what: format!(
+                        "a qualified name is too long ({len} bytes, limit {MAX_QPATH_BYTES})"
+                    ),
+                });
+            }
+            // A long name is charged past its first `ITEM_COST` bytes (the
+            // graph holds it more than once while it is made).
+            let symbol = if again { 3 * ITEM_COST + len } else { 0 };
+            self.charge(symbol + 4 * len.saturating_sub(ITEM_COST));
+            self.within_budget(&u.path)?;
             let mut qpath = base_q.clone();
             if !qpath.is_empty() {
                 qpath.extend_from_slice(b"::");
@@ -907,18 +981,20 @@ impl<'a> Linker<'a> {
 
     fn resolve_import(&mut self, i: usize) -> Res {
         match &self.imp_state[i] {
-            ImpState::Done(r) => return r.clone(),
+            ImpState::Done(r, height) if self.depth + height <= MAX_DEPTH => {
+                let (r, height) = (r.clone(), *height);
+                self.reached(height);
+                return r;
+            }
             ImpState::Visiting => return Res::Fail(Reason::ImportCycle),
-            ImpState::Todo => {}
+            ImpState::Done(..) | ImpState::Todo => {}
         }
-        if let Some((res, cuts)) = self.open_imports.get(&i) {
-            self.cuts.extend_from_slice(cuts);
-            return res.clone();
-        }
-        if self.depth >= MAX_DEPTH {
+        self.charge(STEP_COST);
+        if self.depth >= MAX_DEPTH || self.spent > LINK_BUDGET {
+            self.cuts.push(DEEP);
             return Res::Fail(Reason::ReexportDepth);
         }
-        self.depth += 1;
+        let outer = self.enter();
         self.imp_state[i] = ImpState::Visiting;
         let mark = self.cuts.len();
         let im = &self.imports[i];
@@ -953,27 +1029,50 @@ impl<'a> Linker<'a> {
         // An import never resolves through itself: a cut naming only `i` is
         // that rule, and the result stands. A cut naming another import in
         // flight leaves the result open, so it is computed again later.
+        let height = self.leave(outer);
         if self.cuts[mark..].iter().all(|&c| c == i) {
             self.cuts.truncate(mark);
-            self.imp_state[i] = ImpState::Done(res.clone());
+            self.imp_state[i] = ImpState::Done(res.clone(), height);
         } else {
             self.keep_cuts(mark, Some(i));
             self.imp_state[i] = ImpState::Todo;
-            let cuts = self.cuts[mark..].to_vec();
-            self.open_imports.insert(i, (res.clone(), cuts));
         }
-        self.depth -= 1;
         self.settle();
         res
+    }
+
+    /// One level further down; what `leave` needs to come back.
+    fn enter(&mut self) -> usize {
+        self.depth += 1;
+        std::mem::replace(&mut self.deepest, self.depth)
+    }
+
+    /// Back up one level: how many levels the lookup that ends here took.
+    fn leave(&mut self, outer: usize) -> usize {
+        self.depth -= 1;
+        let height = self.deepest - self.depth;
+        self.deepest = self.deepest.max(outer);
+        height
+    }
+
+    /// A remembered answer that went `height` levels down was used here.
+    fn reached(&mut self, height: usize) {
+        self.deepest = self.deepest.max(self.depth + height);
     }
 
     /// Once the first lookup has its answer, nothing is half found.
     fn settle(&mut self) {
         if self.depth == 0 && self.member_active.is_empty() {
             self.cuts.clear();
-            self.open_imports.clear();
             self.open_members.clear();
         }
+    }
+
+    /// Whether a result found across `cuts` still holds: every import it
+    /// was cut at is still being resolved.
+    fn stands(&self, cuts: &[usize]) -> bool {
+        cuts.iter()
+            .all(|&c| c >= DEEP || matches!(self.imp_state[c], ImpState::Visiting))
     }
 
     /// Keeps the cuts made since `mark`, once each, less `own`.
@@ -1004,37 +1103,50 @@ impl<'a> Linker<'a> {
     /// when the name is not bound there. The flag says an external glob is
     /// in this scope.
     fn scope_member(&mut self, scope: usize, name: &[u8]) -> Member {
-        let name = if self.bound.contains(name) {
-            name
+        // What is under way is a lookup of the name itself; what is
+        // remembered without a cut is one for all names no scope binds.
+        let asked = (scope, name.to_vec());
+        let key = if self.bound.contains(name) {
+            asked.clone()
         } else {
-            UNBOUND
+            (scope, UNBOUND.to_vec())
         };
-        let key = (scope, name.to_vec());
-        if let Some(r) = self.member_memo.get(&key) {
-            return r.clone();
+        self.charge(STEP_COST);
+        let room = MAX_DEPTH - self.depth.min(MAX_DEPTH);
+        if let Some((r, height)) = self.member_memo.get(&key).filter(|x| x.1 <= room) {
+            let (r, height) = (r.clone(), *height);
+            self.reached(height);
+            return r;
         }
-        if let Some((r, cuts)) = self.open_members.get(&key) {
+        let open = self.open_members.get(&asked);
+        if let Some((r, cuts, height)) = open.filter(|x| x.2 <= room && self.stands(&x.1)) {
+            let (r, height) = (r.clone(), *height);
             self.cuts.extend_from_slice(cuts);
-            return r.clone();
+            self.reached(height);
+            return r;
         }
-        if self.depth >= MAX_DEPTH {
+        if self.depth >= MAX_DEPTH || self.spent > LINK_BUDGET {
+            self.cuts.push(DEEP);
             return (Some(Res::Fail(Reason::ReexportDepth)), false);
         }
-        if !self.member_active.insert(key.clone()) {
+        if !self.member_active.insert(asked.clone()) {
             self.cuts.push(usize::MAX);
             return (None, false);
         }
-        self.depth += 1;
+        let outer = self.enter();
         let mark = self.cuts.len();
-        let out = self.scope_member_uncached(scope, name);
-        self.depth -= 1;
-        self.member_active.remove(&key);
+        let out = self.scope_member_uncached(scope, &asked.1);
+        let height = self.leave(outer);
+        self.member_active.remove(&asked);
+        if let Some(Res::Syms(c)) = &out.0 {
+            self.charge(cost_of(c));
+        }
         if self.cuts.len() == mark {
-            self.member_memo.insert(key, out.clone());
+            self.member_memo.insert(key, (out.clone(), height));
         } else {
             self.keep_cuts(mark, None);
             let cuts = self.cuts[mark..].to_vec();
-            self.open_members.insert(key, (out.clone(), cuts));
+            self.open_members.insert(asked, (out.clone(), cuts, height));
         }
         self.settle();
         out
@@ -1074,6 +1186,7 @@ impl<'a> Linker<'a> {
             .get(&(scope, name.to_vec()))
             .cloned()
             .unwrap_or_default();
+        self.charge(STEP_COST * named.len());
         for i in named {
             if self.in_flight(i) {
                 continue;
@@ -1097,6 +1210,7 @@ impl<'a> Linker<'a> {
         let mut ext_glob = false;
         let mut glob_fail: Option<Reason> = None;
         for g in globs {
+            self.charge(STEP_COST);
             if self.in_flight(g) {
                 continue;
             }
@@ -1244,11 +1358,12 @@ impl<'a> Linker<'a> {
         Res::Fail(Reason::SelfNotResolved)
     }
 
-    fn assoc(&self, t: usize, name: &[u8]) -> Res {
+    fn assoc(&mut self, t: usize, name: &[u8]) -> Res {
         if !self.impls_ready {
             return Res::Fail(Reason::AssocNotFound);
         }
         let impls = self.impls_of.get(&t).cloned().unwrap_or_default();
+        self.charge(STEP_COST * impls.len().saturating_sub(1));
         let mut cands = Vec::new();
         for i in &impls {
             if let Some(items) = self.children.get(&(*i, name.to_vec())) {
@@ -1350,6 +1465,10 @@ impl<'a> Linker<'a> {
         let mut external = false;
         let mut fail: Option<Reason> = None;
         for c in cands {
+            self.charge(STEP_COST);
+            if self.spent > LINK_BUDGET {
+                return Res::Fail(Reason::ReexportDepth);
+            }
             match self.member_of(c.sym, seg) {
                 Res::Syms(r) => out.extend(r.into_iter().map(|x| prefixed(None, &c.via, x))),
                 Res::External => external = true,
@@ -1514,19 +1633,13 @@ pub fn link(
         member_memo: HashMap::new(),
         member_active: HashSet::new(),
         cuts: Vec::new(),
-        open_imports: HashMap::new(),
         open_members: HashMap::new(),
         depth: 0,
+        deepest: 0,
         bound: HashSet::new(),
         placed_at: HashSet::new(),
-        work: 0,
-        // Every file a few times over, and room for a small tree whose files
-        // many targets take in.
-        most: 4 * units
-            .iter()
-            .map(|u| 1 + u.facts.symbols.len())
-            .sum::<usize>()
-            + (1 << 16),
+        spent: 0,
+        placed_units: vec![false; units.len()],
         without_file: HashSet::new(),
         macro_modules: HashSet::new(),
         impl_self: HashMap::new(),
@@ -1585,6 +1698,9 @@ pub fn link(
             parent: None,
             visibility: Visibility::Public,
         });
+        let prelude = ws.extern_prelude(pkg, t.kind);
+        lk.charge(ITEM_COST + root.len() + prelude.len() * ITEM_COST);
+        lk.within_budget(&t.root)?;
         lk.crates.push(CrateInfo {
             root: root.clone(),
             package: pkg.name.clone(),
@@ -1592,7 +1708,7 @@ pub fn link(
             target: t.name.clone(),
             root_unit,
             root_module: module,
-            prelude: ws.extern_prelude(pkg, t.kind),
+            prelude,
         });
     }
     for k in 0..lk.crates.len() {
@@ -1836,6 +1952,7 @@ pub fn link(
             }
             let res =
                 lk.resolve_segments(imp, krate, &r.path.segments, r.path.global, r.path.qself);
+            lk.within_budget(&units[unit].path)?;
             let res = match res {
                 Res::Syms(c) => Res::Syms(lk.narrow(c, &r.place)),
                 other => other,
@@ -1906,7 +2023,10 @@ pub fn link(
                     let last = r.path.segments.last().cloned().unwrap_or_default();
                     if !dotted {
                         let tail = format!("/{written}");
-                        for &i in c_by_base.get(&last).map_or(&[][..], Vec::as_slice) {
+                        let named = c_by_base.get(&last).map_or(&[][..], Vec::as_slice);
+                        lk.charge(STEP_COST * named.len().saturating_sub(1));
+                        lk.within_budget(&units[unit].path)?;
+                        for &i in named {
                             let p = &units[i].path;
                             if *p == written || p.ends_with(&tail) {
                                 found.extend(c_module[i]);
@@ -1916,6 +2036,8 @@ pub fn link(
                 }
                 found.sort_unstable();
                 found.dedup();
+                lk.charge(CAND_COST * found.len().saturating_sub(1));
+                lk.within_budget(&units[unit].path)?;
                 let claim = match (found.len(), form) {
                     (_, IncludeForm::Computed) => Claim::Unresolved(Reason::IncludeComputed),
                     (0, IncludeForm::Angle) => Claim::External,
@@ -1961,6 +2083,10 @@ pub fn link(
                         r.path.qself,
                     ),
                 };
+                if let Res::Syms(c) = &res {
+                    lk.charge(cost_of(c));
+                }
+                lk.within_budget(&units[unit].path)?;
                 let outcome = match res {
                     Res::Syms(c) => {
                         let c = lk.narrow(c, &r.place);
@@ -2047,6 +2173,10 @@ pub fn link(
             let mut enums: BTreeMap<usize, Vec<Hop>> = BTreeMap::new();
             for &a in &m.arms {
                 let r = &facts.references[a as usize];
+                if let Outcome::Ambiguous(c) = &outcomes[a as usize] {
+                    lk.charge(CAND_COST * c.len().saturating_sub(1));
+                    lk.within_budget(&units[unit].path)?;
+                }
                 match &outcomes[a as usize] {
                     Outcome::Proven(s, via) => {
                         if lk.syms[*s].kind == SymbolKind::Variant {
@@ -2133,7 +2263,7 @@ pub fn link(
         target: Option<usize>,
         others: Vec<usize>,
     }
-    let abi_class = |role: AbiRole, name: &[u8]| -> AbiAnswer {
+    let abi_class = |lk: &Linker<'_>, role: AbiRole, name: &[u8]| -> AbiAnswer {
         let unresolved = |reason| AbiAnswer {
             standing: AbiStanding::Unresolved(reason),
             candidates: Vec::new(),
@@ -2202,15 +2332,18 @@ pub fn link(
         }
     };
     let mut abi_sites: Vec<AbiSite> = Vec::new();
-    for p in &lk.placements {
-        let facts = &units[p.unit].facts;
+    for pi in 0..lk.placements.len() {
+        let unit = lk.placements[pi].unit;
+        let facts = &units[unit].facts;
         if facts.language != Language::Rust {
             continue;
         }
         for a in &facts.abi {
-            let from = p.local[a.symbol as usize];
-            let site = lk.site(p.unit, lk.syms[from].span);
-            let answer = abi_class(a.role, &a.name);
+            let from = lk.placements[pi].local[a.symbol as usize];
+            let site = lk.site(unit, lk.syms[from].span);
+            let answer = abi_class(&lk, a.role, &a.name);
+            lk.charge(2 * CAND_COST * answer.candidates.len().saturating_sub(1));
+            lk.within_budget(&units[unit].path)?;
             // The path of the claim: the name a linker sees, or the item's
             // own name when that one cannot be a path segment.
             let segment = if a.name.len() <= MAX_SEGMENT_BYTES {
@@ -2224,7 +2357,7 @@ pub fn link(
                 segments: vec![segment],
             };
             abi_sites.push(AbiSite {
-                path: units[p.unit].path.clone(),
+                path: units[unit].path.clone(),
                 line: site.line,
                 name: a.name.clone(),
                 role: a.role,
@@ -2264,13 +2397,16 @@ pub fn link(
     for (u, unplaced) in outside_units.iter().map(|u| (u, false)).chain(unplaced) {
         for a in &u.facts.abi {
             let span = u.facts.symbols[a.symbol as usize].span;
+            let answer = abi_class(&lk, a.role, &a.name);
+            lk.charge(CAND_COST * answer.candidates.len().saturating_sub(1));
+            lk.within_budget(&u.path)?;
             abi_outside.push(AbiOutside {
                 path: u.path.clone(),
                 line: line_of_starts(&u.line_starts, span.start),
                 name: a.name.clone(),
                 role: a.role,
                 unplaced,
-                standing: abi_class(a.role, &a.name).standing,
+                standing: answer.standing,
             });
         }
     }
