@@ -2,7 +2,7 @@ om-code: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
 other work running, so they are read as ratios.
 
-STATUS: not reviewed by a second party. No planted faults here (the crate is over 3,000 lines); they are left to GitHub.
+STATUS: reviewed by a second party once (part "Independent review" below; the rows above it are as they were before). No planted faults here (the crate is over 3,000 lines); they are left to GitHub.
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. The tree at e5ce33f2 links to the same graph bytes before and after, with and without c-family, and indexes to the same facts.
@@ -47,3 +47,39 @@ MATH CERTIFICATE: one float, the percentage `link` prints (main.rs, pct). It dec
 LIMITS, stated: names bound somewhere and globbed in many places still cost names times globs. CD-7 is a bound, not a linear reading, since
 the recorded surface digest of each name holds the commas of all the others. CD-10 is linear for nested modules only; a module inside a
 function body is rendered once for each module around it, within the depth bound.
+
+INDEPENDENT REVIEW (2026-12-29/30). Twelve findings on om-code. Each was checked on the code; all held.
+No    Finding                                                        Fixed, and what was measured
+1-3   small input, output of N times M: placements times imports,     one budget, link::LINK_BUDGET, 600,000,000 units. Refused within
+      long qualified names, N candidates for M references (and       11 s; the link that stays just inside takes 6 s and 816 MB at most.
+      headers of one name)                                           A qualified name over 65,536 bytes is refused.
+4     the C declarator cap counted only declarators with symbols     every declarator of a declaration that declares a function or type
+5     100 modules globbing each other, 20,000 calls: 40 s           refused by the step budget in 8 to 10 s. Not solved as one graph.
+6     an answer cut by depth was remembered                          kept only with the depth it needed; the two orders are tested
+7     nom-8.0.0 gained 8 refers_to and 3 matches_on: "no digest      the cause was answers found inside a cycle used again outside it
+      changes" was not so                                            (a glob of a crate nothing names beside local globs in one body).
+                                                                     Fixed; nom links to the bytes of e5ce33f2 again. The lost link
+                                                                     through `super::` in a glob cycle was a regression of the same
+                                                                     work (names no scope binds taken for one another). Fixed.
+8-9   a linked Cargo.toml in the sent tree: error, not difference    kept as a refusal and CD-13 corrected
+10    placements told apart without mod_dir                          told apart
+11    700 lines `::foo::m! { a }` refused as one chain               accepted
+12    tests: two had not failed before their fix; five paths barely  said in the header of limits.rs; tests added, each seen to fail
+      tested                                                         with its fault put in
+Also (another worker's report): doc comments counted as chain; a file with about 1,365 lines of inner doc was refused. Attributes now add
+nothing; 100,000 doc lines parse; a chain with attributes in it is refused as before. The longest chain of this repository is 311 of 4,096.
+The open-import cache of CD-12 is gone: without it the same graphs, in the same time, on every crate of the registry.
+
+MARGIN: the most a tracked tree charges is 53,600,000 units (e5ce33f2), a margin of 11; other recorded commits about 17,000,000; the most
+of a registry crate about 6,000,000. The 1 GB is of what the budget lets the link make. Parsed input is apart from it (windows-0.62.2,
+1.4 GB, did not finish in 120 s before and links now).
+BYTES: the trees at 99b69a3, 16de2c2, 5827e91, 3c874dc and e5ce33f2 link to the same graph bytes. Index digests of 25 registry crates with C
+files and of 894 of 896 with .rs files are the same. quick-xml-0.42.0 differs because src/de/mod.rs, refused at line 1365 for its inner
+doc lines, is now parsed (its graph differs for that). unicode-normalization-0.1.26 differs in one refusal: its tables file is still
+refused, one line later, because attributes no longer count. Every other registry crate that linked before links to the same graph. Refused before and linked now:
+ammonia-4.2.6, ed25519-dalek-2.2.0, h2-0.4.21, libm-0.2.15 and 0.2.16, parking_lot-0.12.5 and 0.13.0, quick_cache-0.6.24 and 0.7.0,
+windows-0.62.2. Newly refused or changed: the budget; a qualified name over 65,536 bytes; declarators counted all; a linked Cargo.toml
+refuses `contract check`; a chain of globs past 128 says ReexportDepth in every order of its uses.
+NOT DONE: no solving of the glob graph; no permutation generator for the order of references (two cases and one generated program);
+generated programs differ from e5ce33f2 only in the reasons given where the compiler refuses the program.
+TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226, 1 ignored. om-ares 76; om-harness-model 510, 5 ignored.
