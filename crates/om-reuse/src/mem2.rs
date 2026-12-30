@@ -865,4 +865,70 @@ mod tests {
         assert!((PRESSURE_CENTRE - (1.5f64 * 4.0).sqrt()).abs() < 1e-12);
         assert_eq!((DEPTH, DECAY, K1, B), (4, 0.5, 1.2, 0.75));
     }
+
+    /// Four requests reading f0, f1, f0, f1; K-CODE joins the two files.
+    fn alternating() -> (Session, BTreeSet<(u32, u32)>) {
+        (session(&[0, 1, 0, 1], 2), [(0, 1)].into_iter().collect())
+    }
+
+    #[test]
+    fn k_code_joins_the_files_of_a_session_either_way_round() {
+        let s = session(&[0], 3);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let code = [pair("f1", "f0"), pair("f1", "f2"), pair("f2", "f2")]
+            .into_iter()
+            .collect();
+        assert_eq!(session_cites(&s, &code), [(0, 1), (1, 2)].into());
+    }
+
+    /// Reached and followed counted by hand over the four lookups.
+    #[test]
+    fn the_priors_of_a_session_by_hand() {
+        let (s, c) = alternating();
+        let (reached, followed, p) = priors(&[(&s, c)]);
+        assert_eq!(reached, [0, 3, 4, 6, 3]);
+        assert_eq!(followed, [0, 2, 2, 2, 2]);
+        assert_eq!(p, [0.5, 0.6, 0.5, 0.375, 0.6]);
+    }
+
+    /// At lookup 2 the arcs seen at lookups 0 and 1 carry their counts:
+    /// C0->f0, f0->C0, C1->C0 and f1->f0 followed, C1->f1 and f1->C1 not. f1 is
+    /// reached best over C2->C1->f1: 0.6 times 1/3, halved for its second hop.
+    #[test]
+    fn a_walk_by_hand() {
+        let (s, c) = alternating();
+        let w = walk(&s, &c, 2, &[0.8, 0.6, 0.5, 0.4, 0.01]);
+        let want = [
+            (Node::Call(0), 0.6),
+            (Node::Call(1), 0.6),
+            (Node::Call(2), 1.0),
+            (Node::File(0), 1.0),
+            (Node::File(1), 0.1),
+        ];
+        assert_eq!(w.len(), want.len());
+        for (n, v) in want {
+            assert!((w[&n] - v).abs() < 1e-12, "{n:?} {}", w[&n]);
+        }
+    }
+
+    /// Lookups 1 and 2 have a candidate read again. A candidate costs 1,000 ids.
+    #[test]
+    fn the_lookups_the_budget_and_the_shared_start_by_hand() {
+        let (mut s, c) = alternating();
+        for r in &mut s.reqs {
+            r.reads[0].cost = 1000;
+        }
+        assert_eq!(lookups(&s), [(1, 1000, [0].into()), (2, 2000, [1].into())]);
+        let (b, m, p, n) = budget(std::slice::from_ref(&s)).unwrap();
+        assert_eq!((b, m, p, n), (1024, 1500.0, 1500.0 / 1024.0, 2));
+        let of = |s: &Session, b| run_session(s, &c, &[0.5; 5], Arm::Mru, b);
+        // f0 is the newer at lookup 2: a budget of one keeps it alone.
+        assert_eq!(of(&s, 1000), (1, 2, 0));
+        // Another text of f0 at lookup 2 shares nothing.
+        assert_eq!(of(&s, 2000), (2, 2, 0));
+        for r in &mut s.reqs {
+            r.reads[0].text_sha = [r.reads[0].file as u8; 32];
+        }
+        assert_eq!(of(&s, 2000), (2, 2, 1000));
+    }
 }
