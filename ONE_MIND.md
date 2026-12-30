@@ -11776,6 +11776,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-30 | PLE dev evaluation uses the official kit through om-ple. The packed entry includes a README. The local release review checks the committed export, dev roster and harness provenance. | A partial checkpoint can be complete for a subset. The report separates measured zeros, evaluator failures and absent tasks. No dev score was obtained in the local rehearsal. |
 | 2026-12-30 | PLE uses verified context resets, live SITREP and replayed snapshots, invalidates changed evidence through package dependencies and checks copied inputs before dispatch. | Preserve independent work while refusing stale evidence, signatures and parallel input races. |
 | 2026-12-30 | Add an opt-in paired PLE clearance trial and independent file grader. | Expose incorrect first finishes separately from verified readback, replay and timing diagnostics. |
+| 2026-12-30 | PLE preflight and finish check a scalar JSON field, unit, governing document and decision against a SITREP comparison and rechecked calc line. The observer distinguishes untimed readbacks. | The paired clearance trial improved from 6/10 to 10/10 in each scripted arm on identical inputs. Preserve refusals for audit and keep this result separate from model quality. |
 
 ---
 
