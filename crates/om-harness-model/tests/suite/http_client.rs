@@ -694,3 +694,20 @@ fn a_reply_longer_than_the_harness_takes_is_not_read() {
     assert!(said.contains("33554432"), "{said}");
     server.join().unwrap();
 }
+
+/// Neither a header's name nor its value can end the line it goes on.
+#[test]
+fn a_header_that_would_end_its_line_is_not_sent() {
+    let listening = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/x", listening.local_addr().unwrap());
+    let url = om_harness_model::http::Url::parse(&base).unwrap();
+    for (name, value) in [("a\nb", "v"), ("a:b", "v"), ("a", "v\r\nX: y")] {
+        let headers = [(name.to_string(), value.to_string())];
+        let said = om_harness_model::http::get(&url, &headers, Duration::from_secs(5), 8);
+        let said = format!("{:?}", said.map(|_| ()));
+        assert!(
+            said.contains("control character"),
+            "{name:?} {value:?}: {said}"
+        );
+    }
+}

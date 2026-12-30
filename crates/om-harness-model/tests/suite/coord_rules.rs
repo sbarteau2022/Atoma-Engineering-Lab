@@ -38,3 +38,56 @@ fn a_template_s_stall_limit_and_build_tools_are_read() {
         }
     }
 }
+
+/// Each `--coord-*` option is one of the coordination's, and a pause or a
+/// person's answer is waited for at most `MAX_WAIT_MILLIS`.
+#[test]
+fn each_coordination_option_is_taken_and_the_wait_is_bounded() {
+    use om_harness_model::coord_run::{resolve, CoordFlags, RunFacts, MAX_WAIT_MILLIS};
+    for option in [
+        "--coord-agent",
+        "--coord-spool",
+        "--coord-wait-ms",
+        "--coord-on-silence",
+        "--coord-max-redesigns",
+        "--coord-same-approach",
+    ] {
+        let mut flags = CoordFlags::default();
+        let taken = flags.take(option, Some("1".to_string()));
+        assert_eq!(taken, Ok(true), "{option}");
+        let twice = flags.take(option, Some("1".to_string()));
+        assert!(twice.unwrap_err().contains("given twice"), "{option}");
+    }
+    for (wait, taken) in [(MAX_WAIT_MILLIS, true), (MAX_WAIT_MILLIS + 1, false)] {
+        let mut flags = CoordFlags::default();
+        for (option, value) in [
+            ("--coord-agent", "a".to_string()),
+            ("--coord-spool", "spool".to_string()),
+            ("--coord-wait-ms", wait.to_string()),
+        ] {
+            flags.take(option, Some(value)).unwrap();
+        }
+        let facts = RunFacts {
+            stall_limit: true,
+            build_tools: &[],
+        };
+        assert_eq!(resolve(flags, facts).is_ok(), taken, "{wait}");
+    }
+}
+
+/// A policy file waits at most `MAX_WAIT_MILLIS`, and one that names a
+/// past-runs envelope is refused where no outside source is opened.
+#[test]
+fn a_policy_file_bounds_its_wait_and_names_no_source_where_none_is_opened() {
+    use om_harness_model::coord_run::MAX_WAIT_MILLIS;
+    for (wait, taken) in [(MAX_WAIT_MILLIS, true), (MAX_WAIT_MILLIS + 1, false)] {
+        let file = FILE.replace("wait-ms 30000", &format!("wait-ms {wait}"));
+        let parsed = parse_dispatch_coord(file.as_bytes());
+        assert_eq!(parsed.is_ok(), taken, "{wait}");
+    }
+    let past = format!("envelope past {} 1000", "ab".repeat(32));
+    let file = FILE.replace("envelope none", &past);
+    let policy = parse_dispatch_coord(file.as_bytes()).unwrap();
+    let refused = policy.without_outside_sources("an arms run").unwrap_err();
+    assert!(refused.contains("not for an arms run"), "{refused}");
+}

@@ -716,3 +716,47 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
     assert!(!text.contains("code_graph:"), "{text}");
 }
+
+/// The sizes `code seams --symbol-pins` reports, whole: two changed
+/// definitions, one of which holds a seam of the other, so their spans
+/// overlap. The C file's one level is counted by `code digest`.
+#[test]
+fn the_reported_sizes_count_each_byte_once() {
+    let dir = TempDir::new("code4-sizes");
+    let root = repo(&dir, "repo");
+    let mut seams = code_args("seams", &root);
+    seams.extend([
+        "--symbol-pins",
+        "k/src/kind.rs::Kind",
+        "k/src/soft.rs::is_a",
+    ]);
+    let printed = ok_stdout(&om_loop(&seams));
+    let sizes = &printed[printed.find("seams: ").unwrap()..];
+    assert_eq!(
+        sizes,
+        "\
+        seams: 13 (soft=1 hard=2 file=0 abi=0 use=10)\n\
+        definitions: 129 bytes\n\
+        hard seams with the definitions, the sites alone: 266 bytes in 3 files of 423 bytes: 62.8%\n\
+        hard seams with the definitions, their enclosing symbols: 352 bytes in 3 files of 423 bytes: 83.2%\n\
+        hard and soft seams with the definitions, the sites alone: 266 bytes in 3 files of 423 bytes: 62.8%\n\
+        hard and soft seams with the definitions, their enclosing symbols: 352 bytes in 3 files of 423 bytes: 83.2%\n\
+        every placed seam with the definitions, enclosing symbols (FILE seams left out): 378 bytes in 3 files of 423 bytes: 89.3%\n\
+        the whole seam set (a FILE seam is its whole file): 378 bytes in 3 files of 423 bytes: 89.3%\n\
+        symbol pins of the hard seams with the definitions: 1021 bytes pinned of 1021 bytes of whole-file pins in 3 files (0 by symbols, 3 whole): 100.0%\n\
+        \x20\x20pin k/src/kind.rs: whole pinned=366 whole=366\n\
+        \x20\x20pin k/src/soft.rs: whole pinned=322 whole=322\n\
+        \x20\x20pin k/src/user.rs: whole pinned=333 whole=333\n\
+        symbol pins of the hard and soft seams with the definitions: 1021 bytes pinned of 1021 bytes of whole-file pins in 3 files (0 by symbols, 3 whole): 100.0%\n\
+        \x20\x20pin k/src/kind.rs: whole pinned=366 whole=366\n\
+        \x20\x20pin k/src/soft.rs: whole pinned=322 whole=322\n\
+        \x20\x20pin k/src/user.rs: whole pinned=333 whole=333\n\
+        "
+    );
+    let mut digest = code_args("digest", &root);
+    digest.push("k/src/kind.rs::Kind");
+    let refused = om_loop(&digest);
+    assert_eq!(refused.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(said.contains("code digest takes no symbol"), "{said}");
+}
