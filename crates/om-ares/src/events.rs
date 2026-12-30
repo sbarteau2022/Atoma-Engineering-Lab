@@ -728,4 +728,119 @@ mod tests {
         let e = EventsLog::open(&p).err().unwrap();
         assert!(e.what.contains("second name"), "{e}");
     }
+
+    /// A whole log of these payloads, each under its own right digest.
+    fn framed(payloads: &[&[u8]]) -> Vec<u8> {
+        let mut b = EVENTS_MAGIC.to_vec();
+        b.extend_from_slice(&EVENTS_VERSION.to_le_bytes());
+        for p in payloads {
+            b.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            b.extend_from_slice(p);
+            b.extend_from_slice(&frame_digest(p).0);
+        }
+        b
+    }
+
+    fn payload(seq: u64, prev: Digest, json: &[u8]) -> Vec<u8> {
+        [&seq.to_le_bytes()[..], &prev.0, json].concat()
+    }
+
+    /// What is wrong is said with the entry and the byte where it is: the
+    /// frame starts at 16, its seq at 20, its prev at 28, its event at 60.
+    #[test]
+    fn a_fault_in_a_frame_is_said_with_its_byte() {
+        let event = |seq, source, body| {
+            to_json(&RunEvent {
+                seq,
+                source,
+                receipt: d(1),
+                body,
+            })
+        };
+        let entry = || EventBody::CoordEntry {
+            entry: "close".into(),
+        };
+        let good = event(0, EventSource::Coord, entry());
+        let spaced = [b" ".as_slice(), &good].concat();
+        let other_seq = event(1, EventSource::Coord, entry());
+        let not_the_edge = event(0, EventSource::Edge, entry());
+        for (p, offset, what) in [
+            (payload(1, d(0), &good), 20, "seq 1 where 0 is next"),
+            (
+                payload(0, d(2), &good),
+                28,
+                "prev is not the previous frame's digest",
+            ),
+            (payload(0, d(0), b"{}"), 60, "the event does not read: "),
+            (
+                payload(0, d(0), &other_seq),
+                60,
+                "the event says seq 1 in frame 0",
+            ),
+            (
+                payload(0, d(0), &spaced),
+                60,
+                "the event is not in the one form the edge writes",
+            ),
+            (
+                payload(0, d(0), &not_the_edge),
+                60,
+                "only a cut event comes from the edge itself",
+            ),
+        ] {
+            let e = verify(&framed(&[&p])).unwrap_err().to_string();
+            assert!(e.starts_with(&format!("edge.events: {what}")), "{e}");
+            assert!(e.ends_with(&format!("(entry=0, offset={offset})")), "{e}");
+        }
+        assert_eq!(
+            verify(b"").unwrap_err().to_string(),
+            "edge.events: not an events log (magic) (offset=0)"
+        );
+    }
+
+    /// A frame holds 42 bytes at least and 40 and the largest event at most.
+    /// Four bytes are enough to read a length.
+    #[test]
+    fn a_frame_has_a_length_between_two_bounds() {
+        let cut = |len: usize| [framed(&[]), (len as u32).to_le_bytes().to_vec()].concat();
+        for len in [42, 40 + MAX_EVENT_BYTES] {
+            assert_eq!(verify(&cut(len)).unwrap().torn, 4, "{len}");
+        }
+        for len in [0, 41, 41 + MAX_EVENT_BYTES] {
+            let e = verify(&cut(len)).unwrap_err();
+            assert!(e.what.starts_with("a frame of "), "{len}: {e}");
+        }
+    }
+
+    #[test]
+    fn an_event_of_the_largest_size_is_taken_and_one_byte_more_is_not() {
+        let p = dir().join("events.log");
+        let mut log = EventsLog::create(&p).unwrap();
+        let entry = |n: usize| EventBody::CoordEntry {
+            entry: "a".repeat(n),
+        };
+        let around = to_json(&RunEvent {
+            seq: 0,
+            source: EventSource::Coord,
+            receipt: d(1),
+            body: entry(0),
+        })
+        .len();
+        let most = MAX_EVENT_BYTES - around;
+        let e = log
+            .append(EventSource::Coord, d(1), entry(most + 1))
+            .unwrap_err();
+        assert!(e.what.contains("at most"), "{e}");
+        log.append(EventSource::Coord, d(1), entry(most)).unwrap();
+        drop(log);
+        // A whole log is not written when it is opened.
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let file = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        file.set_modified(then).unwrap();
+        assert_eq!(EventsLog::open(&p).unwrap().1.events.len(), 1);
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), then);
+        // A directory that is not there cannot be synced.
+        assert!(sync_dir(Path::new("/nonexistent/events.log")).is_err());
+        std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
 }

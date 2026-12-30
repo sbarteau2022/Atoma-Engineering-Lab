@@ -35,3 +35,38 @@ MATH CERTIFICATE: the crate has no float.
 
 LIMITS, stated: AR-4 has no test: no way was found to get a hidden character into a first fault. The start and seat routes were driven only
 through the page. edge.log is chained and not signed: who may write the root may write it whole again, as the crate says.
+
+PLANTED FAULTS
+
+112 faults that no test noticed (planted on the hosted runner, all tests of
+the crate). Each was planted again here after the tests below were written,
+with cargo-mutants on the listed lines only.
+
+noticed now   105
+removed         1
+equivalent      3
+left            3
+
+Removed: in root.rs, load, the question whether the events log has its end.
+The end is the record's last event, so a log that shows nothing less than the
+record has its end.
+
+Two questions were moved, unchanged, into small functions so that a test can
+ask them (replay.rs closed_own, record.rs is_its_act); their faults are
+counted as noticed there.
+
+Equivalent:
+  live.rs look, < to <= : differs only when two readings of the clock are the
+    same instant.
+  start.rs left, < to <= : the same.
+  view.rs read_hex, | to ^ : the two halves of the byte share no bit.
+
+Left:
+  live.rs look, the guard of the message: only how often a line is written to
+    stderr differs.
+  record.rs walk, the guard on a read's head: only a coordinator log that
+    names a wrong place for its own read head differs, and no writer makes one;
+    the test would need such a log forged.
+  record.rs fill_from, the guard on "not found": looking can fail otherwise
+    only when the path cannot be used at all, and then making the log is
+    refused too; only the words of the refusal differ.

@@ -104,6 +104,7 @@ fn a_query_is_the_run_lists_alone_and_exact() {
         "limit=1&",
         "access_token=s3cret",
         "x",
+        &format!("after={id}&after={id}"),
     ] {
         let e = page(runs, Some(q)).unwrap_err();
         assert_eq!(e.status, StatusCode::BAD_REQUEST, "{q}");
@@ -569,6 +570,7 @@ fn only_what_a_person_can_answer_is_shown_as_open() {
         let shown = open();
         assert_eq!(shown.len(), usize::from(seat), "{folder}");
         if let [p] = &shown[..] {
+            assert_eq!((&p.agent[..], &p.why[..]), ("a", "why"));
             // Its receipt is the entry that took it.
             let took = c.log().entries().iter().find(|e| {
                 matches!(
@@ -650,16 +652,21 @@ fn a_run_is_followed_as_its_chain_grows_and_its_stream_ends_without_an_end() {
     let body = r#"{"kind":"cancel","agent":"a"}"#;
     let path = format!("/v1/runs/{one}/seat");
     std::thread::scope(|s| {
-        let caller = s.spawn(|| now(ask_act(&edge, &path, body)).0);
+        let caller = s.spawn(|| now(ask_act(&edge, &path, body)));
         while c.seat_taken() < 1 {
             c.pump(&mut spool).unwrap();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(caller.join().unwrap(), 409);
+        let (status, refused) = caller.join().unwrap();
+        assert_eq!(status, 409);
+        let why = String::from_utf8(refused.to_vec()).unwrap();
+        assert!(why.contains("the agent has not started"), "{why}");
     });
     for word in [r#""kind":"seat_act""#, r#""entry":"seat_refused""#] {
         let e = next(&mut stream).unwrap();
         assert!(e.contains(word), "{e}");
+        // The person's act names its agent in the agent's own letters.
+        assert!(!word.contains("act") || e.contains(r#""agent":"a""#), "{e}");
         let log = std::fs::read(of(&one).join(crate::record::EVENTS_LOG)).unwrap();
         let held = crate::events::verify(&log).unwrap().events;
         assert!(held.iter().any(|h| e.as_bytes() == &sse(h)[..]));
@@ -851,5 +858,143 @@ fn an_act_that_is_not_taken_in_says_so_and_is_written_down_first() {
     edge.end_runs();
     last(&edge);
     std::fs::remove_file(program).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A body whose size nothing says before it comes, in these pieces.
+struct Pieces(std::collections::VecDeque<Bytes>);
+
+impl Body for Pieces {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Poll::Ready(self.0.pop_front().map(|b| Ok(Frame::data(b))))
+    }
+}
+
+/// A request's body is 65536 bytes at most, said beforehand or not.
+#[test]
+fn a_body_of_the_largest_size_is_read_and_one_byte_more_is_not() {
+    let read = |pieces: &[usize], said: bool| {
+        let pieces: Vec<Bytes> = pieces.iter().map(|n| Bytes::from(vec![b'a'; *n])).collect();
+        let post = Request::post("/v1/runs").header("content-type", "application/json");
+        let got = match said {
+            true => now(body_of(
+                post.body(String::from_utf8(pieces.concat()).unwrap())
+                    .unwrap(),
+            )),
+            false => now(body_of(post.body(Pieces(pieces.into())).unwrap())),
+        };
+        got.map(|b| b.len()).map_err(|f| f.status.as_u16())
+    };
+    for said in [true, false] {
+        assert_eq!(read(&[65536], said), Ok(65536), "{said}");
+        assert_eq!(read(&[65537], said), Err(413), "{said}");
+    }
+    assert_eq!(read(&[65000, 536], false), Ok(65536));
+    assert_eq!(read(&[65536, 1], false), Err(413));
+    // What an answer says of itself before it is sent.
+    let whole = Answer::Whole(Bytes::from_static(b"four"));
+    assert_eq!(whole.size_hint().exact(), Some(4));
+    assert!(!whole.is_end_stream());
+    assert!(Answer::Empty.is_end_stream());
+    assert_eq!(Answer::Empty.size_hint().exact(), Some(0));
+}
+
+/// A facts sheet is a file of 1048576 bytes at most that names the commit it
+/// was made from: 40 or 64 hex digits.
+#[test]
+fn a_facts_sheet_is_bounded_and_names_a_commit() {
+    let path = std::env::temp_dir().join(format!("om-ares-facts-{}", std::process::id()));
+    let sheet = |commit: &str, size: usize| {
+        let mut text = format!("from ONE_MIND.md at commit `{commit}`.\n").into_bytes();
+        text.resize(size.max(text.len()), b'\n');
+        std::fs::write(&path, text).unwrap();
+        facts_sheet(&path).map(|f| (f.body.len(), f.generated_from))
+    };
+    let commit = "a1".repeat(20);
+    assert_eq!(sheet(&commit, 1_048_576), Ok((1_048_576, commit.clone())));
+    let e = sheet(&commit, 1_048_577).unwrap_err();
+    assert!(e.contains("at most 1 MiB"), "{e}");
+    for bad in ["g".repeat(40), "a".repeat(41), "a".repeat(39)] {
+        let e = sheet(&bad, 0).unwrap_err();
+        assert!(e.contains("does not name the commit"), "{bad}: {e}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Of a plan without a coordinator nothing is followed while it runs, and
+/// nobody acts on it; an edge that ends its runs waits for them.
+#[test]
+fn a_run_without_a_coordinator_is_not_followed_and_is_waited_for() {
+    let program =
+        std::env::temp_dir().join(format!("om-ares-alone-program-{}", std::process::id()));
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nwhile [ ! -e \"$7\" ]; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    let may = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700);
+    std::fs::set_permissions(&program, may).unwrap();
+    let (library, ask) = library(&program, false);
+    let digest = library.program().unwrap().1;
+    let (edge, dir) = edge_with("alone", Some(library));
+    assert_eq!(edge.plans(), 1);
+    {
+        let runs = edge.all();
+        assert!(
+            !edge.has_seat(&runs[0]),
+            "a run that has closed has no seat"
+        );
+        let listed = runs[0].summary(RunState::Running);
+        assert_eq!(listed.plan, Some(edge.acts().added()[0].plan));
+    }
+    let (status, body) = now(ask_start(&edge, &ask));
+    assert_eq!(status, 202, "{body:?}");
+    assert_eq!(edge.acts().started()[0].program, digest);
+    {
+        let runs = edge.all();
+        assert!(!edge.has_seat(&runs[1]));
+        assert_eq!(runs[1].summary(RunState::Running).plan, None);
+    }
+    let id = Digest(edge.all()[1].id.0);
+    let req = Request::get(format!("/v1/runs/{id}/events"))
+        .header("host", "127.0.0.1")
+        .header("authorization", format!("Bearer {ANN}"))
+        .body(String::new())
+        .unwrap();
+    let resp = now(served(&edge, req)).unwrap_or_else(Response::from);
+    assert_eq!(resp.status().as_u16(), 409);
+    edge.stopping();
+    edge.end_runs();
+    assert_eq!(edge.live().count, 0);
+    std::fs::remove_file(program).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (none, dir) = edge_with("no-plans", None);
+    assert_eq!(none.plans(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_run_whose_events_log_stops_early_is_not_loaded() {
+    let (edge, dir) = edge("early");
+    let act = edge.acts().added()[0].clone();
+    crate::root::load(&edge.root, &act).unwrap();
+    // Another plan under the same head is another run.
+    let other = Added {
+        plan: Digest([0; 32]),
+        ..act.clone()
+    };
+    let e = crate::root::load(&edge.root, &other).err().unwrap();
+    assert!(e.contains("another run"), "{e}");
+    let log = edge.root.join("runs/one").join(crate::record::EVENTS_LOG);
+    let bytes = std::fs::read(&log).unwrap();
+    std::fs::write(&log, &bytes[..bytes.len() - 1]).unwrap();
+    let e = crate::root::load(&edge.root, &act).err().unwrap();
+    assert!(e.contains("is not finished"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }

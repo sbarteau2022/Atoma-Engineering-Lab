@@ -131,6 +131,11 @@ fn text(bytes: &[u8], what: &str) -> Result<String, String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| at("a text is not UTF-8", what))
 }
 
+/// Whether a coordinator's entry for `agent` and number `seq` is of `act`.
+fn is_its_act(act: &om_coord::SeatAct, agent: &[u8], seq: u32) -> bool {
+    act.agent == agent && act.seq == seq
+}
+
 fn seat_view(act: &om_coord::SeatAct) -> Result<SeatAct, String> {
     let agent = text(&act.agent, "agent")?;
     Ok(match &act.kind {
@@ -366,7 +371,7 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
                     )
                 })?;
                 let a = om_coord::SeatAct::decode(&bytes).map_err(|e| e.to_string())?;
-                if a.agent != *agent || a.seq != *seq {
+                if !is_its_act(&a, agent, *seq) {
                     return Err(at(
                         "a seat entry names another agent or number than its act",
                         format!("entry={i}, act={act}"),

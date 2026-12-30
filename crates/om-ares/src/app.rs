@@ -255,6 +255,11 @@ mod tests {
         assert!(App::read(&d.0).unwrap_err().contains("too long"));
         d.put("main.js", b"export {};");
         App::read(&d.0).unwrap();
+        // The most bytes of one file: 524288.
+        let most = d.put("most.js", &vec![b' '; 524_288]);
+        d.put(MANIFEST, format!("{good}{most}").as_bytes());
+        App::read(&d.0).unwrap();
+        d.put(MANIFEST, good.as_bytes());
         // A link is its owner's to point somewhere else at the next start.
         let link = d.0.with_extension("link");
         let _ = std::fs::remove_file(&link);

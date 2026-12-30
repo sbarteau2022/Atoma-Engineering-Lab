@@ -195,6 +195,14 @@ fn coordinated(
     Ok(unread)
 }
 
+/// Whether the agent left a closed run of its own at `own`. The record's
+/// reader held the tap against its head file, so the tap's head is the log's.
+fn closed_own(agent: &AgentStatus, own: &Path) -> bool {
+    plain_folder(&agent.name)
+        && agent.chain_head != Digest([0; 32])
+        && own.join("loop.head").is_file()
+}
+
 /// The run `act` added, replayed now: its legs, `record` first. When that one
 /// fails there are no others, since nothing says what they would be of.
 pub fn replay(root: &Path, act: &Added) -> Vec<ReplayLeg> {
@@ -218,12 +226,7 @@ pub fn replay(root: &Path, act: &Added) -> Vec<ReplayLeg> {
     for agent in &record.agents {
         let name = format!(":{}", agent.name);
         let own = run.join("slices").join(&agent.name).join("run");
-        // The record's reader held the tap against this head file, so the
-        // tap's head is the log's.
-        let closed = plain_folder(&agent.name)
-            && agent.chain_head != Digest([0; 32])
-            && own.join("loop.head").is_file();
-        legs.push(if closed {
+        legs.push(if closed_own(agent, &own) {
             let head = Digest32(agent.chain_head.0);
             leg(format!("loop{name}"), one_loop(&own, head))
         } else {
@@ -364,6 +367,25 @@ mod tests {
         unread(&["unread:a"]);
         std::fs::write(out.join("coord/coord.head"), format!("{head}\n")).unwrap();
         let shown = crate::record::events_of(&out).unwrap();
+        // While it went on, what was read of each tap was shown: its one entry.
+        let (live, _) = crate::record::so_far(&out).unwrap().unwrap();
+        for agent in ["a", "b"] {
+            let of = EventSource::Tap {
+                agent: agent.into(),
+            };
+            assert_eq!(live.iter().filter(|s| s.source == of).count(), 1, "{agent}");
+        }
+        // All that was read of each tap: its one entry.
+        for agent in ["a", "b"] {
+            let of = EventSource::Tap {
+                agent: agent.into(),
+            };
+            assert_eq!(
+                shown.iter().filter(|s| s.source == of).count(),
+                1,
+                "{agent}"
+            );
+        }
         let lost =
             |s: &&Shown| matches!(&s.body, EventBody::CoordEntry { entry } if entry == "lost");
         assert_eq!(shown.iter().filter(lost).count(), 1);
@@ -394,5 +416,23 @@ mod tests {
         let e = coordinated(&out, head, &agents).unwrap_err();
         assert!(e.contains("b/tap.log"), "{e}");
         std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    /// Its name, its chain's head and its head file: each is needed.
+    #[test]
+    fn an_agent_left_a_closed_run_only_with_a_name_a_head_and_a_file() {
+        let own = std::env::temp_dir().join(format!("om-ares-own-{}", std::process::id()));
+        std::fs::create_dir_all(&own).unwrap();
+        let agent = |name: &str, head: u8| AgentStatus {
+            name: name.into(),
+            chain_head: Digest([head; 32]),
+            entries: 1,
+        };
+        assert!(!closed_own(&agent("a", 1), &own));
+        std::fs::write(own.join("loop.head"), b"").unwrap();
+        assert!(closed_own(&agent("a", 1), &own));
+        assert!(!closed_own(&agent("a", 0), &own));
+        assert!(!closed_own(&agent("a/b", 1), &own));
+        std::fs::remove_dir_all(&own).unwrap();
     }
 }

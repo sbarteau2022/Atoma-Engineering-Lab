@@ -41,6 +41,9 @@ fn the_command_fills_checks_and_says_by_its_exit_code_when_a_log_is_not_finished
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("is not finished"), "{said}");
 
+    let (code, said) = om_ares(&["sevre"]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("events, runs or serve"), "{said}");
     for args in [&[][..], &["events"], &["events", "show", r]] {
         assert_eq!(om_ares(args).0, Some(2), "{args:?}");
     }

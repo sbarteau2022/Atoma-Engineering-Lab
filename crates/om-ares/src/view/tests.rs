@@ -532,3 +532,13 @@ fn a_document_the_json_reader_refuses_is_refused_at_body() {
     assert_eq!(e.at, "body");
     assert!(e.what.contains("offset="), "{e}");
 }
+
+/// What is refused is said with where it stands and with what came instead.
+#[test]
+fn a_refusal_names_the_kind_that_was_sent() {
+    let e = from_json::<String>(b"1").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "body: must be a string, and integer was sent"
+    );
+}

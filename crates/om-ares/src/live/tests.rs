@@ -118,3 +118,24 @@ fn a_reading_that_fails_is_said_again_once_one_has_succeeded() {
     assert!(look(&mut f, Some(&[7; 100])));
     std::fs::remove_dir_all(&run).unwrap();
 }
+
+/// The next reading waits ten times as long as the last one took, and
+/// nothing is read before then.
+#[test]
+fn a_reading_is_not_made_again_before_its_time() {
+    let run = std::env::temp_dir().join(format!("om-ares-paced-{}", std::process::id()));
+    std::fs::create_dir_all(run.join("coord")).unwrap();
+    // Large, so that reading it takes a time that shows.
+    std::fs::write(run.join("coord/coord.log"), vec![7; 32 << 20]).unwrap();
+    let feed = Feed::default();
+    let mut f = Follower::new(run.clone(), &feed);
+    let before = Instant::now();
+    f.look();
+    let after = Instant::now();
+    assert!(f.said);
+    assert!(f.next.saturating_duration_since(after) > (after - before) * 2);
+    (f.said, f.next) = (false, after + Duration::from_secs(3600));
+    f.look();
+    assert!(!f.said, "it was read before its time");
+    std::fs::remove_dir_all(&run).unwrap();
+}
