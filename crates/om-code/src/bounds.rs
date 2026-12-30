@@ -34,6 +34,12 @@
 //! operator. A `|` taken for an opening that is none makes a segment
 //! longer, never shorter.
 //!
+//! An attribute (`#[..]`, `#![..]`, a doc comment) adds nothing to the
+//! chain: the parser takes attributes one after another in a loop. What
+//! stands around one is counted as if it were not there, so an operator
+//! chain with attributes in it is as long as without them, and the inside
+//! of the brackets is counted from the chain it stands in.
+//!
 //! `<` opens and `>` closes (never below zero; `->` and `=>` are not
 //! counted), whether they are generics or comparisons: a comparison only
 //! makes a segment longer, never shorter, so the bound stays an upper
@@ -76,8 +82,9 @@
 //!   before the parser runs: `<` opened again and again inside one
 //!   statement with no `>`, the slowest shape measured. It takes that one
 //!   shape out early; it is not what bounds the work (the byte bound is).
-//! - [`MAX_C_DECLARATORS`]: functions or type names in one declaration.
-//!   The surface of each keeps the commas between all of them.
+//! - [`MAX_C_DECLARATORS`]: declarators of one declaration that declares a
+//!   function or a type name. The surface of each such symbol keeps the
+//!   commas between all of them.
 //! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
 //!   symbol's digest reads its whole node, so the work is the file's
 //!   length times this depth at most.
@@ -230,7 +237,12 @@ impl Level {
     fn ends_after_block(&self, i: usize) -> bool {
         match self.tokens.get(i + 1) {
             Some(TokenTree::Ident(id)) => id != "else" && id != "as",
-            Some(TokenTree::Punct(p)) => matches!(p.as_char(), '#' | '\''),
+            // `::foo::m! { .. }` begins the next item; no block is followed by `::`.
+            Some(TokenTree::Punct(p)) => {
+                matches!(p.as_char(), '#' | '\'')
+                    || (self.joint_at(i + 1) && self.punct_at(i + 2) == Some(':'))
+                        && p.as_char() == ':'
+            }
             Some(TokenTree::Group(_)) => false,
             Some(TokenTree::Literal(_)) | None => true,
         }
@@ -246,20 +258,32 @@ impl Level {
             TokenTree::Punct(_) => true,
             // A label after `break` is a name after a quote mark.
             TokenTree::Ident(id) => {
-                const BEFORE: [&str; 11] = [
+                const BEFORE: [&str; 12] = [
                     "return", "move", "static", "async", "const", "mut", "break", "in", "match",
-                    "if", "while",
+                    "if", "while", "yield",
                 ];
                 BEFORE.iter().any(|w| id == w)
-                    || id == "yield"
                     || before.checked_sub(1).and_then(|q| self.punct_at(q)) == Some('\'')
             }
             TokenTree::Group(g) => {
                 g.delimiter() == Delimiter::Brace
-                    || (g.delimiter() == Delimiter::Bracket
-                        && before.checked_sub(1).and_then(|q| self.punct_at(q)) == Some('#'))
+                    || (1..=2)
+                        .filter_map(|back| before.checked_sub(back))
+                        .any(|q| self.attribute_at(q) == Some(before))
             }
             TokenTree::Literal(_) => false,
+        }
+    }
+
+    /// Where the brackets of an attribute that begins at token `i` are.
+    fn attribute_at(&self, i: usize) -> Option<usize> {
+        if self.punct_at(i) != Some('#') {
+            return None;
+        }
+        let at = i + 1 + usize::from(self.punct_at(i + 1) == Some('!'));
+        match self.tokens.get(at) {
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => Some(at),
+            _ => None,
         }
     }
 
@@ -288,9 +312,12 @@ pub fn check(tokens: TokenStream) -> Result<Reach, Beyond> {
             stack.pop();
             continue;
         }
-        let i = level.at;
-        level.at += 1;
-        level.pos += 1;
+        let mut i = level.at;
+        match level.attribute_at(i) {
+            Some(brackets) => i = brackets,
+            None => level.pos += 1,
+        }
+        level.at = i + 1;
         let chain = level.base + level.pos;
         let tok = level.tokens[i].clone();
         if chain > reach.chain {
