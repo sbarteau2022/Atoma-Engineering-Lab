@@ -82,6 +82,37 @@ fn run_txt_says_what_holds_the_commands_in_the_work_folder() {
     }
 }
 
+/// The credential line names the shell as a reader only in a run that has
+/// one, and `run.txt` states the run's lane.
+#[test]
+fn a_run_with_no_shell_does_not_name_it_as_a_reader_of_the_key() {
+    let dir = TempDir::new("guard-reach");
+    for (n, shell) in [false, true].into_iter().enumerate() {
+        let peer = Peer::start(&["finish-call"]);
+        let out = dir.path().join(format!("run-{n}"));
+        std::env::set_var("OM_TEST_GUARD_KEY", "secret");
+        let mut given = vec!["--api-key-env", "OM_TEST_GUARD_KEY", "--unjailed-shell"];
+        if !shell {
+            given.push("--no-executor");
+        }
+        ok(&started(&peer, &dir, &out, &given));
+        let said = run_txt(&out);
+        let reach = said.lines().find(|l| l.starts_with("credential-reach:"));
+        // A system that cannot close a process to its user names no reader.
+        if !reach.unwrap().contains("not hidden") {
+            assert_eq!(
+                said.contains("the shell (--unjailed-shell)"),
+                shell,
+                "{said}"
+            );
+        }
+        assert!(
+            said.contains("lane: class=0 agent=none workflow="),
+            "{said}"
+        );
+    }
+}
+
 /// A run whose store no longer holds what its log names ends in an error.
 #[test]
 fn a_failed_replay_check_ends_the_run_in_an_error() {

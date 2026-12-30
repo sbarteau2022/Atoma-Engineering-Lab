@@ -188,3 +188,23 @@ fn the_walk_for_control_files_ends_where_it_says() {
         "{stopped:?}"
     );
 }
+
+#[test]
+fn a_session_takes_no_unjailed_option_and_no_task_file() {
+    let dir = TempDir::new("acp-options");
+    let sessions = dir.path().join("sessions");
+    for (more, says) in [
+        (&["--gate", "true"][..], "runs without the shell jail"),
+        (&["task.txt"], "takes its task from the editor"),
+    ] {
+        let mut args = vec!["acp", "--sessions", sessions.to_str().unwrap()];
+        args.extend(["--endpoint", "http://127.0.0.1:1", "--model", "m"]);
+        args.extend(more);
+        let o = om_loop_args(&args);
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(
+            !o.status.success() && said.contains(says),
+            "{more:?}: {said}"
+        );
+    }
+}
