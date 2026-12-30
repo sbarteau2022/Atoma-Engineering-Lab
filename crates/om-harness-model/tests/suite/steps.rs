@@ -269,6 +269,13 @@ fn what_a_run_cannot_start_from_is_refused_by_name() {
     let e = refused(&om_loop(&other, &out, &runs.task, &from), 1);
     assert!(e.contains("the model is not the one the run asked"), "{e}");
 
+    // From the first turn no call was made before it, and none is taken
+    // over from the earlier run.
+    let (done, again) = runs.from("first-turn", &a, "1", &["--keep-steps"]);
+    ok(&done);
+    let kept = text(&again.join("steps.log"));
+    assert_eq!(kept.matches("\ncall 1 ").count(), 1, "{kept}");
+
     // A folder that holds other files is left as it is.
     let used = runs.at("used");
     write(&used, "work/mine", "mine");
@@ -319,6 +326,23 @@ fn the_files_at_the_end_are_kept_when_a_command_closed_the_folder() {
     let log = text(&a.join("steps.log"));
     let end = log.lines().last().unwrap();
     assert!(end.starts_with("end work "), "{log}");
+}
+
+/// A folder a command closed is left to the reading to name, and the step is
+/// kept. Only a user who is not root can fail this one.
+#[test]
+fn a_folder_a_command_closed_does_not_lose_the_step() {
+    let closes = shell("c1", "mkdir -p shut && chmod 000 shut");
+    let runs = Runs::new("steps-shut", &[vec![closes, "finish-call".into()]]);
+    let (done, a) = runs.run("a", &["--keep-steps", "--unjailed-shell"]);
+    ok(&done);
+    let log = text(&a.join("steps.log"));
+    assert!(!log.contains("cannot list"), "{log}");
+    // For the folder's removal.
+    std::process::Command::new("chmod")
+        .args(["-R", "700", s(&a.join("work"))])
+        .status()
+        .unwrap();
 }
 
 /// The code graph is of the files the first run began with, as its plan has

@@ -1443,3 +1443,11 @@ fn middle(text: &str, keep: usize) -> (usize, usize) {
     }
     (from, to)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cut_leaves_no_more_than_it_may_keep() {
+        assert_eq!(super::middle("\u{1f600}\u{1f600}", 4), (0, 8));
+    }
+}

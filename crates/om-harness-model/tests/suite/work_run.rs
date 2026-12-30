@@ -547,7 +547,7 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
     };
     // The first passes once, beside the second, and says so to it.
     let first = format!(
-        "grep 1 n.txt || exit 8; test -e $SHARED/seen && exit 7
+        "grep 1 n.txt || exit 8; test -e $SHARED/seen && echo met twice && exit 7
          {}; test -e $SHARED/up && touch $SHARED/seen",
         until("up")
     );
@@ -565,6 +565,8 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
     let says = "solutions[0]: did not pass: solutions[0].steps[1] check run again alone \
                 exited with code 7";
     assert!(report.contains(says), "{report}");
+    // What the check said when run again is in the report.
+    assert!(report.contains("\nmet twice\n"), "{report}");
     assert_eq!(b.text("n.txt"), "2\n");
     // One solution ran beside no other, so no check of it is run again.
     let steps = vec![change("echo 7 > n.txt"), check("grep 7 n.txt", &[])];

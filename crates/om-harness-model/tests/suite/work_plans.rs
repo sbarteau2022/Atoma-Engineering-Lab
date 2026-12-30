@@ -18,6 +18,7 @@ use super::dispatch as d;
 use super::gate_runs::{attempt, gate_text};
 use om_harness::ir::harness_loop::Disposition;
 use om_harness_model::task_set::tree_digest;
+use om_harness_model::work_run::MAX_COPY;
 use serde_json::{json, Value};
 
 /// A `work` call with `args`.
@@ -427,6 +428,36 @@ fn a_step_that_grows_the_copy_past_its_limit_fails_by_that_limit() {
         "{sent}"
     );
     assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"one\n");
+}
+
+/// A run whose workspace is past a copy's limit is refused at its start; one
+/// that holds the limit is not.
+#[test]
+fn a_workspace_past_the_limit_of_a_copy_is_refused_before_the_run() {
+    let dir = TempDir::new("work-too-large");
+    for (over, len) in [(false, MAX_COPY), (true, MAX_COPY + 1)] {
+        let out = dir.path().join(format!("run-{over}"));
+        let tree = out.join("work");
+        std::fs::create_dir_all(&tree).unwrap();
+        let big = std::fs::File::create(tree.join("big")).unwrap();
+        big.set_len(len).unwrap();
+        let flags = [
+            "--work-plans",
+            "--workspace",
+            d::s(&tree),
+            "--workspace-commit",
+            COMMIT,
+        ];
+        let peer = Peer::start(&["finish-call"]);
+        let o = om_loop_unlimited(&peer, &out, &task_file(&dir), &flags);
+        match over {
+            true => {
+                let why = refused(&o, 1);
+                assert!(why.contains("the workspace holds"), "{why}");
+            }
+            false => ok(&o),
+        };
+    }
 }
 
 /// What a step builds outside scope is not read back: a large output, hard

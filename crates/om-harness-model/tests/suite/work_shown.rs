@@ -100,16 +100,30 @@ fn a_check_that_ran_alone_is_not_run_again() {
 #[test]
 fn a_kit_s_draft_adds_its_size_to_the_workspace_s() {
     let mut b = Bench::with("work-draft", |c| {
-        let draft = c.out.join("work/kit-draft");
-        fs::create_dir_all(&draft).unwrap();
+        // The draft is the run folder's, beside the workspace.
         for kept in ["kit", "kit-draft"] {
             fs::create_dir(c.out.join(kept)).unwrap();
         }
-        fs::write(draft.join("part"), "d".repeat(100_000)).unwrap();
+        fs::write(c.out.join("kit-draft/part"), "d".repeat(100_000)).unwrap();
         fs::write(c.out.join("work/big"), "w".repeat(100_000)).unwrap();
         c.kit = true;
     });
     let (passed, report) = b.call(put_one("one"));
     assert!(!report.contains("copies of the workspace"), "{report}");
     assert!(passed, "{report}");
+}
+
+/// The checks of one list run in one copy, on the untouched workspace too:
+/// the second finds what the first left there.
+#[test]
+fn the_checks_of_one_list_share_their_copy_on_the_untouched_workspace() {
+    let mut b = Bench::new("work-shared-copy");
+    let steps = vec![
+        change("echo 8 > n.txt"),
+        check("touch mark", &[]),
+        check("test -e mark", &[]),
+    ];
+    let (passed, report) = b.call(plan("one_at_a_time", &["n.txt"], vec![steps]));
+    assert!(!passed, "{report}");
+    assert_eq!(b.text("n.txt"), "one\ntwo\n");
 }

@@ -203,6 +203,15 @@ fn only_a_check_that_ended_by_itself_and_alone_is_a_result() {
         assert_eq!(report.matches("(not run: ").count(), 2, "{report}");
         assert_eq!(ran(&b), 12, "{order}");
     }
+    // One solution runs beside no other, whatever the order says.
+    for _ in 0..2 {
+        b.call(plan(
+            "parallel",
+            &[],
+            vec![vec![check(&says("echo c"), &[])]],
+        ));
+        assert_eq!(ran(&b), 13);
+    }
 }
 
 /// RC4, for the scope: what a check changed is held to the scope of the plan
