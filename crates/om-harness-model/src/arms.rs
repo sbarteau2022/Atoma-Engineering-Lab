@@ -766,12 +766,8 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
     // anything is written.
     for &cell in &req.cells {
         if matches!(cell.arm, Arm::C1 | Arm::C2) {
-            let probe = DispatchCoord {
-                nudges: cell.nudges,
-                ..dc.clone()
-            };
             for n in &names {
-                probe.check_against(&template.args, n)?;
+                dc.check_against(&template.args, n)?;
             }
         }
     }

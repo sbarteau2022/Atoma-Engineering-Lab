@@ -365,6 +365,25 @@ fn the_verifier_option_refuses_a_bad_manifest_shows_the_findings_and_passes_a_cl
             pass: Some(sha(&report)),
         }
     );
+    // The campaign receipt counts the one refused finish.
+    let receipt =
+        om_harness_model::campaign::campaign_receipt(&om_harness_model::campaign::RunFacts {
+            plan: &plan,
+            log: &log,
+            outcome: om_harness::ir::harness_loop::LoopOutcome::Finished,
+            tool_calls: 2,
+            campaign: None,
+            model: "m",
+            endpoint_host: "127.0.0.1",
+            window: None,
+            task: b"t",
+            seed: None,
+            harness_digest: None,
+            ok_bodies: Vec::new(),
+            started: std::time::SystemTime::UNIX_EPOCH,
+            ended: std::time::SystemTime::UNIX_EPOCH,
+        });
+    assert_eq!(receipt.exit.finish_refusals, Some(1));
     // The model was shown the findings of the first finish.
     let second = String::from_utf8(peer.request_body(2)).unwrap();
     assert!(second.contains("box_overlap"), "{second}");

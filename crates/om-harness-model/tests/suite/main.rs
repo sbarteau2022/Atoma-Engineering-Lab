@@ -38,6 +38,7 @@ mod faults_enrol;
 mod faults_journal;
 mod faults_kit;
 mod faults_past;
+mod faults_rest;
 mod faults_slice;
 mod faults_step;
 mod gate_runs;
