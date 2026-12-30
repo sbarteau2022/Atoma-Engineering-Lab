@@ -2,10 +2,9 @@
 //! (packet TC-1, ONE_MIND.md §3.7.15).
 //!
 //! Provenance: written in this repository (2026-12-29, packet TC-1); no
-//! source counterpart. Callers: `om-ffread score` (packet T-6) and
-//! `crates/om-core/tests/mlx_real_model/ff_tap.rs`, which recompute a
-//! feed-forward block from these rows and hold it against the engine's tapped
-//! output.
+//! source counterpart. Callers: `crates/om-core/tests/mlx_ff_tap.rs`, which
+//! recomputes a feed-forward block from these rows and holds it against the
+//! engine's tapped output.
 //!
 //! The affine format of MLX (`mode: affine`): a matrix of `out` rows and
 //! `in` columns is stored as `<name>.weight`, `U32` of shape

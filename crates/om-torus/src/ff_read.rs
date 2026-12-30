@@ -4,7 +4,7 @@
 //!
 //! Provenance: written in this repository (2026-12-23, packet TC-0; card
 //! evidence/review/tc-r22.txt); no source counterpart. Callers:
-//! `om-ffread score` (packet T-6), tests/ff_read.rs.
+//! tests/ff_read.rs; owed: ONE_MIND §8.7.
 //!
 //! §3.7.10 reads a feed-forward block as a memory of keys and values and asks
 //! whether a read of a few of them can stand in for the block at fewer bytes
