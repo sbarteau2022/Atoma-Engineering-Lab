@@ -173,3 +173,6 @@ graph or a contract:
 
 Charges against LINK_BUDGET and the digests in the golden tests are pinned
 from a run; the graphs and text were read against their sources.
+
+BYTES after the removals: programs built before and after (release, c-family) give the same exit, the same printed text, the same graph
+bytes and the same facts on the five recorded trees and on 896 registry crates (index: all 901; link: 526 linked, 375 refused alike).
