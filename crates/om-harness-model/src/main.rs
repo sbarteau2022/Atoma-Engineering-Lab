@@ -3302,9 +3302,12 @@ fn grant_lines(args: &Args) -> String {
     let mut out = String::new();
     if let Some(dir) = &args.work_dir {
         let jailed = !args.unjailed_shell && !args.no_executor && !args.no_builtin_tools;
-        let writes = match jailed {
-            true => "the folder the run's commands work in and the jail lets them write",
-            false => "the folder the run's commands work in; there is no jail (--unjailed-shell)",
+        let writes = match (jailed, args.no_executor || args.no_builtin_tools) {
+            (true, _) => "the folder the run's commands work in and the jail lets them write",
+            (false, false) => {
+                "the folder the run's commands work in; there is no jail (--unjailed-shell)"
+            }
+            (false, true) => "the folder the run's commands work in; the run has no shell tool",
         };
         out.push_str(&format!(
             "work-dir: {:?} (--work-dir: {writes})\n",

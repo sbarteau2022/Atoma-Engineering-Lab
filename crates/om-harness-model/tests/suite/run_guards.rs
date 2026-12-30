@@ -62,20 +62,24 @@ fn a_run_with_no_executor_builds_no_jail() {
 }
 
 #[test]
-fn run_txt_says_the_jail_lets_the_commands_write_the_work_folder() {
+fn run_txt_says_what_holds_the_commands_in_the_work_folder() {
     let dir = TempDir::new("guard-work-line");
     let work = dir.path().join("work");
     std::fs::create_dir(&work).unwrap();
-    let peer = Peer::start(&["finish-call"]);
-    let out = dir.path().join("run");
-    ok(&started(
-        &peer,
-        &dir,
-        &out,
-        &["--work-dir", work.to_str().unwrap()],
-    ));
-    let said = run_txt(&out);
-    assert!(said.contains("and the jail lets them write"), "{said}");
+    let cases: [(&[&str], &str); 3] = [
+        (&[], "and the jail lets them write"),
+        (&["--unjailed-shell"], "there is no jail (--unjailed-shell)"),
+        (&["--no-executor"], "the run has no shell tool"),
+    ];
+    for (n, (options, line)) in cases.into_iter().enumerate() {
+        let peer = Peer::start(&["finish-call"]);
+        let out = dir.path().join(format!("run-{n}"));
+        let mut given = vec!["--work-dir", work.to_str().unwrap()];
+        given.extend_from_slice(options);
+        ok(&started(&peer, &dir, &out, &given));
+        let said = run_txt(&out);
+        assert!(said.contains(line), "{options:?}: {said}");
+    }
 }
 
 /// A run whose store no longer holds what its log names ends in an error.
