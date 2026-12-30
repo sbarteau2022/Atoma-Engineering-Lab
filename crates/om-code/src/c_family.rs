@@ -1191,15 +1191,7 @@ impl<'s> Collector<'s> {
             "alias_declaration" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = name_text(n, self.src);
-                    self.symbol(
-                        SymbolKind::TypeAlias,
-                        name,
-                        node,
-                        span,
-                        &HashSet::new(),
-                        false,
-                        &ctx,
-                    );
+                    self.leaf(SymbolKind::TypeAlias, name, node, span, &ctx);
                 }
             }
             "struct_specifier" | "union_specifier" | "class_specifier" | "enum_specifier" => {
@@ -1208,15 +1200,7 @@ impl<'s> Collector<'s> {
             "preproc_def" | "preproc_function_def" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n).to_vec();
-                    self.symbol(
-                        SymbolKind::MacroDef,
-                        name,
-                        node,
-                        span,
-                        &HashSet::new(),
-                        false,
-                        &ctx,
-                    );
+                    self.leaf(SymbolKind::MacroDef, name, node, span, &ctx);
                 }
             }
             "preproc_include" => self.include(node, &ctx),
@@ -1224,11 +1208,25 @@ impl<'s> Collector<'s> {
         }
     }
 
+    /// A symbol whose surface and body are every token of `node`.
+    fn leaf(
+        &mut self,
+        kind: SymbolKind,
+        name: Vec<u8>,
+        node: Node<'_>,
+        span: Span,
+        ctx: &Ctx,
+    ) -> Option<usize> {
+        self.symbol(kind, name, node, span, &HashSet::new(), false, ctx)
+    }
+
     /// Calls `f` for each `declarator` child of `node` that `makes` a
     /// symbol, with the span the symbol takes and the node ids its surface
     /// leaves out (the other declarators). A surface keeps the commas
-    /// between them all, so the work is the square of their number: past
-    /// [`bounds::MAX_C_DECLARATORS`] the file is kept at the file floor.
+    /// between them all, so each symbol costs as much as there are
+    /// declarators: a declaration that makes symbols and has more than
+    /// [`bounds::MAX_C_DECLARATORS`] declarators of any kind keeps the file
+    /// at the file floor.
     fn each_declarator<'t>(
         &mut self,
         node: Node<'t>,
@@ -1242,7 +1240,7 @@ impl<'s> Collector<'s> {
             .children_by_field_name("declarator", &mut cur)
             .collect();
         let chosen: Vec<Node<'t>> = ds.iter().copied().filter(|d| makes(*d)).collect();
-        if chosen.len() > bounds::MAX_C_DECLARATORS {
+        if !chosen.is_empty() && ds.len() > bounds::MAX_C_DECLARATORS {
             return self.fail(FloorReason::NotModelled, span);
         }
         let mut others: HashSet<usize> = ds.iter().map(|d| d.id()).collect();
@@ -1320,7 +1318,7 @@ impl<'s> Collector<'s> {
         let id = match node.child_by_field_name("name") {
             Some(n) => {
                 let name = name_text(n, self.src);
-                match self.symbol(kind, name, node, span, &HashSet::new(), false, &ctx) {
+                match self.leaf(kind, name, node, span, &ctx) {
                     Some(id) => Some(id),
                     None => return,
                 }
