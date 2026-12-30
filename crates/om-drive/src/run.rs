@@ -732,6 +732,8 @@ fn recorded_seeds(dir: &Path) -> Result<Option<WidthSeeds>, OmError> {
 /// What a verification checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified {
+    /// Source confidence and deletion challenges for replayed lane R only.
+    pub recall_audit: Option<crate::recall_source::RecallAudit>,
     pub manifest: RunManifest,
     /// Inputs replayed.
     pub inputs: usize,
@@ -1378,6 +1380,7 @@ fn verify_run_inner(
         spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    pipe.enable_recall_audit();
     pipe.record_states_as(recorded.states())
         .map_err(|e| named(FILE_CORE, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
@@ -1672,6 +1675,7 @@ fn verify_run_inner(
         regulator_receipts: reg_log.receipts().len(),
         forward_records: forward.len(),
         served: pipe.served(),
+        recall_audit: pipe.take_recall_audit(),
     })
 }
 

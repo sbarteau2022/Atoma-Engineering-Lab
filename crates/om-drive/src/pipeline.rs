@@ -1797,6 +1797,9 @@ impl Pipeline {
         sh.reg
             .event(|r| r.observe_engine(seq, lane, drafted, got.accepted_drafts, receipt))?;
         if let Some(l) = sh.lane.as_mut() {
+            if let (Some(audit), Some(probe)) = (&mut l.audit, &p.challenge) {
+                audit.observe(probe, drafted as u8, got.accepted_drafts as u8, &got.tokens)?;
+            }
             l.tables.record(
                 lane,
                 p.prefix_len,
@@ -1806,6 +1809,22 @@ impl Pipeline {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn enable_recall_audit(&mut self) {
+        if let Some(l) = self.shared.borrow_mut().lane.as_mut() {
+            if let crate::lane::DraftSource::Recall(r) = &l.config.source {
+                l.audit = Some(crate::recall_source::RecallAudit {
+                    store: om_ir::digest::Digest32(r.store.digest()),
+                    streams: Default::default(),
+                    passes: Vec::new(),
+                });
+            }
+        }
+    }
+
+    pub(crate) fn take_recall_audit(&mut self) -> Option<crate::recall_source::RecallAudit> {
+        self.shared.borrow_mut().lane.as_mut()?.audit.take()
     }
 
     /// The draft lane's survival and cost tables as the run built them, when

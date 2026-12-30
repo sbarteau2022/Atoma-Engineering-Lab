@@ -1,0 +1,113 @@
+{
+  "promote": false,
+  "folds": [
+    {
+      "crate": "om-ares",
+      "wins": 0,
+      "losses": 0,
+      "ties": 5
+    },
+    {
+      "crate": "om-code",
+      "wins": 0,
+      "losses": 0,
+      "ties": 7
+    },
+    {
+      "crate": "om-coord",
+      "wins": 1,
+      "losses": 0,
+      "ties": 6
+    },
+    {
+      "crate": "om-dag",
+      "wins": 0,
+      "losses": 0,
+      "ties": 1
+    },
+    {
+      "crate": "om-edge",
+      "wins": 0,
+      "losses": 0,
+      "ties": 1
+    },
+    {
+      "crate": "om-engine-ir",
+      "wins": 0,
+      "losses": 0,
+      "ties": 4
+    },
+    {
+      "crate": "om-fixed",
+      "wins": 0,
+      "losses": 0,
+      "ties": 1
+    },
+    {
+      "crate": "om-freeze",
+      "wins": 0,
+      "losses": 0,
+      "ties": 4
+    },
+    {
+      "crate": "om-harness-mcp",
+      "wins": 0,
+      "losses": 0,
+      "ties": 2
+    },
+    {
+      "crate": "om-harness-model",
+      "wins": 1,
+      "losses": 2,
+      "ties": 18
+    },
+    {
+      "crate": "om-hosted",
+      "wins": 0,
+      "losses": 1,
+      "ties": 6
+    },
+    {
+      "crate": "om-intel",
+      "wins": 0,
+      "losses": 0,
+      "ties": 4
+    },
+    {
+      "crate": "om-memory",
+      "wins": 0,
+      "losses": 1,
+      "ties": 0
+    },
+    {
+      "crate": "om-prereg",
+      "wins": 0,
+      "losses": 0,
+      "ties": 1
+    },
+    {
+      "crate": "om-sched",
+      "wins": 3,
+      "losses": 2,
+      "ties": 11
+    },
+    {
+      "crate": "om-task",
+      "wins": 1,
+      "losses": 0,
+      "ties": 3
+    },
+    {
+      "crate": "om-torus",
+      "wins": 0,
+      "losses": 2,
+      "ties": 10
+    },
+    {
+      "crate": "om-transduce",
+      "wins": 0,
+      "losses": 0,
+      "ties": 2
+    }
+  ]
+}
