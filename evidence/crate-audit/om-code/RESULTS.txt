@@ -115,10 +115,11 @@ removed        47
 equivalent     17
 left           12
 
-One of those noticed is noticed only in a build without om-code/c-family
-(main.rs code_paths, the count of C paths such a build cannot read, += to *=):
-with the feature on the line is never reached, so a run with the feature on
-will list it again.
+GitHub tried them again with every fault of the same kind in the same function
+(run 52759438462, feature on): 529 tried, 36 unnoticed. They are the 29 below
+and 7 in code a build with the feature never reaches (lib.rs c_family_enabled;
+main.rs code_paths, 2; port.rs build, 2, c_family and c_family_not_read). In a
+build without it a test notices each of the 7.
 
 Removed, each a condition or function whose absence changes no output:
   c_family.rs: the element bounds that a file of at most 1 MiB cannot reach;
