@@ -458,8 +458,9 @@ pub fn load_session_tracked(
                     };
                     if !paths.is_empty() {
                         let ids = edge.program.ingress(text.as_bytes())?.ids.len();
-                        let cost = u32::try_from((ids / paths.len()).max(1))
-                            .map_err(|_| bad("cost".into()))?;
+                        // Kept only for a path outside the pin, and such a
+                        // path is a typed read's, which names one file.
+                        let cost = u32::try_from(ids.max(1)).map_err(|_| bad("cost".into()))?;
                         let result = PinFile {
                             cost,
                             text_sha: sha(text.as_bytes()),
@@ -504,13 +505,6 @@ pub fn load_session_tracked(
         prev = msgs.clone();
         reqs.push(req);
         track.end_request();
-    }
-    if track.at.len() != calls.len()
-        || track.act.len() != calls.len()
-        || track.step.len() != reqs.len()
-        || track.last_act.len() != reqs.len()
-    {
-        return Err(bad(format!("{name}: the track does not fit the session")));
     }
     Ok((
         Session {

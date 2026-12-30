@@ -751,3 +751,120 @@ fn a_session_the_loader_refuses() {
     ];
     stops(&pin, "pin-tree");
 }
+
+/// A relay record of one session, written here: each element of `turns` is
+/// what one request adds to the history.
+fn record(dir: &Path, turns: &[Vec<Value>]) {
+    let record = dir.join("record");
+    std::fs::create_dir_all(record.join("exchanges")).unwrap();
+    let reply = json!({"choices": [{"message": {"role": "assistant"}}]}).to_string();
+    let mut messages: Vec<Value> = Vec::new();
+    let mut log = String::from("om-relay-v1\ttest\n");
+    for (i, turn) in turns.iter().enumerate() {
+        messages.extend(turn.iter().cloned());
+        let seq = i + 1;
+        let request = json!({ "messages": messages }).to_string();
+        let ex = record.join("exchanges");
+        std::fs::write(ex.join(format!("{seq:06}.request.json")), &request).unwrap();
+        std::fs::write(ex.join(format!("{seq:06}.response.body")), &reply).unwrap();
+        log.push_str(&format!(
+            "seq={seq}\toutcome=status:200\trequest={}\tresponse={}\tchain=c{seq}\n",
+            hex(request.as_bytes()),
+            hex(reply.as_bytes())
+        ));
+    }
+    std::fs::write(record.join("relay.log"), log).unwrap();
+    std::fs::write(record.join("relay.head"), format!("c{}\n", turns.len())).unwrap();
+}
+
+/// One call of `tool` and its result.
+fn call(id: &str, tool: &str, script: &str, result: &str) -> Vec<Value> {
+    let args = json!({ "script": script }).to_string();
+    vec![
+        json!({"role": "assistant", "tool_calls": [
+            {"id": id, "function": {"name": tool, "arguments": args}}]}),
+        json!({"role": "tool", "tool_call_id": id, "content": result}),
+    ]
+}
+
+/// A shell call is a read of the pinned files its script names, when it ran;
+/// one that did not run reads nothing. The graph, the lookups and their acts
+/// say so.
+#[test]
+fn shell_reads_of_sessions_written_here() {
+    let l = Load::new("shell", &["s10"]);
+    let repo = PathBuf::from(&l.args[5]);
+    let files: Vec<String> = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["ls-files", "crates/om-server/src"])
+        .output()
+        .map(|o| String::from_utf8(o.stdout).unwrap())
+        .unwrap()
+        .lines()
+        .take(3)
+        .map(str::to_string)
+        .collect();
+    let [a, b, c] = [&files[0], &files[1], &files[2]];
+    let user = vec![json!({"role": "user", "content": "go"})];
+    let ran = "exit_code=0\nran";
+    let sessions = l.d.0.join("written");
+    record(
+        &sessions.join("one"),
+        &[
+            user.clone(),
+            call(
+                "1",
+                "shell",
+                &format!("cat /app/{a} /app/{b}; cargo test"),
+                ran,
+            ),
+            call("2", "file_read", "", &format!("file {c}\nbody")),
+            user.clone(),
+        ],
+    );
+    record(
+        &sessions.join("two"),
+        &[
+            user.clone(),
+            call("1", "shell", &format!("git diff {c}"), ran),
+            call(
+                "2",
+                "shell",
+                &format!("cargo test; cat {b}"),
+                "error: not run",
+            ),
+            call("3", "file_read", "", &format!("file {a}\nbody")),
+            call("4", "shell", &format!("sed -i s/x/y/ {b}"), ran),
+            user,
+        ],
+    );
+    let split = l.d.file("written.txt", "one dev\ntwo held\n");
+    let mut args: Vec<String> = l.args.clone();
+    args[1] = sessions.to_str().unwrap().to_string();
+    args[7] = split;
+    args.extend(["--shell-root", "/app", "--pin-tree", &l.args[5]].map(str::to_string));
+    let ask = |cmd: &str, more: &[&str]| {
+        let mut all = vec![cmd];
+        all.extend(args.iter().map(String::as_str));
+        all.extend_from_slice(more);
+        run(&all)
+    };
+    let graph = l.d.path("graph");
+    std::fs::create_dir_all(&graph).unwrap();
+    let said = ask("ktrace2", &["--out", &graph]);
+    let rows = l.d.path("rows.tsv");
+    let lookups = ask("helix0", &["--rows", &rows]);
+    // The first line of the lookups names the folders of this run.
+    let kept: String = lookups
+        .lines()
+        .filter(|x| !x.contains(l.d.0.to_str().unwrap()))
+        .map(|x| format!("{x}\n"))
+        .collect();
+    let edges = text_of(&format!("{graph}/trace2-c1.edges"));
+    pinned(
+        &format!("{said}{edges}{kept}{}", text_of(&rows)),
+        "7f1a89e32e05a146304f061fbcd884883ae639fc2375ee5ff3caf9d1b07a1757",
+        &["nodes 5 edges 7 sessions 2 files 3 symbols 0"],
+    );
+}
