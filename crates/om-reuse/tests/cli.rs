@@ -115,6 +115,12 @@ fn an_argument_no_command_knows_is_refused() {
     refused(&[&m1[..], &["extra"]].concat(), "extra");
     refused(&["mem4", "--corpus", &c, "--power"], "--power");
     refused(&["sig2", "read"], "sig2");
+    for cmd in "corpus mem1 mem4 mem4-sched pieces mem2 mem2x mem2c mem2d mem2p helix0 ktrace \
+                ktrace2 well-probe sig2"
+        .split_whitespace()
+    {
+        refused(&[cmd, "--nope"], "takes no --nope");
+    }
 }
 
 /// The frozen commands of PR-MEM-2 name `--budget`: the load is asked for,
