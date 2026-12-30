@@ -54,7 +54,6 @@
 
 use crate::govern::Prediction;
 use crate::slice_command::manifest_of;
-use crate::tree::read_file;
 use crate::workspace::DirWorkspace;
 use om_code::contract::{ask_of, check, crossings, issue, issue_over, moved, Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
@@ -62,7 +61,6 @@ use om_contract::{open_points, path_word, Bound, Contract, Ends, Handback, Place
 use om_harness::agent::code::{CodePort, FileFact, FileLevel};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
-use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion};
 use om_harness::{sha256, DeliverableStore, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
@@ -167,11 +165,11 @@ impl HeldTree {
     }
 }
 
-/// The bytes of a file the manifest names, if they are still the ones it has.
+/// The bytes of a file the manifest names, if they are still the ones it has
+/// and no part of its path has become a link.
 fn held(dir: &Path, m: &Manifest, path: &str) -> Option<Vec<u8>> {
     let e = m.get(path.as_bytes())?;
-    let full = dir.join(path);
-    read_file(&full, READ_LIMIT)
+    om_code::port::plain(dir, path)
         .ok()
         .filter(|b| sha256(b) == e.content)
 }
@@ -188,7 +186,7 @@ impl Tree for HeldTree {
     }
     fn runs(&self, path: &str) -> Option<bool> {
         use std::os::unix::fs::PermissionsExt;
-        self.manifest.get(path.as_bytes())?;
+        self.read(path)?;
         let meta = self.dir.join(path).symlink_metadata().ok()?;
         meta.is_file()
             .then(|| meta.permissions().mode() & 0o111 != 0)

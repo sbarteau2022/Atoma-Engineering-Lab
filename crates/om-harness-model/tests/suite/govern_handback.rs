@@ -765,4 +765,12 @@ fn a_tree_is_only_what_its_manifest_holds() {
     std::os::unix::fs::symlink(&beside, &path).unwrap();
     assert_eq!((held.read("src/a.rs"), held.runs("src/a.rs")), (None, None));
     assert_eq!(held.read("not/listed.rs"), None);
+    // The folder of it moved out of the tree, with a link in its place.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, A).unwrap();
+    assert_eq!(held.read("src/a.rs").unwrap(), A.as_bytes());
+    let outside = dir.path().join("outside");
+    std::fs::rename(root.join("src"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("src")).unwrap();
+    assert_eq!((held.read("src/a.rs"), held.runs("src/a.rs")), (None, None));
 }
