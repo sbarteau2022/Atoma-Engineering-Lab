@@ -281,6 +281,12 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     );
     let o = om_loop(&["govern", "review", s(&out), s(&f)]);
     assert!(o.status.success(), "{}", shown(&o));
+    // The reply names the entry the review became.
+    let said = shown(&o);
+    assert!(
+        said.contains("review recorded: entry 3, reject by challenger"),
+        "{said}"
+    );
     // The record states each prediction's outcome in its own word.
     let record = std::fs::read_to_string(out.join("govern/govern.record")).unwrap();
     for line in ["prediction P1 held ", "prediction P2 untested "] {
