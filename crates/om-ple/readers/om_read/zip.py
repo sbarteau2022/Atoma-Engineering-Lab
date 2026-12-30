@@ -64,7 +64,9 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
                     except ValueError as exc:
                         faults.append(f"{m.filename}: it is not JSON ({exc})")
                     continue
-                if suffix not in OPENED or not data:
+                # An empty member goes to its reader too, as an empty file handed in
+                # alone would: an empty .csv stands, an empty .xlsx or .ifc is broken.
+                if suffix not in OPENED:
                     continue
                 if opened >= MOST_OPENED:
                     reading.unread.append(Unread(where, "not opened: more than 200 files"))

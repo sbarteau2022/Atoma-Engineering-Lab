@@ -19,6 +19,8 @@ JOB = {"name": "Metal kernels compile (Apple's compiler)", "conclusion": "cancel
 GREEN = {"name": "scope", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"name": "Check out"}]}
 FAILED = {"name": "gate", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"name": "Tests"}]}
 STOPPED = {"name": "suite", "conclusion": "cancelled", "runner_name": "GitHub Actions 3", "steps": [{"name": "Tests"}]}
+# Cancelled with steps run but no runner name kept: it had a machine, so it is no case of want of one.
+BEGUN = {"name": "suite", "conclusion": "cancelled", "runner_name": "", "steps": [{"name": "Set up job"}]}
 GH = """#!/bin/sh
 echo "$*" >> "$ANSWERS/asked"
 file="$ANSWERS/$(printf %s "$2" | tr -c 'A-Za-z0-9\\n' _)"
@@ -57,7 +59,7 @@ class NoMachine(unittest.TestCase):
         self.assertIn(JOB["name"], r.stdout)
 
     def test_every_other_run_is_left_alone(self):
-        for jobs, more, why in (([JOB, FAILED], {}, "had a machine and failed: gate"), ([JOB, STOPPED], {}, "failed: suite"),
+        for jobs, more, why in (([JOB, FAILED], {}, "had a machine and failed: gate"), ([JOB, STOPPED], {}, "failed: suite"), ([JOB, BEGUN], {}, "failed: suite"),
                                 ([GREEN], {}, "no job"), ([JOB], {"newest": 52593888785}, "is newer"),
                                 ([JOB], {"run_attempt": 3}, "3 attempts"), ([JOB], {"conclusion": "cancelled"}, "ended in cancelled"),
                                 ([JOB], {"status": "in_progress", "conclusion": None}, "in_progress")):

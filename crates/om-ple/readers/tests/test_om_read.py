@@ -733,6 +733,46 @@ class Zip(unittest.TestCase):
         self.assertIn("b.ifc: not a STEP file", r.broken)
         self.assertEqual(len(r.lines), 3)
 
+    def test_an_empty_file_in_it_is_read_as_one_handed_in_alone_would_be(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = om_read.read(self.pack(tmp, {"out/empty.csv": b"", "out/yard.ifc": b""}))
+        self.assertEqual(r.broken, "malformed: 1 of its 2 files cannot be used: out/yard.ifc: not a STEP file: no ISO-10303-21 at its start")
+
+    def test_an_archive_with_no_file_is_broken(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pack.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("out/", b"")
+            self.assertEqual(om_read.read(path).broken, "malformed: the archive holds no file")
+
+    def test_an_encrypted_file_in_it_breaks_the_reading(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pack.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("out/loads.csv", b"x\n1\n")
+                z.writestr("out/notes.md", b"# Notes\n")
+            # zipfile writes no encrypted file: mark the first one so in the central directory.
+            data = bytearray(path.read_bytes())
+            data[data.index(b"PK\x01\x02") + 8] |= 0x1
+            path.write_bytes(bytes(data))
+            r = om_read.read(path)
+        self.assertEqual(r.broken, "malformed: 1 of its 2 files cannot be used: out/loads.csv: it is encrypted")
+
+    def test_past_the_size_limit_a_file_is_listed_as_not_taken_out(self):
+        import om_read.zip as zip_reader
+        real = zip_reader.MOST_BYTES
+        zip_reader.MOST_BYTES = 4  # a.csv is 4 bytes, b.json 1 more
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                r = om_read.read(self.pack(tmp, {"a.csv": b"x\n1\n", "b.json": b"{"}))
+        finally:
+            zip_reader.MOST_BYTES = real
+        self.assertIsNone(r.broken)
+        self.assertEqual([(u.place, u.reason) for u in r.unread],
+                         [({"member": "b.json"}, "not taken out: the archive holds more than 512 MiB")])
+
     def test_what_is_no_archive_is_broken(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "x.zip"

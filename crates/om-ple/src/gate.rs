@@ -820,6 +820,25 @@ mod tests {
         );
     }
 
+    /// An archive of more files than the lead is shown names the first
+    /// [`MOST_NAMED`] and counts the rest.
+    #[test]
+    fn a_large_archive_names_its_first_files_and_counts_the_rest() {
+        let mut stand = stand::desk("t");
+        with_readers(&mut stand);
+        let names: Vec<String> = (0..=MOST_NAMED)
+            .map(|i| format!("pack/n{i:02}.md"))
+            .collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"# n\n"[..])).collect();
+        let out = stand.file("out/pack.zip", &archive(&files));
+        stand.change().deliverables = vec![out.clone()];
+        let why = gate(&stand, later()).lead().unwrap();
+        let shown = names[..MOST_NAMED].join(", ");
+        let holds = format!("{out} holds {} files: {shown} (and 1 more)", MOST_NAMED + 1);
+        assert!(why.contains(&holds), "{why}");
+        assert!(!why.contains(&names[MOST_NAMED]), "{why}");
+    }
+
     /// A file the task names that stood before the run is an input or a form
     /// to fill in. Unchanged, with nothing else asked for, it is put to the
     /// lead once; written by the run, it is held to what a new file is.
