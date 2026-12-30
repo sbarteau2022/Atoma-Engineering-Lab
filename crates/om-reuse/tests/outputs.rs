@@ -639,6 +639,29 @@ fn mem2d_of_two_sessions() {
         "7e6f2a15391f3b8adfe636017b0f39874515f4268c3c4613ebd5b5fa4d086301",
         &[],
     );
+    // With a shell root the work budget, and with `--timing` how many lookups
+    // each arm was timed on, on standard error.
+    let o = Command::new(env!("CARGO_BIN_EXE_om-reuse"))
+        .current_dir(repo())
+        .arg("mem2d")
+        .args(&l.args)
+        .args(["--shell-root", "/app", "--pin-tree", &l.args[5], "--timing"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let (out, said) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(out.contains("budget_used 32768\n"), "{out}");
+    let timed: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("timing TH "))
+        .collect();
+    assert!(
+        timed.len() == 1 && !timed[0].contains("lookups 0 "),
+        "{said}"
+    );
 }
 
 #[test]

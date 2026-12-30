@@ -825,6 +825,10 @@ mod tests {
         assert_eq!(guided(Some(&s), &kn, 100).nodes.len(), 6);
         assert_eq!(ball(&kn, 1).nodes.len(), 1);
         assert_eq!(ball(&kn, 100).nodes.len(), 6);
+        // Two chains of three from the touched node, valued by their hops.
+        let mut hops: Vec<f64> = ball(&kn, 100).nodes.into_values().collect();
+        hops.sort_by(f64::total_cmp);
+        assert_eq!(hops, [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
         // No space, or a space that addresses nothing the session touched:
         // nothing guides, and the search is the unguided one.
         let plain: Vec<(usize, f64)> = ball(&kn, 4).nodes.into_iter().collect();
@@ -973,5 +977,38 @@ mod tests {
                 assert!(x.ends_with(&b) && y.ends_with(&b));
             }
         }
+    }
+
+    /// Only a fit that exists, has not settled and is of an arm a reading
+    /// joins makes a session unfit for the sweep.
+    #[test]
+    fn an_unsettled_fit_of_a_read_arm_is_unfit() {
+        let fit = |settled| {
+            let mut s = flat(&[("q", 0.0)]);
+            s.settled = settled;
+            s
+        };
+        let start = |at: usize, settled| Start2 {
+            base: Start {
+                nodes: 0,
+                th: None,
+                te: None,
+                thr: None,
+                tht: None,
+            },
+            sweep: (0..SWEEP.len())
+                .map(|i| (i == at).then(|| fit(settled)))
+                .collect(),
+        };
+        for (i, (name, _, _)) in SWEEP.iter().enumerate() {
+            assert_eq!(
+                sweep_unfit(&start(i, false)),
+                SWEEP_READ.contains(name),
+                "{name}"
+            );
+            assert!(!sweep_unfit(&start(i, true)), "{name}");
+        }
+        assert!(!sweep_unfit(&start(SWEEP.len(), false)));
+        assert!(SWEEP.iter().any(|a| !SWEEP_READ.contains(&a.0)));
     }
 }
