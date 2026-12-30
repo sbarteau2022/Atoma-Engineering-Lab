@@ -29,11 +29,28 @@ fn a_record_with_no_slice_entry_is_refused() {
     let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
     assert!(!summary.contains("strays-ended"), "{summary}");
     verify(&out).unwrap();
+    let as_written = ["dispatch.record", "dispatch.head"]
+        .map(|f| (out.join(f), std::fs::read(out.join(f)).unwrap()));
     forge(&out, &|bodies| {
         bodies.retain(|b| !b.starts_with("kind slice\n"))
     });
     let e = verify_err(&out);
     assert!(e.contains("holds no slice entry"), "{e}");
+    // The merge's line for the tree is held on its own.
+    for (file, bytes) in &as_written {
+        std::fs::write(file, bytes).unwrap();
+    }
+    forge(&out, &|bodies| {
+        for body in bodies.iter_mut() {
+            let other = |l: &str| match l.strip_prefix("tree ") {
+                Some(_) => format!("tree {}\n", "ab".repeat(32)),
+                None => l.to_string(),
+            };
+            *body = body.split_inclusive('\n').map(other).collect();
+        }
+    });
+    let e = verify_err(&out);
+    assert!(e.contains("merged tree is not the recorded merge"), "{e}");
 }
 
 /// A record chained again without the entry of its failed slice is
@@ -73,6 +90,46 @@ fn a_record_whose_entries_are_not_its_slices_is_refused() {
         let e = verify_err(&out);
         assert!(e.contains("one entry for each slice"), "case {n}: {e}");
     }
+}
+
+/// What `om-loop dispatch` refuses of its arguments, before it reads any
+/// file they name.
+#[test]
+fn dispatch_refuses_these_arguments() {
+    let commit = "ab".repeat(20);
+    let dir = TempDir::new("dispatch-args");
+    let full = dir.path().join("full");
+    super::common::write(&full, "kept", "x");
+    let base = ["dispatch", "--workspace", "w", "--out", "o"];
+    let retry = ["--retry-failed", "p"];
+    let again = "--retry-failed takes the commit";
+    for (more, says) in [
+        (&["--parallel", "0"][..], "--parallel needs a number"),
+        (&["--parallel", "65"], "--parallel needs a number"),
+        (&["--from-turn", "0"], "--from-turn needs a turn's number"),
+        (&["--workspace-commit", &commit], again),
+        (&["--decomposition", "d"], again),
+        (&["--workspace-exclude", "x"], again),
+        (&["--workspace-no-default-excludes"], again),
+    ] {
+        let mut args: Vec<&str> = base.to_vec();
+        if says == again {
+            args.extend(retry);
+        }
+        args.extend(more);
+        let o = om_loop_args(&args);
+        assert!(shown(&o).contains(says), "{more:?}: {}", shown(&o));
+    }
+    for n in ["1", "64"] {
+        let o = om_loop_args(&["dispatch", "--parallel", n]);
+        assert!(shown(&o).contains("are required"), "{n}: {}", shown(&o));
+    }
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let tpl = template_with(dir.path(), "t", "http://127.0.0.1:1", 30, &TASKS, &[]);
+    let o = dispatch(&root, &decomp, &tpl, &full, &[]);
+    assert!(shown(&o).contains("already holds files"), "{}", shown(&o));
+    assert_eq!(std::fs::read_dir(&full).unwrap().count(), 1);
 }
 
 /// A child stopped at its wall while its call still runs had processes that
