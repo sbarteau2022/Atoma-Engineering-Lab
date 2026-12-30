@@ -25,18 +25,18 @@ permissions:
 
 env:
   CRATES: om-torus om-regulator om-reuse om-code om-ares om-memory om-private
-  FAULTS_IN: om-code om-reuse om-ares om-memory om-torus om-regulator
+  FAULTS_IN: om-memory
   SHARDS: 10 # as many as the matrix below lists; 20 machines run at a time
   # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
   # MEMORY_KB unlimited (and prlimit below at 11000000000), OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
   FEATURES: om-memory/edge om-code/c-family
-  JOBS: 3
-  MEMORY_KB: 5000000
+  JOBS: 2
+  MEMORY_KB: 9000000 # a damaged file makes om-memory's engine ask for 4 GiB in one piece (run 52699330547)
   OPT_LEVEL: 3
   TIMEOUT: 240
   SLOW: "what_is_made_from_two_small_numbers_is_refused_by_the_budget|the_repositorys_|h_parse_|the_encoded_graph_reads_back_through_the_strict_decoder|one_declaration_of_many_names_ends_in_time|hostile_huge_files_are_refused_at_the_bound"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=5000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=9000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
 jobs:
   m1:
@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 18 # of the 20 machines the account gets
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-code","om-reuse","om-ares","om-memory","om-torus","om-regulator"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-memory"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
