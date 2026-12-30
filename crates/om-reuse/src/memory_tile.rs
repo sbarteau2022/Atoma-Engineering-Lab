@@ -372,5 +372,8 @@ mod tests {
         assert_eq!(at(2., 2.).shared_level(&at(0., 0.)), Some(2));
         assert_eq!(at(3., 0.).shared_level(&at(1., 0.)), Some(2));
         assert_eq!(at(0., 3.).shared_level(&at(0., 1.)), Some(2));
+        // Of two octaves, each cell is brought up to the higher.
+        let high = Well::encode(0, [4., 0., 4.]).unwrap();
+        assert_eq!(high.shared_level(&at(1., 0.)), Some(3));
     }
 }
