@@ -58,6 +58,14 @@ on a loaded machine. mem2d's code path is covered by its c3 run above.
 SIZE: src 10,277 lines on e5ce33f2 (7,575 outside the inline tests), 10,590 after (7,770). The shared code takes out more than it adds, but the checks
 of arguments, of records and of numbers add more than that: the crate did not shrink. tests/ none before, tests/cli.rs 275 lines (9 tests).
 
+ADDED BY MAIN DURING THE AUDIT, read line by line after the work was brought onto it: src/memory_tile.rs (332 lines) and
+src/well_probe.rs (396), the well-probe command of evidence/mem/well-probe. With them src is 11,328 lines (8,387 outside the inline
+tests). On the joined tree the command prints run.txt again (all but the four timed fields) and scripts/bench/tit/tiled_recall.py writes
+trajectories.csv again byte for byte. Changed: well-probe has its line in args.rs, and its refusal for an unreadable file names the file.
+Seen and left: of memory_tile only Well::encode and Well::decode are run by the command; TileWord, Address, Local, key, residual and
+shared_level are run by their tests alone, and `pub mod` in a binary keeps the compiler from saying so. The crate's loaders, these two
+included, read whole files with no bound on their size.
+
 LIMITS, stated: the chain digests of a relay record are not recomputed (om-server keeps that function to itself), so a log rewritten
 together with its head is taken. The f64 of the arms uses the platform's ln, log2, powi and cos; x86_64 and aarch64 Linux agree on mem1,
 another C library was not tried.
