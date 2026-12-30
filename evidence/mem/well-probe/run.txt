@@ -1,0 +1,51 @@
+linked_files=558 edges=1126 largest=55
+fit_ms=44141 steps=16400 settled=true loss=0.014234439586364096
+points=55 index_build_us=156 extra_heap_bytes=5984
+fit_ms=11454 steps=12000 settled=true loss=0.02508460525367549
+points=37 index_build_us=8 extra_heap_bytes=1056
+fit_ms=3603 steps=4000 settled=true loss=0.034622591909485786
+points=35 index_build_us=9 extra_heap_bytes=1696
+fit_ms=9677 steps=8800 settled=true loss=0.02262910049361664
+points=34 index_build_us=8 extra_heap_bytes=960
+fit_ms=2107 steps=4000 settled=true loss=0.04297402108325904
+points=29 index_build_us=8 extra_heap_bytes=992
+fit_ms=2038 steps=4000 settled=true loss=0.040184160289707206
+points=26 index_build_us=8 extra_heap_bytes=896
+fit_ms=7727 steps=13200 settled=true loss=0.015581573640237257
+points=24 index_build_us=7 extra_heap_bytes=1088
+fit_ms=1633 steps=4800 settled=true loss=0.011462509316040046
+points=21 index_build_us=5 extra_heap_bytes=608
+fit_ms=1325 steps=5600 settled=true loss=0.02142198228548119
+points=18 index_build_us=6 extra_heap_bytes=832
+fit_ms=2114 steps=6400 settled=true loss=0.017039332742559817
+points=17 index_build_us=8 extra_heap_bytes=672
+fit_ms=1425 steps=6400 settled=true loss=0.023410085311676695
+points=14 index_build_us=6 extra_heap_bytes=896
+fit_ms=1492 steps=7200 settled=true loss=0.022095028121512348
+points=14 index_build_us=8 extra_heap_bytes=576
+fit_ms=3677 steps=20000 settled=false loss=0.0032497923691544232
+points=13 index_build_us=5 extra_heap_bytes=768
+fit_ms=1171 steps=6000 settled=true loss=0.006006770550664891
+points=13 index_build_us=7 extra_heap_bytes=768
+fit_ms=413 steps=4000 settled=true loss=0.015357727098303691
+points=12 index_build_us=5 extra_heap_bytes=544
+fit_ms=999 steps=4000 settled=true loss=0.03171923653928318
+points=12 index_build_us=5 extra_heap_bytes=512
+fit_ms=569 steps=4000 settled=true loss=0.01695343446414163
+points=11 index_build_us=5 extra_heap_bytes=320
+fit_ms=2327 steps=20000 settled=false loss=0.0028202953806945583
+points=11 index_build_us=5 extra_heap_bytes=768
+fit_ms=575 steps=4000 settled=true loss=0.01810333110408096
+points=11 index_build_us=6 extra_heap_bytes=544
+c2 matched=732/1302 mean_scan=23.1 mean_checked=21.5 scan_mismatches=0 lorentz_order_mismatches=0 quantized_order_changes=0
+scan median_ns=470 p95_ns=751
+index median_ns=481 p95_ns=811
+bfs_distances_only median_ns=380 p95_ns=741
+c3 matched=946/2158 mean_scan=31.2 mean_checked=23.9 scan_mismatches=0 lorentz_order_mismatches=0 quantized_order_changes=0
+scan median_ns=581 p95_ns=942
+index median_ns=611 p95_ns=1272
+bfs_distances_only median_ns=531 p95_ns=861
+all matched=407/407 mean_scan=26.8 mean_checked=21.4 scan_mismatches=0 lorentz_order_mismatches=0 quantized_order_changes=0
+scan median_ns=521 p95_ns=841
+index median_ns=521 p95_ns=1272
+bfs_distances_only median_ns=431 p95_ns=841

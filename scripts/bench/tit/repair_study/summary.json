@@ -1,0 +1,208 @@
+{
+  "split": "e2365e512cd00cc89b90bd1ad6c4d9f276fc33c85dbeb2782cd7919873a8bfcf",
+  "frozen": "d203f0e1c67a5828d3899c9045b458db04cb61152bd285c33b926af68c6a8d68",
+  "offline": {
+    "lookups": 100,
+    "candidate_checks": 3860,
+    "speculative_proposals": 76,
+    "deletions": 1000,
+    "helpful": 21,
+    "harmful": 23,
+    "reconstructed_cases": 5
+  },
+  "prediction_digest": "d178b5c205bc395e219b449b22c3cafab303790765ec501e124102d185511782",
+  "rust_cases": 136,
+  "learning_crates": 18,
+  "test_crates": 17,
+  "unseen_plans": 23,
+  "arms": {
+    "cold": {
+      "solved": 71,
+      "first": 60,
+      "attempts": 172,
+      "checks": 0,
+      "order_changed": 0,
+      "novel": 6,
+      "joined": 0,
+      "new_join": 0,
+      "bytes": 0,
+      "vs_cold": {
+        "wins": 0,
+        "losses": 0,
+        "ties": 100,
+        "delta": 0,
+        "bootstrap": [
+          0,
+          0
+        ]
+      }
+    },
+    "replay": {
+      "solved": 74,
+      "first": 60,
+      "attempts": 173,
+      "checks": 10000,
+      "order_changed": 0,
+      "novel": 2,
+      "joined": 0,
+      "new_join": 0,
+      "bytes": 14582,
+      "vs_cold": {
+        "wins": 9,
+        "losses": 6,
+        "ties": 85,
+        "delta": 0.03,
+        "bootstrap": [
+          -0.0390625,
+          0.10526315789473684
+        ]
+      }
+    },
+    "geometry": {
+      "solved": 74,
+      "first": 60,
+      "attempts": 173,
+      "checks": 4386,
+      "order_changed": 6,
+      "novel": 2,
+      "joined": 0,
+      "new_join": 0,
+      "bytes": 14582,
+      "vs_cold": {
+        "wins": 9,
+        "losses": 6,
+        "ties": 85,
+        "delta": 0.03,
+        "bootstrap": [
+          -0.0390625,
+          0.10526315789473684
+        ]
+      }
+    },
+    "dream": {
+      "solved": 69,
+      "first": 60,
+      "attempts": 175,
+      "checks": 4386,
+      "order_changed": 6,
+      "novel": 2,
+      "joined": 3,
+      "new_join": 0,
+      "bytes": 16164,
+      "vs_cold": {
+        "wins": 5,
+        "losses": 7,
+        "ties": 88,
+        "delta": -0.02,
+        "bootstrap": [
+          -0.08108108108108109,
+          0.043478260869565216
+        ]
+      }
+    },
+    "splice_only": {
+      "solved": 69,
+      "first": 59,
+      "attempts": 176,
+      "checks": 4386,
+      "order_changed": 6,
+      "novel": 2,
+      "joined": 3,
+      "new_join": 0,
+      "bytes": 14582,
+      "vs_cold": {
+        "wins": 5,
+        "losses": 7,
+        "ties": 88,
+        "delta": -0.02,
+        "bootstrap": [
+          -0.08108108108108109,
+          0.043478260869565216
+        ]
+      }
+    },
+    "audit_only": {
+      "solved": 73,
+      "first": 59,
+      "attempts": 172,
+      "checks": 4386,
+      "order_changed": 6,
+      "novel": 2,
+      "joined": 0,
+      "new_join": 0,
+      "bytes": 16164,
+      "vs_cold": {
+        "wins": 9,
+        "losses": 7,
+        "ties": 84,
+        "delta": 0.02,
+        "bootstrap": [
+          -0.0547945205479452,
+          0.0970873786407767
+        ]
+      }
+    },
+    "flat_dream": {
+      "solved": 71,
+      "first": 63,
+      "attempts": 170,
+      "checks": 10000,
+      "order_changed": 0,
+      "novel": 5,
+      "joined": 4,
+      "new_join": 3,
+      "bytes": 16164,
+      "vs_cold": {
+        "wins": 7,
+        "losses": 7,
+        "ties": 86,
+        "delta": 0,
+        "bootstrap": [
+          -0.06172839506172839,
+          0.0707070707070707
+        ]
+      }
+    },
+    "shuffled": {
+      "solved": 73,
+      "first": 58,
+      "attempts": 178,
+      "checks": 4386,
+      "order_changed": 6,
+      "novel": 6,
+      "joined": 11,
+      "new_join": 6,
+      "bytes": 14582,
+      "vs_cold": {
+        "wins": 5,
+        "losses": 3,
+        "ties": 92,
+        "delta": 0.02,
+        "bootstrap": [
+          -0.041666666666666664,
+          0.06521739130434782
+        ]
+      }
+    }
+  },
+  "dream_vs_geometry": {
+    "wins": 0,
+    "losses": 5,
+    "ties": 95,
+    "delta": -0.05,
+    "bootstrap": [
+      -0.08695652173913043,
+      -0.011764705882352941
+    ]
+  },
+  "dream_vs_replay": {
+    "wins": 0,
+    "losses": 5,
+    "ties": 95,
+    "delta": -0.05,
+    "bootstrap": [
+      -0.08695652173913043,
+      -0.011764705882352941
+    ]
+  }
+}

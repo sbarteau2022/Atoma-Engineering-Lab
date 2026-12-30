@@ -1062,6 +1062,7 @@ impl LaneTables {
 /// The drafts the regulator admitted for the step being planned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Planned {
+    pub challenge: Option<crate::recall_source::Challenge>,
     pub seq: u64,
     pub tokens: Vec<u32>,
     pub prefix_len: u32,
@@ -1097,6 +1098,8 @@ pub(crate) struct LaneState {
     pub hold: bool,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
+    pub audit: Option<crate::recall_source::RecallAudit>,
+    recall_from: Option<u32>,
     /// What the last ask cost, counted where the work is done: tokens
     /// compared against the view (`propose`) and tokens hashed for the
     /// regulator's prefix (`ask`). `None` where that step did not run.
@@ -1134,6 +1137,8 @@ impl LaneState {
             hold: false,
             planned: None,
             tables: LaneTables::default(),
+            audit: None,
+            recall_from: None,
             #[cfg(test)]
             last_ask: (None, None),
             #[cfg(test)]
@@ -1305,9 +1310,12 @@ impl LaneState {
         } else {
             r.store.read(view.tokens, r.rule, None)
         };
-        let Verdict::Recall { tokens, .. } = verdict else {
+        let Verdict::Recall { tokens, from } = verdict else {
             return Ok(None);
         };
+        if self.audit.is_some() {
+            self.recall_from = Some(from);
+        }
         let want = match self.config.length {
             DraftLength::Fixed(n) => usize::from(n),
             DraftLength::MatchLength => tokens.len(),
@@ -1594,7 +1602,55 @@ impl DraftingPolicy {
                 return Ok(Vec::new());
             }
         }
+        // Replay only. Use the very same cursor and context, after the
+        // regulator has settled the actual length. Never propose this read.
+        let challenge = if let (DraftSource::Recall(r), Some(from)) =
+            (&lane.config.source, lane.recall_from.take())
+        {
+            let stream = r
+                .store
+                .stream_of(from)
+                .ok_or_else(|| OmError::Invalid("drive.recall_audit: missing stream".into()))?;
+            let without = if let Some(cur) = lane.cursors.get(&view.seq_id) {
+                r.store.read_scoped(view.tokens, cur, Some(stream))
+            } else {
+                r.store.read(view.tokens, r.rule, Some(stream))
+            };
+            let alternative = match without {
+                Verdict::Recall {
+                    tokens: other,
+                    from: pos,
+                } => {
+                    let id = r
+                        .store
+                        .stream_of(pos)
+                        .filter(|&id| id != stream)
+                        .ok_or_else(|| {
+                            OmError::Invalid(
+                                "drive.recall_audit: invalid alternative stream".into(),
+                            )
+                        })?;
+                    let alt: Vec<_> = other
+                        .into_iter()
+                        .take(tokens.len())
+                        .take_while(|t| !view.stop_tokens.contains(t))
+                        .collect();
+                    (!alt.is_empty()).then_some((id, alt))
+                }
+                Verdict::Hold | Verdict::Miss => None,
+            };
+            Some(crate::recall_source::Challenge {
+                seq: view.seq_id,
+                prefix_len: at.prefix_len,
+                stream,
+                atom: r.store.name_of(from).map(Digest32),
+                alternative,
+            })
+        } else {
+            None
+        };
         lane.planned = Some(Planned {
+            challenge,
             seq: view.seq_id,
             tokens: tokens.clone(),
             prefix_len: at.prefix_len,

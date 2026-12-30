@@ -584,6 +584,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ln_normalizes_a_positive_fraction_below_one() {
+        let half = ln(Q32_31::HALF).unwrap().0;
+        let twice = ln(Q32_31(2 * Q32_31::ONE.0)).unwrap().0;
+        assert!(half < 0);
+        assert_eq!(half, -twice);
+    }
+
     /// `x <= 0` is refused by name. One is exactly zero. Two calls match.
     #[test]
     fn ln_refuses_non_positive_and_is_exact_at_one() {

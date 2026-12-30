@@ -1,0 +1,161 @@
+{
+  "bank": [
+    {
+      "id": 2,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        1,
+        2
+      ],
+      "answer": [
+        "==",
+        "<"
+      ]
+    },
+    {
+      "id": 3,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "<",
+        "<"
+      ]
+    },
+    {
+      "id": 5,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "==",
+        "=="
+      ]
+    },
+    {
+      "id": 6,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "==",
+        "<="
+      ]
+    },
+    {
+      "id": 7,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        1,
+        2
+      ],
+      "answer": [
+        "==",
+        "<="
+      ]
+    },
+    {
+      "id": 11,
+      "crate": "om-regulator",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "!=",
+        "!="
+      ]
+    },
+    {
+      "id": 13,
+      "crate": "om-engine-ir",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "!=",
+        "!="
+      ]
+    },
+    {
+      "id": 14,
+      "crate": "om-task",
+      "point": [
+        2,
+        0,
+        2
+      ],
+      "answer": [
+        "==",
+        "=="
+      ]
+    },
+    {
+      "id": 15,
+      "crate": "om-task",
+      "point": [
+        2,
+        1,
+        2
+      ],
+      "answer": [
+        ">",
+        ">"
+      ]
+    },
+    {
+      "id": 17,
+      "crate": "om-fixed",
+      "point": [
+        1,
+        1,
+        2
+      ],
+      "answer": [
+        "<=",
+        ">="
+      ]
+    }
+  ],
+  "folds": [
+    {
+      "crate": "om-calc",
+      "wins": 0,
+      "losses": 1,
+      "ties": 1
+    },
+    {
+      "crate": "om-coord",
+      "wins": 0,
+      "losses": 1,
+      "ties": 1
+    },
+    {
+      "crate": "om-drive",
+      "wins": 0,
+      "losses": 1,
+      "ties": 2
+    },
+    {
+      "crate": "om-ple",
+      "wins": 0,
+      "losses": 0,
+      "ties": 0
+    }
+  ],
+  "extra": "ordinary"
+}

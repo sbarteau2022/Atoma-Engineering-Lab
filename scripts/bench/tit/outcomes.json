@@ -1,0 +1,604 @@
+{
+  "folds": [
+    {
+      "held": "om-discover",
+      "scores": {
+        "include": 0.25,
+        "module": 0.59375
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [
+          "s075"
+        ],
+        "module": [
+          "s075"
+        ]
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-drive",
+      "scores": {
+        "include": 0.375,
+        "module": 0.625
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [],
+        "module": [
+          "s009",
+          "s017",
+          "s023",
+          "s026",
+          "s053",
+          "s079"
+        ]
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-freeze",
+      "scores": {
+        "include": 0.375,
+        "module": 0.59375
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [],
+        "module": [
+          "s087"
+        ]
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-harness",
+      "scores": {
+        "include": 0.29166666666666663,
+        "module": 0.59375
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [
+          "s082",
+          "s095"
+        ],
+        "module": [
+          "s011",
+          "s082",
+          "s095"
+        ]
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-harness-model",
+      "scores": {
+        "include": 0.375,
+        "module": 0.71875
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [],
+        "module": []
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-intel",
+      "scores": {
+        "include": 0.375,
+        "module": 0.59375
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [],
+        "module": [
+          "s036",
+          "s058"
+        ]
+      },
+      "winner": "module"
+    },
+    {
+      "held": "om-server",
+      "scores": {
+        "include": 0.3333333333333333,
+        "module": 0.71875
+      },
+      "unstable_when_removed": [],
+      "verified": {
+        "include": [
+          "s012",
+          "s013"
+        ],
+        "module": []
+      },
+      "winner": "module"
+    }
+  ],
+  "followups": [
+    {
+      "arm": "repair",
+      "baseline": 107,
+      "crate": "om-harness-model",
+      "detected": [
+        "crates/om-harness-model/tests/recalled/shared_ok_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_write_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs",
+        "crates/om-harness-model/tests/recalled/shared_record_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+      ],
+      "groups": {
+        "s005": [
+          "crates/om-harness-model/tests/recalled/shared_refused_0.rs"
+        ],
+        "s016": [
+          "crates/om-harness-model/tests/recalled/shared_ok_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_ok_1.rs"
+        ],
+        "s019": [
+          "crates/om-harness-model/tests/recalled/shared_messages_0.rs"
+        ],
+        "s021": [
+          "crates/om-harness-model/tests/recalled/shared_hex_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_hex_1.rs"
+        ],
+        "s029": [
+          "crates/om-harness-model/tests/recalled/shared_write_0.rs"
+        ],
+        "s042": [
+          "crates/om-harness-model/tests/recalled/shared_turns_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_turns_1.rs"
+        ],
+        "s050": [
+          "crates/om-harness-model/tests/recalled/shared_om_loop_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs"
+        ],
+        "s059": [
+          "crates/om-harness-model/tests/recalled/shared_indexed_0.rs"
+        ],
+        "s071": [
+          "crates/om-harness-model/tests/recalled/shared_record_0.rs"
+        ],
+        "s074": [
+          "crates/om-harness-model/tests/recalled/shared_read_run_0.rs"
+        ],
+        "s089": [
+          "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 107,
+      "patch_digest": "ef960a50eda6fe562dae23d8dabf1788b845b34993a206ec67acd29ee0d1dae9",
+      "removed_imports": [
+        "crates/om-harness-model/tests/recalled/shared_messages_0.rs"
+      ],
+      "warnings": 0
+    }
+  ],
+  "missing_crates": [],
+  "outcomes": [
+    {
+      "arm": "include",
+      "baseline": 21,
+      "crate": "om-discover",
+      "detected": [
+        "crates/om-discover/tests/recalled/shared_half_split_0.rs"
+      ],
+      "groups": {
+        "s075": [
+          "crates/om-discover/tests/recalled/shared_half_split_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 21,
+      "patch_digest": "51a9436b4d15ae2f328f043a6b4190b55f2fe79543654fc445809e6a899ca27d",
+      "warnings": 0
+    },
+    {
+      "arm": "module",
+      "baseline": 21,
+      "crate": "om-discover",
+      "detected": [
+        "crates/om-discover/tests/recalled/shared_half_split_0.rs"
+      ],
+      "groups": {
+        "s075": [
+          "crates/om-discover/tests/recalled/shared_half_split_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 21,
+      "patch_digest": "dceb151e67188710537110a4b64087ee4eea0b7e93e74fd17ebfd0d349571189",
+      "warnings": 0
+    },
+    {
+      "arm": "include",
+      "baseline": 22,
+      "crate": "om-drive",
+      "detected": [
+        "crates/om-drive/tests/recalled/shared_config_0.rs",
+        "crates/om-drive/tests/recalled/shared_mixed_shape_0.rs",
+        "crates/om-drive/tests/recalled/shared_trace_shape_0.rs",
+        "crates/om-drive/tests/recalled/shared_mixed_0.rs",
+        "crates/om-drive/tests/recalled/shared_granted_0.rs",
+        "crates/om-drive/tests/recalled/shared_p1_shape_0.rs"
+      ],
+      "groups": {
+        "s009": [
+          "crates/om-drive/tests/recalled/shared_config_0.rs"
+        ],
+        "s017": [
+          "crates/om-drive/tests/recalled/shared_mixed_shape_0.rs"
+        ],
+        "s023": [
+          "crates/om-drive/tests/recalled/shared_trace_shape_0.rs"
+        ],
+        "s026": [
+          "crates/om-drive/tests/recalled/shared_mixed_0.rs"
+        ],
+        "s027": [
+          "crates/om-drive/tests/recalled/shared_background_0.rs"
+        ],
+        "s053": [
+          "crates/om-drive/tests/recalled/shared_granted_0.rs"
+        ],
+        "s079": [
+          "crates/om-drive/tests/recalled/shared_p1_shape_0.rs"
+        ],
+        "s096": [
+          "crates/om-drive/tests/recalled/shared_p1_long_first_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 22,
+      "patch_digest": "09fe2cd41a20bad37e5485331e3e5cbd424a6d1329da384716c335854e5e6eb3",
+      "warnings": 12
+    },
+    {
+      "arm": "module",
+      "baseline": 22,
+      "crate": "om-drive",
+      "detected": [
+        "crates/om-drive/tests/recalled/shared_config_0.rs",
+        "crates/om-drive/tests/recalled/shared_mixed_shape_0.rs",
+        "crates/om-drive/tests/recalled/shared_trace_shape_0.rs",
+        "crates/om-drive/tests/recalled/shared_mixed_0.rs",
+        "crates/om-drive/tests/recalled/shared_granted_0.rs",
+        "crates/om-drive/tests/recalled/shared_p1_shape_0.rs"
+      ],
+      "groups": {
+        "s009": [
+          "crates/om-drive/tests/recalled/shared_config_0.rs"
+        ],
+        "s017": [
+          "crates/om-drive/tests/recalled/shared_mixed_shape_0.rs"
+        ],
+        "s023": [
+          "crates/om-drive/tests/recalled/shared_trace_shape_0.rs"
+        ],
+        "s026": [
+          "crates/om-drive/tests/recalled/shared_mixed_0.rs"
+        ],
+        "s027": [
+          "crates/om-drive/tests/recalled/shared_background_0.rs"
+        ],
+        "s053": [
+          "crates/om-drive/tests/recalled/shared_granted_0.rs"
+        ],
+        "s079": [
+          "crates/om-drive/tests/recalled/shared_p1_shape_0.rs"
+        ],
+        "s096": [
+          "crates/om-drive/tests/recalled/shared_p1_long_first_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 22,
+      "patch_digest": "ad1e6d5c1f443dbc26702bc8a157ae3e59a34093807533b037c3fc595b893d54",
+      "warnings": 0
+    },
+    {
+      "arm": "include",
+      "baseline": 103,
+      "crate": "om-freeze",
+      "detected": [
+        "crates/om-freeze/tests/recalled/shared_workspace_root_0.rs"
+      ],
+      "groups": {
+        "s087": [
+          "crates/om-freeze/tests/recalled/shared_workspace_root_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 103,
+      "patch_digest": "6f771ed342ba5c05f6285d46f545e33cabab1dd9c9f339b63b6de96a5c3b6ad2",
+      "warnings": 2
+    },
+    {
+      "arm": "module",
+      "baseline": 103,
+      "crate": "om-freeze",
+      "detected": [
+        "crates/om-freeze/tests/recalled/shared_workspace_root_0.rs"
+      ],
+      "groups": {
+        "s087": [
+          "crates/om-freeze/tests/recalled/shared_workspace_root_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 103,
+      "patch_digest": "317c4808a6a0893312a000041a762385e14caa92b392031f584d99c6f5faaf64",
+      "warnings": 0
+    },
+    {
+      "arm": "include",
+      "baseline": 362,
+      "crate": "om-harness",
+      "detected": [
+        "crates/om-harness/tests/recalled/shared_decl_0.rs",
+        "crates/om-harness/tests/recalled/shared_refusal_0.rs"
+      ],
+      "groups": {
+        "s082": [
+          "crates/om-harness/tests/recalled/shared_decl_0.rs"
+        ],
+        "s095": [
+          "crates/om-harness/tests/recalled/shared_refusal_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 362,
+      "patch_digest": "6f80a5d8ab24d5c0cd3e4c5f92f5ad9d54dca9387a1252993ddbf44bb104d7fc",
+      "warnings": 0
+    },
+    {
+      "arm": "module",
+      "baseline": 362,
+      "crate": "om-harness",
+      "detected": [
+        "crates/om-harness/tests/recalled/shared_replays_0.rs",
+        "crates/om-harness/tests/recalled/shared_decl_0.rs",
+        "crates/om-harness/tests/recalled/shared_refusal_0.rs"
+      ],
+      "groups": {
+        "s011": [
+          "crates/om-harness/tests/recalled/shared_replays_0.rs"
+        ],
+        "s082": [
+          "crates/om-harness/tests/recalled/shared_decl_0.rs"
+        ],
+        "s095": [
+          "crates/om-harness/tests/recalled/shared_refusal_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 362,
+      "patch_digest": "cc329791a62222fdd5c7e9faa936163c357bd66bc67d2b1563bad5d4afdb233d",
+      "warnings": 0
+    },
+    {
+      "arm": "include",
+      "baseline": 107,
+      "crate": "om-harness-model",
+      "detected": [
+        "crates/om-harness-model/tests/recalled/shared_ok_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_write_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs",
+        "crates/om-harness-model/tests/recalled/shared_record_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+      ],
+      "groups": {
+        "s005": [
+          "crates/om-harness-model/tests/recalled/shared_refused_0.rs"
+        ],
+        "s016": [
+          "crates/om-harness-model/tests/recalled/shared_ok_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_ok_1.rs"
+        ],
+        "s019": [
+          "crates/om-harness-model/tests/recalled/shared_messages_0.rs"
+        ],
+        "s021": [
+          "crates/om-harness-model/tests/recalled/shared_hex_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_hex_1.rs"
+        ],
+        "s029": [
+          "crates/om-harness-model/tests/recalled/shared_write_0.rs"
+        ],
+        "s042": [
+          "crates/om-harness-model/tests/recalled/shared_turns_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_turns_1.rs"
+        ],
+        "s050": [
+          "crates/om-harness-model/tests/recalled/shared_om_loop_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs"
+        ],
+        "s059": [
+          "crates/om-harness-model/tests/recalled/shared_indexed_0.rs"
+        ],
+        "s071": [
+          "crates/om-harness-model/tests/recalled/shared_record_0.rs"
+        ],
+        "s074": [
+          "crates/om-harness-model/tests/recalled/shared_read_run_0.rs"
+        ],
+        "s089": [
+          "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 107,
+      "patch_digest": "142194771c2749733b1b1747f9f57be37cdc71659db506ad9e7bea634309dc61",
+      "warnings": 7
+    },
+    {
+      "arm": "module",
+      "baseline": 107,
+      "crate": "om-harness-model",
+      "detected": [
+        "crates/om-harness-model/tests/recalled/shared_ok_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_write_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+        "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs",
+        "crates/om-harness-model/tests/recalled/shared_record_0.rs",
+        "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+      ],
+      "groups": {
+        "s005": [
+          "crates/om-harness-model/tests/recalled/shared_refused_0.rs"
+        ],
+        "s016": [
+          "crates/om-harness-model/tests/recalled/shared_ok_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_ok_1.rs"
+        ],
+        "s019": [
+          "crates/om-harness-model/tests/recalled/shared_messages_0.rs"
+        ],
+        "s021": [
+          "crates/om-harness-model/tests/recalled/shared_hex_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_hex_1.rs"
+        ],
+        "s029": [
+          "crates/om-harness-model/tests/recalled/shared_write_0.rs"
+        ],
+        "s042": [
+          "crates/om-harness-model/tests/recalled/shared_turns_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_turns_1.rs"
+        ],
+        "s050": [
+          "crates/om-harness-model/tests/recalled/shared_om_loop_0.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_1.rs",
+          "crates/om-harness-model/tests/recalled/shared_om_loop_2.rs"
+        ],
+        "s059": [
+          "crates/om-harness-model/tests/recalled/shared_indexed_0.rs"
+        ],
+        "s071": [
+          "crates/om-harness-model/tests/recalled/shared_record_0.rs"
+        ],
+        "s074": [
+          "crates/om-harness-model/tests/recalled/shared_read_run_0.rs"
+        ],
+        "s089": [
+          "crates/om-harness-model/tests/recalled/shared_task_file_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 107,
+      "patch_digest": "7bd12adea6c21866a956f8af788982bd1c7c73c2bbe08a18e9a363c814b617d0",
+      "warnings": 2
+    },
+    {
+      "arm": "include",
+      "baseline": 50,
+      "crate": "om-intel",
+      "detected": [
+        "crates/om-intel/tests/recalled/shared_m1_0.rs",
+        "crates/om-intel/tests/recalled/shared_cloud_x86_0.rs"
+      ],
+      "groups": {
+        "s036": [
+          "crates/om-intel/tests/recalled/shared_m1_0.rs"
+        ],
+        "s058": [
+          "crates/om-intel/tests/recalled/shared_cloud_x86_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 50,
+      "patch_digest": "5ea0db4fe9f010adcb56d154d780090277ec30bf619d9586ed2782329147bb0d",
+      "warnings": 8
+    },
+    {
+      "arm": "module",
+      "baseline": 50,
+      "crate": "om-intel",
+      "detected": [
+        "crates/om-intel/tests/recalled/shared_m1_0.rs",
+        "crates/om-intel/tests/recalled/shared_cloud_x86_0.rs"
+      ],
+      "groups": {
+        "s036": [
+          "crates/om-intel/tests/recalled/shared_m1_0.rs"
+        ],
+        "s058": [
+          "crates/om-intel/tests/recalled/shared_cloud_x86_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 50,
+      "patch_digest": "2d59346a0a52ef5142fcdc606fa8ac8d2e7b13d3df8429db1d7b33e15c67e4e0",
+      "warnings": 0
+    },
+    {
+      "arm": "include",
+      "baseline": 54,
+      "crate": "om-server",
+      "detected": [
+        "crates/om-server/tests/recalled/shared_start_0.rs",
+        "crates/om-server/tests/recalled/shared_tokens_of_0.rs"
+      ],
+      "groups": {
+        "s001": [
+          "crates/om-server/tests/recalled/shared_post_1.rs"
+        ],
+        "s012": [
+          "crates/om-server/tests/recalled/shared_start_0.rs"
+        ],
+        "s013": [
+          "crates/om-server/tests/recalled/shared_tokens_of_0.rs"
+        ],
+        "s062": [
+          "crates/om-server/tests/recalled/shared_client_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 54,
+      "patch_digest": "3ab295c3b57940af8b84ca216a07f38e7509d82c085294f026e89a77e4b42723",
+      "warnings": 0
+    },
+    {
+      "arm": "module",
+      "baseline": 54,
+      "crate": "om-server",
+      "detected": [
+        "crates/om-server/tests/recalled/shared_post_0.rs",
+        "crates/om-server/tests/recalled/shared_start_0.rs",
+        "crates/om-server/tests/recalled/shared_get_0.rs"
+      ],
+      "groups": {
+        "s001": [
+          "crates/om-server/tests/recalled/shared_post_0.rs"
+        ],
+        "s012": [
+          "crates/om-server/tests/recalled/shared_start_0.rs"
+        ],
+        "s013": [
+          "crates/om-server/tests/recalled/shared_tokens_of_0.rs"
+        ],
+        "s030": [
+          "crates/om-server/tests/recalled/shared_get_0.rs"
+        ],
+        "s037": [
+          "crates/om-server/tests/recalled/shared_parse_sse_0.rs"
+        ],
+        "s062": [
+          "crates/om-server/tests/recalled/shared_client_0.rs"
+        ]
+      },
+      "matched": true,
+      "passed": 54,
+      "patch_digest": "5f8437319322993c34f222925cbd94d4d20cdda02e17f4a425412828deab122d",
+      "warnings": 13
+    }
+  ],
+  "pin": "02a8182567969589f8188b31750d435e963c3b63ad630f9b95a9c24089bfef5a"
+}
