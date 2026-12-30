@@ -108,4 +108,47 @@ Left, 23, a refusal, bound or record with no test:
 Source lines: 39,666 before these tests, 39,640 after (the planted-fault work of the other agent not counted).
 One refusal reads differently: an oversized kit file is "longer than N bytes", not "more than". No recorded byte or number changed.
 
-other files: see below
+THE CONFIRM RUN, GitHub run 52728902776, at 327ee3ee: the 689 and their neighbours, 877 planted again (876 tried, 1 did not build), 165
+unnoticed. These are not only faults left over: some counted as noticed are not on GitHub's machine: the nine of the mint call, which need the
+feature `mind`; and one test was wrong (work_shown.rs put the kit's draft in the workspace, so the draft's size was never added).
+
+The other files: the other 389 of the 689. 311 are of the second agent's files: 15 the code was redundant, 217 noticed by a test, 78 left, 1
+already gone by an earlier commit. 78 more, in the first agent's files (parts 18 and up), were handled by neither agent until the confirm run.
+
+The 165, both agents' files, each once:
+  noticed since 327ee3ee (tests or code of later commits)               7
+  noticed now by a new or corrected test                               43
+  change nothing that can be seen, or only wording (read, not proved)  47
+  noticed only with a feature CI does not build, or only as one user   13
+  left                                                                 55
+  total                                                              165
+Each of the "noticed now" and "one user" or "feature" tests was tried with its fault planted and failed. No fault showed a wrong behaviour of
+the program. No behaviour and no recorded byte changed.
+
+Noticed since, 7:
+- dispatch.rs:1489, 3304; govern.rs:1396; main.rs:1240; port.rs:787; work_run.rs:1062 (2).
+Noticed now, 43:
+- aggregate.rs:154; arms.rs:326, 404; dispatch.rs:1033; enrol.rs:173, 208, 209; journal.rs:152, 288; kit.rs:217 (3), 399, 455, 1240, 1502;
+  kit_pack.rs:101; kit_trial.rs:268, 496; main.rs:1737, 3393 (2), 4031, 4264, 4454; past_runs.rs:548, 777, 923; regulate.rs:416;
+  slice_command.rs:488, 492, 495; slice_plan.rs:427; steps.rs:448; stream.rs:291; task_set.rs:124; turns_file.rs:98; work_run.rs:464, 678,
+  1044, 1227, 1439, 1442.
+Change nothing seen, or only wording, 47:
+- acp.rs:662, 1280, 1541; arms.rs:574; code_command.rs:178, 263, 291; dispatch/again.rs:278, 451; gate.rs:189, 541 (3), 542, 549;
+  govern.rs:1250 (2), 1251 (2); journal.rs:310, 359, 361; kit.rs:612; memory.rs:49; past_runs.rs:304, 430; slice_command.rs:228 (2);
+  slice_plan.rs:251; step_command.rs:114 (2); steps.rs:194 (2), 423; task_set.rs:224, 273 (2); tree.rs:309, 486; work_run.rs:670, 673, 677,
+  678, 680, 924, 1426; workspace.rs:161.
+Feature or user, 13:
+- only with feature `mind`, 9: enrol.rs:740, 741, 742, 743, 744, 745, 761 (3).
+- only with feature `c-family`, 1: slice_plan.rs:214.
+- only as an ordinary user, which GitHub is (the tests here run as root), 2: steps.rs:82 (2).
+- only as root, which GitHub is not, 1: record_lines.rs:709.
+Left, 55:
+- a race, a signal or a timing, 16: gate.rs:545 (3); main.rs:1133, 4474; steps.rs:77, 193, 194, 195 (2); tree.rs:130, 273 (2);
+  work_run.rs:1362 (3).
+- not reachable through the program, or not shown to be, 17: code_command.rs:230; http.rs:159; journal.rs:122 (3); main.rs:4479, 4568;
+  past_runs.rs:775; record_lines.rs:133, 528 (2); slice_plan.rs:251 (4); steps.rs:82; tree.rs:355.
+- needs a set-up not built here (a fault in a folder left open, a seen warning on stderr), 3: acp.rs:1147; arms.rs:538; dispatch.rs:1754.
+- needs a machine or a tool with no pipefail, 5: enrol.rs:208, 210; main.rs:3761, 3951; shell.rs:383.
+- needs the feature edge and a memory of an older version, 3: memory.rs:86 (3).
+- an exact size or time share of 512 MiB and more, 4: steps.rs:88; work_run.rs:271, 466, 1108.
+- seen only on macOS or its file systems, 7: shell.rs:177; tree.rs:311 (6).
