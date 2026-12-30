@@ -358,6 +358,19 @@ fn content_text(m: &serde_json::Value) -> String {
     }
 }
 
+/// Whether `msgs` starts with all of `prev`.
+fn appends(prev: &[serde_json::Value], msgs: &[serde_json::Value]) -> bool {
+    msgs.starts_with(prev)
+}
+
+/// `more` on a line of its own after `text`.
+fn add_line(text: &mut String, more: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(more);
+}
+
 /// Read one session folder (`record/exchanges/*.request.json`), with shell
 /// calls read as [`ShellReads`] says when given, and the session's [`Track`]
 /// from the same pass. A shell call's script is read for its act whether or
@@ -388,7 +401,7 @@ pub fn load_session_tracked(
         let msgs = body["messages"]
             .as_array()
             .ok_or_else(|| bad(format!("{name}: request {i} has no messages")))?;
-        if msgs.len() < prev.len() || msgs[..prev.len()] != prev[..] {
+        if !appends(&prev, msgs) {
             return Err(bad(format!(
                 "{name}: request {i} rewrites earlier messages; reads need an appending history"
             )));
@@ -401,10 +414,7 @@ pub fn load_session_tracked(
         };
         for m in &msgs[prev.len()..] {
             let text = content_text(m);
-            if !req.text.is_empty() {
-                req.text.push('\n');
-            }
-            req.text.push_str(&text);
+            add_line(&mut req.text, &text);
             match m["role"].as_str() {
                 Some("user") => track.user(),
                 Some("assistant") => {
@@ -718,5 +728,23 @@ mod tests {
         );
         assert_eq!(read_path("file_read", "refused: no such file"), None);
         assert_eq!(read_path("shell", "file a/b.rs"), None);
+    }
+
+    #[test]
+    fn a_history_appends_or_is_refused_and_its_text_is_one_line_each() {
+        let m = |t: &str| serde_json::json!({"role": "user", "content": t});
+        let prev = [m("a"), m("b")];
+        assert!(appends(&prev, &prev));
+        assert!(appends(&prev, &[m("a"), m("b"), m("c")]));
+        assert!(!appends(&prev, &[m("a")]));
+        assert!(!appends(&prev, &[m("a"), m("x"), m("c")]));
+        let parts =
+            serde_json::json!({"content": [{"text": "one"}, {"other": 1}, {"text": "two"}]});
+        assert_eq!(content_text(&parts), "one\ntwo");
+        let mut text = String::new();
+        for more in ["", "a", "", "b"] {
+            add_line(&mut text, more);
+        }
+        assert_eq!(text, "a\n\nb");
     }
 }
