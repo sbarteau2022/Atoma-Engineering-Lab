@@ -424,6 +424,47 @@ fn sweep_unfit(st: &Start2) -> bool {
         .any(|(a, s)| SWEEP_READ.contains(&a.0) && s.as_ref().is_some_and(|s| !s.settled))
 }
 
+/// The held sessions in corpus order cut in thirds, so the graph grows down
+/// the table. Printed only.
+fn growth_thirds(
+    out: &mut String,
+    grown: &[(usize, BTreeMap<&str, f64>)],
+    held: &BTreeMap<String, Vec<f64>>,
+) {
+    let third = grown.len().div_ceil(3);
+    for (t, part) in grown.chunks(third).enumerate() {
+        let n = part.len() as f64;
+        let from = t * third;
+        let mean = |name: &str| {
+            part.iter()
+                .map(|p| p.1.get(name).copied().unwrap_or(0.0))
+                .sum::<f64>()
+                / n
+        };
+        let recall = |name: &str| held[name][from..from + part.len()].iter().sum::<f64>() / n;
+        let _ = writeln!(
+            out,
+        "growth third {} sessions {} start_nodes {:.0} known_nodes {:.0} recall_bp TH {:.0} W {:.0} GH64 {:.0} GE64 {:.0} SB64 {:.0} nodes_read TH {:.1} W {:.1} SP {:.1} GH64 {:.1} SB64 {:.1} edge_ends_read W {:.0} SP {:.0}",
+            t + 1,
+            part.len(),
+            part.iter().map(|p| p.0 as f64).sum::<f64>() / n,
+            mean("known_nodes"),
+            recall("TH"),
+            recall("W"),
+            recall("GH64"),
+            recall("GE64"),
+            recall("SB64"),
+            mean("TH"),
+            mean("W"),
+            mean("SP"),
+            mean("GH"),
+            mean("SB"),
+            mean("W_edge_ends"),
+            mean("SP_edge_ends"),
+        );
+    }
+}
+
 /// `om-reuse mem2d --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX
 /// --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR] [--budget-ids ruled]
 /// [--ruled-out FILE] [--timing]`.
@@ -650,39 +691,7 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
             v.insert((a, b), word);
             out.push('\n');
         }
-        // Printed only: the held sessions in corpus order cut in thirds, so the graph grows down the table.
-        let third = scored_held.div_ceil(3);
-        for (t, part) in grown.chunks(third).enumerate() {
-            let n = part.len() as f64;
-            let from = t * third;
-            let mean = |name: &str| {
-                part.iter()
-                    .map(|p| p.1.get(name).copied().unwrap_or(0.0))
-                    .sum::<f64>()
-                    / n
-            };
-            let recall = |name: &str| held[name][from..from + part.len()].iter().sum::<f64>() / n;
-            let _ = writeln!(
-                out,
-                "growth third {} sessions {} start_nodes {:.0} known_nodes {:.0} recall_bp TH {:.0} W {:.0} GH64 {:.0} GE64 {:.0} SB64 {:.0} nodes_read TH {:.1} W {:.1} SP {:.1} GH64 {:.1} SB64 {:.1} edge_ends_read W {:.0} SP {:.0}",
-                t + 1,
-                part.len(),
-                part.iter().map(|p| p.0 as f64).sum::<f64>() / n,
-                mean("known_nodes"),
-                recall("TH"),
-                recall("W"),
-                recall("GH64"),
-                recall("GE64"),
-                recall("SB64"),
-                mean("TH"),
-                mean("W"),
-                mean("SP"),
-                mean("GH"),
-                mean("SB"),
-                mean("W_edge_ends"),
-                mean("SP_edge_ends"),
-            );
-        }
+        growth_thirds(&mut out, &grown, &held);
         let (base, sweep) = (
             over_tenth(unfit_n, scored_held),
             over_tenth(sweep_n, scored_held),
@@ -692,7 +701,7 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
             "unfit_sessions {unfit_n} of {scored_held} sweep_unfit_sessions {sweep_n} of {scored_held}"
         );
         // A bounded search that read what the unguided one read had no choice to make.
-        let forced = same_held * 2 > lookups_held;
+        let forced = most_are_over((lookups_held as u64, same_held as u64));
         let _ = writeln!(
             out,
             "guided_search_read_the_unguided_nodes {same_held} of {lookups_held} held lookups"
@@ -1010,5 +1019,29 @@ mod tests {
         }
         assert!(!sweep_unfit(&start(SWEEP.len(), false)));
         assert!(SWEEP.iter().any(|a| !SWEEP_READ.contains(&a.0)));
+    }
+
+    /// Four sessions make thirds of two and two: each mean is over the two.
+    #[test]
+    fn the_growth_thirds_by_hand() {
+        let grown: Vec<(usize, BTreeMap<&str, f64>)> = (1..5)
+            .map(|k| (k * 10, [("TH", k as f64)].into()))
+            .collect();
+        let held = ["TH", "W", "GH64", "GE64", "SB64"]
+            .iter()
+            .map(|n| (n.to_string(), vec![100.0, 300.0, 500.0, 900.0]))
+            .collect();
+        let mut out = String::new();
+        growth_thirds(&mut out, &grown, &held);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "{out}");
+        assert!(lines[0].starts_with(
+            "growth third 1 sessions 2 start_nodes 15 known_nodes 0 recall_bp TH 200 "
+        ));
+        assert!(lines[0].contains(" nodes_read TH 1.5 "), "{out}");
+        assert!(lines[1].starts_with(
+            "growth third 2 sessions 2 start_nodes 35 known_nodes 0 recall_bp TH 700 "
+        ));
+        assert!(lines[1].contains(" nodes_read TH 3.5 "), "{out}");
     }
 }
