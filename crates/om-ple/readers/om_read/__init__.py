@@ -15,6 +15,7 @@ from .facts import Malformed, Reading, Unread, sha256_of
 FORMATS = {
     ".pdf": "pdf", ".xlsx": "xlsx", ".xlsm": "xlsx", ".docx": "docx", ".dxf": "dxf",
     ".csv": "csv", ".eml": "eml", ".ifc": "ifc", ".md": "md", ".markdown": "md", ".txt": "md",
+    ".zip": "zip",
 }
 
 

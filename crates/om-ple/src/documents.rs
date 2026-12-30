@@ -41,6 +41,9 @@ pub struct Reading {
     /// The rows of its tables, as [`rows`] gives them.
     pub rows: String,
     pub pictures: Vec<(String, Vec<u8>)>,
+    /// The files an archive holds, by the names it gives them; none for a
+    /// document that is no archive.
+    pub members: Vec<String>,
 }
 
 /// What a survey of the task's instructions may take: it reads every file.
@@ -138,6 +141,7 @@ impl Readers {
                 .map(str::to_string),
             rows: rows(&node),
             pictures,
+            members: members(&node),
         })
     }
 
@@ -210,6 +214,16 @@ pub fn place(node: &Node, json: &[u8]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The names of the files an archive holds: the place of each of its lines.
+fn members(node: &Node) -> Vec<String> {
+    let lines = node.get("lines").and_then(|m| m.value.as_array());
+    let name = |line: &Node| {
+        let place = line.get("place")?;
+        Some(place.value.get("member")?.value.as_str()?.to_string())
+    };
+    lines.unwrap_or(&[]).iter().filter_map(name).collect()
 }
 
 /// Every row of the tables of a reading, twice: as it stands, and with the

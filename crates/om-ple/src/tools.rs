@@ -457,7 +457,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Document => (
             "read_document",
-            "Read a document (pdf, xlsx, xlsm, docx, dxf, ifc, csv, eml, md, txt) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
+            "Read a document (pdf, xlsx, xlsm, docx, dxf, ifc, csv, eml, md, txt; of a zip, the files it holds and whether each opens) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
             vec![param("path", text(4096), true, PATH)],
         ),
         Kind::Engineering => (

@@ -438,6 +438,10 @@ pub struct Desk {
     pub board: Board,
     /// The files the task asks for that were not there when it opened.
     pub deliverables: Vec<String>,
+    /// The files the task's words name with an ask that were there when it
+    /// opened, as files: inputs, or a form the task wants filled in. Which,
+    /// the words do not say; the finish gate looks at one the run has written.
+    pub templates: Vec<String>,
     /// The working directory as the task was given.
     pub opening: workspace::Opening,
     /// Runs opened so far.
@@ -535,8 +539,20 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
     let named = deliverables::named(&desk.task.instruction, &desk.task.workdir);
     desk.deliverables = deliverables::missing(&desk.session, &named).unwrap_or_else(|e| {
         desk.session.log(&format!("om-ple: {e}"));
-        named
+        named.clone()
     });
+    let stood = named
+        .iter()
+        .filter(|p| !p.ends_with('/') && !desk.deliverables.contains(p))
+        .cloned()
+        .collect::<Vec<_>>();
+    desk.templates = match workspace::files_among(&desk.session, &stood) {
+        Ok(files) => files.into_iter().filter(|f| stood.contains(f)).collect(),
+        Err(e) => {
+            desk.session.log(&format!("om-ple: {e}"));
+            Vec::new()
+        }
+    };
     let workdir = crate::packet::absolute(&desk.task.workdir, "");
     desk.opening = match workspace::Opening::read(&desk.session, &workdir) {
         Ok(opening) => opening,

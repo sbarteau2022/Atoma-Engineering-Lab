@@ -147,6 +147,7 @@ pub fn desk(instruction: &str) -> Stand {
         records: folder.clone(),
         board: Board::new(folder.join("board.jsonl")),
         deliverables: Vec::new(),
+        templates: Vec::new(),
         opening: Opening::default(),
         runs: AtomicU64::new(0),
         groups: AtomicU64::new(0),

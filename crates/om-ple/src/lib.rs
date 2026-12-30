@@ -120,6 +120,7 @@ impl Server {
                 records: record.clone(),
                 board: Board::new(record.join("board.jsonl")),
                 deliverables: Vec::new(),
+                templates: Vec::new(),
                 opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),

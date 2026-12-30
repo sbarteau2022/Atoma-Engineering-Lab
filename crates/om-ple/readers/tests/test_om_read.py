@@ -704,5 +704,63 @@ class Broken(unittest.TestCase):
             self.failing(ModuleNotFoundError("No module named 'ezdxf'"))
 
 
+class Zip(unittest.TestCase):
+    """An archive is read as the files it holds, and is broken when one of
+    them cannot be used."""
+
+    def pack(self, tmp: str, files: dict[str, bytes]) -> Path:
+        import zipfile
+        path = Path(tmp) / "pack.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        return path
+
+    def test_every_file_is_named_and_a_sound_archive_stands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = om_read.read(self.pack(tmp, {
+                "out/loads.csv": b"member,kN\nB1,12.5\n", "out/result.json": b'{"a": 1}',
+                "out/notes.md": b"# Notes\n", "out/empty.csv": b"", "out/shape.step": b"x"}))
+        self.assertIsNone(r.broken)
+        self.assertEqual([l["place"]["member"] for l in r.lines],
+                         ["out/loads.csv", "out/result.json", "out/notes.md", "out/empty.csv", "out/shape.step"])
+        self.assertEqual(r.lines[0]["text"], "18 bytes")
+
+    def test_a_file_in_it_that_cannot_be_used_breaks_the_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = om_read.read(self.pack(tmp, {"a.json": b"{", "b.ifc": b"not a model", "c.csv": b"x,y\n1,2\n"}))
+        self.assertTrue(r.broken.startswith("malformed: 2 of its 3 files cannot be used: a.json: it is not JSON"), r.broken)
+        self.assertIn("b.ifc: not a STEP file", r.broken)
+        self.assertEqual(len(r.lines), 3)
+
+    def test_what_is_no_archive_is_broken(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.zip"
+            path.write_bytes(b"PK\x03\x04 cut short")
+            self.assertIn("not a ZIP archive", om_read.read(path).broken)
+            sound = self.pack(tmp, {"a.csv": b"x\n1\n"})
+            data = bytearray(sound.read_bytes())
+            data[35] ^= 0xFF  # one byte of the packed table
+            sound.write_bytes(bytes(data))
+            self.assertIn("a.csv: it cannot be taken out", om_read.read(sound).broken)
+
+    def test_a_reader_whose_library_is_missing_says_nothing_of_the_file(self):
+        import om_read.ifc
+        real = om_read.ifc.read
+
+        def fails(path, reading, render_dir):
+            raise ModuleNotFoundError("No module named 'ezdxf'")
+
+        om_read.ifc.read = fails
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                r = om_read.read(self.pack(tmp, {"yard.ifc": b"x"}))
+        finally:
+            om_read.ifc.read = real
+        self.assertIsNone(r.broken)
+        self.assertEqual([(u.place, u.reason) for u in r.unread],
+                         [({"member": "yard.ifc"}, "not opened: No module named 'ezdxf'")])
+
+
 if __name__ == "__main__":
     unittest.main()
