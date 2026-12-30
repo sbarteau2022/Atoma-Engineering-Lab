@@ -488,3 +488,21 @@ fn a_run_is_not_started_from_one_whose_shell_paths_led_elsewhere() {
     let (done, _) = runs.from("again", &a, "4", &reads);
     ok(&done);
 }
+
+/// What `step` opens as sent is held to the chain's request: an altered
+/// transcript file is not handed out.
+#[test]
+fn a_step_opens_no_altered_request() {
+    let runs = Runs::new("steps-altered", &[vec!["finish-call".to_string()]]);
+    let (done, a) = runs.run("a", &["--keep-steps", "--tap", "--whole-replies"]);
+    ok(&done);
+    let sent = a.join("transcript/001-request.json");
+    let mut bytes = std::fs::read(&sent).unwrap();
+    bytes.push(b' ');
+    std::fs::write(&sent, bytes).unwrap();
+    let said = ok_stdout(&step(&a, &["1", "--out", s(&runs.at("altered"))]));
+    assert!(
+        said.contains("is not what the chain's request makes"),
+        "{said}"
+    );
+}

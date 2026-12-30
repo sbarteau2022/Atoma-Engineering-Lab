@@ -478,6 +478,31 @@ fn a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_r
     let v = verify_governed(&after, Some(&b.plan)).unwrap();
     assert_eq!((v.handbacks, v.points.len()), (2, 2));
 
+    // A slice that was never started has not failed: its next brief says of
+    // no attempt that it did.
+    let lost = || vec!["http\t400".to_string()];
+    let peer = RoutedPeer::start(&[(ALPHA, lost()), (BRAVO, lost())]);
+    let tpl = b.template(&peer, &[]);
+    let decomp = decomposition(b.dir.path(), &b.root, SLICES);
+    let stopped = b.dir.path().join("stopped");
+    let flags = [&["--stop-on-failure"][..], &b.govern()].concat();
+    let o = dispatch(&b.root, &decomp, &tpl, &stopped, &flags);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let next = b.dir.path().join("after-stopped");
+    let peer = RoutedPeer::start(&[(ALPHA, lost()), (BRAVO, lost())]);
+    let tpl = b.template(&peer, &[]);
+    let mut args = vec!["dispatch", "--retry-failed", s(&stopped), "--workspace"];
+    args.extend([s(&b.root), "--out", s(&next), "--template", s(&tpl)]);
+    args.extend(b.govern());
+    om_loop(&args);
+    let brief = |slice: &str| {
+        let at = next.join("slices").join(slice).join("brief.txt");
+        std::fs::read_to_string(at).unwrap()
+    };
+    assert!(brief("packet-a").contains("attempt:1:packet-a failed."));
+    let never_ran = brief("packet-b");
+    assert!(!never_ran.contains("attempt:1:packet-b"), "{never_ran}");
+
     // A slice built before anything was predicted is not carried into a claim.
     let peer = RoutedPeer::start(&[
         (ALPHA, vec![shell("c1", A_EDIT), "finish-call".into()]),

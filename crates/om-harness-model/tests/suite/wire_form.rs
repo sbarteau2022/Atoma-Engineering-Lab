@@ -850,6 +850,14 @@ fn an_account_of_a_refused_call_is_read_strictly() {
             "at=om.tool_calls, member=id",
         ),
         (
+            r#"{"refused":"why","at":3,"id":"","name":null}"#,
+            "at=om.tool_calls.id",
+        ),
+        (
+            r#"{"refused":"why","at":3,"id":"c","name":""}"#,
+            "at=om.tool_calls.name",
+        ),
+        (
             r#"{"refused":"why","at":3,"id":"c","name":7}"#,
             "at=om.tool_calls.name",
         ),

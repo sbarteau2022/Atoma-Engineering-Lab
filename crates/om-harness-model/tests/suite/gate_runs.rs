@@ -1250,3 +1250,47 @@ fn a_protected_file_behind_a_link_or_over_four_mebibytes_is_compared_by_its_dige
     assert!(made.unwrap().success());
     assert_eq!(changed(), ["t.rs"]);
 }
+
+/// A failed attempt is answered only by the passed attempt that says it
+/// answers it: one no passing attempt names gives no atom, though the run
+/// went on to pass.
+#[test]
+fn a_failed_attempt_is_answered_only_by_the_attempt_that_names_it() {
+    let dir = TempDir::new("enrol-answers");
+    let edit = "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs";
+    let lines = [
+        attempt("f0", 0),
+        shell("c0", "echo note > src/note"),
+        attempt("f1", 1),
+        shell("c1", edit),
+        attempt("f2", 2),
+    ];
+    let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let peer = Peer::start(&fixtures);
+    let out = dir.path().join("run");
+    let work = out.join("work");
+    write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
+    let gate_file = dir.path().join("gate.txt");
+    write(&gate_file, &gate_text("10", "src/a.rs"));
+    let task = dir.path().join("task.txt");
+    write(&task, TASK_A);
+    let flags = [
+        "--verifier",
+        "test_command",
+        "--gate",
+        s(&gate_file),
+        "--stall-limit",
+        "3",
+        "--workspace",
+        s(&work),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    let o = om_loop(&peer, &out, &task, &flags);
+    assert!(o.status.success(), "{}", shown(&o));
+    let e = om_harness_model::enrol::enrol(&out, None).unwrap();
+    let receipt = String::from_utf8(e.receipt).unwrap();
+    for line in ["failures_without_an_answer 1", "failure-with-reason 1"] {
+        assert!(receipt.contains(line), "{line:?} not in {receipt}");
+    }
+}

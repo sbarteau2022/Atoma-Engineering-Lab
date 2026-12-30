@@ -287,14 +287,21 @@ fn the_planner_refuses_by_name() {
         e.contains("the area needs 4 allocations of at most 6 lines, more than --max-slices 3"),
         "{e}"
     );
-    let e = refused(
-        &om_loop(&plan_args(
-            &root,
-            &["--max-lines", "6", "--prefix", "a b", s(&decomp)],
-        )),
-        1,
-    );
-    assert!(e.contains("--prefix must be"), "{e}");
+    let long = "p".repeat(49);
+    for (extra, code, words) in [
+        (&["--prefix", "a b"][..], 1, "--prefix must be"),
+        (&["--prefix", ""], 1, "--prefix must be"),
+        (&["--prefix", &long], 1, "--prefix must be"),
+        (
+            &["--prefix", "a", "--prefix", "b"],
+            2,
+            "--prefix is given twice",
+        ),
+    ] {
+        let args = [&["--max-lines", "6"], extra, &[s(&decomp)]].concat();
+        let e = refused(&om_loop(&plan_args(&root, &args)), code);
+        assert!(e.contains(words), "{extra:?}: {e}");
+    }
     assert!(!decomp.exists());
     refused(&om_loop(&plan_args(&root, &[s(&decomp)])), 2);
 }

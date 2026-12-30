@@ -281,8 +281,28 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     );
     let o = om_loop(&["govern", "review", s(&out), s(&f)]);
     assert!(o.status.success(), "{}", shown(&o));
+    // The record states each prediction's outcome in its own word.
+    let record = std::fs::read_to_string(out.join("govern/govern.record")).unwrap();
+    for line in ["prediction P1 held ", "prediction P2 untested "] {
+        assert!(record.contains(line), "{record}");
+    }
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(err(&o).contains("rejects the work"), "{}", shown(&o));
+    // A name that the record could not hold is refused before it is written.
+    let f = review(
+        &revs,
+        "odd-name",
+        "two\twords",
+        "judge-model",
+        &head,
+        "accept",
+        "held",
+    );
+    let said = err(&om_loop(&["govern", "review", s(&out), s(&f)]));
+    assert!(
+        said.contains("the reviewer \"two\\twords\" is not"),
+        "{said}"
+    );
     assert_eq!(
         std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
         before

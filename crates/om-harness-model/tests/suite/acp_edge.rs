@@ -956,6 +956,12 @@ fn choosing_ask_again_asks_again() {
     ]);
     let mut editor = Editor::start(&peer, &sessions, &[]);
     let session = open_session(&mut editor, &project);
+    // With a jail `auto` can be chosen, and a change that was recorded says
+    // nothing about the record.
+    editor.send(json!({"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId": session, "modeId":"auto"}}));
+    let (set, notes) = editor.until(4, None);
+    assert!(set.get("result").is_some(), "{set}");
+    assert!(!said_of(&notes).contains("edge.log"), "{notes:?}");
     set_mode(&mut editor, 5, &session, "ask");
     prompt(&mut editor, 6, &session, "One.");
     let (_, notes) = editor.until(6, Some("allow-session"));
@@ -1132,6 +1138,16 @@ fn a_walk_past_its_depth_says_so() {
     assert!(
         files.keys().any(|k| k.starts_with("(walk stopped")),
         "{files:?}"
+    );
+    // Above that depth a repository's hook is found, and nothing is said of
+    // a walk that stopped.
+    let shallow = dir.path().join("shallow");
+    std::fs::create_dir_all(shallow.join("sub/.git/hooks")).unwrap();
+    std::fs::write(shallow.join("sub/.git/hooks/pre-commit"), "x").unwrap();
+    let files = om_harness_model::acp::control_files(&shallow);
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        ["sub/.git/hooks/pre-commit"]
     );
 }
 
@@ -1367,4 +1383,28 @@ fn a_pipe_in_the_git_configs_place_does_not_hold_the_reading() {
     mkfifo(&dir.path().join(".git/config"));
     let root = dir.path().to_path_buf();
     comes_back(move || om_harness_model::acp::control_files(&root));
+}
+
+/// A result too long for the editor is cut and says by how much.
+#[test]
+fn a_long_result_says_what_is_not_shown() {
+    let dir = TempDir::new("acp-long");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let script = "head -c 70000 /dev/zero | tr '\\0' a";
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({ "script": script })),
+        "text\tdone",
+    ]);
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &[]);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 6, &session, "One.");
+    let (_, notes) = editor.until(6, None);
+    editor.close();
+    let shown = serde_json::to_string(&updates(&notes, "tool_call_update")).unwrap();
+    assert!(
+        shown.contains("more bytes not shown here"),
+        "{}",
+        shown.len()
+    );
 }

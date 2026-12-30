@@ -127,6 +127,8 @@ fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
         "hard k/src/user.rs:4 in name: ",
         "seams: 13 (soft=1 hard=2 file=0 abi=0 use=10)\n",
         "definitions: 31 bytes\n",
+        "every placed seam with the definitions, enclosing symbols (FILE seams left out): 378 bytes in 3 files of 423 bytes: 89.3%\n",
+        "the whole seam set (a FILE seam is its whole file): 378 bytes in 3 files of 423 bytes: 89.3%\n",
     ] {
         assert!(listed.contains(line), "{line:?} not in {listed}");
     }

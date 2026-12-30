@@ -509,8 +509,7 @@ pub(crate) fn append(kit: &Path, body: String) -> Result<Digest32, String> {
 pub(crate) fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     match lines(body, key).as_slice() {
         [v] => Ok(v),
-        [] => Err(format!("a kit ledger entry holds no `{key}` line")),
-        _ => Err(format!("a kit ledger entry holds two `{key}` lines")),
+        _ => Err(format!("a kit ledger entry does not hold one `{key}` line")),
     }
 }
 

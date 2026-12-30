@@ -650,3 +650,46 @@ fn an_edit_of_what_was_laid_is_refused() {
     let to = laid("other-turn");
     assert!(SpoolEndpoint::reopen(&to, agent, &shared[..shared.len() - 1]).is_err());
 }
+
+/// An agent that never began, because the other failed first, runs as new
+/// when the team is gone on with: the record says so, `dispatch.txt` says
+/// where each agent goes on from, and it verifies.
+#[test]
+fn an_agent_that_never_began_runs_as_new() {
+    use super::dispatch::*;
+    let dir = TempDir::new("team-steps-new");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // packet-a writes the test list no slice owns, so its submission fails.
+    let peer = RoutedPeer::start(&[
+        (
+            ALPHA,
+            [
+                edits("printf x >> tests/main.rs"),
+                edits("printf x >> tests/main.rs"),
+            ]
+            .concat(),
+        ),
+        (BRAVO, edits(B_SCRIPT)),
+    ]);
+    let tpl = template_with(
+        dir.path(),
+        "new.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &[KEEP, &["--tap"]].concat(),
+    );
+    let prev = dir.path().join("prev");
+    let o = dispatch(&root, &decomp, &tpl, &prev, &["--stop-on-failure"]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let out = dir.path().join("again");
+    let o = again(&prev, &root, "packet-a", 1, &out, &[]);
+    assert!(out.join("dispatch.record").is_file(), "{}", shown(&o));
+    let from = text(&out.join("from.txt"));
+    assert!(from.contains("slice packet-b: new\n"), "{from}");
+    let summary = text(&out.join("dispatch.txt"));
+    assert!(summary.contains("from slice packet-b: new\n"), "{summary}");
+    let o = verify(&out);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+}

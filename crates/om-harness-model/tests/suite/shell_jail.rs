@@ -587,3 +587,16 @@ fn a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value() {
         "{stderr}"
     );
 }
+
+/// A run that will make no jail is not refused for what the jail would
+/// refuse: with no executor a grant widens nothing.
+#[test]
+fn a_run_with_no_commands_is_not_refused_for_its_jail() {
+    let dir = TempDir::new("no-jail-check");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, "t").unwrap();
+    let peer = Peer::start(&["finish-call"]);
+    let flags = ["--no-executor", "--shell-write", "/dev"];
+    let out = dir.path().join("out");
+    ok_stdout(&record_with(&peer.base(), &out, &task, &[], &flags));
+}

@@ -1642,3 +1642,30 @@ fn a_path_given_to_the_jail_is_recorded_and_one_that_opens_the_devices_is_refuse
         assert_eq!(arrived(&peer), 0, "{flags:?}");
     }
 }
+
+/// A run's folder whose entries cannot be listed is refused as it stands:
+/// what cannot be looked at is not taken as empty and closed. (As root it can
+/// be listed, and the link in it is what is refused.)
+#[test]
+fn a_folder_that_cannot_be_listed_is_refused_before_it_is_changed() {
+    let dir = TempDir::new("unlisted-out");
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    std::os::unix::fs::symlink("elsewhere", out.join("x")).unwrap();
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let wants = match std::fs::read_dir(&out) {
+        Ok(_) => "none is a link",
+        Err(_) => "cannot list",
+    };
+    let done = Command::new(env!("CARGO_BIN_EXE_om-loop"))
+        .args(["--endpoint", "http://127.0.0.1:9", "--model", "m"])
+        .args(["--context-window", "8192", "--tokens-unlimited", "--out"])
+        .args([&out, &task_file(&dir)])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success() && said.contains(wants), "{said}");
+    let mode = out.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o300, "{said}");
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
+}

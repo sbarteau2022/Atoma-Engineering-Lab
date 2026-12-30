@@ -498,8 +498,7 @@ pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
 fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     match lines(body, key).as_slice() {
         [v] => Ok(v),
-        [] => Err(format!("a governed entry holds no `{key}` line")),
-        _ => Err(format!("a governed entry holds two `{key}` lines")),
+        _ => Err(format!("a governed entry does not hold one `{key}` line")),
     }
 }
 
@@ -1333,27 +1332,15 @@ fn stored_review(out: &Path, body: &str) -> Result<Review, String> {
         })
         .map(|l| digest_from_hex(l.rsplit(' ').next().unwrap_or("")).unwrap_or(Digest32([0; 32])))
         .collect();
-    let mut i = 0;
-    let mut bind = |p: &str, d: Digest32| {
+    let cited = (r.predictions.iter().map(|(_, _, p)| p))
+        .chain(r.attempts.iter().map(|(p, _)| p))
+        .chain(r.findings.iter().map(|f| &f.3))
+        .chain(r.points.iter().map(|p| &p.2));
+    let zero = std::iter::repeat(Digest32([0; 32]));
+    for (p, d) in cited.zip(lines_ev.into_iter().chain(zero)) {
         if let Some(e) = evidence.iter_mut().find(|(q, _)| q == p) {
             e.1 = d;
         }
-    };
-    for (_, _, p) in &r.predictions {
-        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for (p, _) in &r.attempts {
-        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for f in &r.findings {
-        bind(&f.3, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for p in &r.points {
-        bind(&p.2, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
     }
     if review_body(&r, fd, &evidence) != body {
         return Err(format!(

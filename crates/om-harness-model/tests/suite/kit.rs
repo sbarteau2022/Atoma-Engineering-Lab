@@ -992,3 +992,27 @@ fn a_pack_lands_like_a_tool_and_one_call_loads_it_whole() {
         );
     }
 }
+
+/// `kit check` takes a file of the largest size and no larger, a tool's name
+/// only in its form, and an unknown command is a usage error.
+#[test]
+fn a_kit_s_files_and_names_are_held_to_their_bounds() {
+    let dir = TempDir::new("kit-bounds");
+    let k = dir.path().join("kit");
+    std::fs::create_dir_all(k.join("tools")).unwrap();
+    let check = || kit(&["check", k.to_str().unwrap()]);
+    let proposal = k.join("PROPOSAL.md");
+    let most = om_harness_model::kit::MAX_KIT_FILE as usize;
+    std::fs::write(&proposal, "x".repeat(most)).unwrap();
+    ok(&check());
+    std::fs::write(&proposal, "x".repeat(most + 1)).unwrap();
+    assert!(shown(&check()).contains("more than"), "{}", shown(&check()));
+    std::fs::remove_file(&proposal).unwrap();
+    std::fs::create_dir(k.join("tools/Bad")).unwrap();
+    assert!(
+        shown(&check()).contains("a tool's name is"),
+        "{}",
+        shown(&check())
+    );
+    assert_eq!(kit(&["bogus"]).status.code(), Some(2));
+}

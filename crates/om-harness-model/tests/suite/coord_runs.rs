@@ -966,6 +966,52 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         .unwrap();
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
+    // One of the two is not enough.
+    let gate = ["--verifier", "engineering_verify"];
+    for only in [&gate[..], &["--stall-limit", "1"]] {
+        let tpl = template_with(
+            dir.path(),
+            "one.txt",
+            &peer.base(),
+            120,
+            &[("t1", TASK)],
+            only,
+        );
+        let o = Command::new(recorder_path())
+            .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+            .args(["--out", s(&dir.path().join("one"))])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"),
+            "{only:?}: {}",
+            shown(&o)
+        );
+    }
+    // With no jail, the cells that have a shell are said to reach the key.
+    let keyed = [
+        &gate[..],
+        &["--stall-limit", "1", "--unjailed-shell"],
+        &["--api-key-env", "OM_T_ARMS_KEY"],
+    ]
+    .concat();
+    let quick = Peer::start(&["finish-call"]);
+    let tpl = template_with(
+        dir.path(),
+        "keyed.txt",
+        &quick.base(),
+        120,
+        &[("t1", TASK)],
+        &keyed,
+    );
+    let o = Command::new(recorder_path())
+        .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+        .args(["--cells", "C0-off", "--out", s(&dir.path().join("keyed"))])
+        .env("OM_T_ARMS_KEY", "k-4721")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(said.contains("the shell (--unjailed-shell)"), "{said}");
 }
 
 /// The same child, whose first command opens the directory above the

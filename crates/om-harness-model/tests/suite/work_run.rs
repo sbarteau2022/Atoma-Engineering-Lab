@@ -566,6 +566,13 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
                 exited with code 7";
     assert!(report.contains(says), "{report}");
     assert_eq!(b.text("n.txt"), "2\n");
+    // One solution ran beside no other, so no check of it is run again.
+    let steps = vec![change("echo 7 > n.txt"), check("grep 7 n.txt", &[])];
+    let (passed, report) = b.call(plan("parallel", &["n.txt"], vec![steps]));
+    assert!(passed, "{report}");
+    let events = fs::read_to_string(b.out.join("plan/2/events.txt")).unwrap();
+    assert!(events.contains("solutions[0].steps[1] check"), "{events}");
+    assert!(!events.contains("run again alone"), "{events}");
 }
 
 /// Every solution of a look runs, both ways, and the report is the same.
@@ -631,6 +638,15 @@ fn the_time_is_shared_and_running_out_is_named() {
         assert!(report.contains("== solutions[0].steps[1] check: ran out of time ==\n1\n"));
         assert_ne!(b.tree(), before);
     }
+    // A share under a millisecond is spent before its first script starts.
+    let mut b = Bench::new("work-time-none");
+    let of = one(
+        &["n.txt"],
+        vec![edit("n.txt", "one", "1"), check("grep 1 n.txt", &[])],
+    );
+    let (passed, report) = b.call_within(1, &of).unwrap();
+    let says = "on the untouched workspace ran out of time: its share of the call is 0.0 seconds";
+    assert!(!passed && report.contains(says), "{report}");
 }
 
 /// W3: a check that runs out of time on the untouched workspace does not say
@@ -784,6 +800,12 @@ fn a_workspace_too_large_to_copy_is_refused_by_its_size() {
     );
     let (passed, report) = b.call(one(&[], vec![read("wc -c < big")]));
     assert!(passed && report.contains(&MAX_COPY.to_string()), "{report}");
+    // What a change leaves is held to the most that is ever read, outside
+    // the scope too.
+    big.set_len(1).unwrap();
+    let grown = change("truncate -s 9G huge");
+    let (passed, report) = b.call(one(&["n.txt"], vec![grown, check("test -e huge", &[])]));
+    assert!(!passed && report.contains("the most read is"), "{report}");
 }
 
 /// A copy keeps the times build tools go by, and a file carried over is new.

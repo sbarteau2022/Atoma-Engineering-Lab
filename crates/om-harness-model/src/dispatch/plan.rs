@@ -376,8 +376,10 @@ mod tests {
         assert_eq!((p.parallel, p.stop_on_failure), (1, false));
         // The seat is as the policy has it.
         let off = COORD.replace("seat on", "seat off");
-        let bytes = made("off", [DECOMPOSITION, TEMPLATE, &off], &GIVEN).unwrap();
+        let given = [&GIVEN[..], &["--workspace-no-default-excludes"]].concat();
+        let bytes = made("off", [DECOMPOSITION, TEMPLATE, &off], &given).unwrap();
         assert!(!CoordinatedPlan::parse(&bytes).unwrap().seat);
+        assert!(String::from_utf8_lossy(&bytes).contains("\ndefault-excludes no\n"));
     }
 
     /// Every cut, every line left out, given twice or moved, and bytes after

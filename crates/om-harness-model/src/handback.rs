@@ -925,6 +925,10 @@ mod tests {
             seen.extend(part);
         }
         assert_eq!(seen, (1..=400).collect::<Vec<_>>());
+        assert!(
+            table(&c, 1, TABLE_BYTES).len() > 8 * 1024,
+            "a finding holds a page of it"
+        );
         // One place is shown however little room there is.
         assert!(table(&c, 7, 1).contains("place 7: "));
         assert!(table(&c, 1, usize::MAX).contains("place 400: "));
