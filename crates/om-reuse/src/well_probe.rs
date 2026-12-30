@@ -106,6 +106,10 @@ fn chart(v: &[f64]) -> Point {
     };
     [v[0] * h, v[1] * h, h]
 }
+/// Outside the range the index is measured in.
+fn outside(p: Point) -> bool {
+    p.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || p[2] < 1e-30
+}
 fn score(q: Point, p: Point) -> f64 {
     let [x, y, z] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
     (x * x + y * y + z * z) / p[2]
@@ -230,9 +234,7 @@ fn bench(
     }
     let v: Vec<_> = rows.values().collect();
     let p: Vec<_> = v.iter().map(|r| chart(r)).collect();
-    if p.iter()
-        .any(|r| r[2] <= 0. || r.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || r[2] < 1e-30)
-    {
+    if p.iter().copied().any(outside) {
         return Err(bad("chart outside benchmark range".into()));
     }
     let start = Instant::now();
@@ -336,7 +338,7 @@ fn recall(bank: &[Point], queries: &[Point]) -> Result<Vec<Neighbors>, OmError> 
         return Err(bad("need at least ten memories".into()));
     }
     let decode = |p: Point| {
-        if p.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || p[2] < 1e-30 {
+        if outside(p) {
             return Err(bad("invalid trajectory chart".into()));
         }
         Well::encode(0, p)
@@ -392,5 +394,58 @@ mod tests {
                 search(&points, q, Some(&cells)).0
             );
         }
+    }
+
+    #[test]
+    fn the_chart_and_the_score_by_hand() {
+        assert_eq!(chart(&[0., 0., 0.]), [0., 0., 1.]);
+        let t = 15f64.sqrt();
+        let up = (t + 3.) / 6.;
+        assert_eq!(chart(&[1., 2., 3.]), [up, 2. * up, up]);
+        let down = 1. / (t + 3.);
+        assert_eq!(chart(&[1., 2., -3.]), [down, 2. * down, down]);
+        assert_eq!(score([1., 2., 3.], [4., 6., 5.]), 29. / 5.);
+    }
+
+    #[test]
+    fn the_range_holds_its_ends() {
+        for p in [[1e30, -1e30, 1e30], [0., 0., 1e-30]] {
+            assert!(!outside(p), "{p:?}");
+        }
+        for p in [
+            [2e30, 0., 1.],
+            [0., -2e30, 1.],
+            [0., 0., 9e-31],
+            [f64::NAN, 0., 1.],
+            [0., 0., -1.],
+        ] {
+            assert!(outside(p), "{p:?}");
+        }
+    }
+
+    /// Twelve points are a leaf; thirteen are split by the unit squares of the
+    /// sheet, and the bound of a box takes its nearest point and its top.
+    #[test]
+    fn a_cell_splits_past_twelve_points_and_bounds_from_below() {
+        let points: Vec<Point> = (0..13).map(|i| [f64::from(i) * 0.25, 0., 1.5]).collect();
+        let leaf = Cell::make(&points, (0..12).collect(), 0);
+        assert_eq!((leaf.ids.len(), leaf.children.len()), (12, 0));
+        let split = Cell::make(&points, (0..13).collect(), 0);
+        let sizes: Vec<usize> = split.children.iter().map(|c| c.ids.len()).collect();
+        assert_eq!(sizes, [4, 4, 4, 1]);
+        let two = Cell::make(&points, (0..13).collect(), 1);
+        assert_eq!(two.children.len(), 2, "squares of side 2");
+        let cell = Cell {
+            lo: [0., 0., 1.],
+            hi: [1., 1., 2.],
+            ids: Vec::with_capacity(3),
+            children: Vec::new(),
+        };
+        assert_eq!(cell.bound([3., -4., 5.]), 29. / 2.);
+        assert_eq!(cell.bytes(), 3 * size_of::<usize>());
+        let mut over = Cell::make(&points, Vec::new(), 0);
+        over.children = Vec::with_capacity(2);
+        over.children.push(cell);
+        assert_eq!(over.bytes(), 2 * size_of::<Cell>() + 3 * size_of::<usize>());
     }
 }

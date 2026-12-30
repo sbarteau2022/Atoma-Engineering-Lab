@@ -302,3 +302,117 @@ mod tests {
         assert_eq!(S0::tau_x(10_000, 0, 2), 10_000);
     }
 }
+#[cfg(test)]
+mod hand_worked {
+    use super::*;
+
+    /// Below 4 ms a bin a millisecond, then four bins an octave: the bin of
+    /// `g` is 4 floor(log2 g) plus the two bits after the first.
+    #[test]
+    fn a_bin_is_the_octave_and_two_bits() {
+        for (ms, b) in [
+            (0, 0),
+            (3, 3),
+            (4, 8),
+            (5, 9),
+            (7, 11),
+            (8, 12),
+            (1000, 39),
+            (1023, 39),
+            (1024, 40),
+            (u64::MAX, 127),
+        ] {
+            assert_eq!(bin(ms), b, "{ms} ms");
+        }
+    }
+
+    /// Eight gaps: 10 ms four times, then 2, 3, 4 and 5 s.
+    #[test]
+    fn the_mean_residual_life_is_over_the_bins_above_the_idle_time() {
+        let mut h = Hist::default();
+        for ms in [10, 10, 10, 10, 2000, 3000, 4000] {
+            h.add(ms);
+        }
+        assert_eq!(h.mrl(100, 1_500), 1_500, "7 samples: the prior");
+        assert_eq!(h.mrl(100, 50), 100, "never under 100 ms");
+        h.add(5000);
+        assert_eq!(h.mrl(100, 1_500), (14_000 - 4 * 100) / 4);
+        assert_eq!(h.mrl(2100, 1_500), (12_000 - 3 * 2100) / 3, "3 above");
+        assert_eq!(h.mrl(3000, 1_500), 3000, "2 above: the idle time");
+        assert_eq!(h.mrl(9000, 1_500), 9000);
+        let mut one_bin = Hist::default();
+        for _ in 0..8 {
+            one_bin.add(1024);
+        }
+        assert_eq!(one_bin.mrl(1023, 1_500), 100, "1 ms left, so the floor");
+        assert_eq!(one_bin.mrl(1024, 1_500), 1024);
+        assert_eq!(one_bin.mrl(5, 1_500), 1019);
+    }
+
+    /// The counts and priors of P(continue), and E_next and the rate of them.
+    #[test]
+    fn e_next_and_rate_by_hand() {
+        let mut s = S0::new(2);
+        s.arrive(0, 0);
+        s.finish(0, 0, false);
+        s.arrive(1, 0);
+        s.finish(1, 0, true);
+        // No counts: 99 of 100 and 1 of 2; no gaps: the priors.
+        assert_eq!(s.e_next(0, 1), 1_500 * 1_000_000 / 990_000);
+        assert_eq!(s.rate(0, 1), 990_000 * 1000 / 1_500);
+        assert_eq!(s.e_next(1, 1), 40_000);
+        assert_eq!(s.rate(1, 1), 25_000);
+        s.pend = (2, 1);
+        s.wait[0][1] = (3, 1);
+        assert_eq!(s.e_next(0, 1), 1_500 * 1_000_000 / (101_000_000 / 103));
+        assert_eq!(s.e_next(1, 1), 20_000 * 1_000_000 / (4_000_000 / 6));
+        assert_eq!(s.rate(1, 1), (4_000_000 / 6) * 1000 / 20_000);
+        assert_eq!(S0::new(1).rate(0, 9), 0);
+    }
+
+    /// A pending session dies after 60 s without a request, an answering one
+    /// after 180 s; one at the server or never served does not.
+    #[test]
+    fn a_death_is_counted_once_and_past_the_cut_only() {
+        let mut s = S0::new(4);
+        for (i, answer) in [(0, false), (1, true), (2, false)] {
+            s.arrive(i, 0);
+            s.finish(i, 0, answer);
+        }
+        s.arrive(2, 0);
+        assert_eq!(s.pend, (1, 0));
+        s.expire(60_000);
+        assert_eq!((s.pend, s.wait[0][1]), ((1, 0), (0, 0)));
+        s.expire(60_001);
+        assert_eq!((s.pend, s.wait[0][1]), ((1, 1), (0, 0)));
+        s.expire(180_000);
+        assert_eq!((s.pend, s.wait[0][1]), ((1, 1), (0, 0)));
+        s.expire(180_001);
+        s.expire(999_999);
+        assert_eq!((s.pend, s.wait[0][1]), ((1, 1), (0, 1)));
+        assert_eq!(s.wait[0][0], (0, 0), "never served: no end");
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| s.sess[i].dead),
+            [true, true, false, false]
+        );
+    }
+
+    /// Each next request of a living session is a continuation, and its gap
+    /// goes to the histogram of what it waited for.
+    #[test]
+    fn continuations_and_gaps_are_counted() {
+        let mut s = S0::new(2);
+        s.arrive(0, 0);
+        s.arrive(1, 0);
+        for k in 0..2 {
+            s.finish(0, 10 * k, false);
+            s.arrive(0, 10 * k + 5);
+            s.finish(1, 10 * k, true);
+            s.arrive(1, 10 * k + 7);
+        }
+        assert_eq!(s.pend, (2, 0));
+        assert_eq!((s.wait[0][1], s.wait[0][2]), ((1, 0), (1, 0)));
+        assert_eq!((s.ht.total, s.ht.count[9], s.ht.sum[9]), (2, 2, 10));
+        assert_eq!((s.hu[0].total, s.hu[1].total), (2, 0));
+    }
+}

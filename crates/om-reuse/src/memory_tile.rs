@@ -331,4 +331,46 @@ mod tests {
             }
         }
     }
+
+    /// Faces that do not repeat with the byte or the word they are packed in.
+    #[test]
+    fn a_word_gives_back_the_faces_it_was_given() {
+        let faces = [7, 7, 7, 7, 7, 1, 2, 3, 0, 5, 6, 4, 1, 1, 3, 7, 2];
+        let mut t = TileWord::default();
+        for &f in &faces {
+            t.push(f).unwrap();
+        }
+        assert_eq!(t.steps(), faces.len());
+        let back: Vec<u8> = (0..faces.len()).map(|i| t.face(i).unwrap()).collect();
+        assert_eq!(back, faces);
+        let mut five = TileWord::default();
+        for _ in 0..5 {
+            five.push(7).unwrap();
+        }
+        let a = Address {
+            tile: five,
+            local: Local::Middle([1, 2, 3]),
+        };
+        assert_eq!(Address::from_bytes(&a.to_bytes().unwrap()), Some(a));
+    }
+
+    /// 0.375 is 1.5 of the octave 1/4, and -4.3125 and 2.0625 are -17.25 and
+    /// 8.25 of it.
+    #[test]
+    fn a_well_holds_the_cell_and_the_fraction_by_hand() {
+        let p = [-4.3125, 2.0625, 0.375];
+        let w = Well::encode(2, p).unwrap();
+        assert_eq!(w.key(), (2, -2, [-18, 8]));
+        assert_eq!(w.residual(), [3 << 30, 1 << 30, 1 << 31]);
+        assert_eq!(w.decode(), p);
+    }
+
+    #[test]
+    fn the_shared_level_is_the_highest_bit_the_cells_differ_in() {
+        let at = |x: f64, y: f64| Well::encode(0, [x, y, 1.]).unwrap();
+        assert_eq!(at(5., 6.).shared_level(&at(5., 6.)), Some(0));
+        assert_eq!(at(2., 2.).shared_level(&at(0., 0.)), Some(2));
+        assert_eq!(at(3., 0.).shared_level(&at(1., 0.)), Some(2));
+        assert_eq!(at(0., 3.).shared_level(&at(0., 1.)), Some(2));
+    }
 }

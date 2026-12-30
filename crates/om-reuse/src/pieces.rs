@@ -235,4 +235,27 @@ mod tests {
         let (each, token) = fit(4028, &ms);
         assert!((each - 30.0).abs() < 1e-9 && (token - 0.9).abs() < 1e-9);
     }
+
+    #[test]
+    fn a_prompt_that_ends_on_a_piece_edge_is_not_cut_there() {
+        let grid = Plan {
+            piece: 64,
+            turns: false,
+        };
+        assert_eq!(cuts(grid, 512, &[]), [64, 128, 192, 256, 320, 384, 448]);
+    }
+
+    /// Times that fall a hair as the pieces grow in number: below 1e-9 of the
+    /// mean time it is rounding and a piece costs nothing, past it it is not.
+    #[test]
+    fn only_a_hair_below_nothing_is_nothing() {
+        let of = |slope: f64| {
+            let ms =
+                [64, 256, 512].map(|l: u32| (l, 4000.0 + slope * f64::from(4028u32.div_ceil(l))));
+            fit(4028, &ms)
+        };
+        // The mean has 29 pieces (63, 16 and 8) and 4000 ms.
+        assert_eq!(of(-1e-8).0, 0.0);
+        assert!((of(-1e-6).0 + 1e-6).abs() < 1e-9);
+    }
 }

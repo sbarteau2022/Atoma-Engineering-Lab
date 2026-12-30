@@ -207,6 +207,10 @@ fn piece_times_that_say_nothing_are_refused() {
         ("4028", "64:100,256:5000"),
         ("4028", "64:NaN,256:4323"),
         ("4028", "64:6061"),
+        ("4028", "0:6061,256:4323"),
+        ("4028", "64:0,256:0"),
+        // A line of no negative part through a time below nothing.
+        ("4028", "64:3001,256:3000,4096:-1"),
     ] {
         refused(
             &["pieces", "--corpus", &c, "--tokens", tokens, "--ms", ms],
