@@ -238,6 +238,20 @@ pub fn present(session: &Session, paths: &[String]) -> Result<Vec<String>, Strin
         .collect())
 }
 
+/// Those of `paths` that are files, and not folders.
+pub fn files_among(session: &Session, paths: &[String]) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = words(paths.iter().cloned());
+    let command =
+        format!("for f in {list}; do if [ -f \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done");
+    Ok(listed(session, &command, 60)?
+        .lines()
+        .map(str::to_string)
+        .collect())
+}
+
 /// Files that only the container's own user can read, until this is dropped.
 pub struct Shut<'d> {
     session: &'d Session,

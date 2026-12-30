@@ -191,3 +191,27 @@ def cell(reading: Reading, text: str, place: dict, header: str, row_unit: str | 
         reading.quantities(v, place)
     if not own_unit:
         fill_units(reading, before, header, row_unit)
+
+
+def put(rows: list[list[str]], table: dict, more: dict, reading) -> None:
+    """Every cell of a table, with the heading of its column and the label of
+    its row. `table` says which table it is; `more`, where it stands."""
+    header: list[str] = []
+    for head, notes, r in split(rows):
+        above = "; ".join(["; ".join(filter(None, rows[i])) for i in notes])
+        cells = rows[head if r is None else r]
+        if r is None:
+            header = cells
+        ucol = unit_column(header)
+        for c, text in enumerate(cells):
+            if not text:
+                continue
+            place = {**table, "row": (head if r is None else r) + 1, "col": c + 1, **more}
+            if r is not None and head is not None:
+                h = header[c] if c < len(header) else ""
+                surround(place, h, cells[0] if c else None, above)
+                unit = cells[ucol] if ucol is not None and ucol < len(cells) else None
+                reading.lines.append({"text": text, "place": place})
+                cell(reading, text, place, h, unit, c == ucol)
+            else:
+                reading.line(text, place)

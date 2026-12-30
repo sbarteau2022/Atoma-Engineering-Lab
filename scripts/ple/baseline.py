@@ -8,7 +8,7 @@
 Runs, side by side and each in a fresh container of the task's image:
 
     rust-solo   om-ple with no subagents
-    rust-team   om-ple as the entry runs it, with the brigade of entry/submission.yaml
+    rust-team   om-ple with the brigade of entry/submission.yaml (3 where the entry has none)
     google      the kit's own reference harness, sample_submissions/custom-openai
 
 Every one meets the same evaluator (crates/om-ple/examples/one_task.rs), the
@@ -74,10 +74,11 @@ def sh(*argv, **kw):
 
 
 def brigade():
-    """The number of engineers at once that the entry itself states."""
+    """The number of engineers at once that the entry itself states; 3 where
+    the entry runs the lead alone, so that the arm still measures a brigade."""
     text = (LAB / "crates" / "om-ple" / "entry" / "submission.yaml").read_text()
     [n] = re.findall(r'(?m)^  OM_PLE_SUBAGENTS: "(\d+)"$', text)
-    return n
+    return "3" if n == "0" else n
 
 
 def wanted(task, grader):
