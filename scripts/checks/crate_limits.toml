@@ -169,8 +169,9 @@ dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-ho
 # the workspace. Two in five lines are comment: every rule says what it keeps out and what it does not.
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: 1350 -> 1450 for `read_own`, `new_own` and `random_32`, which a file of
 # credentials is read, made and filled with; om-gate is the new dependent.
+# 1450 -> 1500, crates 32 to 37 (ONE_MIND 3.3.2), 2026-12-30: the way to a held folder on macOS. The count is 1,461.
 [om-private]
-src_lines = 1450
+src_lines = 1500
 # + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
 # a folder or log goes through this crate.
 # + om-times, packet TAP, 2026-12-25: a times log is made for this account alone.
