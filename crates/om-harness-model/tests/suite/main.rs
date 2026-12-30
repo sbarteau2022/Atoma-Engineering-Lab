@@ -34,6 +34,7 @@ mod dispatch;
 mod dispatch_faults;
 mod enrol;
 mod gate_bounds;
+mod faults_kit;
 mod gate_runs;
 mod govern;
 mod govern_handback;

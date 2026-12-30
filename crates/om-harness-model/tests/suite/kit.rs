@@ -556,6 +556,26 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     );
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(shown(&o).contains("wrote this change"), "{}", shown(&o));
+    // Every run is judged by its task's gate: a template that lacks the
+    // verifier, or the stall limit, is refused.
+    let whole = std::fs::read_to_string(&tpl).unwrap();
+    for lacks in [
+        "arg --verifier\narg test_command\n",
+        "arg --stall-limit\narg 1\n",
+    ] {
+        let short = dir.path().join("template-short.txt");
+        assert!(whole.contains(lacks));
+        std::fs::write(&short, whole.replace(lacks, "")).unwrap();
+        let out = dir.path().join("trial-ungated");
+        let o = trial(&k, &p, "brigade-tester", &short, &set, &out);
+        assert_eq!(code(&o), 1, "{}", shown(&o));
+        assert!(
+            shown(&o).contains("the template must give --verifier"),
+            "{}",
+            shown(&o)
+        );
+        std::fs::remove_dir_all(&out).ok();
+    }
     // A trial where the candidate never calls greet: both arms fail their
     // gate, and the change was not exercised. Unworthy, recorded, exit 3.
     let lazy = dir.path().join("trial-lazy");
@@ -657,6 +677,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     ]));
     assert!(!k.join("live/tools/greet").exists());
     ok(&kit(&["verify", k.to_str().unwrap()]));
+    super::faults_kit::a_changed_ledger_entry_is_refused(&k);
 
     // A proposal from run 2 rests on the greet version, which is no longer
     // live: its trial is refused, so it can never be accepted.
@@ -1006,7 +1027,11 @@ fn a_kit_s_files_and_names_are_held_to_their_bounds() {
     std::fs::write(&proposal, "x".repeat(most)).unwrap();
     ok(&check());
     std::fs::write(&proposal, "x".repeat(most + 1)).unwrap();
-    assert!(shown(&check()).contains("more than"), "{}", shown(&check()));
+    assert!(
+        shown(&check()).contains("longer than"),
+        "{}",
+        shown(&check())
+    );
     std::fs::remove_file(&proposal).unwrap();
     std::fs::create_dir(k.join("tools/Bad")).unwrap();
     assert!(

@@ -153,10 +153,8 @@ pub struct Entry {
     pub body: String,
 }
 
-fn skill_name(name: &str) -> bool {
+pub(crate) fn skill_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
-        && name != "."
-        && name != ".."
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -292,12 +290,6 @@ fn kit_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("the kit's {rel} is not a regular file"));
     }
-    if meta.len() > MAX_KIT_FILE {
-        return Err(format!(
-            "the kit's {rel} is {} bytes, more than {MAX_KIT_FILE}",
-            meta.len()
-        ));
-    }
     crate::tree::read_file(&path, MAX_KIT_FILE).map_err(|e| format!("cannot read {rel}: {e}"))
 }
 
@@ -391,11 +383,8 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                 [text, plan] => drop(offered(&name, text, plan)?),
                 texts => {
                     for (rel, bytes) in texts {
-                        if kind == "packs" {
-                            crate::kit_pack::pack_of(rel, &name, bytes)?;
-                        } else {
-                            entry_of(rel, &name, bytes)?;
-                        }
+                        // A pack's lists are read by check_refs below.
+                        entry_of(rel, &name, bytes)?;
                     }
                 }
             }

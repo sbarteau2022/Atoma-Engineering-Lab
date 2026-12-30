@@ -25,7 +25,7 @@
 //! chooses the packs whose tools a run offers: their kit tools in place of
 //! every kit tool, and their MCP tools beside the `--mcp-tool`s.
 
-use crate::kit::{entry_of, Entry, Tree};
+use crate::kit::{entry_of, skill_name, Entry, Tree};
 use std::fs;
 use std::path::Path;
 
@@ -49,13 +49,6 @@ pub struct Pack {
     pub tools: Vec<String>,
     pub mcp: Vec<String>,
     pub calc: Vec<String>,
-}
-
-fn mcp_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 /// Reads `packs/NAME/PACK.md`. The names of its lists are checked for their
@@ -95,7 +88,7 @@ pub fn pack_of(path: &str, folder: &str, bytes: &[u8]) -> Result<Pack, String> {
             }
             let mut names: Vec<String> = Vec::new();
             for n in v.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-                if !mcp_name(n) {
+                if !skill_name(n) {
                     return Err(fault(format!(
                         "`{key}` names {n:?}, which is not 1 to 64 bytes of [A-Za-z0-9._-]"
                     )));

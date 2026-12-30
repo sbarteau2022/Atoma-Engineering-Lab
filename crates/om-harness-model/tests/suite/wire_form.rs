@@ -909,6 +909,8 @@ fn a_refused_call_of_any_length_has_an_encoding() {
         let body = format!("{open},\"om\":{{\"tool_calls\":{om}}}}}");
         wire::parse_reply(body.as_bytes(), TYPED).unwrap()
     };
+    let r = reply(&"a".repeat(256), "x");
+    assert_eq!(r.calls[0].call.name.len(), 256);
     let r = reply(&"a".repeat(257), "x");
     assert_eq!(&r.calls[0].call.name[..], b"<tool_call>");
     r.encode().unwrap();
