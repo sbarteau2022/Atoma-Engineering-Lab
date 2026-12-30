@@ -724,7 +724,7 @@ fn together(
 /// The files the whole is judged by: those the task asks for and those that
 /// came from packages.
 pub fn result_files(desk: &Desk) -> Vec<String> {
-    let mut files = desk.deliverables.clone();
+    let mut files = desk.standing();
     files.extend(desk.board.integrated());
     files.sort();
     files.dedup();

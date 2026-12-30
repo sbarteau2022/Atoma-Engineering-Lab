@@ -1,4 +1,4 @@
-//! `om-loop --papers DIR` end to end (packet CITE-1, ONE_MIND.md §8.4.85):
+//! `om-loop --papers DIR` end to end (packet CITE-1, ONE_MIND.md §8.4.87):
 //! a run over the protocol peer reads the pinned library and cites from it.
 //! A quote that stands in the text is recorded at its bytes; a statement
 //! with a number its quote lacks is refused and the model is told why; the

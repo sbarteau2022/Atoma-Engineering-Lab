@@ -24,9 +24,11 @@ dependents = ["om-ares", "om-harness-model", "om-ple", "om-report", "om-task"]
 # nothing shipped depends on it).
 # Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 7800 -> 7900 for the digests of what a step added and of what a
 # request ended with, in log version 3 beside the two versions still read. 7,839 lines.
+# + om-ffread, packet T-6, 2026-12-29, here and in om-discover, om-engine-ir, om-engine-sys, om-ir, om-torus and
+# om-transduce: the hand-run tool of PR-DECOUPLE-1 stage (a) (engine tap, checkpoint rows, tokenizer, read).
 [om-core]
 src_lines = 7900
-dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
+dependents = ["om-discover", "om-drive", "om-ffread", "om-seal", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
 # against the reference server in process (it discovers the small checkpoint the server's own tests use).
@@ -38,11 +40,11 @@ dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 # feed-forward tap is checked against (+179 lines, 5929); no dependent added.
 [om-discover]
 src_lines = 6050
-dependents = ["om-core", "om-drive", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
+dependents = ["om-core", "om-drive", "om-ffread", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
 
 [om-engine-ir]
 src_lines = 4000
-dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel", "om-regulator", "om-server"]
+dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-ffread", "om-intel", "om-regulator", "om-server"]
 
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
 # Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
@@ -51,7 +53,7 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
 src_lines = 6700
-dependents = ["om-core", "om-discover", "om-drive", "om-server"]
+dependents = ["om-core", "om-discover", "om-drive", "om-ffread", "om-server"]
 
 [om-fixed]
 src_lines = 700
@@ -119,7 +121,7 @@ src_lines = 2050
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-energy, ENERGY-1, 2026-12-28: its digests and refusals are om-ir's; its users were dependents already.
 # + om-cite, packet CITE-1, 2026-12-29: its refusals are om-ir's; its one user, om-harness-model, was a dependent already.
-dependents = ["om-ares", "om-cite", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-energy", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-task", "om-telemetry", "om-times", "om-torus", "om-transduce"]
+dependents = ["om-ares", "om-cite", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-energy", "om-engine-ir", "om-engine-sys", "om-ffread", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-task", "om-telemetry", "om-times", "om-torus", "om-transduce"]
 
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
@@ -307,7 +309,7 @@ dependents = ["om-harness-model", "om-hosted", "om-reuse", "om-task"]
 # with om_torus::ff_read).
 [om-torus]
 src_lines = 10500
-dependents = ["om-core", "om-drive", "om-harness-model", "om-regulator", "om-server"]
+dependents = ["om-core", "om-drive", "om-ffread", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small
 # vocabulary for the server's text edge).
@@ -315,7 +317,7 @@ dependents = ["om-core", "om-drive", "om-harness-model", "om-regulator", "om-ser
 # words it has merged, with the test of that bound beside it because it reads private state. No dependent was added.
 [om-transduce]
 src_lines = 1850
-dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
+dependents = ["om-dag", "om-ffread", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal
 # that binds both. 810 lines, a third of them unit tests.

@@ -37,8 +37,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 /// The endings of files the readers take.
-const READ: [&str; 12] = [
-    "pdf", "xlsx", "xlsm", "docx", "dxf", "csv", "eml", "ifc", "md", "markdown", "txt", "tsv",
+const READ: [&str; 14] = [
+    "pdf", "xlsx", "xlsm", "docx", "pptx", "dxf", "fcstd", "csv", "eml", "ifc", "md", "markdown",
+    "txt", "tsv",
 ];
 /// The most files one survey reads, and their bytes together.
 const SURVEY_FILES: usize = 60;

@@ -3,12 +3,14 @@
 //! over `docker exec`, without Harbor and with a time limit of one's own.
 //!
 //! ```text
-//! one_task ADDRESS CONTAINER WORKDIR INSTRUCTION_FILE SECONDS RESULT_JSON
+//! one_task ADDRESS CONTAINER WORKDIR INSTRUCTION_FILE SECONDS RESULT_JSON [MCP_URL]
 //! ```
 //!
 //! `scripts/ple/baseline.py` runs it once for each harness it compares, so
-//! that every one of them meets the same evaluator. It serves no MCP: the
-//! tasks it is for have none. It runs up to eight requests at once, as the
+//! that every one of them meets the same evaluator. With MCP_URL the harness is told
+//! of one MCP server there, inside the container, and its requests to that URL
+//! are made from inside the container, as the kit makes them (the container
+//! needs a python3). It runs up to eight requests at once, as the
 //! kit does, because subagents ask at the same time.
 //!
 //! Provenance: written in this repository (packet PLE-2, 2026-12-22), from
@@ -34,9 +36,31 @@ const MAX_FILE: usize = 10_000_000;
 const EXEC_LIMIT: u64 = 600;
 const AT_ONCE: usize = 8;
 
+/// One request from inside the container, through no proxy and with no
+/// redirect followed.
+const HTTP: &str = r#"
+import base64, json, sys, urllib.error, urllib.request
+req, cap = json.load(sys.stdin), int(sys.argv[1])
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay())
+asked = urllib.request.Request(
+    req["url"], base64.b64decode(req.get("body_b64") or "") or None,
+    req.get("headers") or {}, method=req.get("method") or "GET")
+try:
+    got = opener.open(asked, timeout=float(req.get("timeout_sec") or 120))
+except urllib.error.HTTPError as e:
+    got = e
+body = got.read(cap + 1)
+print(json.dumps({"ok": True, "status": got.code, "headers": dict(got.headers.items()),
+    "body_b64": base64.b64encode(body[:cap]).decode(), "truncated": len(body) > cap}))
+"#;
+
 struct Container {
     name: String,
     workdir: String,
+    mcp: Option<String>,
     ends: Instant,
 }
 
@@ -119,6 +143,22 @@ impl Container {
                 done(&out)?;
                 Ok(json!({"ok": true, "size": bytes.len()}))
             }
+            Some("http") => {
+                let url = request["url"].as_str().ok_or("no url")?;
+                let served = self.mcp.as_deref().is_some_and(|m| {
+                    url == m
+                        || url.starts_with(&format!("{m}?"))
+                        || url.starts_with(&format!("{}/", m.trim_end_matches('/')))
+                });
+                if !served {
+                    return Err(format!("{url} is no MCP server of this task").into());
+                }
+                let cap = MAX_FILE.to_string();
+                let asked = request.to_string();
+                let out = self.docker(&["python3", "-c", HTTP, &cap], asked.as_bytes())?;
+                done(&out)?;
+                Ok(serde_json::from_slice(&out.stdout)?)
+            }
             other => Err(format!("a request of type {other:?} is not served here").into()),
         }
     }
@@ -200,7 +240,9 @@ fn evaluate(
             }
             Some("error") => return Err(format!("the server gave up: {}", frame["message"]).into()),
             kind => {
-                let asked = frame["command"].as_str().or(frame["path"].as_str());
+                let asked = ["command", "path", "url"]
+                    .iter()
+                    .find_map(|k| frame[*k].as_str());
                 println!(
                     "[{at:>5}s] {}  {}",
                     kind.unwrap_or("?"),
@@ -231,11 +273,15 @@ fn evaluate(
 
 fn run() -> Result<(), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [address, name, workdir, instruction, seconds, out] = args.as_slice() else {
+    let (six, mcp) = args.split_at(args.len().min(6));
+    let ([address, name, workdir, instruction, seconds, out], [] | [_]) = (six, mcp) else {
         return Err(
-            "usage: one_task ADDRESS CONTAINER WORKDIR INSTRUCTION_FILE SECONDS RESULT_JSON".into(),
+            "usage: one_task ADDRESS CONTAINER WORKDIR INSTRUCTION_FILE SECONDS RESULT_JSON \
+             [MCP_URL]"
+                .into(),
         );
     };
+    let mcp = mcp.first().cloned();
     let seconds: u64 = seconds.parse()?;
     let instruction = std::fs::read_to_string(instruction)?;
     let stream = TcpStream::connect(address)?;
@@ -251,13 +297,18 @@ fn run() -> Result<(), Failure> {
     let container = Arc::new(Container {
         name: name.clone(),
         workdir: workdir.clone(),
+        mcp: mcp.clone(),
         ends: Instant::now() + Duration::from_secs(seconds),
     });
+    let servers: Vec<Value> = mcp
+        .iter()
+        .map(|url| json!({"name": "apps", "transport": "streamable-http", "url": url}))
+        .collect();
     let message = json!({"type": "task", "protocol": 1, "session": "one-task",
         "instruction": instruction, "workdir": workdir,
         "limits": {"agent_timeout_sec": seconds, "exec_timeout_sec": EXEC_LIMIT,
             "max_output_bytes": MAX_OUTPUT, "max_write_bytes": MAX_FILE},
-        "mcp_servers": []});
+        "mcp_servers": servers});
     ws.send(Message::text(message.to_string()))?;
     let mut result = json!({"ended": "the harness said done"});
     if let Err(e) = evaluate(&mut ws, &container, &mut result) {

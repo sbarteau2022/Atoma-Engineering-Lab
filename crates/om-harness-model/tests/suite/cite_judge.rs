@@ -1,5 +1,5 @@
 //! `om-loop --papers DIR --cite-judge FILE` end to end (packet CITE-1,
-//! ONE_MIND.md §8.4.85): a run cites two statements from the pinned
+//! ONE_MIND.md §8.4.87): a run cites two statements from the pinned
 //! library; at its close a second run, on another model, is shown each
 //! statement and its quote and gives a verdict; and the enrolment makes an
 //! atom of the supported statement alone, with both runs named in the

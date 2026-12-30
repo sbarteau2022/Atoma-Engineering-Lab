@@ -410,7 +410,7 @@ jobs:
       # ONE_MIND §8.4.82). Those that need one (Docx, Tables, Pdf, Dxf) are run
       # by hand with the readers' own Python.
       - name: om_read tests (no library)
-        run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken Data Xlsx Csv Eml Numbers Cli DevTaskForms Units Statements Claims
+        run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken Data Xlsx Csv Eml Numbers Cli DevTaskForms Units Statements Claims Zip Fcstd Pptx Values
 
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
@@ -494,6 +494,7 @@ jobs:
         run: |
           python3 -I -B scripts/ci/tests/test_scope.py
           python3 -I -B scripts/ci/tests/test_tested.py
+          python3 -I -B scripts/ci/tests/test_no_machine.py
           python3 -I -B scripts/ci/tests/test_step_times.py
           python3 -I -B scripts/ci/tests/test_root_tests.py
           python3 -I -B scripts/checks/tests/test_crate_map.py

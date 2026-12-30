@@ -1,5 +1,5 @@
 //! The second reader of a run's sourced statements (packet CITE-1,
-//! ONE_MIND.md §8.4.85).
+//! ONE_MIND.md §8.4.87).
 //!
 //! [`crate::papers`] settles where a statement's words came from. Whether
 //! those words support the statement is asked of a second run on another

@@ -1,5 +1,5 @@
 //! The pinned paper library of a run, and the two calls that read it and
-//! cite from it (packet CITE-1, ONE_MIND.md §8.4.85).
+//! cite from it (packet CITE-1, ONE_MIND.md §8.4.87).
 //!
 //! `om-loop --papers DIR` offers a run the tools `paper` and `cite`. `paper`
 //! shows lines of a text of the library. `cite` takes a text's id, a quote and
@@ -30,7 +30,7 @@
 //! whole and its length, line count and SHA-256 are checked each time.
 //!
 //! A `full` text whose licence is not CC0 or CC BY is refused when the
-//! library is opened (the rule of the corpus, ONE_MIND.md §8.4.85: full text
+//! library is opened (the rule of the corpus, ONE_MIND.md §8.4.87: full text
 //! goes to a model only under a licence that allows it). A held-out paper is
 //! in the manifest so that its digests are pinned, and is refused by both
 //! calls.

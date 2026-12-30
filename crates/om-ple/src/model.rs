@@ -66,7 +66,7 @@ pub struct Settings {
     /// own: every turn pays for the whole history again.
     pub window: u32,
     /// `OM_PLE_MAX_OUTPUT_TOKENS`, or else the lesser of 32,000 and a quarter
-    /// of the window.
+    /// of the window, or what the model gives at most where that is less.
     pub max_output: u32,
     pub images: bool,
     /// Sent as `reasoning_effort` when stated.
@@ -100,8 +100,9 @@ impl Settings {
         let model = need("MODEL_NAME")?;
         let base = need("MODEL_BASE_URL")?;
         let name = model.to_ascii_lowercase();
-        // (part of the name, window planned for, takes images)
-        const KNOWN: [(&str, u32, bool); 7] = [
+        // (part of the name, window planned for, takes images). The last two from
+        // Google Cloud's pages of the models, read 2026-12-30.
+        const KNOWN: [(&str, u32, bool); 9] = [
             ("claude", 200_000, true),
             ("gemini", 262_144, true),
             ("beam", 262_144, false),
@@ -109,6 +110,9 @@ impl Settings {
             ("gpt-oss", 131_072, false),
             ("glm", 131_072, false),
             ("kimi", 262_144, false),
+            ("gemma-4", 262_144, true),
+            // It reads three pictures a request at most, under MAX_IMAGES.
+            ("llama-4-maverick", 524_288, false),
         ];
         let known = KNOWN.iter().find(|(part, _, _)| name.contains(part));
         let number = |key: &str| {
@@ -130,6 +134,12 @@ impl Settings {
                     "the context window of {model:?} is not known here; state OM_PLE_CONTEXT_WINDOW"
                 ))
             }
+        };
+        // The one known model that gives less in a reply than is asked for here.
+        let most = if name.contains("llama-4-maverick") {
+            8_192
+        } else {
+            32_000.min(window / 4)
         };
         let flag = |key: &str| match get(key).as_deref().map(str::trim) {
             Some("true") => Ok(Some(true)),
@@ -153,7 +163,7 @@ impl Settings {
         Ok(Settings {
             endpoint: format!("{}/chat/completions", base.trim().trim_end_matches('/')),
             window,
-            max_output: number("OM_PLE_MAX_OUTPUT_TOKENS")?.unwrap_or(32_000.min(window / 4)),
+            max_output: number("OM_PLE_MAX_OUTPUT_TOKENS")?.unwrap_or(most),
             images,
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
@@ -910,6 +920,11 @@ mod tests {
             ("OM_PLE_CONTEXT_WINDOW", "64000"),
         ]);
         assert_eq!(stated.unwrap().max_output, 16_000);
+        let gemma = read(&[("MODEL_NAME", "gemma-4-26b"), base]).unwrap();
+        assert_eq!((gemma.window, gemma.max_output), (262_144, 32_000));
+        let llama = read(&[("MODEL_NAME", "llama-4-maverick"), base]).unwrap();
+        assert_eq!((llama.window, llama.max_output), (524_288, 8_192));
+        assert!(gemma.images && !llama.images);
         let blind = |v| read(&[("MODEL_NAME", "claude-x"), base, ("OM_PLE_BLIND_CHECK", v)]);
         assert!(!beam.blind_check && blind("true").unwrap().blind_check);
         assert!(blind("yes").unwrap_err().contains("OM_PLE_BLIND_CHECK"));

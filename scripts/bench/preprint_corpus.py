@@ -1,4 +1,4 @@
-"""Builds the pinned paper library of packet CITE-1 (ONE_MIND.md §8.4.85) from the arXiv papers FRONTIER.md cites.
+"""Builds the pinned paper library of packet CITE-1 (ONE_MIND.md §8.4.87) from the arXiv papers FRONTIER.md cites.
 Provenance: written in this repository, 2026-12-29. Standard library only. No source file is carried.
 
 What it writes into --out: `manifest.txt` and `texts/<sha256>.txt` in the form `om-loop --papers` opens

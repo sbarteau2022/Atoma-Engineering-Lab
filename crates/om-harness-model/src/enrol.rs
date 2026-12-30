@@ -37,7 +37,7 @@
 //!   that failed and was answered, with its cause stated, by one that passed.
 //!
 //! From a run with a paper library (`papers.txt` in its folder; packet
-//! CITE-1, ONE_MIND.md §8.4.85), whether or not its work was accepted:
+//! CITE-1, ONE_MIND.md §8.4.87), whether or not its work was accepted:
 //!
 //! - **sourced-statement**: a statement the run cited with `cite`
 //!   ([`om_cite::papers`]). The library is asked again here, from the

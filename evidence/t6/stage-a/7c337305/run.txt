@@ -1,0 +1,7 @@
+start 2026-12-29T23:53:23Z again 0
+frozen 49e01c82cae2a03c6c5c51aa7f60520c4a1afe4ab1c053c71caa23da23aee3c5 head 5eb44b59bb9cfc0c96cea4a6ad5d323f37fafe2c4236651915b2f63d06d2939e
+binary 3c950182379f259c7781ddffcc578442a531d413228745f70c1249d8610e4cc7
+cpu x86_64 4 threads, Intel(R) Xeon(R) Processor @ 2.10GHz
+captured 2026-12-30T02:31:04Z
+scored 2026-12-30T03:52:34Z
+part 0 repeated: identical 2026-12-30T05:40:46Z

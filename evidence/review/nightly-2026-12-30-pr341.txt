@@ -1,0 +1,64 @@
+Night review 2026-12-30, PR 341 (om-ple: close the harness gaps found by the audit of 2026-12-30)
+
+Merged up to main: 1430a7d1dbf506ef1a6527faa5426b571b326ff65a25dd3e58653f841142782a (the branch already held it; no merge commit needed).
+Last code commit before this file: 741707f51818427ed4f3c221628f8fbe160c496af3fa22011e71168d7bec995d (the night's fixes, below).
+
+Scoped checks at 741707f51818427ed4f3c221628f8fbe160c496af3fa22011e71168d7bec995d (om-ple changed; no crate depends on om-ple):
+- cargo +1.100.1 test -p om-ple: 250 passed, 0 failed, 1 ignored (249 before the night's test)
+- cargo +1.100.1 clippy -p om-ple --all-targets -- -D warnings: clean
+- cargo +1.100.1 fmt -p om-ple --check: clean
+- python3 -I -B crates/om-ple/readers/tests/test_om_read.py <the 16 classes gate.yml runs>: Ran 61 tests, OK
+  (57 before the night's 4). The whole file: 2 errors, both Dxf, "No module named 'ezdxf'" (not installed here).
+- python3 -I -B scripts/ci/tests/test_no_machine.py: Ran 6 tests, OK
+- python3 -I -B scripts/ci/tests/test_scope.py: Ran 82 tests, OK; scripts/ple/tests: Ran 35 tests, OK
+- om-freeze verify (26 entries ok), check holes, boundary, doc, prov syn, claims, wiring, intake parity: ok
+- fold_log.py --check-pr origin/main: ok; check_readme.py: README OK
+
+Mutants, one at a time, each against the tests named:
+crates/om-ple/src/gate.rs, cargo test -p om-ple --lib gate:
+ 1 archive listing never shown (may("archive", 0))            caught
+ 2 rule for a file found outside its folder off               caught
+ 3 rule for named files left unchanged off                    caught
+ 4 values without a grounded recheck never refused            caught
+ 5 calculator refusal once instead of REFUSALS                caught
+ 6 numbers in no workbook line never named                    caught
+ 7 a written template never counted as remade                 caught
+ 8 MOST_NAMED cap removed                                     SURVIVED -> fixed, now caught
+crates/om-ple/readers/om_read/zip.py, test_om_read.py Zip (Fcstd, Pptx):
+ 9 a .json member that is not JSON let through                caught
+10 a member its reader cannot open let through                caught
+11 an archive holding no file let through                     SURVIVED -> fixed, now caught
+12 an encrypted member let through                            SURVIVED -> fixed, now caught
+13 the 512 MiB cap removed                                    SURVIVED -> fixed, now caught
+14 an empty member skipped (the PR's own code)                caught by the new test (finding 1)
+scripts/ci/no_machine.py, test_no_machine.py:
+15 the newest-run check removed                               caught
+16 attempts ">=" -> ">"                                       caught
+17 a really failed job ignored                                caught
+18 "no steps" dropped from the want-of-a-machine test         SURVIVED -> fixed, now caught
+19 a cancelled run taken as a failed one                      caught
+20 a run with no bad job started again                        caught
+20 planted, 15 caught at first, 5 survivors all fixed and re-run against their one test: caught.
+
+Findings and fixes:
+1. crates/om-ple/readers/om_read/zip.py (the line "if suffix not in OPENED or not data"): an empty
+   member of an opened format was skipped, so an empty .xlsx or .ifc in an archive stood as sound,
+   while the same file handed in alone is broken (checked: an empty .xlsx alone reads "reader failed:
+   BadZipFile", an empty .csv alone reads as not broken, "empty file"). Fixed: an empty member goes to
+   its reader. Test: Zip.test_an_empty_file_in_it_is_read_as_one_handed_in_alone_would_be (an empty
+   .csv stands, an empty .ifc breaks); it fails on the PR's code.
+2. Untested limits (mutants 11, 12, 13): tests Zip.test_an_archive_with_no_file_is_broken,
+   test_an_encrypted_file_in_it_breaks_the_reading (flag bit set in the central directory, since
+   zipfile writes no encrypted file), test_past_the_size_limit_a_file_is_listed_as_not_taken_out.
+3. crates/om-ple/src/gate.rs, MOST_NAMED (mutant 8): test
+   a_large_archive_names_its_first_files_and_counts_the_rest (61 files: 60 named, "(and 1 more)").
+4. scripts/ci/tests/test_no_machine.py (mutant 18): case BEGUN, a cancelled job with steps and no
+   runner name kept, must leave the run alone.
+
+Read, no change: no-machine.yml checks out main only (its token may start runs) and the test holds
+that; OM_PLE_SUBAGENTS "0" matches the 2026-12-28 pause; baseline.py keeps 3 for its team arm.
+Not measured, as the PR says: no model has run with any of this.
+
+Scoped CI: the run on the pushed head of this file (see the PR's checks).
+
+CERTIFIED: PR 341 at 741707f51818427ed4f3c221628f8fbe160c496af3fa22011e71168d7bec995d

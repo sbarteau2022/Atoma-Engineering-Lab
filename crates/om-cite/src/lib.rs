@@ -1,5 +1,5 @@
 //! Sourced statements: what a model takes from a paper, held to the paper's
-//! words (packet CITE-1, ONE_MIND.md §8.4.85).
+//! words (packet CITE-1, ONE_MIND.md §8.4.87).
 //!
 //! - [`papers`]: the pinned paper library of a run and the two calls over it.
 //!   `paper` shows lines of a text; `cite` records a statement only when its
