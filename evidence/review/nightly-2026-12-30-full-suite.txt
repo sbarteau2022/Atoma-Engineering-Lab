@@ -1,0 +1,26 @@
+Night review 2026-12-30: the full suite on main.
+Provenance: written in this repository by the nightly review run, from GitHub Actions runs of .github/workflows/gate.yml
+  and from native/rt/tests/run_tests.sh run in the cloud session.
+
+1 AM scheduled run: did not fire tonight (the last scheduled run was created 2026-12-29T15:29Z on dc6650ed, success).
+Before any merge: dispatched by hand on main 1430a7d1
+  run 52710992026, https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52710992026:
+  attempt 1: 11 of 12 jobs green; "Metal kernels compile (Apple's compiler)" failed in the step "Fetch MLX 0.32.5's source"
+  (git: "unable to access 'https://github.com/ml-explore/mlx.git/': Recv failure: Operation timed out"), not in code.
+  attempt 2 (failed jobs re-run): that job was cancelled with no macOS runner given; every other job green.
+  Rust workspace job: 5,542 tests passed, 0 failed, in 333 test binaries (counts summed from the job's log).
+Merged tonight, one at a time, each on the main the last produced, main's gate green after each:
+  PR 337 -> 12723bd7 (run 52715967763 success), PR 341 -> 30bd1c94 (run 52717461710 success),
+  PR 340 -> accb4373 (run 52721119934 success).
+After the last merge: dispatched on main 636564f4088addb99c1d263ff02bd30902b45315538deb7b744dd62efffa96e8 (fold-log commit after 340)
+  run 52721383463, https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52721383463: success, all 12 jobs,
+  the Metal compile job included (compiled by Apple's compiler, not run on Metal).
+  Rust workspace job: 5,557 tests passed, 0 failed, in 337 test binaries.
+In session (cloud container, Linux x86_64), on main 1430a7d1, UNOPTIMIZED=1:
+  native/rt/tests/run_tests.sh, portable: 25 suites passed, 0 failed.
+  native/rt/tests/run_tests.sh with OM_MLX_ROOT from scripts/verify/mlx_cpu_root.sh (mlx[cpu]==0.32.5), OM_MLX_DEVICE=cpu,
+  the nine MLX CPU suites: 9 passed, 0 failed. 367 tests in all, 0 failures.
+What the workflow does not run: read in gate.yml. Both halves of run_tests.sh run there, with every MLX suite the CPU library
+  takes. Nothing was left that only the session could run; the session run repeats the workflow's as a second reading.
+  The Metal kernel suites (test_qmv_rows, test_paged_decode, test_mlx_gdn_one) need Metal: not measured on Metal.
+No integration failure: nothing to bisect.
