@@ -348,7 +348,7 @@ PY"#;
                 {"given":"rim","value":"144","unit":"mm","source":"STEP reimport result.json rim_x_mm"},
                 {"recheck":"edge","formula":"side-rim"}
             ]}).to_string()),
-            _ => ("finish",r#"{"summary":"Synthetic mounting plate in design.zip. Verify nine holes and the recovered mesh before use."}"#.into())
+            _ => ("finish",r#"{"summary":"Scripted mounting plate in design.zip. Verify nine holes and the recovered mesh before use."}"#.into())
         }
         });
         let end = plan::run_agent(&lab.desk, None, Duration::from_secs(240), None).unwrap();
@@ -377,7 +377,7 @@ PY"#;
             .any(|line| line.contains("as it was handed in")));
         std::fs::write(out.join("replay.txt"), replay.join("\n")).unwrap();
         std::fs::write(out.join("simulation.json"),serde_json::json!({
-            "scripted":true,"requests":calls.len(),"synthetic_tokens":lab.desk.session.reported(),
+            "scripted":true,"requests":calls.len(),"scripted_tokens":lab.desk.session.reported(),
             "recovered_truncated_stl":true
         }).to_string()).unwrap();
     }
