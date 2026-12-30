@@ -79,3 +79,4 @@ mod work_bounds;
 mod work_plans;
 mod work_recall;
 mod work_run;
+mod workspace_faults;

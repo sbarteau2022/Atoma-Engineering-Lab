@@ -92,21 +92,18 @@ impl DirWorkspace {
         let mut at = self.root.clone();
         let parts: Vec<&str> = text.split('/').collect();
         let mut last = None;
-        for (i, part) in parts.iter().enumerate() {
+        for part in &parts {
             at.push(part);
             let meta = match fs::symlink_metadata(&at) {
                 Ok(m) => m,
-                Err(e) if e.kind() == ErrorKind::NotFound => return Err(WorkspaceFault::Missing),
-                Err(e) if e.kind() == ErrorKind::NotADirectory => {
+                // `NotADirectory`: a file stands where the path has a folder.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                     return Err(WorkspaceFault::Missing)
                 }
                 Err(e) => return Err(WorkspaceFault::Unreadable(e.to_string())),
             };
             if meta.file_type().is_symlink() {
                 return Err(WorkspaceFault::SymlinkComponent);
-            }
-            if i + 1 < parts.len() && !meta.is_dir() {
-                return Err(WorkspaceFault::Missing);
             }
             last = Some(meta);
         }
