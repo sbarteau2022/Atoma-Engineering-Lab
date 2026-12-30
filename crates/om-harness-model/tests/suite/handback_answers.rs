@@ -81,6 +81,17 @@ fn a_child_is_told_where_to_go_on_and_what_was_taken() {
         "{shown}"
     );
 
+    // A place is shown when its line still fits, to the byte.
+    let full = table(&c, 1, usize::MAX);
+    let lines: Vec<&str> = full.split_inclusive('\n').collect();
+    let first = lines.iter().position(|l| l.starts_with("place ")).unwrap();
+    let room = lines[..first + 2].concat().len();
+    for (room, shown) in [(room, 2), (room - 1, 1)] {
+        let t = table(&c, 1, room);
+        let said = format!("places {} to {} are shown", shown + 1, c.places.len());
+        assert!(t.contains(&said), "{room}: {t}");
+    }
+
     // A caller with no site is asked for a line, and for one that writes the
     // names where it has names.
     let mut odd = c.clone();

@@ -4049,13 +4049,13 @@ fn run_in(
     // Audit JAI-1: the operator's paths are followed here, once, before any
     // command of the run, and each of its commands is given what they led to.
     let commands = !(args.no_builtin_tools || args.no_executor || args.unjailed_shell);
-    let grants = match commands || args.work_plans || args.kit.is_some() {
-        true => Some(
+    // `--work-plans` and `--kit` are refused where there are no commands.
+    let grants = commands
+        .then(|| {
             args.shell_jail
-                .jail(args.shell_read.clone(), args.shell_write.clone())?,
-        ),
-        false => None,
-    };
+                .jail(args.shell_read.clone(), args.shell_write.clone())
+        })
+        .transpose()?;
     let lead = grants.as_ref().map(shell::lead_line).unwrap_or_default();
     if let Some(was) = &args.lead {
         shell::same_lead(was, &lead)?;

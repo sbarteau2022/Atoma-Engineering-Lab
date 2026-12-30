@@ -644,3 +644,18 @@ fn a_command_line_without_the_option_writes_the_plan_of_the_build_before() {
         assert!(!run_txt(&out).contains("builtin_tools:"), "{name}");
     }
 }
+
+/// Work plans take the shell's place; the MCP server's tools stay.
+#[test]
+fn the_mcp_tools_answer_beside_work_plans() {
+    let peer = Peer::start(&["call\tc1\techo\t{\"text\":\"beside\"}", "finish-call"]);
+    let dir = TempDir::new("mcp-work-plans");
+    let task = task_file(&dir);
+    let server = server();
+    let mut flags = mcp_flags(&server);
+    flags.extend(["--mcp-tool", "echo", "--work-plans"].map(String::from));
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task, &strs(&flags)));
+    let told = messages(&peer, 2, "tool");
+    assert!(told.len() == 1 && told[0].contains("beside"), "{told:?}");
+}
