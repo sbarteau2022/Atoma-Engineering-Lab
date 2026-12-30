@@ -150,9 +150,6 @@ fn walk(n: usize, edges: &BTreeSet<(usize, usize)>, query: &BTreeSet<usize>) -> 
     for _ in 0..ITERATIONS {
         let mut next = vec![0.0; n];
         for (u, out) in adj.iter().enumerate() {
-            if out.is_empty() || p[u] == 0.0 {
-                continue;
-            }
             let share = (1.0 - RESTART) * p[u] / out.len() as f64;
             for &v in out {
                 next[v] += share;
@@ -209,7 +206,8 @@ pub(crate) fn lookup<'a>(evs: &'a [Ev<'a>], k: usize, i: usize) -> Option<Lookup
     }
     let pos: BTreeSet<&str> = evs
         .iter()
-        .filter(|e| e.sess == k && e.req > i && cands.contains_key(e.file))
+        // A candidate was not read by this session up to `i`.
+        .filter(|e| e.sess == k && cands.contains_key(e.file))
         .map(|e| e.file)
         .collect();
     if pos.is_empty() {
@@ -429,6 +427,23 @@ mod tests {
         assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-9);
         assert!(p[1] > p[2] && p[2] > p[3] && p[3] > 0.0);
         assert!(walk(4, &edges, &BTreeSet::new()).iter().all(|&v| v == 0.0));
+        // Two query nodes share the restart; the ends of the path mirror.
+        let p = walk(4, &edges, &[0, 3].into());
+        assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        assert!((p[0] - p[3]).abs() < 1e-9 && (p[1] - p[2]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_median_of_1024_ids_has_a_budget_and_less_has_none() {
+        let mut ss = [
+            sess("s1", &[&[("a", "x")]]),
+            sess("s2", &[&[("b", "y")], &[("a", "x")]]),
+        ];
+        for (cost, held) in [(1024, true), (1023, false)] {
+            ss[0].reqs[0].reads[0].cost = cost;
+            let evs = events(&ss);
+            assert_eq!(scored(&ss, &evs).is_ok(), held, "{cost}");
+        }
     }
 
     use crate::reads::{CallNode, ReadEv, Req};
