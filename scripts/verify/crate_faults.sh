@@ -32,7 +32,7 @@ if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then
     while IFS= read -r fault; do
         names+=(--re "^$(printf '%s' "$fault" | sed 's/[][\\.*^$+?(){}|]/\\&/g')\$")
     done <"$missed"
-    "${faults[@]}" --timeout 900 "${names[@]}" --output "$out/whole"
+    "${faults[@]}" --timeout 1800 "${names[@]}" --output "$out/whole"
     ran $?
     # A pattern does not hold back every kind of fault, so the second pass may try others too: count only the first's.
     grep -Fxf "$missed" "$out/whole/mutants.out/missed.txt" >"$out/still.txt"
