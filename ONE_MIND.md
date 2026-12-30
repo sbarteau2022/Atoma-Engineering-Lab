@@ -11775,6 +11775,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-30 | PLE checks ZIP members and folder inventories, keeps bounded ZIP checkpoints and can compare explicitly listed JSON members on the blind route. Local trials can vary worker limits and stop after reported task usage. | A simulated pump delivery survived a late CRC fault. A rebuilt archive with the wrong motor passed structural checks and differed from the separate reference. These are offline regression tests. Provider cost and dev scores remain unmeasured. |
 | 2026-12-30 | PLE dev evaluation uses the official kit through om-ple. The packed entry includes a README. The local release review checks the committed export, dev roster and harness provenance. | A partial checkpoint can be complete for a subset. The report separates measured zeros, evaluator failures and absent tasks. No dev score was obtained in the local rehearsal. |
 | 2026-12-30 | PLE uses verified context resets, live SITREP and replayed snapshots, invalidates changed evidence through package dependencies and checks copied inputs before dispatch. | Preserve independent work while refusing stale evidence, signatures and parallel input races. |
+| 2026-12-30 | Add an opt-in paired PLE clearance trial and independent file grader. | Expose incorrect first finishes separately from verified readback, replay and timing diagnostics. |
 
 ---
 
