@@ -998,6 +998,18 @@ mod tests {
         short[1].act.clear();
         let e = format!("{:?}", read_cells(&sessions, &short).unwrap_err());
         assert!(e.contains("s1"), "{e}");
+        // Each of the four lists alone.
+        for list in 0..4 {
+            let mut short = tracks.clone();
+            let t = &mut short[0];
+            match list {
+                0 => t.at.truncate(t.at.len() - 1),
+                1 => t.act.truncate(t.act.len() - 1),
+                2 => t.step.truncate(t.step.len() - 1),
+                _ => t.last_act.truncate(t.last_act.len() - 1),
+            }
+            assert!(read_cells(&sessions, &short).is_err(), "list {list}");
+        }
     }
 
     /// Three sessions. Session 1 asks at request 0 with query cell (0, inspect).
