@@ -72,3 +72,6 @@ C5  again, open, median of 5, release, two runs:
 Kills and failed calls through strace on a release build (the reviewer's scripts): a SIGKILL at every call of the file and
 mapping system calls of the making of a folder, a commit, a withdrawal, a migration and a repairing open, and one injected
 error at each such call of a commit and a withdrawal: every folder opened afterwards with the batch wholly in or out.
+
+CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f (the crate without its ledger)
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").
