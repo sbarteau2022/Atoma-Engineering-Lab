@@ -395,7 +395,8 @@ fn code_repo(d: &Dir) -> PathBuf {
         .status()
         .unwrap();
     assert!(unpacked.success());
-    git(&code, &["init", "-q"]);
+    // SHA-256 as this repository: the pin check hashes files so.
+    git(&code, &["init", "-q", "--object-format=sha256"]);
     git(&code, &["add", "-A"]);
     git(&code, &["commit", "-qm", "code"]);
     code
@@ -518,6 +519,14 @@ fn mem2_of_four_sessions() {
     pinned(
         &l.run("mem2", &["--arms", "--diag"]),
         "f14db4726eef2946eea5323660441cca1cce24f6d8e99d52f1ade106bd7d0ea7",
+        &[],
+    );
+    // A shell call read as the pinned files its script names.
+    let tree = l.args[5].clone();
+    let out = l.run("mem2", &["--shell-root", "/app", "--pin-tree", &tree]);
+    pinned(
+        &out,
+        "0de8ccaedd4b0085eec4b4bcc1e51dc6a4ec7ca2bb99e87f277fd4b4159e7aac",
         &[],
     );
 }

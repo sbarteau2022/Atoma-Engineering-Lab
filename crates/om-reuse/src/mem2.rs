@@ -339,19 +339,8 @@ fn rank(
         Arm::T => {
             let w = walk(s, cites, i, prior);
             let sc = |f: &u32| w.get(&Node::File(*f)).copied().unwrap_or(0.0);
-            c.sort_by(|a, b| {
-                let (x, y) = (sc(a), sc(b));
-                let reached = (y > 0.0).cmp(&(x > 0.0));
-                reached
-                    .then_with(|| {
-                        if x > 0.0 && y > 0.0 {
-                            y.partial_cmp(&x).unwrap_or(Ordering::Equal)
-                        } else {
-                            Ordering::Equal
-                        }
-                    })
-                    .then_with(|| base(a, b))
-            });
+            // A node not reached scores 0, every reached one above it.
+            c.sort_by(|a, b| sc(b).total_cmp(&sc(a)).then_with(|| base(a, b)));
         }
     }
     c
