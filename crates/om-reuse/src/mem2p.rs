@@ -515,4 +515,10 @@ mod tests {
         );
         assert_eq!(walk_reading("CONTAINS_0"), "path_word_against_walk LEVEL");
     }
+
+    #[test]
+    fn a_line_too_short_to_hold_a_count_is_passed_over() {
+        let short = "session\nsession s1 held\nsession s1 held lookups\nsession s1 held lookups 1";
+        assert!(recorded(short).unwrap().is_empty());
+    }
 }
