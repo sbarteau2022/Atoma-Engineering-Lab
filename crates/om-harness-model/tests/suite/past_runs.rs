@@ -514,7 +514,15 @@ fn the_governor_acts_and_its_choice_is_proven_from_the_run_folder() {
     assert!(om_harness_model::enrol::enrol(&out, accept).is_err());
     fs::write(&kept, good).unwrap();
     verify_acting(&out, &plan, &kinds).unwrap();
-    assert!(past_run(&out, accept, Rule::Measured).unwrap().is_some());
+    // The run is read with the trigger the governor chose, not the plan's.
+    let run = past_run(&out, accept, Rule::Measured).unwrap().unwrap();
+    let window = log.entries().iter().find_map(|e| match e.body().kind {
+        EntryKind::Open { window, .. } => Some(window),
+        _ => None,
+    });
+    let options = trigger_options(&plan, window.unwrap());
+    let ran = options.iter().find(|o| o.value == chosen);
+    assert_eq!(run.trigger, ran.map(|o| o.tokens));
 
     // A chain that says the plan's trigger ran, or that the plan's was
     // another, under the same receipt.
