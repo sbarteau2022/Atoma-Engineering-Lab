@@ -1,0 +1,52 @@
+Night review 2026-12-30, PR 340 (T-6 stage (a): held-out capture, scorer, frozen rules and result, no gain)
+
+Merged up to main: 1430a7d1dbf506ef1a6527faa5426b571b326ff65a25dd3e58653f841142782a (the branch already held it; no merge commit needed).
+Last code commit before this file: 75e3caf731e10f4eb2b27d0adcfe33e2b77aa03826f64eecb90249a369b843f2 (the night's fix, below).
+
+Scoped checks at 75e3caf731e10f4eb2b27d0adcfe33e2b77aa03826f64eecb90249a369b843f2 (new crate om-ffread; om-torus and om-discover change in doc comments only):
+- cargo +1.100.1 test -p om-ffread: 8 passed, 0 failed (7 before the night's test)
+- cargo +1.100.1 clippy -p om-ffread --all-targets -- -D warnings: clean (default features; --features mlx
+  not built tonight, no MLX root set up in this session; the night's change is outside the mlx code)
+- cargo +1.100.1 fmt -p om-ffread --check: clean
+- cargo +1.100.1 test -p om-torus --test ff_read: 11 passed
+- om-freeze verify (27 entries ok), check holes, boundary, doc, prov syn, claims, wiring, intake parity: ok
+- check_crate_limits.py: OK; check_crate_math.py: OK (19 of 43 crates certified); fold_log --check-pr: ok;
+  check_readme.py: README OK
+
+The preregistration: PR-DECOUPLE-1 was frozen by a non-author (evidence/review/pr-decouple-1-freeze.txt, round 2
+at c9278306) before any error was read; preregistrations.freeze holds its line and om-freeze verify passes. The
+block, its thresholds (BOUND 0.10, FULL_STOP 0.02, widths 1792/896/448) and the recorded evidence were not edited.
+
+The result, re-derived from the committed evidence/t6/stage-a/7c337305/score.txt by a script of this review
+(the rule of score.rs applied to its 192 layer lines; not committed, no number of it enters the tree):
+- 24 layers; full control p95 0.003283 to 0.005092, under FULL_STOP 0.02 (not void)
+- gate-1792 (half the units) p95 0.225299 to 0.548581 against the bound 0.10
+- fewer-bits (4-bit block) p95 0.104723 to 0.180138 at 6,193,152 bytes, fewer than gate-1792's 7,798,784
+- layers passed 0, as the verdict lines say: "stage-a NO GAIN layers_passed 0 of 24"
+Every figure the PR body and the README row state holds. The capture and the score were not run again tonight
+(about 4 h on 4 threads by run.txt); run.txt records that part 0 captured twice gave identical receipts.
+
+Mutants of crates/om-ffread/src/score.rs, one at a time, each against cargo test -p om-ffread --test stage_a:
+1 bound "<=" -> "<"                     caught
+2 bytes "<" -> "<="                     caught
+3 beat random "<" -> "<="               caught
+4 cheapest width -> widest              caught
+5 teacher passes at 1 layer -> at 2     caught
+6 fewer-bits bytes "<=" -> "<"          caught
+7 void stop doubled                     SURVIVED on the PR's code -> fixed, now caught
+7 planted, 6 caught at first; the survivor fixed and re-run (also ">" -> ">=" : caught).
+
+Finding and fix:
+1. crates/om-ffread/src/score.rs, run(): the check that voids stage (a) when a whole-block control is over
+   FULL_STOP ran inline in run(), which needs a real checkpoint, so no test held the decision. It is now
+   void_at(), the same expression, used in the same place; test the_full_control_voids_the_stage_only_over_its_stop
+   holds it at 0.02 (stands), 0.0201 (void, at layer 1) and on no layers. Behaviour unchanged. Note for a rerun:
+   scripts/t6/stage_a.sh refuses unless the code is the freeze commit's (49e01c82...), so any rerun checks that
+   commit out; this was already so for main after any later merge.
+
+Read, no change: the crate is a hand-run tool, reachable from no served path, and says so (tools domain,
+check wiring ok); ONE_MIND lists it in its crate inventory (line "om-ffread tools: ...").
+
+Scoped CI: the run on the pushed head of this file (see the PR's checks).
+
+CERTIFIED: PR 340 at 75e3caf731e10f4eb2b27d0adcfe33e2b77aa03826f64eecb90249a369b843f2

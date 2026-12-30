@@ -1,13 +1,9 @@
-# T-6 decoupling test evidence (packet PR-DECOUPLE-1)
+# T-6 decoupling test evidence (packets PR-DECOUPLE-1 and PR-DECOUPLE-2)
 
-Stage layout (filled by sittings under the frozen PR-DECOUPLE-1 block).
+- `tc1-ff-tap-linux-x86_64.txt`: the feed-forward tap checked on the real model (packet TC-1)
+- `stage-a/<teacher-digest>/`: PR-DECOUPLE-1, after its freeze: each part's `receipt.txt` and `index.txt`, and `score.txt`.
+  The captured rows (983 MB) and the per-position errors (15 MB) are not in git; the block's commands make them again
+  and the receipts hold their digests.
+- `stage-b/`, `stage-c/`, `stage-d/<teacher-digest>/`: PR-DECOUPLE-2, a draft; empty until it is frozen
 
-- prompts/<teacher-digest>/  sampled held-out positions, source digest
-- hidden_states/<teacher-digest>/  bf16 captures at each layer's feed-forward input
-- stage-a/<teacher-digest>/  per-layer e_L distribution and bytes per token
-- stage-b/<teacher-digest>/  A-2 held-out run with k-layer mind-read in place of ff
-- stage-c/<teacher-digest>/  (b) with D-2 attention from T-2 in place of softmax
-- stage-d/<teacher-digest>/  swap test: change generator (d.i) or reader (d.ii)
-- receipts/<teacher-digest>/  per-sitting receipts binding digests and commits
-
-No raw file enters this tree outside a PR-DECOUPLE-1 sitting's procedure.
+No raw file enters this tree outside a frozen block's procedure.

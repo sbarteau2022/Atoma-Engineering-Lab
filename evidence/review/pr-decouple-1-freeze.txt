@@ -1,0 +1,32 @@
+PR-DECOUPLE-1 freeze review (R15, non-author)
+Reviewer: the thread "Freeze the minting pilot's test rules", which wrote none of the block, crates/om-ffread,
+scripts/t6 or om_torus::ff_read. No stage (a) error was read; no capture or score was run.
+
+Round 1, 2026-12-29, at 5a08f5ce (PR 339): REFUSED. D1 revision 1 outside the markers (softmax operator would be
+hashed); D2 reads defined by an unfrozen draft; D3 second teacher and (b)-(d) values owed, scope unstated; D4 k for
+width and layer count; D5 which width / which layers decide; D6 byte costs; D7 source text; D8 sampling.
+N1 machine, N2 FULL control precision, N3 percentile, N4 receipt fields. Card checked: 0.10, K 1792/896/448.
+
+Round 2, 2026-12-29, at c9278306 (PR 340): FREEZES, scope stage (a), teacher 1 only.
+  Each of D1-D8, N1-N4 answered inside the markers. Read against the code:
+  - score.rs: BOUND 0.10, FULL_STOP 0.02, WIDTHS [1792,896,448]; FULL over all layers before any other read and
+    VOID if any layer's p95 > 0.02; pass at K iff gate p95 <= 0.10, bytes < FULL, p95 < RANDOM-K p95; K = fewest
+    bytes; teacher PASS iff >= 1 layer; fewer_bits_no_worse = 4-bit bytes <= gate bytes and p95 <= gate p95,
+    reported, not in the verdict. Nearest-rank percentile ceil(q n / 100). Random units by SHA-256 of
+    "om-ffread-random-1\n", seed, layer, unit (u64 LE). All as the text says.
+  - ff_read::read_gated: GateTopK keeps largest |silu(g.h)|, ties to lower index; rows n + 2K; matches the table.
+    Byte table checked by hand: 1,088 B a row at 8 bits/64 (+4 B a group), 576 at 4 bits; all five rows correct.
+  - capture.rs / set.rs: window start floor(w*ids/256), 64 ids, greedy to 48 rows or the stop token, candidates
+    the last prompt id and each written token read back; 2,500 a part by smallest SHA-256 of
+    "om-ffread-sample-1\n", seed, window, step (u64 LE; the block does not name the encoding, the code fixes it).
+  - stage_a.sh: refuses unless frozen, om-freeze verify passes, and crates, native, third_party, Cargo.*,
+    scripts/t6 equal the freeze commit's with nothing untracked; commands as the block lists. source.py pins the
+    parquet and the text digests.
+  - cargo test -p om-ffread: 7 passed.
+  On the author's two questions: the byte half cannot fail at these K, as disclosed, so the error decides; and
+  the fewer_bits_no_worse label stays outside the verdict, which answers the block's question as asked (fewer bytes
+  than the block's own 8-bit weights), provided it is stated beside the verdict every time, as rule 4 says.
+  Condition written into the Status line: the code records but does not refuse other checkpoints (score checks only
+  that the set and the model agree), so a result counts only if score.txt names weights 7c337305... and
+  fewer_bits b4e3f20b..., and the receipts the source bbf94c53... and tokenizer d660b8ea... digests.
+  Notes, no change asked: RANDOM-K is unscaled, so beating it is a low bar; a teacher PASS needs one layer of 24.

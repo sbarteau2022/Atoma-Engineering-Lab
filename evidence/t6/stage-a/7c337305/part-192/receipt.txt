@@ -1,0 +1,20 @@
+om-ffread-set 1
+weights 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+tokenizer d660b8ea921adfbd19b8bcfd5aec543e71ee6f48ab88222ced10a8f285d65a2a
+engine mlx 0.32.5 device cpu read gather-sdpa
+source bbf94c53a05abe9ee670d3b6343608095822c85e26de37c70b24fc571964574a
+source_ids 297053
+windows 256
+first 192
+count 64
+prompt_tokens 64
+steps 48
+seed 20261229
+stop 248046
+candidates 3072
+positions 2500
+layers 24
+width 1024
+inputs e35fc895b937132715ffc176fcda80c8603a209d5b2b60f40cda88dfb77b8d15
+outputs 8e61c1ecb59c633029872cdd2936af412f79b3f494f008237a59e4807101f599
+index e5c55b8fd09a29fd2a9ad4bb736f81d44ca1e8c6ceab217909d0acf32df17178
