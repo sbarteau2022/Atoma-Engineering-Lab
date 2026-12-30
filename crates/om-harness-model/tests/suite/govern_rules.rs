@@ -51,3 +51,36 @@ fn a_review_file_has_lf_ends_and_names_its_evidence() {
         );
     }
 }
+
+/// A prediction is `P` and one to three digits with no leading zero; the
+/// design line says something.
+#[test]
+fn a_prediction_id_and_the_design_line_have_their_shapes() {
+    let good = block("|---|---|---|", 1);
+    parse_governed_block(&good.replace("| P1 |", "| P999 |")).unwrap();
+    for id in ["X1", "P", "P0", "P01", "P1000", "P1a"] {
+        let said = parse_governed_block(&good.replace("| P1 |", &format!("| {id} |")));
+        assert!(said.is_err(), "{id}");
+    }
+    let said = parse_governed_block(&good.replace("**Design.** d", "**Design.**  "));
+    assert!(said.is_err_and(|e| e.contains("has no text")));
+}
+
+#[test]
+fn a_review_names_each_finding_once() {
+    let finding = |id: &str| format!("finding {id} minor fixed ev/f it was so\n");
+    let review = |second: &str| {
+        format!(
+            "om-govern review v1\nreviewer r\nreviewer-model none\ndispatch-head {}\nverdict accept\nprediction P1 held ev/p1\nattempt t tried\n{}{}",
+            "0".repeat(64),
+            finding("F1"),
+            finding(second)
+        )
+    };
+    parse_review(&review("F2")).unwrap();
+    let said = parse_review(&review("F1")).map(|_| ());
+    assert!(
+        said.as_ref().is_err_and(|e| e.contains("listed twice")),
+        "{said:?}"
+    );
+}

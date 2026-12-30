@@ -416,6 +416,7 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(err(&o).contains("already integrated"), "{}", shown(&o));
     assert_eq!(std::fs::read_to_string(&head).unwrap(), right);
+    refuses_unfinished_over_a_foreign_tree(&out, &root);
     let o = om_loop(&["govern", "verify", s(&out)]);
     assert!(
         !String::from_utf8_lossy(&o.stdout).contains("behind"),
@@ -544,6 +545,12 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert_eq!(rolled["by"], "owner");
     assert_eq!(rolled["cause"], "regression");
     assert_eq!(rolled["finished"], true);
+    refuses_altered(
+        &out,
+        "kind rolled-back\n",
+        "rolling-back ",
+        "followed by something other than its rolled-back entry",
+    );
     // A rollback names the integration right before it.
     refuses_altered(
         &out,
@@ -629,6 +636,37 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         before,
         std::fs::read_to_string(root.join("src/a.rs")).unwrap()
     );
+}
+
+/// An integration that was interrupted is finished only over a tree that is
+/// part base and part merge: not over a file of neither, and not where a file
+/// both have is gone.
+fn refuses_unfinished_over_a_foreign_tree(out: &Path, root: &Path) {
+    let gdir = out.join("govern");
+    let files = [gdir.join("govern.record"), gdir.join("govern.head")];
+    let was = files.clone().map(|f| std::fs::read(f).unwrap());
+    let bodies = parse_record(&was[0]).unwrap().0;
+    let (text, head) = record_text(&bodies[..bodies.len() - 1]);
+    std::fs::write(&files[0], text).unwrap();
+    std::fs::write(&files[1], format!("{head}\n")).unwrap();
+    let b = root.join("src/b.rs");
+    let merged = std::fs::read(&b).unwrap();
+    for foreign in [Some("neither\n"), None] {
+        match foreign {
+            Some(text) => std::fs::write(&b, text).unwrap(),
+            None => std::fs::remove_file(&b).unwrap(),
+        }
+        let o = om_loop(&["govern", "integrate", s(out), "--into", s(root)]);
+        assert_eq!(code(&o), 1, "{foreign:?}: {}", shown(&o));
+        assert!(
+            std::fs::read(&b).ok() != Some(merged.clone()),
+            "{foreign:?}"
+        );
+        std::fs::write(&b, &merged).unwrap();
+    }
+    for (file, bytes) in files.iter().zip(&was) {
+        std::fs::write(file, bytes).unwrap();
+    }
 }
 
 /// `verify_governed` refuses, with `why`, the record whose entry of `kind`

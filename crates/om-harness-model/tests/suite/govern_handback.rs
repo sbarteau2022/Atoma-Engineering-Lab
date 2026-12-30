@@ -478,6 +478,28 @@ fn a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_r
     let v = verify_governed(&after, Some(&b.plan)).unwrap();
     assert_eq!((v.handbacks, v.points.len()), (2, 2));
 
+    // A slice carried under one preregistration is not taken into another,
+    // though the two say the same.
+    let other = "OTHER-2";
+    for (file, was) in [("ONE_MIND.md", true), ("preregistrations.freeze", false)] {
+        let text = std::fs::read_to_string(b.plan.join(file)).unwrap();
+        let more = match was {
+            true => format!("<!-- PREREG:{other}:BEGIN -->{BLOCK}<!-- PREREG:{other}:END -->\n"),
+            false => text.replace(ID, other),
+        };
+        write(&b.plan, file, &format!("{text}{more}"));
+    }
+    let under = b.dir.path().join("under-another");
+    let mut args = b.govern();
+    args[1] = other;
+    let o = retry(&under, &out, &args);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        err(&o).contains("it is carried from an attempt under"),
+        "{}",
+        shown(&o)
+    );
+
     // A slice that was never started has not failed: its next brief says of
     // no attempt that it did.
     let lost = || vec!["http\t400".to_string()];
