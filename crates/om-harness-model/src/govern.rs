@@ -244,9 +244,8 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
     let rule = rest.next().and_then(|l| cells(l));
     let ruled = rule.as_ref().is_some_and(|c| {
         c.len() == 3
-            && c.iter().all(|x| {
-                !x.is_empty() && x.bytes().all(|b| matches!(b, b'-' | b':')) && x.contains('-')
-            })
+            && c.iter()
+                .all(|x| x.bytes().all(|b| matches!(b, b'-' | b':')) && x.contains('-'))
     });
     if !ruled {
         return Err("the **Predictions.** table has no `|---|---|---|` line".to_string());
@@ -853,7 +852,6 @@ const DISPOSITIONS: [&str; 4] = ["open", "fixed", "accepted", "declined"];
 fn evidence_path(p: &str) -> Result<(), String> {
     let path = Path::new(p);
     if p.is_empty()
-        || path.is_absolute()
         || path
             .components()
             .any(|c| !matches!(c, std::path::Component::Normal(_)))
@@ -1165,13 +1163,6 @@ pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
-    if meta.len() > MAX_FILE {
-        return Err(format!(
-            "{} is {} bytes, more than {MAX_FILE}",
-            path.display(),
-            meta.len()
-        ));
-    }
     crate::tree::read_file(path, MAX_FILE)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
@@ -1479,7 +1470,7 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
         let n: usize = one(b, "review")?
             .parse()
             .map_err(|_| "the integrating entry's review is not a number".to_string())?;
-        if authorizing(out, &bodies[..bodies.len() - 1], &work)? + 1 != n {
+        if authorizing(out, &bodies, &work)? + 1 != n {
             return Err(
                 "the integrating entry does not name the latest accepted review".to_string(),
             );

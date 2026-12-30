@@ -382,6 +382,14 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(o.status.success(), "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
+    // The entry after an integration's intent is its integrated entry, and
+    // names the same review.
+    refuses_altered(
+        &out,
+        "kind integrated\n",
+        "review ",
+        "followed by something other",
+    );
 
     // A command stopped after its entry and before the head file: `verify`
     // says it, and the next command sets the head right though it refuses.
@@ -530,6 +538,13 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert_eq!(rolled["by"], "owner");
     assert_eq!(rolled["cause"], "regression");
     assert_eq!(rolled["finished"], true);
+    // A rollback names the integration right before it.
+    refuses_altered(
+        &out,
+        "kind rolling-back\n",
+        "integrated ",
+        "goes on after the integration with something other",
+    );
     assert!(!back.to_string().contains("broke the build"));
     for again in [
         &["govern", "rollback", s(&out), s(&file), "--into", s(&root)][..],
@@ -608,6 +623,32 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         before,
         std::fs::read_to_string(root.join("src/a.rs")).unwrap()
     );
+}
+
+/// `verify_governed` refuses, with `why`, the record whose entry of `kind`
+/// names one more on its `key` line, chained again; the record is put back.
+fn refuses_altered(out: &Path, kind: &str, key: &str, why: &str) {
+    let gdir = out.join("govern");
+    let was = [
+        std::fs::read(gdir.join("govern.record")).unwrap(),
+        std::fs::read(gdir.join("govern.head")).unwrap(),
+    ];
+    let mut bodies = parse_record(&was[0]).unwrap().0;
+    let body = bodies.iter_mut().find(|b| b.starts_with(kind)).unwrap();
+    let line = body
+        .lines()
+        .find(|l| l.starts_with(key))
+        .unwrap()
+        .to_string();
+    let n: usize = line[key.len()..].parse().unwrap();
+    *body = body.replace(&line, &format!("{key}{}", n + 1));
+    let (text, head) = record_text(&bodies);
+    std::fs::write(gdir.join("govern.record"), text).unwrap();
+    std::fs::write(gdir.join("govern.head"), format!("{head}\n")).unwrap();
+    let e = verify_governed(out, None).unwrap_err();
+    assert!(e.contains(why), "{e}");
+    std::fs::write(gdir.join("govern.record"), &was[0]).unwrap();
+    std::fs::write(gdir.join("govern.head"), &was[1]).unwrap();
 }
 
 fn copy_tree(from: &Path, to: &Path) {

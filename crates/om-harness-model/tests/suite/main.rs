@@ -35,6 +35,7 @@ mod gate_bounds;
 mod gate_runs;
 mod govern;
 mod govern_handback;
+mod govern_rules;
 mod governed;
 mod handbacks;
 mod har_args;
