@@ -23,6 +23,11 @@ def audit(record, handed, binaries):
     problems = []
     if not receipt["agents"] or task["head"] != receipt["head"]:
         raise ValueError("empty or mismatched record")
+    sitrep = receipt.get("sitrep_sha256")
+    if sitrep is not None:
+        snapshot = (record / "receipts/SITREP.md").read_bytes()
+        if hashlib.sha256(snapshot).hexdigest() != sitrep:
+            problems.append("SITREP digest mismatch")
     for field in ("warnings", "rules_waived"):
         problems.extend(f"{field}: {msg}" for msg in receipt[field])
     if receipt["workbook"].get("without_a_second_route"):
@@ -80,9 +85,9 @@ def audit(record, handed, binaries):
         agents.append(dict(agent=agent["agent"], tokens=agent["tokens"], timings=timings,
                            finish_refusals=detail["quality"]["finish_refused"], tools=detail["tool_calls"]))
     routing = {key: facts.get(key) for key in ("adaptive", "window", "subagents", "prompt_trigger",
-                                              "engineering_started", "blind_check")}
+                                              "engineering_started", "blind_check", "verified_reset")}
     return dict(routing=routing, status="review" if problems else "pass", problems=problems, agents=agents,
-                receipt=receipt["head"], model=receipt["model"], artifacts=files,
+                receipt=receipt["head"], sitrep_sha256=sitrep, model=receipt["model"], artifacts=files,
                 workbook=receipt["workbook"], replay_verified=replay.returncode == 0)
 
 

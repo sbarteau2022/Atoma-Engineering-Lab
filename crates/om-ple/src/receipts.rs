@@ -134,7 +134,13 @@ pub fn close(desk: &Desk, session: &Session, ended: &Result<String, String>) -> 
     };
     let of_lead = books_of(desk, LEAD)?;
     let named: Vec<Json> = of_lead.iter().map(|(n, _)| n.as_str().into()).collect();
+    let snapshot = crate::context::live(desk);
     let facts = Json::Obj(vec![
+        ("sitrep", snapshot.into()),
+        (
+            "verified_reset",
+            u32::from(desk.settings.verified_reset).into(),
+        ),
         ("format", "om-ple facts v1".into()),
         ("version", env!("CARGO_PKG_VERSION").into()),
         ("program", program().into()),
@@ -291,7 +297,15 @@ fn signed(board: &[Fields], handed: &Result<String, String>) -> Json {
         Err(why) => return Json::Absent(why.clone()),
     };
     let mut last: BTreeMap<&str, bool> = BTreeMap::new();
-    for line in of(board, "signoff").filter(|l| field(l, "scope") == RESULT) {
+    for line in board {
+        match field(line, "event") {
+            "invalidate_result" => {
+                last.clear();
+                continue;
+            }
+            "signoff" if field(line, "scope") == RESULT => {}
+            _ => continue,
+        }
         let holds = field(line, "signed") == "true" && field(line, "files") == sums;
         last.insert(field(line, "seat"), holds);
     }
@@ -547,6 +561,12 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if let Some(metering) = metering(&board) {
         receipt.push(("metering", metering));
     }
+    // Older records omit this view. Their byte-for-byte replay stays stable.
+    if facts.get("sitrep").is_some() {
+        let snapshot = had(&facts, "sitrep")?;
+        receipt.push(("sitrep_sha256", sha256(snapshot.as_bytes()).into()));
+        out.insert("SITREP.md".into(), snapshot.into_bytes());
+    }
     let receipt = Json::Obj(receipt);
     out.insert(RECEIPT.into(), receipt.bytes());
     out.insert("Adversarial_Audit_Findings.json".into(), findings.bytes());
@@ -793,6 +813,18 @@ mod tests {
         assert_eq!(said(Ok("new")).trim(), r#"["qa"]"#);
         assert!(said(Ok("")).contains("no file was asked"));
         assert!(said(Err("no clock")).contains("no clock"));
+        let mut history = board.to_vec();
+        history.push(
+            [("event".into(), "invalidate_result".into())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(
+            String::from_utf8(signed(&history, &Ok("new".into())).bytes())
+                .unwrap()
+                .trim(),
+            "[]"
+        );
     }
 
     #[test]
@@ -842,6 +874,15 @@ mod tests {
 
         let app = std::path::PathBuf::from(stand.app());
         let said = replay(&stand.folder, Some(&app)).unwrap();
+        let path = stand.folder.join(super::FOLDER).join("SITREP.md");
+        let original = std::fs::read(&path).unwrap();
+        assert_eq!(original, crate::context::live(&stand.desk).as_bytes());
+        std::fs::write(&path, "unrecorded edit").unwrap();
+        assert!(replay(&stand.folder, Some(&app))
+            .unwrap_err()
+            .iter()
+            .any(|s| s.contains("NOT SAME") && s.contains("SITREP.md")));
+        std::fs::write(&path, original).unwrap();
         let entries = |what: &str| -> Vec<usize> {
             said.iter()
                 .filter(|l| l.starts_with("same") && l.contains(what))

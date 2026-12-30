@@ -254,10 +254,13 @@ impl Given {
             Standing::Disputed(other) => format!("DISPUTED: the auditor reads {other}"),
         };
         format!(
-            "{} [{}, {}] ({stands})",
+            "{} [{}, {}] ({stands}) — {} (quote {:?}, claim {:?})",
             self.amount(),
             self.document,
-            self.place
+            self.place,
+            self.what,
+            self.quote,
+            self.claim
         )
     }
 

@@ -58,6 +58,12 @@ The entry starts solo. Three is the ceiling for parallel engineering packages.
   Once an engineer starts, integration and whole-result sign-off stay active.
   This threshold is a heuristic. Set false for the fixed team comparison.
   Set `OM_PLE_SUBAGENTS=0` for no engineering packages.
+* `OM_PLE_VERIFIED_RESET=true` selects a compact harness report at 80% of
+  the context window. It checks the goal, gate verdicts and attempts before
+  work resumes. Three wrong readbacks end the run. The lead is prompted
+  to retrieve the current board and workers to read their scoped reports.
+  The next step is a proposal. Engineering correctness still requires checks.
+  Set false for the earlier message archive and recall tools.
 * `OM_PLE_BLIND_CHECK=true` requests a separate solution when time allows.
   Automatic comparison covers JSON and, with readers installed, CSV, Excel
   and supported archive members. Without readers, explicitly listed JSON

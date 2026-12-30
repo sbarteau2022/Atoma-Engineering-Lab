@@ -30,8 +30,8 @@ use om_harness::agent::BusPort;
 use om_harness::ir::harness::{Capability, CapabilitySet};
 use om_harness::ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CoordPolicy, FinishVerifier, LoopBudget, LoopOutcome, LoopPlan,
-    LoopPlanParts, LoopTexts, OnSilence, ParamDecl, ParamType, RetryPolicy, RunPolicy, Sampling,
-    TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    LoopPlanParts, LoopTexts, OnSilence, ParamDecl, ParamType, ResetPolicy, RetryPolicy, RunPolicy,
+    Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_harness::{
     run_loop_ports, sha256, DirStore, Engine, EnginePort, Executor, LoopLog, LoopPorts, ModelPort,
@@ -67,7 +67,7 @@ How to work:
 5. Before you end, open each deliverable again as its reader would: it exists, it parses, it is complete, its numbers agree with each other and with the inputs, and it meets each criterion of the task. Fix what does not.
 
 Long commands: give bash a timeout, or start them in the background with their output in a file. \
-Long tasks: older messages may be archived, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
+Long tasks: older messages may leave context, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
 Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
@@ -361,7 +361,42 @@ fn plan(
         .clamp(1_000, 86_400_000);
     let child = packet.is_some();
     tools.insert(0, finish_tool(child));
-    tools.push(recall_tool());
+    let mut system = system;
+    if settings.verified_reset {
+        system.push_str("\nAfter a context reset call restate alone first. Copy the goal digest and read back every gate and attempt from the harness report. After acceptance recover current evidence before editing. ");
+        system.push_str(if child {
+            "Read your scoped /SITREP.md."
+        } else if settings.subagents > 0 {
+            "Call sitrep with no arguments for the live board."
+        } else {
+            "Check your notes and run preflight."
+        });
+        let str_param =
+            |key: &str, max_bytes, desc: &str| param(key, ParamType::Str { max_bytes }, desc);
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"restate".to_vec(),
+                description: b"Read back the situation report after a reset. It must be your first call after one; anything else is refused until it matches the report.".to_vec(),
+                params: vec![
+                    str_param("attempts", 65536, "Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; none if there is none."),
+                    str_param("gates", 65536, "Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; none if there is none."),
+                    str_param("goal", 65536, "The goal: its text as the report gives it, or sha256=<hex> of it."),
+                    str_param("next_step", 65536, "What you will do next. Kept, not checked."),
+                ],
+            },
+            target: ToolTarget::Restate,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"report_recall".to_vec(),
+                description: b"Read back a section the situation report cut, exactly, from the stored facts. Give the cut as the report prints it.".to_vec(),
+                params: vec![str_param("cut", 256, "The cut, as sitrep=<hex> <section>[<first>..=<last>].")],
+            },
+            target: ToolTarget::ReportRecall,
+        });
+    } else {
+        tools.push(recall_tool());
+    }
     if child {
         tools.push(propose_tool());
     }
@@ -401,7 +436,7 @@ fn plan(
         notices: Vec::new(),
         result_clip_bytes: 30_000,
         capabilities,
-        archive: Some(ArchivePolicy {
+        archive: (!settings.verified_reset).then_some(ArchivePolicy {
             trigger_permille: 800,
             keep_recent_turns: 10,
             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
@@ -410,6 +445,12 @@ fn plan(
             name: FINISH_GATE.to_vec(),
         }),
         policy: RunPolicy {
+            lean_reset: settings.verified_reset,
+            reset: settings.verified_reset.then_some(ResetPolicy {
+                trigger_permille: 800,
+                budget_permille: 100,
+                readback_limit: 3,
+            }),
             hooks: true,
             prefix_stable: true,
             attempts: child.then_some(AttemptPolicy { stall_limit: 2 }),
@@ -939,6 +980,54 @@ mod tests {
         assert!(!d.can_expand(time));
         d.session.start_engineering();
         assert!(d.brigade());
+    }
+
+    #[test]
+    fn verified_reset_requires_readback_before_recovering_live_state() {
+        let mut lab = stand::desk("Check the answer.");
+        let settings = &mut lab.change().settings;
+        settings.verified_reset = true;
+        settings.window = 100_000;
+        settings.max_output = 4000;
+        settings.subagents = 3;
+        settings.adaptive = true;
+        lab.report(r#"{"objective":"Check beam","open":["no givens"],"environment":"site","requirements":[{"id":"R1","text":"load","check":"recompute"}]}"#);
+        let calls = stand::model_with_prompt(&mut lab, 82000, |n, body| match n {
+            0 => ("preflight", "{}".into()),
+            1 | 2 | 7.. => {
+                let digest = body
+                    .split("== goal (")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split(',')
+                    .next()
+                    .unwrap_or("");
+                let goal = if n != 2 { "wrong" } else { digest };
+                (
+                    "restate",
+                    format!(
+                        r#"{{"goal":"{goal}","gates":"none","attempts":"none","next_step":"check board"}}"#
+                    ),
+                )
+            }
+            3 => ("sitrep", "{}".into()),
+            _ => ("finish", r#"{"summary":"done"}"#.into()),
+        });
+        let result = run_agent(&lab.desk, None, Duration::from_secs(120), None);
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls.len() >= 5,
+            "{} calls, {:?}",
+            calls.len(),
+            result.err()
+        );
+        assert!(calls[1].contains("== goal (sha256="));
+        assert!(calls[2].contains("wrong"));
+        assert!(calls[2].contains("wrong readback 1"));
+        assert!(calls[4].contains("Objective: Check beam"));
+        assert!(result.unwrap().finished);
+        crate::receipts::close(&lab.desk, &lab.desk.session, &Ok("done".into())).unwrap();
+        crate::receipts::replay(&lab.folder, None).unwrap();
     }
 
     #[test]

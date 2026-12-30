@@ -271,6 +271,8 @@ def main():
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--minutes", type=int, default=45)
     ap.add_argument("--effort", default="high")
+    ap.add_argument("--verified-reset", action=argparse.BooleanOptionalAction, default=True,
+                    help="require a checked context readback for all Rust arms")
     ap.add_argument("--arms", default="rust-solo,rust-adaptive,google")
     ap.add_argument("--cache", type=pathlib.Path, help="where the dataset's tasks are kept, outside git")
     ap.add_argument("--repeats", type=int, default=1)
@@ -337,6 +339,7 @@ def main():
                        "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
                        "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
                        "OM_PLE_SUBAGENTS": subagents,
+                       "OM_PLE_VERIFIED_RESET": str(a.verified_reset).lower(),
                        "OM_PLE_ADAPTIVE": str(name.partition(".")[0] == "rust-adaptive").lower(),
                        "OM_PLE_PYTHON": str(out / "readers-venv" / "bin" / "python"),
                        "OM_PLE_READERS": str(READERS), "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
@@ -370,7 +373,8 @@ def main():
             for box, _, _ in running.values():
                 subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
         (out / "results.json").write_text(json.dumps(
-            {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes, "arms": table}, indent=1))
+            {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes,
+             "rust_verified_reset": a.verified_reset, "arms": table}, indent=1))
 
     print("harness", *COLUMNS, sep=" | ", flush=True)
     if not graded(folder, a.no_grader):

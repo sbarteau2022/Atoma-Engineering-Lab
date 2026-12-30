@@ -169,17 +169,29 @@ pub fn desk(instruction: &str) -> Stand {
 
 /// Holds `name` against every other test, in this process or another, until
 /// dropped. A workspace's folder is one for all who work under its name.
-pub fn alone(name: &str) -> std::fs::File {
+pub fn alone(name: &str) -> (std::fs::File, std::fs::File) {
+    // Brigade fixtures clean up every fixed workspace under /tmp/packets.
+    // Share their lock among unit tests and still serialize each agent name.
+    let suite = std::fs::File::create("/tmp/om-ple-brigade.lock").unwrap();
+    suite.lock_shared().unwrap();
     let path = std::env::temp_dir().join(format!("om-ple-stand-{name}.lock"));
     let file = std::fs::File::create(path).unwrap();
     file.lock().unwrap();
-    file
+    (suite, file)
 }
 
 /// A model endpoint that answers its n-th request with the call of the tool
 /// and arguments that `reply` gives, and keeps what it was asked.
 pub fn model(
     stand: &mut Stand,
+    reply: impl Fn(usize, &str) -> (&'static str, String) + Send + 'static,
+) -> Arc<Mutex<Vec<String>>> {
+    model_with_prompt(stand, 100, reply)
+}
+
+pub fn model_with_prompt(
+    stand: &mut Stand,
+    first: u32,
     reply: impl Fn(usize, &str) -> (&'static str, String) + Send + 'static,
 ) -> Arc<Mutex<Vec<String>>> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -209,8 +221,9 @@ pub fn model(
             let mut quoted = Vec::new();
             om_json::write_string(&mut quoted, &arguments);
             let quoted = String::from_utf8(quoted).unwrap();
+            let prompt = if n == 0 { first } else { 100 };
             let text = format!(
-                "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c{n}\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":{quoted}}}}}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":100,\"completion_tokens\":10}}}}\n\ndata: [DONE]\n\n"
+                "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c{n}\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":{quoted}}}}}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":10}}}}\n\ndata: [DONE]\n\n"
             );
             let _ = write!(
                 reader.get_mut(),

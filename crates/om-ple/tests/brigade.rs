@@ -1334,6 +1334,10 @@ fn allocation_restart(adaptive: bool) {
         &[
             ("OM_PLE_SUBAGENTS", "3"),
             ("OM_PLE_ADAPTIVE", if adaptive { "true" } else { "false" }),
+            (
+                "OM_PLE_VERIFIED_RESET",
+                if adaptive { "true" } else { "false" },
+            ),
         ],
         true,
     );
@@ -1344,6 +1348,11 @@ fn allocation_restart(adaptive: bool) {
     let lead = results(last(Who::Lead));
     if adaptive {
         assert!(lead[0].contains("Context pressure detected"));
+        for role in [Who::Lead, Who::Engineer] {
+            let offered = tools(last(role));
+            assert!(offered.contains(&"restate") && offered.contains(&"report_recall"));
+            assert!(!offered.contains(&"recall"));
+        }
     }
     for (at, part) in [
         (1, "used its 4 replies and was stopped"),

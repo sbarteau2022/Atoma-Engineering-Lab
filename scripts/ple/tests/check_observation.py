@@ -11,7 +11,7 @@ import tempfile
 observe = Path(__file__).resolve().parents[1] / "observe.py"
 record, binaries = map(Path, sys.argv[1:])
 results = {}
-for name in ("handed/design.zip","0/times.log","receipts/receipt.json"):
+for name in ("handed/design.zip","0/times.log","receipts/receipt.json","receipts/SITREP.md"):
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "copy"
         shutil.copytree(record,copy)

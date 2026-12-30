@@ -615,7 +615,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             props.extend([
                 param("givens", list(text(128), "A given's name.", 200), false, "The givens of the master report it rests on. One that is not there, or not certified, is refused; so is a brief that repeats a value of the task's instructions that none of these covers."),
                 param("name", text(40), true, "A short name: letters, digits, - and _. A returned package is given out again under its name."),
-                param("needs", list(text(40), "A package's name.", 32), false, "Packages that must be integrated before this one starts."),
+                param("needs", list(text(40), "A package's name.", 32), false, "Packages that must be integrated before this one starts. Include every producer of a copied input. Never schedule a reader alongside its writer."),
                 param("owns", list(text(4096), "A file, or a directory with all it holds.", 64), true, "The only paths it may write. No two packets may share one. Empty for work that only reports."),
                 param("quality_gates", list(text(1024), "One gate.", 32), false, "What those who sign must find true besides the check, for example a tolerance, a drawing standard, a second method that agrees."),
                 param("reads", list(text(4096), "A file or folder.", 64), true, "The inputs it rests on, which must exist. Its workspace holds a copy of the working directory; an input elsewhere is there only if named here."),
@@ -1582,7 +1582,7 @@ impl PleTools {
                 if !said.is_empty() {
                     said.push_str("\n\n");
                 }
-                Ok(said + &self.desk.board.render())
+                Ok(said + &crate::context::live(&self.desk))
             }
             Call::Survey(also) => certify::survey(
                 &self.desk,

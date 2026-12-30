@@ -7,4 +7,5 @@ serve: python3 {src}/serve.py
 env:
   # Solo until context pressure justifies separable work.
   OM_PLE_ADAPTIVE: "true"
+  OM_PLE_VERIFIED_RESET: "true"
   OM_PLE_SUBAGENTS: "3"

@@ -77,6 +77,7 @@ pub struct Settings {
     pub subagents: u32,
     /// Enable context-based delegation. The entry selects this explicitly.
     pub adaptive: bool,
+    pub verified_reset: bool,
     /// Stop launching calls after this many reported task tokens.
     pub token_limit: Option<u32>,
     /// `OM_PLE_BLIND_CHECK`: whether each answer is worked a second time by an
@@ -172,6 +173,7 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            verified_reset: flag("OM_PLE_VERIFIED_RESET")?.unwrap_or(false),
             adaptive: flag("OM_PLE_ADAPTIVE")?.unwrap_or(false),
             token_limit: number("OM_PLE_TASK_TOKENS")?,
             blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),

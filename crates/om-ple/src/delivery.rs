@@ -319,6 +319,7 @@ with zipfile.ZipFile("design.zip") as z:
         assert_eq!(paths, vec![format!("{}/design.zip", lab.app())]);
         lab.change().deliverables = paths;
         lab.change().settings.adaptive = true;
+        lab.change().settings.verified_reset = true;
         lab.change().settings.subagents = 3;
         lab.change().records = out.clone();
         lab.change().board = crate::board::Board::new(out.join("board.jsonl"));

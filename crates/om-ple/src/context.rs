@@ -296,7 +296,13 @@ impl Graph {
                 .collect::<Vec<_>>();
             let signs = !filed.findings.iter().any(Finding::blocks);
             let name = format!("{} on {scope}", seat.word());
-            let text = if signs { "signed" } else { "not signed" };
+            let text = if filed.revoked() {
+                "revoked"
+            } else if signs {
+                "signed"
+            } else {
+                "not signed"
+            };
             self.add(Kind::Signature, &name, text, edges);
             for f in &filed.findings {
                 let name = format!("{scope}/{}", f.id);
@@ -312,7 +318,8 @@ impl Graph {
         let mut seen = BTreeSet::new();
         let mut todo: Vec<usize> = match self.at(Kind::Package, scope) {
             Some(at) => vec![at],
-            None => return (0..self.nodes.len()).collect(),
+            None if scope.is_empty() || scope == RESULT => return (0..self.nodes.len()).collect(),
+            None => return seen,
         };
         while let Some(at) = todo.pop() {
             if !seen.insert(at) {
@@ -383,6 +390,72 @@ impl Graph {
         }
         out
     }
+}
+
+/// The same lead-only view at recovery and close. Rebuild from the board
+/// so certification, returns and integration cannot leave a stale cache.
+pub fn live(desk: &crate::plan::Desk) -> String {
+    let board = &desk.board;
+    let mut out = format!(
+        "# Engineering SITREP\nLead prompt {} tokens, delegation threshold {}, engineering started {}, reported tokens {}.\n",
+        desk.session.lead_prompt(), desk.trigger(), desk.session.engineering(), desk.session.reported()
+    );
+    for path in &desk.deliverables {
+        let _ = writeln!(out, "Deliverable requested: {path}");
+    }
+    match crate::delegate::books_of(desk, LEAD) {
+        Ok(books) => {
+            for (name, book) in books {
+                let _ = writeln!(
+                    out,
+                    "Workbook {name}, {} lines, {} awaiting independent checks.",
+                    book.names().len(),
+                    book.open().len()
+                );
+            }
+        }
+        Err(why) => {
+            let _ = writeln!(out, "Workbook unreadable: {why}");
+        }
+    }
+    let packages = board.packages();
+    if let Some(report) = board.sitrep() {
+        let unassigned: Vec<_> = report
+            .requirements
+            .iter()
+            .filter(|req| {
+                !packages.values().any(|p| {
+                    p.requirements.contains(&req.id)
+                        && !matches!(p.state, State::Returned(_) | State::Unfinished(_))
+                })
+            })
+            .map(|r| r.id.as_str())
+            .collect();
+        if !unassigned.is_empty() {
+            let _ = writeln!(
+                out,
+                "Requirements without an active package (keep local while they fit): {}",
+                unassigned.join(", ")
+            );
+        }
+        for (name, p) in &packages {
+            if let State::Returned(why) = &p.state {
+                let _ = writeln!(out, "Recheck {name}: {}", why.join(", "));
+            }
+        }
+    } else {
+        let _ = writeln!(out, "Task: {}", desk.task.instruction);
+    }
+    out.push_str(&board.render());
+    let graph = Graph::of(board);
+    for signature in graph.nodes.iter().filter(|n| n.kind == Kind::Signature) {
+        let _ = writeln!(out, "{}: {}", signature.name, signature.text);
+    }
+    let links = graph.render(&graph.slice(""), false);
+    if !links.is_empty() {
+        let _ = write!(out, "\n## Dependencies\n{links}");
+    }
+    out
 }
 
 fn section(out: &mut String, title: &str, lines: impl IntoIterator<Item = String>) {
@@ -664,6 +737,7 @@ mod tests {
         ] {
             assert_eq!(text.matches(part).count(), 1, "{part}: {text}");
         }
+        assert!(graph.slice("unknown_worker").is_empty());
         let mine = graph.slice("geometry");
         let seen = graph.render(&mine, false);
         assert!(
