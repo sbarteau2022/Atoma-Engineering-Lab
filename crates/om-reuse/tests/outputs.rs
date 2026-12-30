@@ -623,6 +623,27 @@ fn mem2c_and_mem2p_of_two_sessions() {
         "c20ac11e92871ef4c1fb0a8dcf9dcbd4d7d5db78deff7e3561e7fceb6375a5d5",
         &[],
     );
+    // At the work budget the arms keep files: the same lookups against a
+    // recorded line that agrees with them, with its two arms and its walk cost.
+    let code = l.args[5].clone();
+    let recorded = l.d.file(
+        "recorded.txt",
+        "session s20 held lookups 5 W=5/12 (x) MRU=4/12 (x) BM25=1/12 (x) POP=4/12 (x) \
+         TH=3/12 (x) SP=6/12 (x)\ncost session s20 W 10.5 W_edge_ends 200.5\n",
+    );
+    let shell = [
+        "--shell-root",
+        "/app",
+        "--pin-tree",
+        &code,
+        "--recorded",
+        &recorded,
+    ];
+    pinned(
+        &l.run("mem2p", &shell),
+        "c1377d71fbf0a738d17a3c0453e93247722adb2416ca9b2ac8b58e3886142ca9",
+        &[],
+    );
 }
 
 #[test]
@@ -654,6 +675,17 @@ fn mem2d_of_two_sessions() {
         String::from_utf8_lossy(&o.stderr),
     );
     assert!(out.contains("budget_used 32768\n"), "{out}");
+    // All of it but the line that names the folders of this run.
+    let kept: String = out
+        .lines()
+        .filter(|l| !l.starts_with("code_commit "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    pinned(
+        &kept,
+        "a57a078fba21127aa6be9873e7844052829b043956732a4acb1f9baafa82496c",
+        &[],
+    );
     let timed: Vec<&str> = said
         .lines()
         .filter(|l| l.starts_with("timing TH "))
