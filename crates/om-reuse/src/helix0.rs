@@ -646,14 +646,14 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     let held = |k: &usize| sessions[*k].split == Split::Held;
     let mut pooled = Tally::default();
     let mut lookups_by_cell = [0u64; CELLS];
-    let (mut held_lookups, mut held_without) = (0u64, 0u64);
+    let held_lookups = all.iter().filter(|l| held(&l.0)).count();
+    let mut held_without = 0u64;
     for (k, p) in per.iter().filter(|(k, _)| held(k)) {
         pooled.add(&p.tally);
         for (sum, n) in lookups_by_cell.iter_mut().zip(p.by_cell) {
             *sum += n;
         }
         held_without += p.without_cell;
-        held_lookups += all.iter().filter(|l| l.0 == *k).count() as u64;
     }
     let _ = writeln!(
         out,
@@ -1431,5 +1431,11 @@ mod tests {
         assert_eq!((none.kept, none.exclusive_cell), ([0; 3], [1; 3]));
         // Another session has no lookups here.
         assert_eq!(of_session(&corpus(20), &all, 0), OfSession::default());
+    }
+
+    #[test]
+    fn basis_points_of_nothing_are_nothing() {
+        assert_eq!(bp(3.0, 4.0), 7_500.0);
+        assert_eq!(bp(3.0, 0.0), 0.0);
     }
 }
