@@ -506,6 +506,8 @@ const USAGE: &str =
                   reference one unless --engine mlx is given. The run must
                   have been made on this machine with this engine build: what
                   it was attached as is computed again and must be equal.
+                  Lane R reports recall_pass and recall_source rows for
+                  verified drafts, including leave-one-stream-out evidence.
                   --unclosed, in place of --manifest-digest: a run that did
                   not close (no manifest.bin: it stopped on a fault or was
                   killed) is checked up to its last whole checkpoint; prints
@@ -3502,6 +3504,25 @@ fn verify(
                 v.served.depth,
                 v.served.no_ahead.map_or("none", |n| n.name())
             );
+            if let Some(audit) = &v.recall_audit {
+                println!(
+                    "  recall_audit store={} streams={}",
+                    audit.store,
+                    audit.streams.len()
+                );
+                for pass in &audit.passes {
+                    let without = pass
+                        .without
+                        .map_or_else(|| "none".to_owned(), |(id, n)| format!("{id}/{n}"));
+                    println!("  recall_pass seq={} prefix={} stream={} drafted={} accepted={} without_stream_matches={without}",
+                        pass.seq,pass.prefix_len,pass.stream,pass.drafted,pass.accepted);
+                }
+                for (stream, r) in audit.ranked() {
+                    println!("  recall_source stream={stream} atom={} passes={} drafted={} accepted={} mean_q31={} helped={} hurt={} tied={} alone={}",
+                        r.atom.map_or_else(|| "unnamed".to_owned(), |id| id.to_string()),
+                        r.belief.steps(), r.drafted, r.accepted, r.belief.mean().0, r.helped,r.hurt,r.tied,r.alone);
+                }
+            }
             match engine {
                 EngineName::Reference => println!("  {REFERENCE_LABEL}; the replay ran on a fresh reference executor and says nothing about any model"),
                 EngineName::Mlx => println!("  the replay ran every plan again on a fresh MLX engine over {}", model.display()),

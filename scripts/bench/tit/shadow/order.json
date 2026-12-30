@@ -1,0 +1,38 @@
+{
+  "4": {
+    "orders": 720,
+    "means": {
+      "golden": 6.467795138888889,
+      "hash": 6.13828125,
+      "vdc-scrambled": 6.559114583333334,
+      "sqrt2": 5.975347222222222,
+      "every-m": 6.530208333333333
+    },
+    "golden_strict_best": 253,
+    "golden_beats_hash": 549
+  },
+  "8": {
+    "orders": 720,
+    "means": {
+      "golden": 4.030989583333334,
+      "hash": 3.612065972222222,
+      "vdc-scrambled": 4.109895833333334,
+      "sqrt2": 3.53359375,
+      "every-m": 4.119791666666667
+    },
+    "golden_strict_best": 207,
+    "golden_beats_hash": 613
+  },
+  "16": {
+    "orders": 720,
+    "means": {
+      "golden": 2.1440104166666667,
+      "hash": 2.0986979166666666,
+      "vdc-scrambled": 2.19453125,
+      "sqrt2": 1.99921875,
+      "every-m": 2.22578125
+    },
+    "golden_strict_best": 107,
+    "golden_beats_hash": 391
+  }
+}

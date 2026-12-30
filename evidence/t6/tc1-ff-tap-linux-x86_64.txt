@@ -1,0 +1,31 @@
+# TC-1 feed-forward tap check, packet TC-1 (ONE_MIND.md 3.7.15)
+# command: cargo test --release -p om-core --features mlx --test mlx_real_model ff_tap -- --nocapture
+# host: Linux 6.18.44-fc-v5796 x86_64, MLX 0.32.5 CPU, commit base de426e2 + this change
+# own = ||block_f64(h) - tapped|| / ||tapped||, block from the checkpoint's stored matrices; control = next layer's block on the same h
+# bounds set before the first run: own <= 1/32, control >= 0.5
+weights digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+layer  0  own 0.004692  next-layer control 1.2778
+layer  1  own 0.004164  next-layer control 1.1213
+layer  2  own 0.004164  next-layer control 1.4224
+layer  3  own 0.003895  next-layer control 1.1332
+layer  4  own 0.004609  next-layer control 1.0637
+layer  5  own 0.003998  next-layer control 1.3836
+layer  6  own 0.003609  next-layer control 1.0847
+layer  7  own 0.003939  next-layer control 1.1902
+layer  8  own 0.004150  next-layer control 1.2766
+layer  9  own 0.004589  next-layer control 1.2329
+layer 10  own 0.004250  next-layer control 1.4429
+layer 11  own 0.003915  next-layer control 1.1743
+layer 12  own 0.004441  next-layer control 1.4319
+layer 13  own 0.004536  next-layer control 1.8546
+layer 14  own 0.004627  next-layer control 1.3082
+layer 15  own 0.004490  next-layer control 1.2096
+layer 16  own 0.004650  next-layer control 1.2449
+layer 17  own 0.004065  next-layer control 1.3977
+layer 18  own 0.003939  next-layer control 1.4632
+layer 19  own 0.004530  next-layer control 1.5117
+layer 20  own 0.004224  next-layer control 1.5431
+layer 21  own 0.003715  next-layer control 1.5547
+layer 22  own 0.004245  next-layer control 2.6880
+layer 23  own 0.002657  next-layer control 0.9952
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 46.10s

@@ -46,6 +46,13 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
         .collect();
     let _ = probe.shutdown().await;
     let plain_store = Arc::new(Store::build(CARD_PARAMS, &sessions).unwrap());
+    // A more recent copy is wrong on the second reply token. Its first
+    // token matches, so it wins the first lookup even after prefill.
+    let mut rivals = sessions.clone();
+    let mut wrong = sessions[0].clone();
+    wrong[reqs[0].0.len() + 1] ^= 1;
+    rivals.push(wrong);
+    let competing = Arc::new(Store::build(CARD_PARAMS, &rivals).unwrap());
     let plain_other = Arc::new(Store::build(CARD_PARAMS, &sessions[..2]).unwrap());
     // Rule scope needs a byte table. The reference executor has no tokenizer:
     // a Rust-shaped table over its ids stands in for one (test data).
@@ -54,7 +61,9 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
     ];
     let ids = 1 + *sessions.iter().flatten().max().unwrap() as usize;
     let table = || Pieces::from_fn(ids, |id| Some(PIECES[id as usize % PIECES.len()])).unwrap();
-    let scoped_store = Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions, table()).unwrap());
+    let names: Vec<_> = (0..sessions.len()).map(|i| [i as u8 + 1; 32]).collect();
+    let scoped_store =
+        Arc::new(Store::build_named(CARD_PARAMS, &sessions, table(), names.clone()).unwrap());
     let scoped_other =
         Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions[..2], table()).unwrap());
     let prices = [(3, 216), (1, 163)].map(|(length, hundredths)| Price { length, hundredths });
@@ -67,6 +76,8 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
     ] {
         let (store, other) = if rule == Rule::Scope {
             (&scoped_store, &scoped_other)
+        } else if rule == Rule::Recent {
+            (&competing, &plain_other)
         } else {
             (&plain_store, &plain_other)
         };
@@ -170,6 +181,50 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
         };
         let v = verify(&dir.0, rec.digest, &served).unwrap();
         assert!(v.plans_rerun > 0);
+        let audit = v.recall_audit.as_ref().unwrap();
+        assert_eq!(audit.store.0, store.digest());
+        assert_eq!(audit.passes.len(), admitted);
+        for pass in &audit.passes {
+            if let Some((alternative, matched)) = pass.without {
+                assert_ne!(pass.stream, alternative);
+                assert!(matched <= pass.drafted.min(pass.accepted + 1));
+            }
+        }
+        if rule != Rule::Scope {
+            let sources = atom_store::sources(&rec.dir, store, rule, &replies).unwrap();
+            for (p, s) in audit.passes.iter().zip(sources) {
+                assert_eq!(
+                    (p.seq, p.prefix_len, p.drafted),
+                    (s.seq, s.prefix_len, s.drafted)
+                );
+                assert_eq!(Some(p.stream), store.stream_of(s.from));
+            }
+        }
+        if rule == Rule::Recent {
+            assert!(
+                audit
+                    .passes
+                    .iter()
+                    .any(|p| p.stream == sessions.len() as u32
+                        && matches!(p.without,Some((0,n)) if n>p.accepted)),
+                "{audit:?}"
+            );
+            assert!(audit.streams[&(sessions.len() as u32)].hurt > 0);
+        }
+        let rows = audit.ranked();
+        assert_eq!(
+            rows.iter().map(|(_, r)| r.belief.steps()).sum::<u64>(),
+            passes
+        );
+        assert_eq!(rows.iter().map(|(_, r)| r.accepted).sum::<u64>(), accepted);
+        for (stream, r) in rows {
+            assert!((stream as usize) < store.streams());
+            assert_eq!(
+                r.atom.map(|a| a.0),
+                (rule == Rule::Scope).then(|| names[stream as usize])
+            );
+            assert_eq!(r.belief.steps(), r.helped + r.hurt + r.tied + r.alone);
+        }
         assert!(
             verify(&dir.0, rec.digest, &spec).is_err(),
             "{rule:?}: no lane"

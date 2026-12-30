@@ -1,0 +1,77 @@
+{
+  "golden/4": {
+    "mean_probes": 87.4375,
+    "mean_detected": 6.90625,
+    "worst_detected": 4
+  },
+  "hash/4": {
+    "mean_probes": 87.96875,
+    "mean_detected": 6.0,
+    "worst_detected": 3
+  },
+  "vdc-scrambled/4": {
+    "mean_probes": 87.625,
+    "mean_detected": 4.90625,
+    "worst_detected": 4
+  },
+  "sqrt2/4": {
+    "mean_probes": 87.53125,
+    "mean_detected": 5.59375,
+    "worst_detected": 4
+  },
+  "every-m/4": {
+    "mean_probes": 87.46875,
+    "mean_detected": 5.09375,
+    "worst_detected": 4
+  },
+  "golden/8": {
+    "mean_probes": 43.71875,
+    "mean_detected": 4.1875,
+    "worst_detected": 1
+  },
+  "hash/8": {
+    "mean_probes": 43.3125,
+    "mean_detected": 3.375,
+    "worst_detected": 0
+  },
+  "vdc-scrambled/8": {
+    "mean_probes": 43.78125,
+    "mean_detected": 3.5625,
+    "worst_detected": 2
+  },
+  "sqrt2/8": {
+    "mean_probes": 43.625,
+    "mean_detected": 3.40625,
+    "worst_detected": 1
+  },
+  "every-m/8": {
+    "mean_probes": 43.75,
+    "mean_detected": 3.875,
+    "worst_detected": 2
+  },
+  "golden/16": {
+    "mean_probes": 21.84375,
+    "mean_detected": 2.3125,
+    "worst_detected": 1
+  },
+  "hash/16": {
+    "mean_probes": 22.78125,
+    "mean_detected": 1.9375,
+    "worst_detected": 0
+  },
+  "vdc-scrambled/16": {
+    "mean_probes": 21.90625,
+    "mean_detected": 1.8125,
+    "worst_detected": 0
+  },
+  "sqrt2/16": {
+    "mean_probes": 21.78125,
+    "mean_detected": 1.96875,
+    "worst_detected": 0
+  },
+  "every-m/16": {
+    "mean_probes": 21.875,
+    "mean_detected": 2.0625,
+    "worst_detected": 0
+  }
+}

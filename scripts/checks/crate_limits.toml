@@ -34,8 +34,10 @@ dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 # (keys.rs), the reference defaults this reader refuses to guess (family.rs) and the checks of what a file is before it is
 # read. The crate's five parts read one format each and share the refusals: no split (ONE_MIND 3.3.2, item 5).
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+4 lines, 5701); no code or dependent added.
+# Packet TC-1 (ONE_MIND.md 3.7.15), 2026-12-29: affine.rs, the exact f64 reader of a stored MLX affine matrix that the
+# feed-forward tap is checked against (+179 lines, 5929); no dependent added.
 [om-discover]
-src_lines = 5750
+src_lines = 6050
 dependents = ["om-core", "om-drive", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
 
 [om-engine-ir]
@@ -214,7 +216,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 19700 -> 20000 where the two met, 2026-12-29. The count is 19,931.
 # Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 20000 -> 20500 for the recorder and the writer proving a step by
 # what it added and a request by the whole. The count is 20,214.
-src_lines = 20500
+# 20500 -> 20600 for the verified lane R deletion audit and tests (§8.4.52). Measured 20521.
+src_lines = 20600
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -296,9 +299,11 @@ dependents = ["om-harness-model", "om-hosted", "om-reuse", "om-task"]
 # put to the owner in ONE_MIND 8.4.40. No dependent was added.
 # 10400 -> 10500, packet POOLS, 2026-12-26: a read also says what stands behind its offer (`read_freq`, 35 lines). The count
 # is 10,429. No dependent was added.
+# + om-core, packet TC-1, 2026-12-29: a dev-dependency only (the real-model tap check recomputes each gated block
+# with om_torus::ff_read).
 [om-torus]
 src_lines = 10500
-dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
+dependents = ["om-core", "om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small
 # vocabulary for the server's text edge).

@@ -17,6 +17,7 @@
 //! read as absent because its type is wrong, and nothing the checkpoint does
 //! not state is filled in without the description saying so.
 
+pub mod affine;
 mod cfg;
 mod checkpoint;
 mod describe;
