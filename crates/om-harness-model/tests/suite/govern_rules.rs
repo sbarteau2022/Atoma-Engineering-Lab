@@ -18,6 +18,7 @@ fn a_block_needs_its_rule_line_and_holds_at_most_64_rows() {
         ("|a-b|---|---|", 1, Some("has no `|---|---|---|` line")),
         ("|:::|---|---|", 1, Some("has no `|---|---|---|` line")),
         ("|---||---|", 1, Some("has no `|---|---|---|` line")),
+        ("|---|---|", 1, Some("has no `|---|---|---|` line")),
     ] {
         let said = parse_governed_block(&block(rule, rows)).map(|g| g.predictions.len());
         match why {
@@ -83,4 +84,10 @@ fn a_review_names_each_finding_once() {
         said.as_ref().is_err_and(|e| e.contains("listed twice")),
         "{said:?}"
     );
+}
+
+#[test]
+fn a_govern_command_that_is_not_one_is_a_usage_error() {
+    let o = super::common::om_loop_args(&["govern", "nothing"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
 }

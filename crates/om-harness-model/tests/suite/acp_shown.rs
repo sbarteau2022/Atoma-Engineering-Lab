@@ -4,7 +4,7 @@
 //!
 //! Provenance: written in this repository (2026-12-30).
 
-use super::acp_edge::{call, open_session, prompt, updates, Editor};
+use super::acp_edge::{call, open_session, prompt, set_mode, updates, Editor};
 use super::common::*;
 use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind};
 use om_harness_model::acp::{control_files, next_step, MAX_LINE_BYTES, MAX_SHOWN_OUTPUT};
@@ -207,4 +207,30 @@ fn a_session_takes_no_unjailed_option_and_no_task_file() {
             "{more:?}: {said}"
         );
     }
+}
+
+/// A `cwd` that is not a folder is refused; the blocks of a prompt reach the
+/// model as separate paragraphs; and an editor that goes away while asked
+/// for a permission does not leave the agent waiting.
+#[test]
+fn a_session_refuses_a_file_joins_its_blocks_and_ends_with_its_editor() {
+    let fixtures = [&call("c", "shell", json!({"script": "true"}))[..]];
+    let (dir, peer, mut editor, session) = session("acp-ends", &fixtures, &[]);
+    set_mode(&mut editor, 4, &session, "ask");
+    let file = dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    editor.send(json!({"jsonrpc":"2.0","id":5,"method":"session/new",
+        "params":{"cwd": file, "mcpServers": []}}));
+    let (answer, _) = editor.until(5, None);
+    let why = answer["error"]["message"].as_str().unwrap();
+    assert!(why.contains("is not a directory"), "{answer}");
+    editor.send(
+        json!({"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{
+        "sessionId": session,
+        "prompt": [{"type":"text","text":"First."}, {"type":"text","text":"Second."}]}}),
+    );
+    while editor.next()["method"] != "session/request_permission" {}
+    let asked = String::from_utf8_lossy(&peer.request(1)).into_owned();
+    assert!(asked.contains("\"First.\\n\\nSecond.\""), "{asked}");
+    editor.close();
 }
