@@ -1,0 +1,32 @@
+Night review 2026-12-30, PR 337 (CLAUDE-1: serve claude-haiku-5-5 as the cheap second model)
+
+Merged up to main: 1430a7d1dbf506ef1a6527faa5426b571b326ff65a25dd3e58653f841142782a (merge commit 38dc888b80e99c9198378bed3b0864b9d7789874837606081acd95953179117f, no conflicts).
+
+Checks run in session at 38dc888b80e99c9198378bed3b0864b9d7789874837606081acd95953179117f (scoped: the PR changes one YAML file and one adjustment-log row):
+- python3 -m unittest scripts/ple/tests/test_bench.py: Ran 14 tests, OK
+- python3 -I -B scripts/docs/fold_log.py --check-pr origin/main: OK
+- python3 -I -B scripts/docs/check_readme.py: "edge table OK", "README OK"
+- python3 -I -B scripts/ci/tests/test_scope.py: OK
+No Rust crate changed, so no cargo step is in scope.
+
+Claims checked:
+- The Haiku prices in the header. Read from https://platform.claude.com/docs/en/about-claude/pricing
+  on 2026-12-30: Claude Haiku 5.5 for prompts over 100,000 tokens, 5m cache write 0.625,
+  cache hit 0.05, output 2.50 dollars a million tokens; up to 100,000 tokens 0.125, 0.01, 0.50,
+  exactly a fifth. The comment's "0.625,0.05,2.5", "over 100,000 tokens" and "a fifth of it
+  below" hold, and using the higher tier errs high as it says.
+- "the proxy-file tests cover the new line": mutants below.
+
+Mutants planted in scratch copies of scripts/ple/claude_proxy.yaml, one at a time, each run
+against scripts/ple/tests/test_bench.py:
+1. Haiku line routed to anthropic/claude-haiku-4-5 (name and model differ): caught (FAILED, failures=1)
+2. Haiku line prefix_mismatch_behavior: drop_block -> error: caught (FAILED, failures=1)
+3. Haiku line api_key os.environ/ANTHROPIC_API_KEY -> a literal key: caught (FAILED, failures=1)
+3 planted, 3 caught.
+
+Findings: none. Not shown, as the PR says: no model has run through the file, so whether
+Haiku takes drop_block is open until the first practice request.
+
+Scoped CI: the run on the pushed head of this file (see the PR's checks).
+
+CERTIFIED: PR 337 at 38dc888b80e99c9198378bed3b0864b9d7789874837606081acd95953179117f
