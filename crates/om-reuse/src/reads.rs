@@ -526,7 +526,7 @@ pub fn load_session_tracked(
 
 #[cfg(test)]
 mod tests {
-    use super::{read_path, shell_paths, ShellReads};
+    use super::{add_line, appends, content_text, read_path, shell_paths, ShellReads};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::path::Path;
