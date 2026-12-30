@@ -28,6 +28,10 @@
 # The prices in the command are Claude Sonnet's on 2026-12-28, dollars a
 # million tokens: 2.50 to write the cache (input read new costs 2.00, so the
 # sum errs high), 0.10 to read it, 10 for output. Claude Opus costs twice that.
+# Claude Haiku 5.5, the cheap second model: `--usd-per-million 0.625,0.05,2.5`.
+# That is its price for a prompt over 100,000 tokens (a fifth of it below), so
+# the sum errs high. No run has confirmed that Haiku takes `drop_block`: the
+# practice task shows it on its first request.
 #
 # Provenance: written in this repository (packet CLAUDE-1, 2026-12-28), after
 # the layout of kit/model_proxy/config.yaml in google-research/ple (Apache-2.0).
@@ -37,6 +41,7 @@ model_list:
   - {model_name: claude-sonnet-5-6, litellm_params: {model: anthropic/claude-sonnet-5-6, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
   - {model_name: claude-opus-5-5, litellm_params: {model: anthropic/claude-opus-5-5, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
   - {model_name: claude-opus-5-6, litellm_params: {model: anthropic/claude-opus-5-6, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
+  - {model_name: claude-haiku-5-5, litellm_params: {model: anthropic/claude-haiku-5-5, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
 
 litellm_settings:
   drop_params: true
