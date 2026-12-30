@@ -135,6 +135,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
             findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
             let (broken, unknown) = formats(session, &present);
             findings.extend(broken);
+            let (bad, skipped) = crate::delivery::review(desk, session, &present, false);
+            findings.extend(bad);
+            findings.extend(
+                skipped
+                    .into_iter()
+                    .map(|why| format!("Inspection incomplete: {why}")),
+            );
             findings.extend(
                 unknown
                     .into_iter()
@@ -184,7 +191,7 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
                 .map(|s| format!("Open decision: {s}")),
         );
     }
-    let mut text = format!("{} tracked paths, {} findings. File checks cover sizes, JSON syntax and PDF/ZIP markers only. Verify contents and hard constraints independently.", files.len(), findings.len());
+    let mut text = format!("{} tracked paths, {} findings. Checks include ZIP member integrity, directory inventories and selected syntax checks. Verify contents and hard constraints independently.", files.len(), findings.len());
     for finding in findings.iter().take(24) {
         text.push_str("\n- ");
         text.extend(finding.chars().take(400));
@@ -335,6 +342,28 @@ impl FinishGate {
     fn lead(&mut self) -> Option<String> {
         let desk = self.desk.clone();
         let asked = desk.standing();
+        let (issues, skipped) = crate::delivery::review(&desk, &desk.session, &asked, true);
+        for note in skipped {
+            if self.told.insert(note.clone()) {
+                desk.session
+                    .log(&format!("om-ple: inspection incomplete: {note}"));
+            }
+        }
+        if !issues.is_empty() {
+            let mut why = issues.join("; ");
+            // Retain the document reader's member-level diagnosis alongside
+            // the structural failure or recovery notice.
+            let (unopened, _) = self.unopened(&desk, &asked);
+            if !unopened.is_empty() {
+                why.push_str(&format!(" The reader cannot open {}", unopened.join("; ")));
+            }
+            if self.may("contents", REFUSALS) {
+                return Some(format!(
+                    "Check the delivered contents before finishing: {why}"
+                ));
+            }
+            self.waive(&format!("with unresolved delivery findings: {why}"));
+        }
         match missing(&desk.session, &asked) {
             Err(e) => self.waive(&format!("with the deliverables unchecked: {e}")),
             Ok(missing) if missing.is_empty() => {
@@ -397,7 +426,7 @@ impl FinishGate {
                 self.waive(&format!("with {missing} missing or empty"));
             }
         }
-        if desk.settings.subagents > 0 {
+        if desk.brigade() {
             for (reason, least, rule) in [
                 ("team", Duration::ZERO, unwaited as Rule),
                 ("report", LEAST_LEFT, unreported),
@@ -529,6 +558,10 @@ impl FinishGate {
                         unfit.join("; ")
                     ));
                 }
+                let issues = crate::delivery::package(&desk, packet);
+                if !issues.is_empty() {
+                    return Err(format!("Check package contents: {}", issues.join("; ")));
+                }
                 let sums = workspace::sums(&desk.session, &packet.root, &packet.owns)?;
                 let (_, stale) = spreadsheets(&desk, &sums)?;
                 if !stale.is_empty() {
@@ -555,7 +588,9 @@ impl FinishGate {
                 let unfit = workspace::unfit(&desk.session, packet)?;
                 let placed: Vec<String> = packet.owns.iter().map(|p| packet.place(p)).collect();
                 let broken = if unfit.is_empty() {
-                    formats(&desk.session, &placed).0
+                    let mut issues = formats(&desk.session, &placed).0;
+                    issues.extend(crate::delivery::package(&desk, packet));
+                    issues
                 } else {
                     unfit
                 };
@@ -815,7 +850,7 @@ mod tests {
             .lead()
             .unwrap();
         assert!(
-            why.contains("cannot open") && why.contains("pack.zip"),
+            why.contains("restored prior archive") && why.contains("pack.zip"),
             "{why}"
         );
     }

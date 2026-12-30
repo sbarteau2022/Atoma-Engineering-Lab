@@ -833,7 +833,14 @@ mod tests {
         ran(&stand, &packet, "false", None);
         count("(1 failed, 0 of them out of time)");
         // A few seconds of the minute are left: the reason asked with is not why.
-        meter.program(Duration::from_secs(56), How::Passed, "");
+        // Both commands above have already used real time, especially on busy CI.
+        let remaining = meter.seconds(60).unwrap();
+        meter.program(
+            Duration::from_secs(remaining.saturating_sub(2)),
+            How::Passed,
+            "",
+        );
+        assert_eq!(meter.seconds(30), Some(2));
         let got = ran(&stand, &packet, "sleep 9", Some((30, ": because X")));
         assert!(
             got.said.starts_with("It was stopped after "),

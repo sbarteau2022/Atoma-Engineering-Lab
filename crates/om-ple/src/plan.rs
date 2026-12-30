@@ -30,8 +30,8 @@ use om_harness::agent::BusPort;
 use om_harness::ir::harness::{Capability, CapabilitySet};
 use om_harness::ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CoordPolicy, FinishVerifier, LoopBudget, LoopOutcome, LoopPlan,
-    LoopPlanParts, LoopTexts, OnSilence, ParamDecl, ParamType, RetryPolicy, RunPolicy, Sampling,
-    TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    LoopPlanParts, LoopTexts, OnSilence, ParamDecl, ParamType, ResetPolicy, RetryPolicy, RunPolicy,
+    Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_harness::{
     run_loop_ports, sha256, DirStore, Engine, EnginePort, Executor, LoopLog, LoopPorts, ModelPort,
@@ -67,10 +67,10 @@ How to work:
 5. Before you end, open each deliverable again as its reader would: it exists, it parses, it is complete, its numbers agree with each other and with the inputs, and it meets each criterion of the task. Fix what does not.
 
 Long commands: give bash a timeout, or start them in the background with their output in a file. \
-Long tasks: older messages may be archived, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
+Long tasks: older messages may leave context, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
-Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
@@ -167,7 +167,9 @@ Call finish on its own. Its summary is your report, under 700 words: for each re
 /// The system prompt of an agent.
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
-        let lead = if desk.settings.subagents > 0 {
+        let lead = if desk.settings.adaptive && desk.settings.subagents > 0 {
+            "\nWork solo. Use survey, calc, source files and preflight yourself. Team tools are locked until the harness reports context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
+        } else if desk.settings.subagents > 0 {
             LEAD
         } else {
             ""
@@ -359,7 +361,42 @@ fn plan(
         .clamp(1_000, 86_400_000);
     let child = packet.is_some();
     tools.insert(0, finish_tool(child));
-    tools.push(recall_tool());
+    let mut system = system;
+    if settings.verified_reset {
+        system.push_str("\nAfter a context reset call restate alone first. Copy the goal digest and read back every gate and attempt from the harness report. After acceptance recover current evidence before editing. ");
+        system.push_str(if child {
+            "Read your scoped /SITREP.md."
+        } else if settings.subagents > 0 {
+            "Call sitrep with no arguments for the live board."
+        } else {
+            "Check your notes and run preflight."
+        });
+        let str_param =
+            |key: &str, max_bytes, desc: &str| param(key, ParamType::Str { max_bytes }, desc);
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"restate".to_vec(),
+                description: b"Read back the situation report after a reset. It must be your first call after one; anything else is refused until it matches the report.".to_vec(),
+                params: vec![
+                    str_param("attempts", 65536, "Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; none if there is none."),
+                    str_param("gates", 65536, "Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; none if there is none."),
+                    str_param("goal", 65536, "The goal: its text as the report gives it, or sha256=<hex> of it."),
+                    str_param("next_step", 65536, "What you will do next. Kept, not checked."),
+                ],
+            },
+            target: ToolTarget::Restate,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"report_recall".to_vec(),
+                description: b"Read back a section the situation report cut, exactly, from the stored facts. Give the cut as the report prints it.".to_vec(),
+                params: vec![str_param("cut", 256, "The cut, as sitrep=<hex> <section>[<first>..=<last>].")],
+            },
+            target: ToolTarget::ReportRecall,
+        });
+    } else {
+        tools.push(recall_tool());
+    }
     if child {
         tools.push(propose_tool());
     }
@@ -379,7 +416,7 @@ fn plan(
         budget: LoopBudget {
             max_turns: MAX_TURNS,
             max_tool_calls: MAX_TOOL_CALLS,
-            tokens: TokenCeiling::Unlimited,
+            tokens: settings.token_limit.map_or(TokenCeiling::Unlimited, |n|TokenCeiling::Limit(u64::from(n))),
             wall_millis,
             warn_remaining_millis: (wall_millis / 5).min(600_000),
             summary_max_tokens: 8192.min(max_output_tokens),
@@ -399,7 +436,7 @@ fn plan(
         notices: Vec::new(),
         result_clip_bytes: 30_000,
         capabilities,
-        archive: Some(ArchivePolicy {
+        archive: (!settings.verified_reset).then_some(ArchivePolicy {
             trigger_permille: 800,
             keep_recent_turns: 10,
             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
@@ -408,6 +445,12 @@ fn plan(
             name: FINISH_GATE.to_vec(),
         }),
         policy: RunPolicy {
+            lean_reset: settings.verified_reset,
+            reset: settings.verified_reset.then_some(ResetPolicy {
+                trigger_permille: 800,
+                budget_permille: 100,
+                readback_limit: 3,
+            }),
             hooks: true,
             prefix_stable: true,
             attempts: child.then_some(AttemptPolicy { stall_limit: 2 }),
@@ -444,6 +487,7 @@ pub struct Desk {
     /// opened, as files: inputs, or a form the task wants filled in. Which,
     /// the words do not say; the finish gate looks at one the run has written.
     pub templates: Vec<String>,
+    pub copies: crate::delivery::Copies,
     /// The working directory as the task was given.
     pub opening: workspace::Opening,
     /// Runs opened so far.
@@ -582,6 +626,13 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
             Vec::new()
         }
     };
+    if desk.settings.adaptive {
+        desk.session.log(&format!(
+            "om-ple: solo start, engineer cap={}, context trigger={} prompt tokens",
+            desk.settings.subagents,
+            desk.trigger()
+        ));
+    }
     let workdir = crate::packet::absolute(&desk.task.workdir, "");
     desk.opening = match workspace::Opening::read(&desk.session, &workdir) {
         Ok(opening) => opening,
@@ -602,7 +653,7 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
     // receipts: half of what the summary leaves.
     let mut closing = desk.session.clone();
     closing.deadline = Some(start + limit.saturating_sub(CLOSING.min(limit / 20) / 2));
-    let answer = run_agent(&desk, None, limit.saturating_sub(start.elapsed()), None).and_then(|ended| {
+    let mut answer = run_agent(&desk, None, limit.saturating_sub(start.elapsed()), None).and_then(|ended| {
         if ended.summary.is_empty() {
             return Err(format!(
                 "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
@@ -617,6 +668,16 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         Ok(receipts::with_results(&ended.summary, &books) + &second::closing(&desk, &closing))
     });
     crate::team::end(&desk);
+    // A task may hit a model or time limit without ever calling finish.
+    if !desk.copies.is_empty() {
+        let (issues, unknown) = crate::delivery::review(&desk, &closing, &desk.deliverables, true);
+        for reason in issues.into_iter().chain(unknown) {
+            closing.log(&format!("om-ple: closing delivery review: {reason}"));
+            if let Ok(summary) = &mut answer {
+                summary.push_str(&format!("\nClosing delivery review: {reason}"));
+            }
+        }
+    }
     if let Ok(answer) = &answer {
         // What goes out if the time ends while the receipts are compiled.
         desk.session.last_words(answer);
@@ -743,6 +804,9 @@ pub fn run_agent(
         work_ends: started + work,
         cutoff,
     };
+    if packet.is_some_and(|p| p.role == Role::Engineer) {
+        desk.session.start_engineering();
+    }
     let run = desk.runs.fetch_add(1, Ordering::Relaxed);
     let record = desk.records.join(run.to_string());
     let mut store = DirStore::open(record.join("store")).map_err(|e| e.to_string())?;
@@ -813,6 +877,33 @@ pub fn run_agent(
     })
 }
 
+impl Desk {
+    /// Keep one reply in reserve and leave room for briefing and integration.
+    pub fn trigger(&self) -> u64 {
+        let window = self.settings.window;
+        let reserve = self.settings.max_output.min(window / 2);
+        (3 * u64::from(window - reserve)).div_ceil(4)
+    }
+
+    pub fn brigade(&self) -> bool {
+        self.settings.subagents > 0 && (!self.settings.adaptive || self.session.engineering())
+    }
+
+    pub fn can_expand(&self, left: Duration) -> bool {
+        self.settings.subagents > 0
+            && left >= Duration::from_secs(600)
+            && self.session.lead_prompt() >= self.trigger()
+            && self
+                .settings
+                .token_limit
+                .is_none_or(|cap| self.session.reported() < u64::from(cap))
+    }
+}
+
+pub(crate) fn expansion_notice() -> &'static str {
+    "\nContext pressure detected. Stay solo if you can finish in this context. For substantial independent work, file sitrep with requirements, source-backed givens and checks. Certify givens, then delegate only the remaining separable packages, each with distinct ownership, inputs and a failing-on-error check. Keep completed solo files. Use team for stalled work, integrate certified outputs, and call sign_off for the whole result before finishing."
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -863,5 +954,92 @@ mod tests {
         let first = stand.desk.settings.first_user;
         assert_eq!(stand.desk.uid(), Some(first + 1));
         assert_eq!(stand.desk.uid(), Some(first + 2));
+    }
+
+    #[test]
+    fn routing_uses_current_lead_context_and_holds_after_an_engineer_starts() {
+        let mut lab = stand::desk("Write `design.zip`.");
+        let settings = &mut lab.change().settings;
+        settings.adaptive = true;
+        settings.subagents = 3;
+        settings.window = 100_000;
+        settings.max_output = 20_000;
+        let d = &lab.desk;
+        let time = Duration::from_secs(1200);
+        assert!(!system(d, None).contains(LEAD));
+        for _ in 0..5 {
+            d.session.usage("test", 59_999, 1000, 0);
+        }
+        d.session.for_child("reader").usage("test", 90_000, 0, 0);
+        assert!(!d.can_expand(time));
+        d.session.usage("test", 60_000, 0, 0);
+        assert!(d.can_expand(time));
+        assert!(!d.can_expand(Duration::from_secs(599)));
+        assert!(!d.brigade());
+        d.session.usage("test", 1_000, 0, 0);
+        assert!(!d.can_expand(time));
+        d.session.start_engineering();
+        assert!(d.brigade());
+    }
+
+    #[test]
+    fn verified_reset_requires_readback_before_recovering_live_state() {
+        let mut lab = stand::desk("Check the answer.");
+        let settings = &mut lab.change().settings;
+        settings.verified_reset = true;
+        settings.window = 100_000;
+        settings.max_output = 4000;
+        settings.subagents = 3;
+        settings.adaptive = true;
+        lab.report(r#"{"objective":"Check beam","open":["no givens"],"environment":"site","requirements":[{"id":"R1","text":"load","check":"recompute"}]}"#);
+        let calls = stand::model_with_prompt(&mut lab, 82000, |n, body| match n {
+            0 => ("preflight", "{}".into()),
+            1 | 2 | 7.. => {
+                let digest = body
+                    .split("== goal (")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split(',')
+                    .next()
+                    .unwrap_or("");
+                let goal = if n != 2 { "wrong" } else { digest };
+                (
+                    "restate",
+                    format!(
+                        r#"{{"goal":"{goal}","gates":"none","attempts":"none","next_step":"check board"}}"#
+                    ),
+                )
+            }
+            3 => ("sitrep", "{}".into()),
+            _ => ("finish", r#"{"summary":"done"}"#.into()),
+        });
+        let result = run_agent(&lab.desk, None, Duration::from_secs(120), None);
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls.len() >= 5,
+            "{} calls, {:?}",
+            calls.len(),
+            result.err()
+        );
+        assert!(calls[1].contains("== goal (sha256="));
+        assert!(calls[2].contains("wrong"));
+        assert!(calls[2].contains("wrong readback 1"));
+        assert!(calls[4].contains("Objective: Check beam"));
+        assert!(result.unwrap().finished);
+        crate::receipts::close(&lab.desk, &lab.desk.session, &Ok("done".into())).unwrap();
+        crate::receipts::replay(&lab.folder, None).unwrap();
+    }
+
+    #[test]
+    fn child_usage_stops_next_lead_request() {
+        let mut lab = crate::stand::desk("Check the answer.");
+        lab.change().settings.token_limit = Some(100);
+        let calls = crate::stand::model(&mut lab, |_, _| ("finish", crate::stand::FINISH.into()));
+        lab.desk
+            .session
+            .for_child("worker")
+            .usage("test", 90, 10, 80);
+        let _ = run_agent(&lab.desk, None, Duration::from_secs(120), None);
+        assert!(calls.lock().unwrap().is_empty());
     }
 }

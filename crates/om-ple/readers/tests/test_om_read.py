@@ -72,7 +72,8 @@ class Pdf(unittest.TestCase):
 
     def test_every_page_is_read_or_reported(self):
         import pypdfium2
-        pages = len(pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf"))
+        with pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf") as doc:
+            pages = len(doc)
         read = {l["place"]["page"] for l in self.r.lines}
         reported = {u.place["page"] for u in self.r.unread if "page" in u.place and "image" not in u.place}
         self.assertEqual(read | reported, set(range(1, pages + 1)))
@@ -91,8 +92,8 @@ class Pdf(unittest.TestCase):
         import pypdfium2
         # Page 15 as a picture: no text layer.
         path = Path(self.tmp.name) / "scan.pdf"
-        page = pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf")[14]
-        page.render(scale=100 / 72).to_pil().save(path)
+        with pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf") as doc:
+            doc[14].render(scale=100 / 72).to_pil().save(path)
         r = om_read.read(path, Path(self.tmp.name))
         self.assertEqual(r.lines, [])
         self.assertEqual(len(r.unread), 1)
@@ -368,6 +369,16 @@ class Statements(unittest.TestCase):
         self.assertEqual(self.read("the 25-year storm"), [("quantity", "25", "year")])
         self.assertEqual(self.read("a pad 10-15 ft wide"), [("quantity", "10", None), ("quantity", "15", "ft")])
 
+    def test_tag_followed_by_an_area_is_not_a_ratio(self):
+        self.assertIn(("quantity","18","m2"), self.read("Sign G-14: 18 m2"))
+
+    def test_scoped_notes(self):
+        from om_read.tables import note_unit
+        self.assertEqual(note_unit("All flows CFM", "Return air"), "cfm")
+        self.assertIsNone(note_unit("All flows CFM", "Pressure"))
+        self.assertEqual(note_unit("Rainfall intensity in mm/h", "10-year"), "mm/h")
+        self.assertIsNone(note_unit("Rainfall intensity in mm/h", "Duration"))
+
     def test_ratios_and_dates(self):
         self.assertEqual(self.read("limited to L/360 at 3:1"), [("ratio", "L/360", None), ("ratio", "3:1", None)])
         self.assertEqual(self.read("on 14 May 2025 or 2025-05-14 or May 14, 2025"), [("date", "2025-05-14", None)] * 3)
@@ -401,6 +412,13 @@ class Claims(unittest.TestCase):
                 paths.append(Path(tmp) / name)
                 paths[-1].write_text(text)
             return claims.survey(paths[0], paths[1:])
+
+    def test_rainfall_duration_and_anchor_embedment(self):
+        result = self.survey("Rainfall is 38 mm over 6 hours. Anchors are embedded 450 mm.",
+                             storms__csv="Return period (yr),6 h depth (mm)\n10,38\n",
+                             bolts__csv="Group,Anchors,Embedment (mm)\nA,3,450\n")
+        for quote in ["6 hours","450 mm"]:
+            self.assertTrue(self.one(result,quote)["same"], quote)
 
     def one(self, found, quote):
         hits = [c for c in found if c["quote"] == quote]

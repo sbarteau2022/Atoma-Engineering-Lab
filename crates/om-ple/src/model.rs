@@ -75,6 +75,11 @@ pub struct Settings {
     pub cache_marks: bool,
     /// The most subagents at once; 0 offers no `delegate` tool.
     pub subagents: u32,
+    /// Enable context-based delegation. The entry selects this explicitly.
+    pub adaptive: bool,
+    pub verified_reset: bool,
+    /// Stop launching calls after this many reported task tokens.
+    pub token_limit: Option<u32>,
     /// `OM_PLE_BLIND_CHECK`: whether each answer is worked a second time by an
     /// agent that sees nothing of the first ([`crate::second`]). Off when not
     /// stated: its gain is not measured yet, and it costs time and tokens.
@@ -168,6 +173,9 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            verified_reset: flag("OM_PLE_VERIFIED_RESET")?.unwrap_or(false),
+            adaptive: flag("OM_PLE_ADAPTIVE")?.unwrap_or(false),
+            token_limit: number("OM_PLE_TASK_TOKENS")?,
             blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),
             first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
@@ -649,6 +657,17 @@ impl StreamPort {
         if wall.is_zero() || !may || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
         }
+        if self
+            .settings
+            .token_limit
+            .is_some_and(|cap| self.session.reported() >= u64::from(cap))
+        {
+            self.session
+                .log("om-ple: task token stop reached before model call");
+            return Err(
+                ModelError::new(ModelFailureKind::Unsupported, "task token stop reached").into(),
+            );
+        }
         // An endpoint may quote the key it was sent back in its refusal.
         let withheld = |text: &str| om_json::withhold(text, &self.key, "[key withheld]");
         let failed = |mut e: ModelError| {
@@ -721,8 +740,11 @@ impl StreamPort {
             got.cached,
         );
         self.session.log(&format!(
-            "om-ple: a model call took {} tokens in and {} out",
-            reply.usage.prompt_tokens, reply.usage.completion_tokens
+            "om-ple: a model call took {} tokens in and {} out; cached={}, task_total={}",
+            reply.usage.prompt_tokens,
+            reply.usage.completion_tokens,
+            got.cached,
+            self.session.reported()
         ));
         if got.empty {
             let e = ModelError::new(

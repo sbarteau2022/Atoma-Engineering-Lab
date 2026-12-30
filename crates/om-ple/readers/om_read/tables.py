@@ -81,6 +81,16 @@ def note_unit(notes: str, header: str) -> str | None:
     stem = lambda word: word.lower().rstrip("s")
     words = {stem(w) for w in re.split(r"[^A-Za-z]+", header) if w}
     for note in notes.split(";"):
+        # A rainfall intensity table puts return periods above the rates.
+        # Scope flow units to airflow columns, never to pressure or speed.
+        if re.fullmatch(r"\d+(?:[- ]year| yr)", header, re.I):
+            rate = re.fullmatch(r"\s*rainfall intensity in (in/h|mm/h)\.?\s*", note, re.I)
+            if rate:
+                return rate.group(1).lower()
+        if header.lower() in {"supply", "supply air", "return air", "outdoor air", "exhaust air", "airflow"}:
+            flow = re.search(r"(?:^|,)\s*all flows (?:in )?(cfm|L/s|m3/s)\.?\s*$", note, re.I)
+            if flow:
+                return {"cfm":"cfm", "l/s":"L/s", "m3/s":"m3/s"}[flow.group(1).lower()]
         m = _NOTE_UNIT.fullmatch(note)
         if m and spell(m.group("unit")) and stem(m.group("what")) in words:
             return m.group("unit")

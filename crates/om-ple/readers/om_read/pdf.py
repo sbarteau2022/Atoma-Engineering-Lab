@@ -70,6 +70,13 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
             raise
         reading.unread.append(Unread({"document": True}, "encrypted: needs a password"))
         return
+    try:
+        _read_pages(path, reading, render_dir, doc)
+    finally:
+        doc.close()
+
+
+def _read_pages(path, reading, render_dir, doc):
     # Without this the values of a filled form are missing from a picture.
     doc.init_forms()
     for key in ("title", "subject", "keywords"):
@@ -104,3 +111,4 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
             for i in range(1, images + 1):
                 reading.unread.append(Unread({"page": page_no, "image": i},
                                              "embedded image on a page with text: content not read as text"))
+        page.close()

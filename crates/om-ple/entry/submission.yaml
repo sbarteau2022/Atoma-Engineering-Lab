@@ -5,7 +5,7 @@ model_api: google-cloud/gemini-4-hydrogen
 install: bash {src}/install.sh
 serve: python3 {src}/serve.py
 env:
-  # The brigade: how many engineers the lead may have at work at once. Off:
-  # on the practice task it scored 0.56, 0.21, 0.00 and 0.59 against 0.93 for
-  # the lead alone (2026-12-28), and it is paused until it is shown to gain.
-  OM_PLE_SUBAGENTS: "0"
+  # Solo until context pressure justifies separable work.
+  OM_PLE_ADAPTIVE: "true"
+  OM_PLE_VERIFIED_RESET: "true"
+  OM_PLE_SUBAGENTS: "3"

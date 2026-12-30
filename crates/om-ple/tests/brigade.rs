@@ -147,7 +147,15 @@ fn serve_with(
                     _ => Vec::new(),
                 };
                 whole.extend(&bytes);
+                // Model a readable initial answer even on hosts with umask 077.
+                // Never reset permissions on a rewrite: the test must catch a
+                // second route that failed to restore the original mode.
+                let first_answer = path == workdir.join("results.json") && !path.exists();
                 std::fs::write(&path, &whole).unwrap();
+                if first_answer {
+                    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o644);
+                    std::fs::set_permissions(&path, mode).unwrap();
+                }
                 json!({"type": "result", "id": id, "ok": true, "size": whole.len()})
             }
             "usage" => continue,
@@ -219,9 +227,16 @@ fn results(body: &Value) -> Vec<&str> {
 fn brigade(
     reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
 ) -> (String, Arc<Mutex<Vec<Value>>>) {
+    brigade_pressure(false, reply)
+}
+
+fn brigade_pressure(
+    pressure: bool,
+    reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
     model(move |n, body| {
         let id = format!("c{n}");
-        match who(body) {
+        let (status, stream) = match who(body) {
             Who::Reader if results(body).is_empty() => {
                 let told = body["messages"][1]["content"].as_str().unwrap();
                 call(&id, "file_givens", reading(told.contains(STATED)))
@@ -232,6 +247,14 @@ fn brigade(
                 call(CERTIFY, "certify_givens", json!({"minutes": 60}))
             }
             _ => reply(n, body),
+        };
+        if pressure && who(body) == Who::Lead {
+            (
+                status,
+                stream.replace(r#""prompt_tokens":100"#, r#""prompt_tokens":175000"#),
+            )
+        } else {
+            (status, stream)
         }
     })
 }
@@ -1237,11 +1260,20 @@ fn a_program_over_its_limit_is_stopped_with_all_it_started() {
 /// agent.
 #[test]
 fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
+    allocation_restart(false);
+}
+
+#[test]
+fn adaptive_context_pressure_opens_a_real_package_then_enforces_recovery() {
+    allocation_restart(true);
+}
+
+fn allocation_restart(adaptive: bool) {
     let place = Place::new("spent");
     std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
     let package = place.package();
     let named = package.clone();
-    let (base, asked) = brigade(move |n, body| {
+    let (base, asked) = brigade_pressure(adaptive, move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         let told = body["messages"][1]["content"].to_string();
@@ -1296,12 +1328,32 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
             (Who::Reader | Who::Second, _) => panic!("not of this test"),
         }
     });
-    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
+    let (mut ws, dir) = connect_keeping(
+        "gemini-test",
+        &base,
+        &[
+            ("OM_PLE_SUBAGENTS", "3"),
+            ("OM_PLE_ADAPTIVE", if adaptive { "true" } else { "false" }),
+            (
+                "OM_PLE_VERIFIED_RESET",
+                if adaptive { "true" } else { "false" },
+            ),
+        ],
+        true,
+    );
     send(&mut ws, place.task(7200, "Say what the mass is."));
     let (_, logs) = serve(&mut ws, &place.dir);
     let asked = asked.lock().unwrap();
     let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
     let lead = results(last(Who::Lead));
+    if adaptive {
+        assert!(lead[0].contains("Context pressure detected"));
+        for role in [Who::Lead, Who::Engineer] {
+            let offered = tools(last(role));
+            assert!(offered.contains(&"restate") && offered.contains(&"report_recall"));
+            assert!(!offered.contains(&"recall"));
+        }
+    }
     for (at, part) in [
         (1, "used its 4 replies and was stopped"),
         (1, "40 of 60000 output tokens"),

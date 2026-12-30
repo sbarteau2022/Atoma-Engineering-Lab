@@ -53,7 +53,7 @@ those as shall must may should will can has have had each every all any per unde
 use used using take taken allow keep give given gives make made work stands stand runs run value values item items unit
 units note number total no one two three see both which who we you our your he she they them there here so if while also
 only more most less least up out off design project table row column""".split())
-_ALIKE = {"long": "length", "lengths": "length", "deep": "depth", "high": "height", "tall": "height", "wide": "width",
+_ALIKE = {"embedded": "embedment", "embed": "embedment", "long": "length", "lengths": "length", "deep": "depth", "high": "height", "tall": "height", "wide": "width",
           "thick": "thickness", "thicknesses": "thickness", "heavy": "weight", "weighs": "weight", "weigh": "weight",
           "wt": "weight", "dia": "diameter", "temp": "temperature", "press": "pressure", "elev": "elevation",
           "supports": "support", "bents": "bent", "km": "length", "pf": "factor", "costs": "cost", "price": "cost"}
@@ -181,6 +181,7 @@ def statements(reading: Reading) -> list[dict]:
             add(kind, value, unit, code, clause, f"{sentence} {place(at).get('heading', '')}", sentence, place(at), text)
     rows = reading.rows()
     done = set()
+    headers = set()
     for f in reading.facts:
         header, label = f.place.get("column_header"), f.place.get("row_label")
         if header is None and label is None or f.kind == "header":
@@ -189,6 +190,15 @@ def statements(reading: Reading) -> list[dict]:
         near = f"{header or ''} ; {label or ''}"
         far = " ; ".join([*(v for _, v in row), f.place.get("heading", ""), f.place.get("note", ""), f.place.get("sheet", "")])
         shown = shown_row(row, f.place)
+        # A duration in a depth column describes the storm, independently
+        # of the return period or drainage interval elsewhere in the row.
+        scope = (f.place.get("sheet"), f.place.get("table"), header, f.place.get("note"))
+        if (header and scope not in headers and re.search(r"(?i)\bdepth\b", header)
+                and re.search(r"(?i)\b(return period|rainfall|storm|precipitation)\b", shown + " " + far)):
+            headers.add(scope)
+            for _, kind, value, unit, code, _ in _in_text(header):
+                if kind == "quantity" and unit and alike(unit, "h"):
+                    add(kind, value, unit, code, header + " rainfall duration", far, shown, f.place)
         if re.match(r"(?i)\s*(?:rev|issue)", header or "") and f.kind in ("cell", "text"):
             add("revision", f.value, None, None, near, far, shown, f.place)
         elif f.kind == "cell":
