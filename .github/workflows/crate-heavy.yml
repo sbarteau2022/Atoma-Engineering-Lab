@@ -24,17 +24,17 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-memory om-hosted
-  FAULTS_IN: om-harness-model
-  SHARDS: 40 # as many as the matrix below lists; 20 machines run at a time
+  CRATES: om-torus om-regulator om-reuse om-code om-ares om-memory om-private
+  FAULTS_IN: om-code om-reuse om-ares om-memory om-torus om-regulator
+  SHARDS: 10 # as many as the matrix below lists; 20 machines run at a time
   # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
   # MEMORY_KB unlimited (and prlimit below at 11000000000), OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
-  FEATURES: om-memory/edge
+  FEATURES: om-memory/edge om-code/c-family
   JOBS: 3
   MEMORY_KB: 5000000
   OPT_LEVEL: 3
   TIMEOUT: 240
-  SLOW: "a_chat_is_one_recorded_run_whose_shell_works_in_the_project|a_child_at_its_wall_is_stopped_and_the_other_finishes|a_child_ended_by_a_signal_is_said_to_be|a_child_stopped_at_its_wall_has_its_folder_closed_by_the_dispatcher|a_closed_run_whose_events_could_not_be_written_is_filled_by_the_next_edge|a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value|a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_run|a_coordinated_run_that_is_ended_closes_its_record|a_coordinated_task_gives_one_report_anywhere_and_an_edit_is_refused|a_dispatch_closes_its_folder_again_when_a_child_opened_it|a_dispatch_is_compiled_once_whole_and_its_slices_are_not|a_dispatch_says_once_who_can_read_the_token_its_children_hold|a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_lost|a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach|a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall|a_finish_closes_the_run_and_the_next_prompt_opens_another|a_folder_removed_while_a_read_starts_fails_no_call|a_governed_coordinator_shows_its_nudge_to_the_regulator_first|a_killed_edge_takes_its_run_with_it_and_the_next_one_says_so|a_large_hard_linked_output_outside_scope_does_not_fail_a_step|a_library_that_is_not_plainly_one_is_not_served|a_new_git_hook_is_named_in_the_editor|a_nudge_is_taken_in_once_from_every_turn|a_pack_lands_like_a_tool_and_one_call_loads_it_whole|a_person_follows_a_run_and_answers_what_its_agent_asks|a_person_on_the_seat_nudges_a_running_child|a_person_starts_a_coordinated_run_and_steers_it_from_the_app|a_plan_that_no_run_could_be_made_of_is_refused_before_it_is_served|a_read_sees_nothing_of_another_solution|a_reply_slower_than_the_call_wall_is_a_timeout_and_is_retried|a_run_ends_at_its_wall_or_with_its_edge_and_no_more_than_four_are_open|a_run_started_from_the_app_closes_and_is_a_run_like_any_other|a_run_that_ends_in_an_error_leaves_its_transcript_its_faults_and_its_partial_log|a_run_whose_sent_messages_were_changed_is_not_gone_on_from|a_session_s_folder_that_leads_elsewhere_is_refused|a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record|a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point|a_team_goes_on_from_every_turn_of_every_agent|a_tool_is_called_over_streamable_http_and_the_run_replays_without_it|a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found|a_turn_tool_answer_outside_the_contract_fails_the_source|a_typed_mcp_tool_is_offered_checked_and_called_through_the_command|an_agent_stopped_before_its_first_new_entry_is_verified|an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept|an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twice|an_edit_of_what_was_laid_is_refused|an_mcp_server_that_is_not_the_pinned_one_or_lacks_the_tool_is_refused_before_the_run|each_agent_of_a_team_opens_at_every_turn_and_goes_on_only_with_its_coordinator|f_l2_the_summary_request_holds_the_request_before_it_byte_for_byte|governed_work_needs_frozen_predictions_and_an_independent_accept_to_land|parallel_one_and_two_give_one_head_and_verify_names_each_tamper|recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery|the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token|the_arms_runner_measures_every_cell_of_one_task|the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate|the_coordinator_nudges_a_child_that_repeats_a_call|the_outcome_depends_on_the_ends_and_not_on_their_order|the_server_arguments_and_environment_reach_the_child_and_are_bound|the_system_gate_survives_a_server_kill_and_every_log_verifies|the_time_is_shared_and_running_out_is_named|what_cannot_be_gone_on_from_is_refused_by_name|what_starts_no_run_leaves_no_entry|without_a_coordinator_the_others_are_kept"
+  SLOW: "what_is_made_from_two_small_numbers_is_refused_by_the_budget|the_repositorys_|h_parse_|the_encoded_graph_reads_back_through_the_strict_decoder|one_declaration_of_many_names_ends_in_time|hostile_huge_files_are_refused_at_the_bound"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=5000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 18 # of the 20 machines the account gets
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-harness-model"],"shard":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-code","om-reuse","om-ares","om-memory","om-torus","om-regulator"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
