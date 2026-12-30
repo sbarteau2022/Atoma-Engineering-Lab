@@ -20,7 +20,8 @@
 //! - A signer: it filed what it found on the files it was given, or that there
 //!   is nothing.
 //!
-//! The lead is refused [`REFUSALS`] times for each reason and not for ever: a
+//! A declared scalar delivery check must pass before finish. For the other
+//! rules the lead is refused [`REFUSALS`] times for each reason and not for ever: a
 //! run that cannot satisfy a rule must still be able to end. What is waived
 //! is a line of the board's record and of the log.
 
@@ -124,6 +125,7 @@ fn formats(session: &Session, paths: &[String]) -> (Vec<String>, Vec<String>) {
 pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
     let files = result_files(desk);
     let mut findings = Vec::new();
+    findings.extend(crate::quantity::issue(desk, session, &desk.standing()));
     match missing(session, &files) {
         Err(e) => findings.push(format!("File inventory unavailable: {e}")),
         Ok(absent) => {
@@ -342,6 +344,9 @@ impl FinishGate {
     fn lead(&mut self) -> Option<String> {
         let desk = self.desk.clone();
         let asked = desk.standing();
+        if let Some(why) = crate::quantity::issue(&desk, &desk.session, &asked) {
+            return Some(why);
+        }
         let (issues, skipped) = crate::delivery::review(&desk, &desk.session, &asked, true);
         for note in skipped {
             if self.told.insert(note.clone()) {

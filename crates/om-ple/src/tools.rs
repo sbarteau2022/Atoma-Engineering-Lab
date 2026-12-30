@@ -497,7 +497,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("objective", text(8192), false, "The full scope: what is to be delivered and for what."),
                 param("open", list(text(2048), "One question.", 64), false, "What is not settled."),
                 param("requirements", list(ParamType::Object { props: vec![
-                    param("check", text(1024), true, "How it is checked."),
+                    param("check", text(1024), true, "How it is checked. For a single JSON result with numeric FIELD, unit, source and Boolean accepted, use FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==). LINE must be a rechecked calc formula. Use one document path as the source for all formula inputs. Match governing input names and paths in calc and SITREP."),
                     param("id", text(64), true, "A short id, for example R1."),
                     param("text", text(2048), true, "What the result must meet."),
                 ]}, "One requirement.", 200), false, "Every requirement of the task: each result asked for with its unit and tolerance, deliverables, formats, limits, criteria."),

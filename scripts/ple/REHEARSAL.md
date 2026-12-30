@@ -96,3 +96,33 @@ every reset arm. In the trace, restate has no elapsed duration in the agent
 report and a zero in run_times. Inspect the problems list separately from
 the score. Synthetic usage and scripted repairs give no model quality or
 cost estimate.
+
+### Scalar delivery check
+
+The lead can declare a single JSON result in a SITREP requirement. For
+example, `mass <- load <= 3.5 kg` binds the numeric field `mass` to the
+rechecked calc formula `load`. Its output also needs `unit`, `source` and a
+Boolean `accepted`. The short form `mass <= 3.5 kg` applies when the task
+names all four fields. It selects the same-named formula or, absent that,
+the sole formula with compatible units. Resolve ambiguity explicitly.
+
+All primary formula inputs must cite the same document path. At least one
+must be a named SITREP given. Matching givens are compared with the workbook
+and go through the existing source reader, including its limits on images
+and incomplete text. Use exact quantities representable as JSON numbers.
+The declared unit must match exactly. Preflight reports conflicts and
+repeating finish cannot waive an active scalar check. Other formats and
+free-form requirements retain their existing checks. A wrong or missing
+requirement, an incorrect formula and an incorrect independent recheck can
+still defeat this protection.
+
+The follow-up cloud run against the same drawings and first submissions
+scored 10/10 in each arm, with 3/3 valid controls accepted and 7/7 faults
+refused. All three extra probes were refused in every arm. All 39 runs
+replayed. Relative to the baseline, each arm used 12 additional scripted
+calls to repair the four newly detected faults. No inference cost or
+competition score follows from the scripted call count.
+
+The observer now counts untimed readback events separately. It checks the
+turn, call index, disposition and zero placeholder against the report.
+The challenged runs still require review for the two intentional refusals.

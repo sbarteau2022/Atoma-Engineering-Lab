@@ -16,6 +16,23 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def timing_matches(row, call):
+    """run_times represents an untimed readback as zero. Keep it distinct."""
+    ms = int(row[4])
+    if row[0] == "tool" and (int(row[2]), int(row[3])) != (call["turn"], call["index"]):
+        return False
+    took = call["took_ms"]
+    if type(took) is int:
+        return ms == took
+    if (row[0] != "tool" or ms != 0 or not isinstance(took, dict)
+            or not took.get("absent", "").startswith("the loop read its clock on one side")):
+        return False
+    if row[5] == "readback_due" or (row[5] == "readback_wrong" and call["tool"] == "restate"):
+        return call["ending"] == "refused_by_rule" and call["disposition"] == "refused"
+    return (row[5] == "" and call["tool"] == "restate" and call["ending"] == "passed"
+            and call["disposition"] == "restated")
+
+
 def audit(record, handed, binaries):
     receipt = load(record / "receipts/receipt.json")
     report = record / "receipts/report"
@@ -73,10 +90,14 @@ def audit(record, handed, binaries):
             problems.append("failed model request")
         timings = {}
         for key, source in [("model","model_calls"), ("tool","tool_call_rows")]:
-            millis = [int(row[4]) for row in rows if (row[0] == "tool") == (key == "tool")]
-            if len(millis) != agent[key+"_calls"] or millis != [x["took_ms"] for x in detail[source]]:
+            selected = [row for row in rows if (row[0] == "tool") == (key == "tool")]
+            calls = detail[source]
+            if (len(selected) != agent[key+"_calls"] or len(selected) != len(calls)
+                    or not all(timing_matches(row, call) for row, call in zip(selected, calls))):
                 problems.append(f"{agent['agent']} {key} timing or count mismatch")
-            timings[key] = dict(count=len(millis), sum_ms=sum(millis), max_ms=max(millis, default=0))
+            millis = [int(row[4]) for row in selected]
+            timings[key] = dict(count=len(millis), sum_ms=sum(millis), max_ms=max(millis, default=0),
+                                untimed=sum(isinstance(c["took_ms"], dict) for c in calls))
         if agent["outcome"] != "finished":
             problems.append(f"{agent['agent']} ended {agent['outcome']}")
         for call in detail["tool_call_rows"]:
