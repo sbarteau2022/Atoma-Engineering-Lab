@@ -7,6 +7,7 @@
 #        SLOW: a nextest regular expression of the tests the first pass leaves out.  JOBS: faults at a time (3).
 #        FEATURES: the crate's features to build with.  OPT_LEVEL: of its dependencies (3).  MEMORY_KB: of one process (5000000).
 #        TIMEOUT: seconds the quick tests may take (120).
+#        AGAIN: a file of faults an earlier run left unnoticed; only those of the same kind in the same function are tried.
 set -uo pipefail
 crate=${1:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
 out=${2:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
@@ -21,16 +22,25 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2 CARG
 faults=(cargo mutants --package "$crate" --copy-vcs=true --jobserver=false --test-tool nextest --build-timeout 600
     --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=${OPT_LEVEL:-3}" --jobs "${JOBS:-3}" ${FEATURES:+--features "$FEATURES"})
 
+# As a pattern, for cargo-mutants: a fault's name, every sign taken as written.
+literal() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
+only=()
+if [ -s "${AGAIN:-}" ]; then
+    while IFS= read -r fault; do
+        only+=(--re "^$(literal "${fault%%:*}"):[0-9]+:[0-9]+: $(literal "$(printf '%s' "$fault" | sed -E 's/^[^:]+:[0-9]+:[0-9]+: //')")\$")
+    done < <(sort -u -t: -k1,1 -k4 "$AGAIN")
+fi
+
 # cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.
 ran() { case $1 in 0 | 2 | 3) ;; *) echo "crate_faults: cargo-mutants broke (exit $1)" >&2; exit 1 ;; esac; }
 
-"${faults[@]}" --timeout "${TIMEOUT:-120}" --shard "$shard" --sharding round-robin --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
+"${faults[@]}" --timeout "${TIMEOUT:-120}" --shard "$shard" --sharding round-robin "${only[@]}" --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
 ran $?
 missed=$out/quick/mutants.out/missed.txt
 if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then
     names=()
     while IFS= read -r fault; do
-        names+=(--re "^$(printf '%s' "$fault" | sed 's/[][\\.*^$+?(){}|]/\\&/g')\$")
+        names+=(--re "^$(literal "$fault")\$")
     done <"$missed"
     "${faults[@]}" --timeout 1800 "${names[@]}" --output "$out/whole"
     ran $?
