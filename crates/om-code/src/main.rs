@@ -580,10 +580,10 @@ fn pct(n: usize, d: usize) -> String {
     }
 }
 
-/// One listed file of the tree at `root`, as [`contract_command::plain`]
+/// One listed file of the tree at `root`, as [`om_code::port::plain`]
 /// reads it.
 fn tree_file(root: &str, path: &str) -> Result<Vec<u8>, Fail> {
-    contract_command::plain(root, path)
+    om_code::port::plain(root, path)
         .map_err(|why| Fail::Error(format!("cannot read {root}/{path}: {why}")))
 }
 

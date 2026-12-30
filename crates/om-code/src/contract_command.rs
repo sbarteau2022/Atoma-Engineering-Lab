@@ -16,14 +16,13 @@
 
 use super::{read_list, Fail};
 use om_code::contract::{check, issue, Ask, Tree};
-use om_code::port::LinkedCode;
+use om_code::port::{plain, LinkedCode};
 use om_contract::{
     digest_of, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Side,
-    MAX_EVIDENCE,
 };
 use om_harness::agent::code::CodePort;
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::Path;
 
 #[derive(Default)]
 struct Args {
@@ -147,39 +146,9 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
     Ok(())
 }
 
-/// The bytes of a regular file of the tree at `root`: no path that leaves it,
-/// no link, no pipe or device, nothing over [`MAX_EVIDENCE`] bytes. A tree
-/// under review is another's work, and every file of it is read through here.
-pub(crate) fn plain(root: &str, path: &str) -> Result<Vec<u8>, String> {
-    let inside = |c| matches!(c, Component::Normal(_));
-    if path.is_empty() || !Path::new(path).components().all(inside) {
-        return Err("the path leaves the tree".into());
-    }
-    let mut at = Path::new(root).to_path_buf();
-    let mut meta = None;
-    for part in Path::new(path).components() {
-        at.push(part);
-        let found = at.symlink_metadata().map_err(|e| e.to_string())?;
-        if found.is_symlink() {
-            return Err("it is a link, or lies behind one".into());
-        }
-        meta = Some(found);
-    }
-    if !meta.is_some_and(|m| m.is_file() && m.len() <= MAX_EVIDENCE) {
-        return Err(format!(
-            "it is no regular file of at most {MAX_EVIDENCE} bytes"
-        ));
-    }
-    std::fs::read(at).map_err(|e| e.to_string())
-}
-
-fn in_tree(root: &str, path: &str) -> Option<Vec<u8>> {
-    plain(root, path).ok()
-}
-
-/// Whether the file may be run; `None` where [`in_tree`] reads nothing.
+/// Whether the file may be run; `None` where [`plain`] reads nothing.
 fn mode(root: &str, path: &str) -> Option<bool> {
-    in_tree(root, path)?;
+    plain(root, path).ok()?;
     let meta = Path::new(root).join(path).metadata().ok()?;
     #[cfg(unix)]
     {
@@ -210,12 +179,14 @@ impl<'a> Listed<'a> {
 
     /// The submitted tree. A listed path that is there and is no plain file
     /// is left out of the graph; the comparison reports it as a difference.
+    /// A manifest like that is not left out: the check is refused naming it,
+    /// for there is no graph to compare without it.
     fn sent(root: &'a str, list: &str, commit: &str) -> Result<Listed<'a>, Fail> {
         let paths = read_list(list)?;
         let there = |p: &String| Path::new(root).join(p).symlink_metadata().is_ok();
         let readable = paths
             .iter()
-            .filter(|p| !there(p) || plain(root, p).is_ok())
+            .filter(|p| !there(p) || p.ends_with("Cargo.toml") || plain(root, p).is_ok())
             .cloned()
             .collect();
         let code = build(root, &readable, commit)?;
@@ -233,7 +204,7 @@ impl Tree for Listed<'_> {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
         self.paths
             .contains(path)
-            .then(|| in_tree(self.root, path))?
+            .then(|| plain(self.root, path).ok())?
     }
     fn runs(&self, path: &str) -> Option<bool> {
         mode(self.root, path)
@@ -342,7 +313,7 @@ fn bound_cmd(root: &str, files: &[String]) -> Result<(), Fail> {
     for f in files {
         let b = Bound::parse(&read(f)?).map_err(|e| Fail::Error(format!("{f}: {e}")))?;
         print_bound(&b);
-        wrong.extend(judge_bound(&b, &|p| in_tree(root, p)));
+        wrong.extend(judge_bound(&b, &|p| plain(root, p).ok()));
     }
     verdict(&wrong)
 }

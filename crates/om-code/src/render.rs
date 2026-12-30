@@ -205,12 +205,6 @@ impl Body {
     }
 }
 
-impl Default for Body {
-    fn default() -> Body {
-        Body::new()
-    }
-}
-
 /// What opens and what closes the rendering of a `{ .. }` group around the
 /// rendering of its contents.
 pub(crate) const BRACE_OPEN: [u8; 2] = [OPEN, b'{'];

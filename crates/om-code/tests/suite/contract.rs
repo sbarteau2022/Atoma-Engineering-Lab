@@ -1349,6 +1349,17 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
         std::fs::remove_file(&main).unwrap();
         std::fs::write(&main, MAIN).unwrap();
         assert_eq!(run(&honest).0, Some(0));
+        // A manifest that is a link leaves no tree to compare.
+        let manifest = dir.join("sent/Cargo.toml");
+        let text = std::fs::read(&manifest).unwrap();
+        std::fs::remove_file(&manifest).unwrap();
+        symlink(dir.join("base/Cargo.toml"), &manifest).unwrap();
+        let (code, said) = run(&honest);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("is a link"), "{said}");
+        std::fs::remove_file(&manifest).unwrap();
+        std::fs::write(&manifest, text).unwrap();
+        assert_eq!(run(&honest).0, Some(0));
     }
 
     // Evidence is a regular file of the tree.
