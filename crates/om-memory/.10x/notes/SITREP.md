@@ -48,7 +48,8 @@ followed first.
 
 ## The ledger (2026-12-29): MEM-1 closed by a change of the folder's format
 
-The owner decided it. `om-memory.ledger` holds the count of entries and the sum of their content digests modulo 2^256, with
+The owner decided it. `om-memory.ledger` holds the count of entries and the sum of their entry digests (content and stored
+search terms) modulo 2^256, with
 magic, version and a SHA-256 of its own bytes (92 bytes, mode 0600). `SCHEMA_VERSION` is 2. `open` and `verify` read every
 entry back and refuse a shard that does not add up, naming the folder and the found and wanted counts.
 
@@ -62,7 +63,7 @@ Found while doing it, and fixed with it:
 
 | Id | Severity | Finding |
 |---|---|---|
-| MEM-6 | medium | one flipped bit in the stored BM25 vectors changes a recall while every entry, `len` and `verify` stay as they were; the open and `verify` now compare each stored vector with its summary's |
+| MEM-6 | medium | one flipped bit in the stored BM25 vectors changes a recall while every entry, `len` and `verify` stay as they were; the ledger's sum now covers each stored vector |
 | MEM-7 | low | one flipped bit in `mutable_id_tracker.mappings` or `deleted/status.dat` makes the engine abort the process on a failed allocation of 48 to 64 GB. Loud, not silent, and not fixed: no catch reaches an abort |
 
 **For callers.** `Memory::migrated` says that this open gave a version 1 folder its ledger, and how many entries it held;
@@ -72,4 +73,19 @@ the schema.
 
 **Not covered.** MEM-7. The index files the engine writes only after `optimize` (nothing outside the tests calls it). A power
 cut, which no test here can make. A writer of the folder, who can write a ledger too. A folder restored whole from an older
-copy. A refused folder stays open, and locked, until the process ends.
+copy. A refused folder keeps the engine's lock until the process ends. A migration cannot tell a damaged value from a sound one
+where the damage turns it into the other count of two words that share a token id.
+
+## After the review of the ledger (2026-12-30)
+
+| Id | Severity | Finding |
+|---|---|---|
+| MEM-8 | high | two words of a summary under one token id: the open refused the folder at random, and the entry could not be withdrawn |
+| MEM-9 | medium | two opens of one folder could write an empty ledger over entries |
+| MEM-10 | low | a pipe at the identity record held the open for ever |
+
+All fixed; the numbers are in RESULTS.txt, third part. The vector cannot be made again from a summary (MEM-8), so the ledger
+holds it as stored. A refusal for a changed vector therefore no longer names the point, except at a migration. `open` locks the
+directory before it reads the records it goes by; the one read before the lock only refuses a folder of another version, so
+that its mode too stays as it is.
+

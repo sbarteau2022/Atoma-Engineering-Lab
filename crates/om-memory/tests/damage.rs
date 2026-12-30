@@ -194,8 +194,8 @@ fn no_damaged_folder_answers_with_a_silent_loss() {
 }
 
 /// One flipped bit in the stored BM25 vectors can take an entry out of an
-/// answer while every entry, and the count, stay as they were. `open` compares
-/// each stored vector with its summary's.
+/// answer while every entry, and the count, stay as they were. The ledger's sum
+/// covers each stored vector.
 ///
 /// 40 flips, or about 600 with `OM_MEMORY_SWEEP_N` set (the audit's run).
 #[test]

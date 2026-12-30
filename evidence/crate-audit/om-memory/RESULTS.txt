@@ -48,3 +48,27 @@ Planted faults.  cargo-mutants on the diff stopped at its limit of 45 minutes wi
 30 caught, 6 unviable, 0 missed.  It did not reach store.rs.  Nine faults were put into store.rs by hand (the two orders above
 and accepting any sum, no refusal after a failed write, a verify that compares nothing, no vector check, the record written
 before the ledger at migration, no flush, ledger.next left behind): each failed a test.
+
+THIRD PART, after the independent review of the ledger, measured 2026-12-30, same machine, load average about 11.
+
+The review found two ways a healthy folder was refused for good; both were seen on 69d592d1 by the new tests.
+  R1  Two words of one summary under one 31-bit token id, with different counts: the value the engine keeps differs from one
+      embedding to the next, and the open compared the stored vector with a new one.  The ledger's sum now covers the vector
+      as stored and the open embeds nothing; a migration accepts a value that one of up to 64 embeddings gives.
+  R2  The records were read before anything held the folder: a second first open wrote an empty ledger over an entry.  The
+      folder is now locked (std File::try_lock on its descriptor) before the records the open goes by are read.
+Also: a pipe at the identity record held the open for ever (now refused), and om-harness-model's test
+a_commit_sent_again_after_a_failed_flush_flushes_first had been failing since 4798227f, which the second part did not see:
+a write whose flush failed is now finished by the next write.
+
+C1  again: 92 damages, 31 answered right, 61 refused at open, 0 refused later, 0 wrong.
+C2  again: 624 flips, 134 answered right, 490 refused, 0 wrong.
+C5  again, open, median of 5, release, two runs:
+      1,000 entries      25 ms,   29 ms
+      10,000 entries    148 ms,  178 ms
+      100,000 entries   1.60 s,  1.69 s
+    Migration of folders made by 3f469c5d: 0.03 s, 0.26 s, 1.36 s.
+
+Kills and failed calls through strace on a release build (the reviewer's scripts): a SIGKILL at every call of the file and
+mapping system calls of the making of a folder, a commit, a withdrawal, a migration and a repairing open, and one injected
+error at each such call of a commit and a withdrawal: every folder opened afterwards with the batch wholly in or out.
