@@ -3309,7 +3309,10 @@ fn grant_lines(args: &Args) -> String {
             "work-dir: {:?} (--work-dir: {writes})\n",
             dir.display().to_string()
         ));
-        out.push_str(&shell::work_control_line(jailed));
+        out.push_str(&match args.no_executor || args.no_builtin_tools {
+            true => "work-control-files: none (the run has no shell tool)\n".to_string(),
+            false => shell::work_control_line(jailed),
+        });
     }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args

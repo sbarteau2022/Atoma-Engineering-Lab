@@ -66,12 +66,20 @@ fn run_txt_says_what_holds_the_commands_in_the_work_folder() {
     let dir = TempDir::new("guard-work-line");
     let work = dir.path().join("work");
     std::fs::create_dir(&work).unwrap();
-    let cases: [(&[&str], &str); 3] = [
-        (&[], "and the jail lets them write"),
-        (&["--unjailed-shell"], "there is no jail (--unjailed-shell)"),
-        (&["--no-executor"], "the run has no shell tool"),
+    let cases: [(&[&str], &str, &str); 3] = [
+        (&[], "and the jail lets them write", "work-control-files: "),
+        (
+            &["--unjailed-shell"],
+            "there is no jail (--unjailed-shell)",
+            "work-control-files: none (no jail: the commands can change",
+        ),
+        (
+            &["--no-executor"],
+            "the run has no shell tool",
+            "work-control-files: none (the run has no shell tool)\n",
+        ),
     ];
-    for (n, (options, line)) in cases.into_iter().enumerate() {
+    for (n, (options, line, control)) in cases.into_iter().enumerate() {
         let peer = Peer::start(&["finish-call"]);
         let out = dir.path().join(format!("run-{n}"));
         let mut given = vec!["--work-dir", work.to_str().unwrap()];
@@ -79,6 +87,7 @@ fn run_txt_says_what_holds_the_commands_in_the_work_folder() {
         ok(&started(&peer, &dir, &out, &given));
         let said = run_txt(&out);
         assert!(said.contains(line), "{options:?}: {said}");
+        assert!(said.contains(control), "{options:?}: {said}");
     }
 }
 
