@@ -147,6 +147,7 @@ pub fn desk(instruction: &str) -> Stand {
         records: folder.clone(),
         board: Board::new(folder.join("board.jsonl")),
         deliverables: Vec::new(),
+        loose: Vec::new(),
         templates: Vec::new(),
         opening: Opening::default(),
         runs: AtomicU64::new(0),
@@ -336,4 +337,54 @@ impl Stand {
             allocation: Allocation::default(),
         }
     }
+}
+
+/// A ZIP archive of `files`, each stored as it is.
+pub fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (!(crc & 1)).wrapping_add(1));
+            }
+        }
+        !crc
+    }
+    let (mut out, mut index) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let at = out.len() as u32;
+        let mut head = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        head.extend(crc(bytes).to_le_bytes());
+        head.extend((bytes.len() as u32).to_le_bytes());
+        head.extend((bytes.len() as u32).to_le_bytes());
+        head.extend((name.len() as u16).to_le_bytes());
+        out.extend(b"PK\x03\x04");
+        out.extend(&head);
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(*bytes);
+        index.extend(b"PK\x01\x02\x14\x00");
+        index.extend(&head);
+        index.extend([0; 12]);
+        index.extend(at.to_le_bytes());
+        index.extend(name.as_bytes());
+    }
+    let at = out.len() as u32;
+    out.extend(&index);
+    out.extend(b"PK\x05\x06\x00\x00\x00\x00");
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((index.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// The document readers of this repository, run by the system's Python.
+pub fn with_readers(stand: &mut Stand) {
+    stand.change().settings.readers = Some(crate::documents::Readers {
+        python: "/usr/bin/python3".into(),
+        folder: concat!(env!("CARGO_MANIFEST_DIR"), "/readers").into(),
+    });
 }

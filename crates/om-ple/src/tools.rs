@@ -457,7 +457,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Document => (
             "read_document",
-            "Read a document (pdf, xlsx, xlsm, docx, dxf, ifc, csv, eml, md, txt; of a zip, the files it holds and whether each opens) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
+            "Read a document (pdf, xlsx, xlsm, docx, pptx, dxf, ifc, FCStd, csv, eml, md, txt; of a zip, the files it holds and whether each opens) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
             vec![param("path", text(4096), true, PATH)],
         ),
         Kind::Engineering => (
@@ -802,7 +802,7 @@ impl PleTools {
         let mut why = "one command may take a quarter of the time left";
         let late = left < (self.ends - self.started) / 2;
         if late && self.packet.is_none() {
-            let missing = missing(&self.desk.session, &self.desk.deliverables);
+            let missing = missing(&self.desk.session, &self.desk.standing());
             if missing.is_ok_and(|m| !m.is_empty()) {
                 most = most.min(MISSING_EXEC_SEC);
                 why = "half the time is used and a file the task asks for is still missing. Write its first complete version now; after that commands get more time";

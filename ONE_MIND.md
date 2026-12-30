@@ -10735,6 +10735,33 @@ Mean recall over held sessions in basis points. Gaps (mean, 95% interval):
 - Without the readers installed nothing in an archive is opened, and the log says so.
 - Still open from the audit of 2026-12-30: inputs a brief names can be read as deliverables (5 briefs), the calculator rule refuses once, the second route is off and compares JSON only, no reader for presentation, FreeCAD and STEP files, two allowed models need `OM_PLE_CONTEXT_WINDOW`, and the 12 tasks with applications have not met their real servers.
 
+#### 8.4.86 Packet HARD-1: the gaps the audit of 2026-12-30 left open are closed (`crates/om-ple`, 2026-12-30; no model has run with it)
+
+**Why.** §8.4.85 ends with a list of what the audit left open. The owner asked on 2026-12-30 for the gaps to be closed before any paid run. Everything here was shown without a model. Counts only are given of the dev set (rule of 2026-12-25).
+
+**What is built.**
+
+- *Inputs taken for files to hand in.* A brief of an application task names files without their folder. Such a name is looked for in the whole working directory (`deliverables::strewn`): found when the run opens it is an input and is dropped, found at the finish it is the file asked for, and the finish says once where it lies if that is not the top folder.
+- *Presentations and FreeCAD models.* `om_read/pptx.py` gives the slides in the order they are shown, their tables and notes. `om_read/fcstd.py` gives a model's properties, objects, dimensions, placements, links, constraints, sheet cells and expressions, and the extent of a shape whose file states no location of its own. Both use the standard library only and list what they do not read (images, charts, shapes with locations). `read_document`, the gate and the check of an archive's files use them.
+- *The calculator.* The finish is refused up to three times, not once, while nothing was worked in `calc` and the files hold numbers. Then: values handed in that stand on a line with no grounded second route are refused twice, and numbers of the files that are in no line of a workbook and not in the task's words are named once (`traced.rs`). What is let go is logged by name and count.
+- *The second route* (`OM_PLE_BLIND_CHECK`) compares JSON, CSV and Excel files and any of these in an archive (`om_read --values`), not JSON alone. It is still off by default: it costs a second working of the task, and whether it raises a score needs a model.
+- *Context sizes.* All model families the competition page allows are in `model::KNOWN`, now with `gemma-4` (262,144) and `llama-4-maverick` (524,288, no pictures: its limit of three a request is under what the harness sends).
+
+- *The real applications.* The image of one application task was built and its servers started by the task's own health check (up after about 20 s, no network, 2 processors, 4 GB, commands run as the task's agent user). `om-ple` ran three times against them with a script in the model's place; `examples/one_task.rs` now passes the harness's requests on to such a server (`MCP_URL`). All 8 servers were listed and found by `mcp_find`, and each was called: mail, calendar, files, code execution, Excel, Word, PowerPoint and PDF. The files they made could be changed by the agent's user and read by our readers, a missing file was asked for by name, one written by the Word server was found in its place, and each run ended in 12 to 13 s. 25 of the task's own documents were read (PDF, Excel, mail) with no fault.
+
+**Free evidence on the dev set.** Over the 20 tasks whose settings name a working directory, with every input present as an empty stand-in, no input was still held as a missing deliverable, and all 20 files asked for were still held. Before, 6 names in 3 application tasks and 2 in another were wrong. The FreeCAD reader opened the 4 different FreeCAD files of the dev set with no fault. The presentation reader has met constructed files only: the dev set holds none.
+
+**Tests.** `cargo test -p om-ple`: 249 pass, 1 ignored. `readers/tests/test_om_read.py`: 73 pass with the readers' libraries, and the 57 of `gate.yml` without them.
+
+**Limits.**
+
+- `traced.rs` compares values, within one part in 200. A number may match by chance, and one that a program of the run wrote is named though it is sound; the lead decides.
+- Numbers in PDF and Word files are not set beside the workbook.
+- STEP files have no reader; no dev task holds one.
+- One of the 12 application tasks was run, and none through the kit's own runner. A server of another task's set (FreeCAD) was not met.
+- The scripts in the model's place show that the parts connect. They say nothing of how well a model uses them.
+- Nothing here says that a score rises. That needs a dev run with a model.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.

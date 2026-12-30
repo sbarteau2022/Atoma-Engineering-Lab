@@ -39,6 +39,7 @@ mod stand;
 pub mod stream;
 pub mod team;
 pub mod tools;
+pub mod traced;
 pub mod workspace;
 
 use board::Board;
@@ -120,6 +121,7 @@ impl Server {
                 records: record.clone(),
                 board: Board::new(record.join("board.jsonl")),
                 deliverables: Vec::new(),
+                loose: Vec::new(),
                 templates: Vec::new(),
                 opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),

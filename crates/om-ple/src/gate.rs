@@ -11,7 +11,9 @@
 //!   there is a master report, every deliverable came from a package of the
 //!   brigade, nothing certified is left out of the real folder, and the
 //!   auditor and QA have signed the files as they are now; and some number was
-//!   worked in the calculator.
+//!   worked in the calculator, for as long as the files hold numbers, what they
+//!   hold of it was rechecked, and the lead has seen which of their numbers
+//!   are in no line of it ([`crate::traced`]).
 //! - An engineer: the package's check passes in its workspace, what it owns is
 //!   written, and its workbook's open lines were pointed out to it. Or it hands
 //!   the package back as BLOCKED.
@@ -31,6 +33,7 @@ use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
 use crate::second;
 use crate::session::Session;
+use crate::traced::Numbers;
 use crate::workspace;
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::OmError;
@@ -51,7 +54,9 @@ pub const REFUSALS: u32 = 3;
 /// An archive is opened too, and each file in it of one of these formats: of
 /// the 29 briefs of the dev set, 12 ask for one archive and nothing beside it,
 /// and its end mark was all that was looked at (audit of 2026-12-30).
-const OPENED: [&str; 8] = ["csv", "docx", "dxf", "ifc", "pdf", "xlsm", "xlsx", "zip"];
+const OPENED: [&str; 10] = [
+    "csv", "docx", "dxf", "fcstd", "ifc", "pdf", "pptx", "xlsm", "xlsx", "zip",
+];
 /// How many of an archive's files are named to the lead.
 const MOST_NAMED: usize = 60;
 
@@ -329,12 +334,13 @@ impl FinishGate {
     /// Why the lead may not finish, if it may not.
     fn lead(&mut self) -> Option<String> {
         let desk = self.desk.clone();
-        match missing(&desk.session, &desk.deliverables) {
+        let asked = desk.standing();
+        match missing(&desk.session, &asked) {
             Err(e) => self.waive(&format!("with the deliverables unchecked: {e}")),
             Ok(missing) if missing.is_empty() => {
                 // A file the run was given and has written since is its work too.
                 let remade = self.remade(&desk);
-                let files = [desk.deliverables.as_slice(), remade.as_slice()].concat();
+                let files = [asked.as_slice(), remade.as_slice()].concat();
                 let (broken, unknown) = formats(&desk.session, &files);
                 if !unknown.is_empty() {
                     desk.session.log(&format!(
@@ -370,6 +376,14 @@ impl FinishGate {
                     self.waive(&format!("though its reader cannot open {why}"));
                 } else if !archives.is_empty() && self.may("archive", 1) {
                     return Some(format!("Before the task is finished, look at what is handed in: {}. Only what is in the archive scores. Compare this with every file the task asks to be in it, by exact name and folder. If one is missing, misnamed or in the wrong folder, mend it, make the archive again and call finish again. If it is complete, call finish again.", archives.join("; ")));
+                }
+                let strewn: Vec<&str> = asked
+                    .iter()
+                    .filter(|p| !desk.deliverables.contains(p))
+                    .map(String::as_str)
+                    .collect();
+                if !strewn.is_empty() && self.may("folder", 1) {
+                    return Some(format!("Before the task is finished: the task names these files without a folder, and they were found here: {}. If that is where the task or the project's own rules want them, call finish again. If not, move them and call finish again.", strewn.join(", ")));
                 }
                 if files.is_empty() && !desk.templates.is_empty() && self.may("unchanged", 1) {
                     return Some(format!("Before the task is finished: the task names these files, which stood before the run began and stand as they were: {}. No other file it asks for was found. If the task asks you to complete or change one of them, that work is not in the file: do it and call finish again. If they are only inputs and your work is elsewhere, call finish again.", desk.templates.join(", ")));
@@ -411,15 +425,57 @@ impl FinishGate {
         if let Some(why) = self.second(&desk) {
             return Some(why);
         }
-        let pending = open_lines(&desk, LEAD);
+        self.worked(&desk)
+    }
+
+    /// What the calculator still has to do with the files handed in: the
+    /// model works no number in its head ([`crate::traced`]).
+    fn worked(&mut self, desk: &Desk) -> Option<String> {
+        let files = [desk.standing(), self.remade(desk)].concat();
+        let numbers = Numbers::of(desk, &files);
+        for why in &numbers.unread {
+            let line = format!("om-ple: the numbers of {why} were not looked at");
+            if self.told.insert(line.clone()) {
+                desk.session.log(&line);
+            }
+        }
+        let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+        let pending = open_lines(desk, LEAD);
         if !pending.is_empty() && self.may("open calculations", 1) {
             return Some(format!("These calculations have no grounded second route: {}. Recheck the ones used in the answer from independent inputs. Exclude unused lines.", pending.join(", ")));
         }
+        let resting = numbers.resting(desk, pending);
+        if !resting.is_empty() {
+            let resting = resting.join(", ");
+            if !late && self.may("resting", REFUSALS - 1) {
+                return Some(format!("The task is not finished: the files hold the values of these calculations, and none has a second route that stands on checked inputs: {resting}. Recheck each in calc by another route from values read in the sources, and correct the files where it differs."));
+            }
+            self.waive(&format!(
+                "with values handed in and not rechecked: {resting}"
+            ));
+        }
         if desk.board.worked() == 0 {
-            if self.may("calculator", 1) {
+            // A task that asks for no number must be able to end.
+            let most = if numbers.is_empty() || late {
+                1
+            } else {
+                REFUSALS
+            };
+            if self.may("calculator", most) {
                 return Some("Not one number of this task was worked in the calc tool. Enter the values you read as givens with their sources, work every engineering quantity you hand in there, recheck it by a second route, and correct the files where they differ. If the task asks for no number, call finish again.".to_string());
             }
-            self.waive("with no line worked in the calculator");
+            self.waive(&format!(
+                "with no line worked in the calculator and {} numbers in the files",
+                numbers.len()
+            ));
+        } else if let Some((count, named)) = numbers.untraced(desk) {
+            if !late && self.may("untraced", 1) {
+                return Some(format!("Before the task is finished: {count} of the {} numbers in the files handed in are in no line of your workbook and not in the task's words: {named}. Each must be read from a source or worked by a program, never in your head. Work in calc those you cannot name the source or the program of, correct the files where they differ, and call finish again. If all of them have one, call finish again.", numbers.len()));
+            }
+            self.waive(&format!(
+                "with {count} of {} numbers in no line of the workbook",
+                numbers.len()
+            ));
         }
         None
     }
@@ -608,7 +664,7 @@ mod tests {
     use super::*;
     use crate::board::Seat;
     use crate::givens::Standing;
-    use crate::stand::{self, Stand};
+    use crate::stand::{self, archive, with_readers, Stand};
 
     fn gate(stand: &Stand, ends: Instant) -> FinishGate {
         FinishGate::new(stand.desk.clone(), None, ends)
@@ -715,55 +771,6 @@ mod tests {
         assert!(why.contains("master report"), "{why}");
     }
 
-    /// A ZIP archive of `files`, each stored as it is.
-    fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
-        fn crc(bytes: &[u8]) -> u32 {
-            let mut crc = !0u32;
-            for byte in bytes {
-                crc ^= u32::from(*byte);
-                for _ in 0..8 {
-                    crc = (crc >> 1) ^ (0xEDB8_8320 & (!(crc & 1)).wrapping_add(1));
-                }
-            }
-            !crc
-        }
-        let (mut out, mut index) = (Vec::new(), Vec::new());
-        for (name, bytes) in files {
-            let at = out.len() as u32;
-            let mut head = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
-            head.extend(crc(bytes).to_le_bytes());
-            head.extend((bytes.len() as u32).to_le_bytes());
-            head.extend((bytes.len() as u32).to_le_bytes());
-            head.extend((name.len() as u16).to_le_bytes());
-            out.extend(b"PK\x03\x04");
-            out.extend(&head);
-            out.extend([0, 0]);
-            out.extend(name.as_bytes());
-            out.extend(*bytes);
-            index.extend(b"PK\x01\x02\x14\x00");
-            index.extend(&head);
-            index.extend([0; 12]);
-            index.extend(at.to_le_bytes());
-            index.extend(name.as_bytes());
-        }
-        let at = out.len() as u32;
-        out.extend(&index);
-        out.extend(b"PK\x05\x06\x00\x00\x00\x00");
-        out.extend((files.len() as u16).to_le_bytes());
-        out.extend((files.len() as u16).to_le_bytes());
-        out.extend((index.len() as u32).to_le_bytes());
-        out.extend(at.to_le_bytes());
-        out.extend([0, 0]);
-        out
-    }
-
-    fn with_readers(stand: &mut Stand) {
-        stand.change().settings.readers = Some(crate::documents::Readers {
-            python: "/usr/bin/python3".into(),
-            folder: concat!(env!("CARGO_MANIFEST_DIR"), "/readers").into(),
-        });
-    }
-
     /// Twelve of the 29 briefs of the dev set ask for one archive. Its end
     /// mark says nothing of what is in it: each file in it is opened, and the
     /// lead is shown once what it holds.
@@ -845,6 +852,24 @@ mod tests {
         assert!(gate.lead().unwrap().contains("calc tool"));
     }
 
+    /// A file named without a folder is handed in wherever the working
+    /// directory holds it, and is read there; the lead is told once where.
+    #[test]
+    fn a_file_named_without_a_folder_may_lie_in_one() {
+        let mut stand = stand::desk("t");
+        let out = format!("{}/out.json", stand.app());
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().loose = vec![out];
+        let mut gate = gate(&stand, later());
+        assert!(gate.lead().unwrap().contains("missing or empty"));
+        stand.file("Estimates/out.json", b"{");
+        assert!(gate.lead().unwrap().contains("JSON decode failed"));
+        let there = stand.file("Estimates/out.json", b"{}");
+        let why = gate.lead().unwrap();
+        assert!(why.contains("without a folder") && why.contains(&there));
+        assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
     #[test]
     fn a_missing_deliverable_refuses_three_times() {
         let mut stand = stand::desk("t");
@@ -855,6 +880,68 @@ mod tests {
             assert!(gate.lead().unwrap().contains("missing or empty"));
         }
         assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
+    /// The model works no number in its head: as long as the files hold
+    /// numbers the calculator is asked for again, then the lines they rest on
+    /// need a second route, and the numbers of no line are named once.
+    #[test]
+    fn the_numbers_of_the_files_are_set_beside_the_workbook() {
+        let mut stand = stand::desk("Use a snow load of 1.35 kPa.");
+        let out = stand.file(
+            "out.json",
+            br#"{"load_kPa": 1.35, "moment_kNm": 62.5, "shear_kN": 88.8, "bolts": 4}"#,
+        );
+        stand.change().deliverables = vec![out];
+        let mut unworked = gate(&stand, later());
+        for _ in 0..REFUSALS {
+            assert!(unworked.lead().unwrap().contains("calc tool"));
+        }
+        assert_eq!(unworked.lead(), None);
+        let waived = stand.record("waived").join("");
+        assert!(waived.contains("no line worked in the calculator and 4 numbers"));
+
+        let mut book = om_calc::Book::new();
+        let mut text = String::new();
+        for json in [
+            r#"{"given": "w", "value": "5", "unit": "kN/m", "source": "s"}"#,
+            r#"{"given": "l", "value": "10", "unit": "m", "source": "s"}"#,
+            r#"{"given": "k", "value": "8", "source": "s"}"#,
+            r#"{"line": "m", "formula": "w*l*l/k", "unit": "kN*m", "why": "beam"}"#,
+        ] {
+            let node = om_json::parse(json.as_bytes()).unwrap();
+            let entry = om_calc::Entry::from_json(&node, json.as_bytes()).unwrap();
+            let shown = book.add(&entry).unwrap();
+            text.push_str(&format!("{}\n", entry.to_json(&shown)));
+        }
+        stand.desk.board.book(LEAD, "/b.jsonl", &text);
+        stand.desk.board.add_worked(4);
+        let mut open = gate(&stand, later());
+        let why = open.lead().unwrap();
+        assert!(why.contains("no grounded second route: m"), "{why}");
+        for _ in 1..REFUSALS {
+            let why = open.lead().unwrap();
+            assert!(
+                why.contains("the files hold the values") && why.contains(": m."),
+                "{why}"
+            );
+        }
+        // The load stands in the task's words, the moment in the workbook,
+        // and four is a count.
+        let why = open.lead().unwrap();
+        assert!(
+            why.contains("1 of the 4 numbers") && why.contains("shear_kN = 88.8"),
+            "{why}"
+        );
+        assert!(
+            !why.contains("moment") && !why.contains("load_kPa"),
+            "{why}"
+        );
+        assert_eq!(open.lead(), None);
+        assert!(stand
+            .record("waived")
+            .join("")
+            .contains("1 of 4 numbers in no line"));
     }
 
     /// The second route is asked for while there is time for it, and what it

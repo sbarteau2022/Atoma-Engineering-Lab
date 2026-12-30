@@ -145,6 +145,32 @@ impl Readers {
         })
     }
 
+    /// Every value of the data file `bytes`, called `name`, under a name of
+    /// its own, worked in the empty folder `dir`.
+    pub fn values(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Vec<(String, String)>, String> {
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let file = dir.join(format!("in-{name}"));
+        std::fs::write(&file, bytes).map_err(io)?;
+        let args = [file.as_os_str(), "--values".as_ref()];
+        let ends = deadline.min(Instant::now() + READ_WALL);
+        let (node, _) = self.run(name, dir, &args, ends)?;
+        if let Some(why) = node.get("broken").and_then(|m| m.value.as_str()) {
+            return Err(why.to_string());
+        }
+        let values = node.get("values").and_then(|m| m.value.as_object());
+        let values = values.ok_or("the reader gave no values")?;
+        Ok(values
+            .iter()
+            .filter_map(|m| Some((m.key.to_string(), m.value.as_str()?.to_string())))
+            .collect())
+    }
+
     /// What the task's instructions `brief` state, each beside what `files`
     /// (path and bytes) state of it, worked in the empty folder `dir`.
     pub fn survey(

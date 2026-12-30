@@ -66,24 +66,4 @@ def _table(t: Table, n: int, heading: str, reading: Reading) -> None:
             cells.append("" if id(cell._tc) in seen else cell.text.strip())
             seen.add(id(cell._tc))
         rows.append(cells)
-    header: list[str] = []
-    for head, notes, r in tables.split(rows):
-        above = "; ".join(["; ".join(filter(None, rows[i])) for i in notes])
-        cells = rows[head if r is None else r]
-        if r is None:
-            header = cells
-        ucol = tables.unit_column(header)
-        for c, text in enumerate(cells):
-            if not text:
-                continue
-            place = {"table": n, "row": (head if r is None else r) + 1, "col": c + 1}
-            if heading:
-                place["heading"] = heading
-            if r is not None and head is not None:
-                h = header[c] if c < len(header) else ""
-                tables.surround(place, h, cells[0] if c else None, above)
-                unit = cells[ucol] if ucol is not None and ucol < len(cells) else None
-                reading.lines.append({"text": text, "place": place})
-                tables.cell(reading, text, place, h, unit, c == ucol)
-            else:
-                reading.line(text, place)
+    tables.put(rows, {"table": n}, {"heading": heading} if heading else {}, reading)

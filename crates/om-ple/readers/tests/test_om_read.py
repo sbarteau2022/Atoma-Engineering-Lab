@@ -762,5 +762,128 @@ class Zip(unittest.TestCase):
                          [({"member": "yard.ifc"}, "not opened: No module named 'ezdxf'")])
 
 
+class Fcstd(unittest.TestCase):
+    """The small part of FreeCAD's own form that the reader rests on."""
+
+    XML = """<?xml version='1.0' encoding='utf-8'?>
+<Document SchemaVersion="4"><Properties Count="1"><Property name="Comment" type="App::PropertyString">
+<String value="plate, rev B"/></Property></Properties>
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Pad" name="Pad"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="1">
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="3">
+<Constrain Name="width" Type="7" Value="60.0000000000000000" IsDriving="1"/><Constrain Name="" Type="1" Value="0"/>
+<Constrain Name="" Type="11" Value="4.5000" IsDriving="0"/></ConstraintList></Property></Properties></Object>
+<Object name="Pad"><Properties Count="4"><Property name="Label" type="App::PropertyString"><String value="Plate"/></Property>
+<Property name="Length" type="App::PropertyLength"><Float value="10.0000000000000000"/></Property>
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="5.0" Py="0.0" Pz="0.0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+<Property name="Shape" type="Part::PropertyPartShape"><Part file="PartShape.brp"/></Property></Properties></Object></ObjectData></Document>"""
+    SHAPE = "DBRep_DrawableShape\n\nLocations 0\nTShapes 2\nVe\n1e-07\n0 0 0\n0 0\n\nVe\n1e-07\n60 40 10\n0 0\n\n"
+
+    def read(self, files: dict[str, str]):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plate.FCStd"
+            with zipfile.ZipFile(path, "w") as z:
+                for name, text in files.items():
+                    z.writestr(name, text)
+            return om_read.read(path)
+
+    def test_dimensions_constraints_and_extent(self):
+        r = self.read({"Document.xml": self.XML, "PartShape.brp": self.SHAPE})
+        self.assertIsNone(r.broken)
+        said = [l["text"] for l in r.lines]
+        for line in ("Comment: plate, rev B", "width: distance in x 60 mm", "radius 4.5 mm (follows from the others)",
+                     "Plate (PartDesign::Pad)", "Length: 10 mm", "Placement: at (5, 0, 0) mm",
+                     "vertices reach x 0 to 60 mm; y 0 to 40 mm; z 0 to 10 mm"):
+            self.assertIn(line, said)
+
+    def test_parts_with_places_of_their_own_are_not_measured(self):
+        r = self.read({"Document.xml": self.XML, "PartShape.brp": self.SHAPE.replace("Locations 0", "Locations 1")})
+        self.assertIsNone(r.broken)
+        self.assertIn("places of their own", r.unread[0].reason)
+
+    def test_a_shape_that_is_gone_or_no_document_is_broken(self):
+        self.assertIn("is not in the file", self.read({"Document.xml": self.XML}).broken)
+        self.assertIn("no Document.xml", self.read({"a.txt": "x"}).broken)
+        self.assertIn("cut short", self.read({"Document.xml": self.XML[:300]}).broken)
+
+
+class Pptx(unittest.TestCase):
+    """Slides in the order shown, with a table's headings and the notes."""
+
+    P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    KIND = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+
+    def parts(self) -> dict[str, str]:
+        rel = lambda *r: "<Relationships>" + "".join(
+            f'<Relationship Id="{i}" Type="{self.KIND}{k}" Target="{t}"/>' for i, k, t in r) + "</Relationships>"
+        text = lambda words, kind="": (f'<p:sp><p:nvSpPr><p:nvPr>{kind}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>'
+                                       f'{words}</a:t></a:r></a:p></p:txBody></p:sp>')
+        row = lambda *cells: "<a:tr>" + "".join(
+            f"<a:tc><a:txBody><a:p><a:r><a:t>{c}</a:t></a:r></a:p></a:txBody></a:tc>" for c in cells) + "</a:tr>"
+        slide = lambda body: f"<p:sld {self.P} {self.A}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"
+        return {
+            "ppt/presentation.xml": f'<p:presentation {self.P} {self.R}><p:sldIdLst><p:sldId id="1" r:id="r2"/>'
+                                    '<p:sldId id="2" r:id="r1"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels": rel(("r1", "slide", "slides/slide1.xml"), ("r2", "slide", "slides/slide2.xml")),
+            "ppt/slides/slide1.xml": slide(text("Second shown")),
+            "ppt/slides/slide2.xml": slide(text("Loads", '<p:ph type="title"/>') + "<p:graphicFrame><a:tbl>"
+                                           + row("member", "load (kN)") + row("B1", "12.5") + "</a:tbl></p:graphicFrame>"),
+            "ppt/slides/_rels/slide2.xml.rels": rel(("n", "notesSlide", "../notesSlides/n1.xml"), ("i", "image", "../media/a.png")),
+            "ppt/notesSlides/n1.xml": f"<p:notes {self.P} {self.A}>{text('Check B1')}</p:notes>",
+        }
+
+    def read(self, files: dict[str, str]):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "deck.pptx"
+            with zipfile.ZipFile(path, "w") as z:
+                for name, text in files.items():
+                    z.writestr(name, text)
+            return om_read.read(path)
+
+    def test_slides_tables_and_notes(self):
+        r = self.read(self.parts())
+        self.assertIsNone(r.broken)
+        self.assertEqual([(l["place"]["slide"], l["text"]) for l in r.lines],
+                         [(1, "Loads"), (1, "member"), (1, "load (kN)"), (1, "B1"), (1, "12.5"), (1, "Check B1"), (2, "Second shown")])
+        load = next(f for f in r.facts if f.value == "12.5")
+        self.assertEqual((load.unit, load.place["column_header"], load.place["row_label"]), ("kN", "load (kN)", "B1"))
+        self.assertEqual([u.reason for u in r.unread], ["image not read: a.png"])
+
+    def test_a_slide_that_is_gone_breaks_it(self):
+        parts = self.parts()
+        del parts["ppt/slides/slide1.xml"]
+        self.assertIn("ppt/slides/slide1.xml is missing", self.read(parts).broken)
+
+
+class Values(unittest.TestCase):
+    """What two answers are set side by side by."""
+
+    def of(self, name: str, text: str) -> dict:
+        from om_read.values import of
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            path.write_text(text)
+            return of(path)
+
+    def test_a_table_names_its_values_by_row_and_column(self):
+        a = self.of("a.csv", 'member,load kN,note\nB1,12.50,ok\nB2,"1,200",200 mm wide\nB2,7,x\n')
+        self.assertEqual(a, {"B1.load kN": "12.50", "B1.note": "ok", "B2.load kN": "1200", "B2.note": "200 mm wide",
+                             "B2.load kN #2": "7", "B2.note #2": "x"})
+        b = self.of("a.csv", 'member,note,load kN\nB1,ok,12.50\nB2,200 mm wide,"1,200"\nB2,x,7\n')
+        self.assertEqual(a, b)
+
+    def test_names_beside_values_without_a_heading(self):
+        self.assertEqual(self.of("s.csv", "Total thrust,98.34\nPeak time,124.7\nGrade,S275\n"),
+                         {"Total thrust": "98.34", "Peak time": "124.7", "Grade": "S275"})
+
+    def test_a_json_file_keeps_its_digits(self):
+        self.assertEqual(self.of("a.json", '{"T": 1.0500, "m": [{"id": "B", "kN": 4e3}], "ok": true, "z": null}'),
+                         {"T": "1.0500", "m[B].id": "B", "m[B].kN": "4e3", "ok": "true", "z": "null"})
+
+
 if __name__ == "__main__":
     unittest.main()

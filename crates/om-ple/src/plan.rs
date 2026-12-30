@@ -438,6 +438,8 @@ pub struct Desk {
     pub board: Board,
     /// The files the task asks for that were not there when it opened.
     pub deliverables: Vec<String>,
+    /// Those of them the task names without a folder ([`deliverables::loose`]).
+    pub loose: Vec<String>,
     /// The files the task's words name with an ask that were there when it
     /// opened, as files: inputs, or a form the task wants filled in. Which,
     /// the words do not say; the finish gate looks at one the run has written.
@@ -465,6 +467,15 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// The files the task asks for, each where it lies now
+    /// ([`deliverables::placed`]).
+    pub fn standing(&self) -> Vec<String> {
+        deliverables::placed(&self.session, &self.deliverables, &self.loose).unwrap_or_else(|e| {
+            self.session.log(&format!("om-ple: {e}"));
+            self.deliverables.clone()
+        })
+    }
+
     /// The files at or under `paths` that were written since the task opened.
     pub fn made(&self, paths: &[String]) -> Result<Vec<String>, String> {
         self.opening.since(&self.session, paths)
@@ -541,11 +552,29 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         desk.session.log(&format!("om-ple: {e}"));
         named.clone()
     });
-    let stood = named
+    let mut stood = named
         .iter()
         .filter(|p| !p.ends_with('/') && !desk.deliverables.contains(p))
         .cloned()
         .collect::<Vec<_>>();
+    // So is one named without a folder that lies in some folder.
+    let loose = deliverables::loose(
+        &desk.task.instruction,
+        &desk.task.workdir,
+        &desk.deliverables,
+    );
+    let found = deliverables::strewn(&desk.session, &loose).unwrap_or_else(|e| {
+        desk.session.log(&format!("om-ple: {e}"));
+        vec![Vec::new(); loose.len()]
+    });
+    for (path, files) in loose.into_iter().zip(found) {
+        if files.is_empty() {
+            desk.loose.push(path);
+        } else {
+            desk.deliverables.retain(|d| *d != path);
+            stood.extend(files);
+        }
+    }
     desk.templates = match workspace::files_among(&desk.session, &stood) {
         Ok(files) => files.into_iter().filter(|f| stood.contains(f)).collect(),
         Err(e) => {
@@ -578,7 +607,7 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
             return Err(format!(
                 "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
                 ended.how,
-                deliverables::status(&closing, &desk.deliverables)
+                deliverables::status(&closing, &desk.standing())
             ));
         }
         if !ended.finished {
@@ -648,7 +677,8 @@ pub fn run_agent(
     // The lead watches the files the task asks for (packet DELIV-1). A
     // subagent writes what its packet says.
     let watched = packet.is_none() && !desk.deliverables.is_empty();
-    let watch = watched.then(|| Watch::new(desk.deliverables.clone(), started, work));
+    let watch =
+        watched.then(|| Watch::new(desk.deliverables.clone(), desk.loose.clone(), started, work));
     let transport = PleTools::new(
         session.clone(),
         task.limits,
@@ -668,6 +698,12 @@ pub fn run_agent(
             "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks, and refuses a finish while one is missing.\n",
             desk.deliverables.join(", ")
         ));
+        if !desk.loose.is_empty() {
+            task_text.push_str(&format!(
+                "Of these the task names {} without a folder. If its words or the project's own rules say which folder such a file belongs in, put it there, under that exact name, and not where the working directory begins.\n",
+                desk.loose.join(", ")
+            ));
+        }
     }
     let declared = transport.declarations();
     let shelf = transport.shelf();

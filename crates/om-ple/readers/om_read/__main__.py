@@ -4,6 +4,9 @@ Exit status 2 when nothing at all could be read.
 python -m om_read BRIEF --against FILE... : prints what the brief states beside
 what the files state (claims.py).
 
+python -m om_read FILE --values : prints every value of a data file under a
+name (values.py).
+
 Provenance: written in this repository (PLE readers, READ-1, 2026-12-25).
 """
 
@@ -24,7 +27,18 @@ def main() -> int:
     ap.add_argument("--render-dir", default=None, help="where scanned pages and attachments are written")
     ap.add_argument("--no-lines", action="store_true", help="leave out the line-by-line text")
     ap.add_argument("--against", nargs="*", metavar="FILE", help="survey the file, a brief, against these")
+    ap.add_argument("--values", action="store_true", help="every value of a data file, under a name")
     a = ap.parse_args()
+    if a.values:
+        from .values import of
+        try:
+            found = {"values": of(Path(a.file))}
+        except ImportError:
+            raise
+        except Exception as exc:  # said in the answer: the caller sees why
+            found = {"broken": f"{type(exc).__name__}: {exc}"}
+        sys.stdout.write(json.dumps(found, ensure_ascii=False) + "\n")
+        return 0
     if a.against is not None:
         from .claims import survey
         found = {"reader_version": READER_VERSION, "claims": survey(Path(a.file), [Path(f) for f in a.against])}

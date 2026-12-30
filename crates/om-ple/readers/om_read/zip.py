@@ -24,7 +24,7 @@ from .facts import Malformed, Reading, Unread
 MOST_BYTES = 512 << 20
 MOST_OPENED = 200
 # The formats whose reader is run on a member: those the finish gate opens.
-OPENED = {".csv", ".docx", ".dxf", ".ifc", ".pdf", ".xlsm", ".xlsx"}
+OPENED = {".csv", ".docx", ".dxf", ".fcstd", ".ifc", ".pdf", ".pptx", ".xlsm", ".xlsx"}
 
 
 def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
