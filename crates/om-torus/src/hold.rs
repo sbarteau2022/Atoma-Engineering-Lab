@@ -395,9 +395,6 @@ mod wide {
         }
 
         fn mul(&self, rhs: &Self) -> Self {
-            if self.is_zero() || rhs.is_zero() {
-                return Self::from_u64(0);
-            }
             let mut out = vec![0u64; self.d.len() + rhs.d.len()];
             for i in 0..self.d.len() {
                 let mut carry = 0u128;
@@ -413,31 +410,8 @@ mod wide {
             Self::from_vec(out)
         }
 
-        fn add_one(&self) -> Self {
-            let mut d = self.d.clone();
-            if d.is_empty() {
-                return Self::from_u64(1);
-            }
-            let mut carry = true;
-            for limb in &mut d {
-                let (v, c) = limb.overflowing_add(u64::from(carry));
-                *limb = v;
-                carry = c;
-                if !carry {
-                    return Self { d };
-                }
-            }
-            if carry {
-                d.push(1);
-            }
-            Self { d }
-        }
-
         /// Quotient and whether the low `bits` were nonzero.
         fn shr(&self, bits: u128) -> (Self, bool) {
-            if self.is_zero() {
-                return (Self::from_u64(0), false);
-            }
             let limb_shift = bits / 64;
             if limb_shift >= self.d.len() as u128 {
                 return (Self::from_u64(0), true);
@@ -445,10 +419,7 @@ mod wide {
             let limb_shift = limb_shift as usize;
             let bit_shift = (bits % 64) as u32;
             let mut rem = self.d[..limb_shift].iter().any(|limb| *limb != 0);
-            if bit_shift > 0 {
-                let mask = (1u64 << bit_shift) - 1;
-                rem |= self.d[limb_shift] & mask != 0;
-            }
+            rem |= self.d[limb_shift] & ((1u64 << bit_shift) - 1) != 0;
             let out = if bit_shift == 0 {
                 self.d[limb_shift..].to_vec()
             } else {
@@ -467,23 +438,9 @@ mod wide {
             (Self::from_vec(out), rem)
         }
 
-        fn to_i64_pos(&self) -> i64 {
-            if self.d.len() > 1 || self.d.first().copied().unwrap_or(0) > i64::MAX as u64 {
-                i64::MAX
-            } else {
-                self.d.first().copied().unwrap_or(0) as i64
-            }
-        }
-
-        fn to_i64_neg(&self) -> i64 {
-            let Some(limb) = self.d.first().copied() else {
-                return 0;
-            };
-            if self.d.len() > 1 || limb >= 1u64 << 63 {
-                i64::MIN
-            } else {
-                -(limb as i64)
-            }
+        /// The lowest 64 bits.
+        fn low(&self) -> u64 {
+            self.d.first().copied().unwrap_or(0)
         }
     }
 
@@ -504,50 +461,40 @@ mod wide {
             return 0;
         }
         let (quot, rem) = cur.mag.shr(u128::from(steps) * 31);
+        // The factor `keep` is in [0, 1], so the quotient is no larger than
+        // the amplitude and fits in an `i64` with its sign.
         if !cur.neg {
-            return quot.to_i64_pos();
+            return quot.low() as i64;
         }
-        let ceil = if rem { quot.add_one() } else { quot };
-        ceil.to_i64_neg()
+        let ceil = quot.low() + u64::from(rem);
+        ceil.wrapping_neg() as i64
     }
 
     pub(super) fn eager(amplitude: i64, keep: i64, steps: u64) -> i64 {
         let mut cur = abs_i64(amplitude);
-        let k = abs_i64(keep);
+        let k = Limbs::from_u64(keep.unsigned_abs());
         for _ in 0..steps {
-            if k.neg {
-                cur.neg = !cur.neg;
-            }
-            cur.mag = cur.mag.mul(&k.mag);
-            if cur.mag.is_zero() {
-                cur.neg = false;
-            }
+            cur.mag = cur.mag.mul(&k);
         }
         reduce(cur, steps)
     }
 
     pub(super) fn lazy(amplitude: i64, keep: i64, steps: u64) -> i64 {
         let a = abs_i64(amplitude);
-        let k = abs_i64(keep);
         let mut pow = Limbs::from_u64(1);
-        let mut base = k.mag;
+        let mut base = Limbs::from_u64(keep.unsigned_abs());
         let mut exp = steps;
         while exp > 0 {
             if exp & 1 == 1 {
                 pow = pow.mul(&base);
             }
             exp >>= 1;
-            if exp > 0 {
-                base = base.mul(&base);
-            }
+            base = base.mul(&base);
         }
-        let mut cur = Signed {
-            neg: a.neg ^ (k.neg && steps % 2 == 1),
+        let cur = Signed {
+            neg: a.neg,
             mag: a.mag.mul(&pow),
         };
-        if cur.mag.is_zero() {
-            cur.neg = false;
-        }
         reduce(cur, steps)
     }
 }

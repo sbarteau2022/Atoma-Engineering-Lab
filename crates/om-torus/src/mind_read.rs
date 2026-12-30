@@ -120,9 +120,6 @@ pub fn read_f64(
     }
     let mut weights: Vec<f64> = scores.iter().map(|(_, s)| (s - m).exp()).collect();
     let z: f64 = weights.iter().sum();
-    if !(z > 0.0 && z.is_finite()) {
-        return Err(Refuse::Input);
-    }
     for w in weights.iter_mut() {
         *w /= z;
     }

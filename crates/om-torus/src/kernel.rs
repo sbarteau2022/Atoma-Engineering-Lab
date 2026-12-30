@@ -318,10 +318,9 @@ fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
     checked::mul(a, b).ok_or(Refuse::Overflow)
 }
 
-/// `C(n, k)` by the multiplicative formula. Exact for `n ≤ 64`, which is the
+/// `C(n, k)`, `k ≤ n`, by the multiplicative formula. Exact for `n ≤ 64`, which is the
 /// `2n` of the greatest degree.
 fn binom(n: u32, k: u32) -> u64 {
-    let k = k.min(n - k);
     let mut c = 1u128;
     for i in 0..k {
         c = c * (u128::from(n - i)) / u128::from(i + 1);

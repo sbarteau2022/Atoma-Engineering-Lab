@@ -153,27 +153,8 @@ impl Clock {
         })
     }
 
-    pub fn step(self) -> f64 {
-        self.step
-    }
-
-    pub fn coupling(self) -> f64 {
-        self.coupling
-    }
-
-    pub fn detuning(self) -> f64 {
-        self.detuning
-    }
-
-    pub fn sigma(self) -> f64 {
-        self.sigma
-    }
-
-    /// `r = 1 − √(K² − D²)`. Refuses when the fixed point does not contract.
     pub fn contraction(self) -> Result<f64, Refuse> {
-        if self.coupling == 0.0 || self.detuning.abs() > self.coupling {
-            return Err(Refuse::Unlocked);
-        }
+        // With no lock the root is of a negative number, or `r` is 1.
         let r = 1.0 - (self.coupling * self.coupling - self.detuning * self.detuning).sqrt();
         // |r| < 1 is the contraction. Past √(K² − D²) = 2 the fixed point
         // repels and the width below would be the root of a negative number.
@@ -400,9 +381,6 @@ impl State {
         let dpsi = clock.detuning - clock.coupling * psi.sin() + disturbance;
         let slow_step = clock.step / f64::from(LOCK);
         let fast_step = slow_step * f64::from(LOCK) + dpsi;
-        if !fast_step.is_finite() || !slow_step.is_finite() {
-            return Err(Refuse::Input);
-        }
         let slipped = fast_step.abs() >= std::f64::consts::PI;
         let mut fast = self.fast;
         let mut slow = self.slow;
@@ -480,9 +458,6 @@ impl PhaseQ {
         if sum >= tau {
             self.frac = Q32_31(sum - tau);
             self.wind = self.wind.checked_add(1).ok_or(Refuse::Input)?;
-        } else if sum < 0 {
-            self.frac = Q32_31(sum + tau);
-            self.wind = self.wind.checked_sub(1).ok_or(Refuse::Input)?;
         } else {
             self.frac = Q32_31(sum);
         }
@@ -593,9 +568,6 @@ impl StateQ {
         let fast_q = q_add(q_add(slow_q, slow_q)?, dpsi)?;
         let fast_step = fast_q.to_f64();
         let slow_step = slow_q.to_f64();
-        if !fast_step.is_finite() || !slow_step.is_finite() {
-            return Err(Refuse::Input);
-        }
         let slipped = fast_step.abs() >= std::f64::consts::PI;
         let mut fast = self.fast;
         let mut slow = self.slow;

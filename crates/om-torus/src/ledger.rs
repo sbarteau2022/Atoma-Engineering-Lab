@@ -136,7 +136,7 @@ impl Ledger {
             // The number of shifts in one division, not one loop turn each:
             // a small U under a large gain would otherwise walk for seconds.
             let whole = ((u - self.threshold.ln()) / self.octave).floor();
-            if !whole.is_finite() || !(0.0..9.0e15).contains(&whole) {
+            if !(0.0..9.0e15).contains(&whole) {
                 return Err(Refuse::Overflow);
             }
             extra = whole as u64;
@@ -154,7 +154,7 @@ impl Ledger {
                 extra = extra.checked_add(1).ok_or(Refuse::Overflow)?;
                 a = u.exp();
             }
-            if !a.is_finite() || a <= 0.0 {
+            if a <= 0.0 {
                 return Err(Refuse::Amplitude);
             }
         }

@@ -971,6 +971,32 @@ mod tests {
     }
 
     #[test]
+    fn an_angle_is_brought_within_half_a_turn() {
+        let tau = std::f64::consts::TAU;
+        for (theta, want) in [(4.0, 4.0 - tau), (-4.0, tau - 4.0), (PI, PI), (-PI, -PI)] {
+            assert_eq!(reduce(theta), want, "{theta}");
+        }
+    }
+
+    #[test]
+    fn a_sum_keeps_what_one_word_drops() {
+        let a = Double::sum(1.0, 2f64.powi(-60));
+        assert_eq!(a.plus(a), Double::sum(2.0, 2f64.powi(-59)));
+        let low = Double {
+            hi: 1.0,
+            lo: f64::NAN,
+        };
+        assert!(!low.is_finite());
+        let tiny = 2f64.powi(-115);
+        let b = Double { hi: -1.0, lo: tiny };
+        let want = Double {
+            hi: 2f64.powi(-60),
+            lo: tiny,
+        };
+        assert_eq!(Double::sum(1.0, 2f64.powi(-60)).plus(b), want);
+    }
+
+    #[test]
     fn refusals_name_the_cause() {
         assert_eq!(BlockKernel::new(0, 1, 1, 1e-3, 0.0), Err(Refuse::Degree));
         assert_eq!(
