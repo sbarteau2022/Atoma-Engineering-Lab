@@ -753,6 +753,10 @@ fn the_reported_sizes_count_each_byte_once() {
         \x20\x20pin k/src/user.rs: whole pinned=333 whole=333\n\
         "
     );
+    if !cfg!(feature = "c-family") {
+        let printed = ok_stdout(&om_loop(&code_args("digest", &root)));
+        assert!(printed.contains("\nfile_level_only: 1: "), "{printed}");
+    }
     let mut digest = code_args("digest", &root);
     digest.push("k/src/kind.rs::Kind");
     let refused = om_loop(&digest);

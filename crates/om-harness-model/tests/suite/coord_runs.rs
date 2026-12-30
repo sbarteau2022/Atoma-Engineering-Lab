@@ -387,6 +387,8 @@ fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() 
     let c = v.coordinator.expect("a coordinated record");
     assert!(c.contains(&format!("replayed to {}", clog.head())), "{c}");
     assert_eq!(v.merge, "merged");
+    // Both agents read their taps to the end, and nothing says otherwise.
+    assert!(!c.contains("never read"), "{c}");
     let o = Command::new(recorder_path())
         .args(["dispatch", "verify", s(&out)])
         .output()

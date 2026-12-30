@@ -912,3 +912,14 @@ fn a_check_says_what_each_reset_was_charged() {
         "{said}"
     );
 }
+
+#[test]
+fn a_governed_run_leaves_the_regulator_s_log() {
+    let dir = TempDir::new("governed-log");
+    let peer = Peer::start(&["finish-call"]);
+    let out = dir.path().join("run");
+    let o = om_loop_unlimited(&peer, &out, &task_file(&dir), &["--governed"]);
+    assert!(o.status.success(), "{o:?}");
+    let log = om_harness_model::regulate::REGULATOR_LOG;
+    assert!(out.join(log).is_file());
+}

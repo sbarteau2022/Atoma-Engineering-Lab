@@ -711,3 +711,64 @@ fn a_header_that_would_end_its_line_is_not_sent() {
         );
     }
 }
+
+/// What the endpoint says it had cached reaches the run's times log.
+#[test]
+fn the_cached_tokens_of_a_reply_are_in_the_times_log() {
+    let peer = Peer::start(&["unknown-members", "finish-call"]);
+    let dir = TempDir::new("http-cached");
+    let out = dir.path().join("run");
+    let o = record(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--tokens-unlimited", "--context-window", "8192"],
+    );
+    assert!(o.status.success(), "{o:?}");
+    let times = om_times::read(&out).unwrap().unwrap();
+    let cached: Vec<_> = times
+        .frames
+        .iter()
+        .filter_map(|f| match &f.what {
+            om_times::What::Call(c) => Some(c.cached),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cached, [Some(0), None]);
+}
+
+/// The bound is on the reply a run records, streamed pieces put together.
+#[test]
+fn a_stream_that_assembles_to_too_long_a_reply_is_refused() {
+    use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut request = [0; 65536];
+        let _ = peer.read(&mut request).unwrap();
+        let piece = |content: &str| {
+            format!("data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}}}}]}}\n\n")
+        };
+        let mut body = piece(&"a".repeat(1 << 20)).repeat(MAX_RAW_REPLY_BYTES >> 20);
+        body += &piece(&"a".repeat(64));
+        body += "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\
+                 \"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        let _ = peer
+            .write_all(head.as_bytes())
+            .and_then(|()| peer.write_all(body.as_bytes()));
+    });
+    let mut config = HttpConfig::new(&base, "m");
+    config.context_window = Some(8192);
+    config.reply = Asked::Streamed;
+    let mut port = HttpModelPort::connect(config).unwrap().0;
+    let refused = port.complete(&request(), 60_000).unwrap_err();
+    let said = format!("{refused:?}");
+    assert!(said.contains("33554432"), "{said}");
+    server.join().unwrap();
+}
