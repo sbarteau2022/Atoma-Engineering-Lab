@@ -21,7 +21,7 @@ PLANTED FAULTS, the whole crate (GitHub): 2,078 tried, 324 not noticed. Each of 
         give the same value);
      9  left on purpose: the halving of the counted rule's pace at 2^40 (about 600 million steps away), exact ties of two sums, and
         one exact negative half.
-The files were tried again here one by one; the whole set was not run again here. The whole suite passed on an Apple M1 (GitHub run
+The whole set was run again on GitHub (run 52699330547): 2,034 tried, 54 not noticed, the last two groups and nothing else. The whole suite passed on an Apple M1 (GitHub run
 52624572315), before these changes.
 
 Independent review
