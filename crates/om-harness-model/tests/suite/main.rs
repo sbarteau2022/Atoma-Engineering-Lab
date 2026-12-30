@@ -29,6 +29,7 @@ mod ctx1b_options;
 mod ctx2_options;
 mod ctx3_slices;
 mod dispatch;
+mod dispatch_faults;
 mod enrol;
 mod gate_bounds;
 mod gate_runs;

@@ -2849,7 +2849,7 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         }
     };
     let slices_end = last.saturating_sub(usize::from(coordinated));
-    if slices_end < 1 {
+    if slices_end < 2 {
         return Err("the record holds no slice entry".to_string());
     }
     let mut report = Vec::new();
@@ -3151,7 +3151,7 @@ fn earlier(prev: &Path) -> Result<Start, String> {
         approaches.push((name.to_string(), a));
     }
     let mut fates = Vec::new();
-    for body in &bodies[1..bodies.len() - 1] {
+    for body in &bodies[1..] {
         let b = Body::parse(body);
         // Packet COORD-3: a coordinated attempt's coordinator entry is not a
         // slice.

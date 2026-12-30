@@ -248,14 +248,14 @@ fn retry_from(prev: &Path, root: &Path, out: &Path) -> Output {
     ])
 }
 
-fn record(out: &Path) -> String {
+pub(super) fn record(out: &Path) -> String {
     std::fs::read_to_string(out.join("dispatch.record")).unwrap()
 }
 
 /// Rewrites a dispatch record through `edit` and chains it again, with the
 /// head file to match: a record forged whole, which only the checks behind
 /// the chain can refuse.
-fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
+pub(super) fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
     let (mut bodies, _) =
         parse_record(&std::fs::read(out.join("dispatch.record")).unwrap()).unwrap();
     edit(&mut bodies);
@@ -282,7 +282,7 @@ fn slice_at(bodies: &[String], name: &str) -> usize {
         .unwrap()
 }
 
-fn verify_err(out: &Path) -> String {
+pub(super) fn verify_err(out: &Path) -> String {
     match verify(out) {
         Ok(v) => panic!("verify passed with head {}", v.head),
         Err(e) => e,

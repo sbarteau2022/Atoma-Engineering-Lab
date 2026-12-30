@@ -1216,6 +1216,8 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
+    // An agent whose tap ended with a whole entry has no such line.
+    assert_eq!(text.matches("tap_left_over").count(), 1, "{text}");
     // The answer is back at its place, once, and the agent reads it.
     let names: Vec<String> = std::fs::read_dir(&down)
         .unwrap()
