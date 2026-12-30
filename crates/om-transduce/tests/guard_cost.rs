@@ -34,11 +34,7 @@ fn time_to_render_a_chat_of_one_megabyte() {
     let mut ids = 0;
     for _ in 0..20 {
         let t = Instant::now();
-        ids = program
-            .render_chat(&template, &request, b"")
-            .unwrap()
-            .ids
-            .len();
+        ids = program.render_chat(&template, &request).unwrap().ids.len();
         ms.push(t.elapsed().as_secs_f64() * 1e3);
     }
     ms.sort_by(f64::total_cmp);

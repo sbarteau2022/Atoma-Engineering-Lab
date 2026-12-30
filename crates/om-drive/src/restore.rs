@@ -363,6 +363,50 @@ fn gone(removed: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
+/// Removes the index an earlier run's store left in `dir`.
+fn clear_index(dir: &Path) -> Result<(), OmError> {
+    for name in ["index.sqlite", "index.sqlite-journal"] {
+        let path = dir.join(name);
+        gone(std::fs::remove_file(&path)).map_err(|e| {
+            refuse(
+                SITE,
+                "cannot remove an earlier run's restore index",
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Removes what a run's store left in `dir`, which no later run reads, and
+/// then the folder. A file that is not the store's stays, and the folder with
+/// it. Refused while a run holds the folder; a folder that is not there is
+/// done already.
+pub fn remove_folder(dir: &Path) -> Result<(), OmError> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let lock = Locked::take(dir)?;
+    clear(dir)?;
+    clear_index(dir)?;
+    let path = dir.join("lock");
+    let failed = |e| {
+        refuse(
+            SITE,
+            "cannot remove the restore directory",
+            format!("{}: {e}", dir.display()),
+        )
+    };
+    if std::fs::metadata(&path).map_err(failed)?.len() == 0 {
+        std::fs::remove_file(&path).map_err(failed)?;
+    }
+    drop(lock);
+    match std::fs::remove_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        other => other.map_err(failed),
+    }
+}
+
 impl RestoreStore {
     /// Opens (creating it) the store in `dir`, empty: files an earlier run's
     /// store left are removed and counted, every other file stays. Refused by
@@ -380,16 +424,7 @@ impl RestoreStore {
         let (cleared, cleared_bytes) = clear(dir)?;
         // The earlier run's index says nothing this run may use, and one that
         // a crash or a full disk damaged must not stop this start.
-        for name in ["index.sqlite", "index.sqlite-journal"] {
-            let path = dir.join(name);
-            gone(std::fs::remove_file(&path)).map_err(|e| {
-                refuse(
-                    SITE,
-                    "cannot remove an earlier run's restore index",
-                    format!("{}: {e}", path.display()),
-                )
-            })?;
-        }
+        clear_index(dir)?;
         let db = Connection::open(dir.join("index.sqlite"))
             .map_err(|e| sql(e, "cannot open the restore index"))?;
         for (name, value) in [("synchronous", "OFF"), ("journal_mode", "MEMORY")] {
@@ -1313,6 +1348,39 @@ mod tests {
         let e = RestoreStore::open(&dir).err().unwrap().to_string();
         assert!(e.contains("cannot remove an earlier run's"), "{e}");
         assert_eq!(std::fs::read(dir.join("lock")).unwrap(), b"notes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Packet SSD-ON: the folder a server made by itself goes with its run.
+    #[test]
+    fn a_folder_is_removed_with_its_runs_files_and_no_one_elses() {
+        let dir = tmp();
+        remove_folder(&dir).unwrap();
+        let fill = || {
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.spill(&[1; 32], [1; 64]).unwrap();
+            s.spill_page(&[1; 32], [1; 64]).unwrap();
+            s.close().unwrap();
+            s
+        };
+        let held = fill();
+        let e = remove_folder(&dir).unwrap_err().to_string();
+        assert!(e.contains("in use by another run"), "{e}");
+        assert!(dir.join(format!("{}.snap", hex(&[1; 32]))).exists());
+        drop(held);
+        remove_folder(&dir).unwrap();
+        assert!(!dir.exists());
+        // A file of somebody else's stays, and the folder with it.
+        drop(fill());
+        std::fs::write(dir.join("notes"), b"mine").unwrap();
+        std::fs::write(dir.join("lock"), b"mine too").unwrap();
+        remove_folder(&dir).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["lock", "notes"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,10 +1,10 @@
 // Provenance: written in Atoma-Engineering-Lab for packet T-S1c (ONE_MIND.md 3.4.5.3). No source counterpart. PROPOSED.
 //
-// Pinned float32 math, the C++ and Metal twin of crates/om-pmath (read its lib.rs for the method). Every function
+// Pinned float32 math for C++, Metal and CUDA: exp, log, log1p, recip, div, rsqrt, sigmoid, silu, softplus. Every function
 // is built from add, subtract, multiply, fused multiply-add, comparisons and moves of bits, which IEEE-754 rounds the
 // same on every machine; no division, square root or library call. No product is added to anything except through
 // RTPM_FMA, so a compiler's own contraction of a*b+c has nothing to fuse. The digests in pmath_digests.txt are the
-// contract: crates/om-pmath/tests/pmath.rs and tests/test_pmath.cpp assert them, and the M1 packet asserts them for
+// contract: tests/test_pmath.cpp asserts them and the error bounds, and the M1 packet asserts the digests for
 // the Metal build.
 //
 // Flush to zero (2026-12-20): Apple's GPUs flush subnormal floats in arithmetic (measured on the M1,

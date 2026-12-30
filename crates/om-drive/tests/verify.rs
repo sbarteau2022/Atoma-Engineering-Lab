@@ -113,7 +113,7 @@ fn a_run_recorded_with_version_1_state_digests_still_verifies() {
 
     let run = small(&f, Mode::Shadow, "v-again");
     let (version, new) = core(&run.record.dir, run.record.manifest.heads.core);
-    assert_eq!((version, new.states()), (2, om_core::StateScheme::Leaves));
+    assert_eq!((version, new.states()), (3, om_core::StateScheme::Added));
     let states = |log: &om_core::CoreLog| -> Vec<_> {
         let steps = log.entries().iter().filter_map(|e| match e {
             om_core::Entry::Step(s) => Some(s.body().state_after.clone()),
@@ -370,12 +370,14 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
 }
 
 /// The core log of `run`, whose requests were each admitted once, made again
-/// through the log's own calls, with `edit` applied to each step first. Every
-/// digest and link after an edit is recomputed, as a forger would.
+/// through the log's own calls, with `edit` applied to each step first and
+/// `edit_end` to each request's end. Every digest and link after an edit is
+/// recomputed, as a forger would.
 fn relog(
     logs: &Logs,
     prompts: &[om_sched::types::Request],
     mut edit: impl FnMut(usize, &mut om_core::StepDraft),
+    mut edit_end: impl FnMut(&mut om_core::RequestClose),
 ) -> om_core::CoreLog {
     let mut out = om_core::CoreLog::with_states(logs.core.identity(), logs.core.states());
     let mut n = 0;
@@ -429,12 +431,15 @@ fn relog(
             }
             om_core::Entry::Request(r) => {
                 let b = r.body();
-                let close = om_core::RequestClose {
+                let mut close = om_core::RequestClose {
                     stop: b.stop,
                     pages_published: b.pages_published.clone(),
                     snapshots_published: b.snapshots_published.clone(),
                     kv_bytes_read: b.kv_bytes_read.clone(),
+                    state_at_end: b.state_at_end,
+                    page_at_end: b.page_at_end,
                 };
+                edit_end(&mut close);
                 out.finish(b.request_id, close, r.measured().clone())
                     .unwrap_or_else(|e| panic!("entry {at}: {e}"));
             }
@@ -443,13 +448,14 @@ fn relog(
     out
 }
 
-/// Packet S-7a: the state's digest is computed off the step's path, and a
-/// record holding another digest is still refused. The forger has the whole
-/// log's chain, the manifest and its digest recomputed, so only the replay
-/// can tell.
+/// Packets S-7a and STATE-ADD: the state's digests are computed off the
+/// step's path, and a record holding another digest is still refused: of what
+/// a step added, of a whole state, of the state a request ended with. The
+/// forger has the whole log's chain, the manifest and its digest recomputed,
+/// so only the replay can tell.
 #[test]
-fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
-    use om_core::ir::Reported;
+fn a_planted_state_digest_is_refused_by_the_replay_at_every_step_and_end() {
+    use om_core::ir::{Reported, StateProof};
     let f = Fixture::new(true);
     let reqs: Vec<_> = workload()
         .into_iter()
@@ -462,29 +468,11 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
     let logs = read_logs(&run.record);
     let core = fs::read(run.record.dir.join(FILE_CORE)).unwrap();
     assert_eq!(
-        relog(&logs, &reqs, |_, _| ()).encode().unwrap(),
+        relog(&logs, &reqs, |_, _| (), |_| ()).encode().unwrap(),
         core,
         "unedited, the log made again is the log of the run"
     );
-    let steps = logs
-        .core
-        .entries()
-        .iter()
-        .filter(|e| matches!(e, om_core::Entry::Step(_)))
-        .count();
-    let mut planted = 0;
-    for at in 0..steps {
-        let mut hit = false;
-        let forged = relog(&logs, &reqs, |n, d| {
-            if let (true, Reported::Value(Some(digest))) = (n == at, &mut d.state_after) {
-                digest.0[0] ^= 1;
-                hit = true;
-            }
-        });
-        if !hit {
-            continue;
-        }
-        planted += 1;
+    let refused = |forged: om_core::CoreLog, field: &str, at: &str| {
         let scratch = Dir::new("v-state-forged");
         let dir = scratch.file("run");
         fs::create_dir(&dir).unwrap();
@@ -500,11 +488,111 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
             .to_string();
         assert!(
             e.contains("the core log does not reproduce") && e.contains(FILE_CORE),
-            "step {at}: {e}"
+            "{at}: {e}"
         );
-        assert!(e.contains("state_after"), "step {at}: {e}");
+        assert!(e.contains(field), "{at}: {e}");
+    };
+    // What the run recorded: a step of one token what it added, any other the
+    // whole state. By step, which request it is of.
+    let mut steps = Vec::new();
+    for e in logs.core.entries() {
+        let om_core::Entry::Step(s) = e else { continue };
+        let b = s.body();
+        let added = match b.state_after {
+            Reported::Value(Some(StateProof::Added(_))) => true,
+            Reported::Value(Some(StateProof::Whole(_))) => false,
+            ref other => panic!("a step without its state's digest: {other:?}"),
+        };
+        assert_eq!(added, b.input_tokens.len() == 1, "{b:?}");
+        steps.push((b.request_id, added));
     }
-    assert!(planted > 1, "{planted} of {steps} steps hold a state");
+    assert!(steps.iter().any(|s| s.1) && steps.iter().any(|s| !s.1));
+    for (at, (request, added)) in steps.iter().enumerate() {
+        let last = steps.iter().rposition(|s| s.0 == *request) == Some(at);
+        let mut hit = false;
+        let edit = |n, d: &mut om_core::StepDraft| {
+            if n == at {
+                match &mut d.state_after {
+                    Reported::Value(Some(StateProof::Whole(d) | StateProof::Added(d))) => {
+                        d.0[0] ^= 1;
+                    }
+                    other => panic!("{other:?}"),
+                }
+                hit = true;
+            }
+        };
+        // A whole state at the end is stated twice, and the forger edits both.
+        let twice = |c: &mut om_core::RequestClose| {
+            if last && !added {
+                c.state_at_end = None;
+            }
+        };
+        let forged = relog(&logs, &reqs, edit, twice);
+        assert!(hit);
+        refused(forged, "state_after", &format!("step {at}"));
+    }
+    // The page each step wrote last: by the row it added, or whole.
+    let mut by_row = 0;
+    for at in 0..steps.len() {
+        let edit = |n, d: &mut om_core::StepDraft| {
+            if n == at {
+                let row = d.position_start % 4;
+                by_row += u32::from(d.input_tokens.len() == 1 && (1..3).contains(&row));
+                d.pages_appended.last_mut().unwrap().digest.0[0] ^= 1;
+            }
+        };
+        let forged = relog(&logs, &reqs, edit, |_| ());
+        refused(forged, "pages_appended", &format!("step {at}"));
+    }
+    assert!(by_row > 0 && by_row < steps.len() as u32);
+    // The page each request ended in, where its last step proves a row.
+    let mut pages = 0;
+    for request in &reqs {
+        let mut hit = false;
+        let forged = relog(
+            &logs,
+            &reqs,
+            |_, _| (),
+            |c| {
+                // The close names no request; its tokens tell them apart.
+                if let Some(p) = c.page_at_end.as_mut().filter(|_| {
+                    logs.core.entries().iter().any(|e| {
+                        matches!(e, om_core::Entry::Request(r)
+                            if r.body().request_id == request.id
+                                && r.body().state_at_end == c.state_at_end)
+                    })
+                }) {
+                    p.0[0] ^= 1;
+                    hit = true;
+                }
+            },
+        );
+        if hit {
+            pages += 1;
+            refused(forged, "page_at_end", "end");
+        }
+    }
+    assert!(pages > 0, "a request that ends in the middle of a page");
+    // The state each request ended with, its steps untouched.
+    let ends = logs.core.entries().iter().filter_map(|e| match e {
+        om_core::Entry::Request(r) => Some(r.body().state_at_end),
+        om_core::Entry::Step(_) => None,
+    });
+    let ends: Vec<_> = ends.map(|e| e.expect("a state at the end")).collect();
+    assert_eq!(ends.len(), reqs.len());
+    for end in ends {
+        let forged = relog(
+            &logs,
+            &reqs,
+            |_, _| (),
+            |c| {
+                if c.state_at_end == Some(end) {
+                    c.state_at_end.as_mut().unwrap().0[0] ^= 1;
+                }
+            },
+        );
+        refused(forged, "state_at_end", "end");
+    }
 }
 
 /// A record made where the accelerator probe answers otherwise is refused as

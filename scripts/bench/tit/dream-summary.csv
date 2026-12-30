@@ -1,0 +1,17 @@
+policy,subset,windows,covered,correct,top3,search3,backoff3,spare3,alternative_hit,proposed_target
+all_observed,all,710,678,314,491,466,499,493,5,17
+all_observed,except_shell_triples,348,321,28,140,118,141,141,4,16
+challenge,all,710,665,305,484,458,496,487,5,17
+challenge,except_shell_triples,348,314,29,142,115,139,144,4,16
+confident,all,710,53,23,23,28,357,28,5,17
+confident,except_shell_triples,348,25,0,0,4,0,4,4,16
+dream,all,710,665,305,484,458,496,487,5,17
+dream,except_shell_triples,348,314,29,142,115,139,144,4,16
+permuted,all,710,665,302,474,454,498,477,5,17
+permuted,except_shell_triples,348,314,27,136,118,141,138,4,16
+plain,all,710,665,301,477,455,498,480,5,17
+plain,except_shell_triples,348,314,28,137,117,141,139,4,16
+quality,all,710,665,304,482,456,496,485,5,17
+quality,except_shell_triples,348,314,29,142,115,139,144,4,16
+robust,all,710,17,15,15,20,357,20,5,17
+robust,except_shell_triples,348,2,0,0,4,0,4,4,16

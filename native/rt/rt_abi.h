@@ -39,7 +39,8 @@
  *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
  *  - logits_capacity and logits_count are counted in floats; each sequence
  *    with emit_logits contributes exactly vocab_size floats (vocab_size +
- *    hidden_size when it is 2), in plan order;
+ *    hidden_size when it is 2, vocab_size + (1 + 2 * layer_count) *
+ *    hidden_size when it is 3), in plan order;
  *    with drafts, (1 + draft_count) * vocab_size, one row a position, the
  *    rows after the first rejected draft included.
  *  - in_flight counts a ticket from submit until it is collected.
@@ -315,10 +316,15 @@ typedef struct rt_seq_plan {
     rt_sample_spec sample;
     uint32_t draft_offset; /* into plan.draft_tokens */
     uint32_t draft_count;
-    uint32_t emit_logits;  /* 0, 1 or 2. 1: copy final-row logits (with drafts, every row's) into the result.
+    uint32_t emit_logits;  /* 0, 1, 2 or 3. 1: copy final-row logits (with drafts, every row's) into the result.
                               2 (One Mind addition): the final-row logits followed by that row's hidden state
                               after the final norm, widened to float32: vocab_size + hidden_size floats. Refused
-                              with drafts and with RT_SEQ_RELAY. */
+                              with drafts and with RT_SEQ_RELAY.
+                              3 (One Mind addition, packet TC-1): what 2 returns, then for each layer in order the
+                              final row's feed-forward input (after the post-attention norm) and output (before
+                              the residual add), float32: vocab_size + (1 + 2 * layer_count) * hidden_size
+                              floats. Refused as 2 is, and for a model with a layer whose feed-forward is not
+                              dense. */
     uint32_t reserved;     /* must be 0 */
     uint32_t embed_offset; /* must be 0 */
     uint32_t embed_count;  /* must be 0 */
@@ -448,6 +454,14 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
  * caps.page_bytes (pages) or caps.snapshot_bytes (snapshots), i.e. elements x sizeof(caps.page_dtype /
  * caps.snapshot_dtype). Same liveness / unpinned rules as the float calls. */
 int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err);
+/* Packet STATE-ADD, ONE_MIND.md 8.4.25. The bytes one token adds to a page: its K and then its V of every KV slot, in
+ * slot order. rt_page_row_bytes is how many, 0 when the engine does not say (NULL, or RT_MATH_FIXED, whose rows are
+ * laid out otherwise). rt_page_row copies those of token slot `row` out of the live page, under rt_page_read_raw's
+ * rules, or, with `copy` not NULL, out of a copy of a whole page that the caller holds; `page` is then not read. `bytes`
+ * must equal rt_page_row_bytes, and `row` be less than caps.page_tokens. Added without a struct change. */
+uint64_t rt_page_row_bytes(const rt_engine* engine);
+int32_t rt_page_row(rt_engine* engine, rt_page_ref page, const void* copy, uint32_t row, void* out, uint64_t bytes,
+                    rt_error* err);
 int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err);
 int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err);
 int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err);
@@ -857,6 +871,16 @@ int32_t rt_snapshot_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_leas
  * thread, one at a time for one lease. */
 int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* bytes, uint32_t count, rt_error* err);
 void rt_state_lease_free(rt_state_lease* lease); /* NULL does nothing; any thread */
+/* Packet STATE-ADD, ONE_MIND.md 8.4.25. What the last step that wrote an
+ * unpinned snapshot added to the state: the bytes the executor computed the
+ * state after the step from, besides the state before it. *out is NULL, with
+ * RT_OK, when that is not known: the snapshot's last write was not a step of
+ * one query token and no drafts, or the executor does not say. Read and freed
+ * as any lease; its parts together are the update, whose length is the
+ * executor's and not the snapshot's. Added without a struct change, so
+ * RT_ABI_VERSION stays 3. */
+int32_t rt_snapshot_update_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
+                                 rt_error* err);
 
 int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err);
 
@@ -883,6 +907,10 @@ int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err);
  * when the step did not capture that ref. */
 int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index,
                         uint32_t generation, void* out, uint64_t bytes, rt_error* err);
+/* rt_snapshot_update_lease for a snapshot_out of a collected ticket, as the
+ * step left it. RT_UNKNOWN_TICKET and RT_INVALID_ARGUMENT as rt_capture_read. */
+int32_t rt_capture_update_lease(rt_engine* engine, uint64_t ticket, rt_snapshot_ref snap, rt_state_lease** out,
+                                uint32_t* parts, rt_error* err);
 /* Drops a collected ticket's capture. RT_UNKNOWN_TICKET when it holds none. */
 int32_t rt_capture_release(rt_engine* engine, uint64_t ticket, rt_error* err);
 

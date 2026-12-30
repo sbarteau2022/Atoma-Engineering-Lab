@@ -42,10 +42,20 @@
 //! - A search is not a replayable input. The harness keeps the answer digest
 //!   in its receipt and replay never asks the shard (H-LIB-2).
 //!
-//! One process owns a shard directory (the engine's own rule; the R22 card
-//! 3.1 item 5 says to treat it as true until checked). This crate does not
-//! lock the directory. A second [`open`] of the same directory while the first
-//! [`Memory`] is alive is the caller's fault.
+//! One process owns a shard directory: the engine locks its log, and a second
+//! process that opens the same directory is refused.
+//!
+//! Damage. The engine can panic on a damaged shard file. That becomes a refusal
+//! that names the folder and the engine's words, and a [`Memory`] that has seen
+//! one refuses every later call and is dropped without the engine, so the
+//! process keeps the shard's lock until it ends. The
+//! engine can also drop entries without a word when a file that maps them is
+//! damaged, and then [`Memory::len`] and [`Memory::verify`] count what is left:
+//! the crate keeps no account of its own. Counting the engine's files before it
+//! opens them would not tell, since a crash between the steps of a flush leaves
+//! the same disagreement, which the engine's log then repairs.
+
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 mod entry;
 mod identity;
@@ -56,7 +66,7 @@ mod store;
 #[cfg(not(feature = "edge"))]
 mod absent;
 
-pub use entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SUMMARY_BYTES};
+pub use entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SOURCES, MAX_SUMMARY_BYTES};
 pub use identity::{
     config_description, Identity, ENGINE_VERSION, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR,
     TEXT_VECTOR,

@@ -1,0 +1,24 @@
+om-mind: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (not predictions): crates/om-mind/.10x/notes/SITREP.md.
+If this layer fails, the mind serves fewer records than it was given, or records it was told to drop; ids recomputed from the bytes still stop a changed record from passing as the old one.
+
+LIST A. Checked before the fixes are merged.
+
+A1  200 random damages (a row changed, a row dropped, a summary dropped) of a local copy with a good home, then one open: every
+    record the home holds and every record only the local copy held in an undamaged row is served. Wrong with one missing.
+A2  In the same 200, every record not served is named by a refused bucket. Wrong with one that is not.
+A3  Replacing the crate's own byte reader by om_ir's changes no encoding: every gate test passes and the view digests of the
+    2,079-atom cost run equal the recorded one. Wrong if one byte or digest differs.
+A4  Checking every bucket against its rows at open adds under 25 % to the reopen time of a mind of 100,000 atoms. Wrong at 25 % or over.
+A5  With the surreal tests, under 10 % of the planted faults of the crate pass unnoticed. Wrong at 10 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources seen as search summaries only.
+
+B1  A shipped agent memory store syncs its copies by comparing range summaries, not by copying or by fixed buckets.  (30 %, end of 2028)
+    Pattern: range-based set reconciliation (arXiv 2212.13567), with stores built to summarise ranges (arXiv 2603.19820).
+    Taken here: 256 buckets a table, each with a count and a sum of hashes.
+    The step not taken: ranges that split until the difference is found, and a fingerprint that a chosen record cannot forge.
+    Wrong if no such store documents it by 31 Dec 2028.

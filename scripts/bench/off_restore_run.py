@@ -130,6 +130,8 @@ def one_round(a, work, ids, P, rnd, arm, timed):
     points = os.path.join(work, name + ".restore")
     if arm == "R":
         flags += ["--restore-points", points]
+    else:
+        flags += ["--restore-points", "off"]
     s = Server(a, work, name, flags)
     info = json.loads(urllib.request.urlopen(s.url("/v1/engine"), timeout=60).read())
     got = info.get("engine", {}).get("weights_digest")

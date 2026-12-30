@@ -125,6 +125,134 @@ fn a_write_behind_the_schedulers_back_is_not_answered_from_the_cache() {
     );
 }
 
+/// Packet STATE-ADD. The receipts of one request alone, worked out again from
+/// the pages as they were after every step: a step that kept one row in the
+/// middle of a page proves that row over the page's digest before it, any other
+/// step the whole page, and the request the whole of the page it ended in.
+#[test]
+fn a_step_of_one_token_proves_the_row_it_added_and_the_request_the_page() {
+    use om_core::{Entry, StateScheme};
+    use om_engine_sys::engine::PageId;
+    for (recurrent, new) in [(false, 12), (true, 12), (true, 15)] {
+        let f = Fixture::new(recurrent);
+        let mut d = open_serial(&f, Shape::small(), Mode::Shadow);
+        d.submit(request(1, prompt(7, 21), new)).unwrap();
+        let pt = d.engine_mut().caps().page_tokens as usize;
+        let mut pages = Vec::new();
+        let mut after = Vec::new();
+        while !d.core().is_idle() {
+            step_clean(&mut d);
+            pages.extend(granted(&d, 1).into_iter().skip(pages.len()));
+            let engine = d.engine_mut();
+            let read = pages.iter().map(|p| {
+                let (index, generation) = (p.index, p.generation);
+                let page = PageId { index, generation };
+                (page.packed(), engine.read_page(page).unwrap())
+            });
+            after.push(read.collect::<Vec<_>>());
+        }
+        // The page's own order: slot by slot, all K rows and then all V rows.
+        // Both models have three attention layers, every slot as wide as another.
+        let slots = 2 * 3;
+        let row_of = |page: &[u8], row: usize| -> Vec<u8> {
+            let width = page.len() / (slots * pt);
+            let at = |s: usize| (s * pt + row) * width;
+            (0..slots)
+                .flat_map(|s| page[at(s)..at(s) + width].to_vec())
+                .collect()
+        };
+        let log = d.core_log().unwrap();
+        assert_eq!(log.states(), StateScheme::Added);
+        let (mut rows, mut whole, mut at) = (0, 0, 0);
+        for e in log.entries() {
+            match e {
+                Entry::Step(s) => {
+                    let b = s.body();
+                    let now = |id: u64| &after[at].iter().find(|p| p.0 == id).unwrap().1;
+                    let row = b.position_start as usize % pt;
+                    for p in &b.pages_appended {
+                        let want = if b.input_tokens.len() == 1 && row > 0 && row + 1 < pt {
+                            rows += 1;
+                            let before = b.pages_read.last().unwrap();
+                            assert_eq!(before.id, p.id);
+                            let new = row_of(now(p.id), row);
+                            f.identity.tag_page_row(before.digest, row as u32, &new)
+                        } else {
+                            whole += 1;
+                            f.identity.tag_page(now(p.id))
+                        };
+                        assert_eq!(p.digest, want, "position {}", b.position_start);
+                    }
+                    at += 1;
+                }
+                Entry::Request(r) => {
+                    // The last token a request samples is never fed back.
+                    let kept = 21 + new as usize - 1;
+                    let last = || &after[at - 1][kept / pt].1;
+                    let want = (kept % pt > 1).then(|| f.identity.tag_page(last()));
+                    assert_eq!(r.body().page_at_end, want, "{kept} rows");
+                }
+            }
+        }
+        assert!(rows >= 5 && whole >= 5, "rows={rows}, whole={whole}");
+    }
+}
+
+/// An attempt's receipt states its last page exactly when its last step proves
+/// only a row of it: at both pipeline depths, for requests that finish, that
+/// are preempted and that are cancelled, and the same digest at both depths.
+#[test]
+fn every_attempt_that_ends_on_a_row_states_its_page_at_both_depths() {
+    use om_core::Entry;
+    use std::collections::BTreeMap;
+    for recurrent in [false, true] {
+        let mut ended = Vec::new();
+        for depth in [1, 2] {
+            let f = Fixture::new(recurrent);
+            let mut s = Shape::small();
+            s.pages = 16;
+            let policy = drive_config(&f, s, Mode::Shadow).sched_policy;
+            let cfg = config(&f, s, Mode::Shadow, policy, depth);
+            let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+            for (id, new) in [(1, 23), (2, 22), (3, 40)] {
+                d.submit(request(id, prompt(id as u32, 12), new)).unwrap();
+            }
+            for _ in 0..14 {
+                step_clean(&mut d);
+            }
+            d.cancel(3).unwrap();
+            while !d.core().is_idle() {
+                step_clean(&mut d);
+            }
+            assert!(d.core().stats().preemptions > 0, "{recurrent} {depth}");
+            let log = d.core_log().unwrap();
+            let mut last = BTreeMap::new();
+            let (mut stated, mut ends) = (0, BTreeMap::new());
+            for e in log.entries() {
+                match e {
+                    Entry::Step(s) => {
+                        let b = s.body();
+                        let row = b.position_start % 4;
+                        let by_row = b.input_tokens.len() == 1 && row > 0 && row < 3;
+                        last.insert(b.request_id, by_row);
+                    }
+                    Entry::Request(r) => {
+                        let b = r.body();
+                        let by_row = last.remove(&b.request_id).unwrap_or(false);
+                        assert_eq!(b.page_at_end.is_some(), by_row, "{} {depth}", b.request_id);
+                        stated += u32::from(by_row);
+                        ends.insert(b.request_id, b.page_at_end);
+                    }
+                }
+            }
+            assert!(stated > 0);
+            ends.remove(&3); // cancelled at a step the depth decides
+            ended.push(ends);
+        }
+        assert_eq!(ended[0], ended[1], "{recurrent}");
+    }
+}
+
 /// The premise the cache stands on (review F1 of
 /// `evidence/review/recorder-cache-R15.txt`): a step changes no page outside
 /// the pages its rows land in. Every pool page is read before and after each

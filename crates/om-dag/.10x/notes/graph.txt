@@ -1,0 +1,140 @@
+Scoped call graph (typed IR DAG) for om-dag at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-dag::chunk::next_cut
+crates/om-dag/src/chunk.rs from chunk::next_turn_cut
+crates/om-dag/src/lib.rs from om-dag (crate root)
+## om-dag::chunk::turn_edges
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-sched/src/machine.rs from machine
+crates/om-sched/src/machine/input.rs from machine::input::<impl SchedulerCore>::handle_submit
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::add
+## om-dag::chunk::next_turn_cut
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-sched/src/machine.rs from machine
+crates/om-sched/src/machine/input.rs from machine::input::<impl SchedulerCore>::planned_cut
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::next_cut
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::block_salt
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::lookup
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::ends_in
+## om-dag::dag::KINDS
+crates/om-dag/src/dag.rs from dag::Store x2
+crates/om-dag/src/dag.rs from dag::Dag x2
+crates/om-dag/src/dag.rs from dag::<impl Dag>::new x2
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-dag/src/lib.rs from om-dag (crate root)
+## om-dag::dag::Writer
+crates/om-dag/src/dag.rs from dag::Node
+crates/om-dag/src/dag.rs from dag::NodeRecord
+crates/om-dag/src/dag.rs from dag::record_digest x3
+crates/om-dag/src/dag.rs from dag::<impl Dag>::put x7
+crates/om-dag/src/dag.rs from dag::<impl Dag>::insert_prompt
+crates/om-dag/src/dag.rs from dag::<impl Dag>::insert_reply
+crates/om-dag/src/dag.rs from dag::<impl Dag>::lookup
+crates/om-dag/src/dag.rs from dag::<impl Dag>::shared_starts
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-dag/src/policy.rs from policy
+crates/om-dag/src/policy.rs from policy::<impl Policy>::order
+## om-dag::dag::PathSpan
+crates/om-dag/src/dag.rs from dag::path_of x2
+crates/om-dag/src/dag.rs from dag::<impl Dag>::lookup
+crates/om-dag/src/dag.rs from dag::<impl Dag>::record_reuse
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-reuse/src/sim.rs from sim
+crates/om-reuse/src/sim.rs from sim::Req
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::ReqPath
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::ends_in
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::path_mut
+## om-dag::dag::path_of
+crates/om-dag/src/dag.rs from dag::<impl Dag>::insert_prompt
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-reuse/src/sim.rs from sim
+crates/om-reuse/src/sim.rs from sim::<impl Work<'a>>::new
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::add
+## om-dag::dag::Node
+crates/om-dag/src/dag.rs from dag::<impl Node>
+crates/om-dag/src/dag.rs from dag::Dag
+crates/om-dag/src/dag.rs from dag::<impl Dag>::get
+crates/om-dag/src/dag.rs from dag::<impl Dag>::put
+crates/om-dag/src/dag.rs from dag::<impl Dag>::nodes
+crates/om-dag/src/dag.rs from dag::<impl Dag>::evict_by x2
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-dag/src/policy.rs from policy
+crates/om-dag/src/policy.rs from policy::<impl Policy>::order x3
+crates/om-reuse/src/sim.rs from sim
+crates/om-reuse/src/sim.rs from sim::evict_arm x3
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::progress
+## om-dag::dag::NodeRecord
+crates/om-dag/src/dag.rs from dag::record_digest
+crates/om-dag/src/dag.rs from dag::<impl NodeRecord>
+crates/om-dag/src/dag.rs from dag::<impl NodeRecord>::sealed
+crates/om-dag/src/dag.rs from dag::Store
+crates/om-dag/src/dag.rs from dag::Dag
+crates/om-dag/src/dag.rs from dag::<impl Dag>::put
+crates/om-dag/src/dag.rs from dag::<impl Dag>::export
+crates/om-dag/src/lib.rs from om-dag (crate root)
+## om-dag::dag::record_digest
+crates/om-dag/src/dag.rs from dag::<impl NodeRecord>::sealed
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-dag/src/lib.rs from om-dag (crate root)
+## om-dag::dag::<impl NodeRecord>::sealed  (none)
+## om-dag::dag::Store
+crates/om-dag/src/dag.rs from dag::<impl Dag>::export x2
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::sizes
+## om-dag::dag::Hit
+crates/om-dag/src/dag.rs from dag::<impl Dag>::lookup
+crates/om-dag/src/lib.rs from om-dag (crate root)
+## om-dag::dag::Dag
+crates/om-dag/src/dag.rs from dag::<impl Dag>
+crates/om-dag/src/dag.rs from dag::<impl Dag>::new x2
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-reuse/src/sim.rs from sim
+crates/om-reuse/src/sim.rs from sim::on_finish
+crates/om-reuse/src/sim.rs from sim::compute_reuse
+crates/om-reuse/src/sim.rs from sim::insert_prompt_and_pin
+crates/om-reuse/src/sim.rs from sim::evict_arm
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::TypedIndex
+## om-dag::dag::<impl Dag>::new
+crates/om-dag/src/dag.rs from dag::<impl Dag>::from_store
+crates/om-reuse/src/sim.rs from sim::replay
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::new
+## om-dag::dag::<impl Dag>::chunk  (none)
+## om-dag::dag::<impl Dag>::len  (none)
+## om-dag::dag::<impl Dag>::is_empty  (none)
+## om-dag::dag::<impl Dag>::get  (none)
+## om-dag::dag::<impl Dag>::held_ids  (none)
+## om-dag::dag::<impl Dag>::kind_counts  (none)
+## om-dag::dag::<impl Dag>::insert_prompt  (none)
+## om-dag::dag::<impl Dag>::insert_reply  (none)
+## om-dag::dag::<impl Dag>::lookup  (none)
+## om-dag::dag::<impl Dag>::shared_starts  (none)
+## om-dag::dag::<impl Dag>::record_reuse  (none)
+## om-dag::dag::<impl Dag>::pin  (none)
+## om-dag::dag::<impl Dag>::unpin  (none)
+## om-dag::dag::<impl Dag>::nodes  (none)
+## om-dag::dag::<impl Dag>::clock  (none)
+## om-dag::dag::<impl Dag>::floor_ids  (none)
+## om-dag::dag::<impl Dag>::evict  (none)
+## om-dag::dag::<impl Dag>::evict_by  (none)
+## om-dag::dag::<impl Dag>::export  (none)
+## om-dag::dag::<impl Dag>::from_store  (none)
+## om-dag::policy::Policy
+crates/om-dag/src/dag.rs from dag
+crates/om-dag/src/dag.rs from dag::<impl Dag>::evict
+crates/om-dag/src/lib.rs from om-dag (crate root)
+crates/om-dag/src/policy.rs from policy::<impl Policy>
+crates/om-dag/src/policy.rs from policy::<impl Policy>::order x3
+crates/om-reuse/src/sim.rs from sim
+crates/om-reuse/src/sim.rs from sim::evict_arm x2
+crates/om-sched/src/machine/typed.rs from machine::typed
+crates/om-sched/src/machine/typed.rs from machine::typed::<impl TypedIndex>::progress

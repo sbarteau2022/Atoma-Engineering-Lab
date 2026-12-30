@@ -738,4 +738,53 @@ mod tests {
             .to_string();
         assert!(e.contains("wrong magic"), "{e}");
     }
+
+    /// The tolerance of [`HyperPoint::check`] decides which stored atoms
+    /// decode. At x = (1, v, 0, 0) the error is v² and the bound is
+    /// 4 (2^31 + v) + 2^22: the last v inside it is 92,706.
+    #[test]
+    fn a_point_is_accepted_up_to_the_tolerance_and_refused_past_it() {
+        let at = |v| HyperPoint([Q32_31::ONE, Q32_31(v), Q32_31::ZERO, Q32_31::ZERO]).check();
+        assert!(at(92_706).is_ok());
+        assert!(at(92_707).is_err());
+        // On the bound is inside: at (1, 64,000, 67,072, 0) the two are equal.
+        let on = [Q32_31::ONE, Q32_31(64_000), Q32_31(67_072), Q32_31::ZERO];
+        assert!(HyperPoint(on).check().is_ok());
+    }
+
+    #[test]
+    fn each_kind_of_link_has_its_own_id_and_reads_back() {
+        let kinds = [
+            LinkKind::Follows,
+            LinkKind::Derives,
+            LinkKind::Supports,
+            LinkKind::Contradicts,
+            LinkKind::Proposed,
+        ];
+        let mut ids = std::collections::BTreeSet::new();
+        for kind in kinds {
+            let l = Link {
+                from: d(1),
+                to: d(2),
+                kind,
+                run: d(3),
+                receipt: d(4),
+                belief: BetaCounts::PRIOR,
+                version: 0,
+            };
+            assert_eq!(Link::decode(&l.encode()).unwrap(), l);
+            ids.insert(l.id().0);
+        }
+        assert_eq!(ids.len(), kinds.len());
+    }
+
+    #[test]
+    fn the_longest_trajectory_reads_back() {
+        let t = Trajectory {
+            run: d(1),
+            receipt: d(2),
+            atoms: vec![d(3); MAX_TRAJECTORY],
+        };
+        assert_eq!(Trajectory::decode(&t.encode()).unwrap(), t);
+    }
 }

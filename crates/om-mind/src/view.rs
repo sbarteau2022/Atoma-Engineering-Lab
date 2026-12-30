@@ -47,11 +47,6 @@ pub struct MindView {
 }
 
 impl MindView {
-    /// The view of an empty mind.
-    pub fn empty() -> Self {
-        MindView::build(Vec::new())
-    }
-
     /// Builds the view from every stored record. Records of a withdrawn run
     /// are left out (and counted); links and trajectories that point at an
     /// atom the view does not hold are left out and named.
@@ -89,7 +84,9 @@ impl MindView {
                 _ => loose.dangling_links.push(l.id()),
             }
         }
-        kept.sort_by_key(|a| (a.0, a.1, a.2.id().0));
+        // A link held twice is one link, at its highest version.
+        kept.sort_by_key(|a| (a.0, a.1, a.2.id().0, std::cmp::Reverse(a.2.version)));
+        kept.dedup_by_key(|a| a.2.id().0);
         let mut out = vec![0u32; atom_ids.len() + 1];
         for (f, _, _) in &kept {
             out[*f as usize + 1] += 1;
@@ -207,19 +204,6 @@ impl MindView {
             .collect()
     }
 
-    /// The trajectory named `id`.
-    pub fn trajectory(&self, id: &Digest32) -> Option<&Trajectory> {
-        self.trajectories
-            .binary_search_by(|(t, _)| t.0.cmp(&id.0))
-            .ok()
-            .map(|i| &self.trajectories[i].1)
-    }
-
-    /// Every trajectory, sorted by id.
-    pub fn trajectories(&self) -> impl Iterator<Item = (&Digest32, &Trajectory)> {
-        self.trajectories.iter().map(|(id, t)| (id, t))
-    }
-
     /// Every record the view serves, plus its withdrawals: what a rebuild
     /// with more records starts from (no store call).
     pub fn records(&self) -> Vec<Record> {
@@ -324,10 +308,31 @@ mod tests {
         assert_eq!(v.atom_count(), 3);
         assert_eq!(v.out_links(&a.id()).len(), 2);
         assert_eq!(v.in_links(&c.id()).len(), 1);
+        assert_eq!(v.link_count(), 2);
         assert_eq!(v.atoms_of_run(&d(10)).len(), 2);
+        assert_eq!(v.atoms_of_run(&d(11)), [c.id()]);
         assert_eq!(v.loose().dangling_links.len(), 1);
-        assert_eq!(v.loose().broken_trajectories.len(), 1);
+        let broken = Trajectory {
+            run: d(10),
+            receipt: d(99),
+            atoms: vec![a.id(), ghost.id()],
+        };
+        assert_eq!(v.loose().broken_trajectories, [broken.id()]);
         assert_eq!(v.trajectory_count(), 1);
+
+        // A trajectory held twice is one; others beside it are kept.
+        let walk = |atoms| {
+            Record::Trajectory(Trajectory {
+                run: d(10),
+                receipt: d(99),
+                atoms,
+            })
+        };
+        let mut twice = recs.clone();
+        twice.push(walk(vec![a.id(), b.id()]));
+        twice.push(walk(vec![b.id(), a.id()]));
+        twice.push(walk(vec![a.id()]));
+        assert_eq!(MindView::build(twice).trajectory_count(), 3);
 
         // The same records in another order give the same digest.
         let mut rev = recs.clone();

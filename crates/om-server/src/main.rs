@@ -45,7 +45,7 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--restore-points DIR] [--checkpoint-every STEPS]
+                  [--restore-points DIR|off] [--checkpoint-every STEPS]
                   [--draft LANE ...]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
                   [--width-costs FILE]]
@@ -57,7 +57,7 @@ const USAGE: &str =
                   [--recurrence library|one-token]
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--restore-points DIR] [--checkpoint-every STEPS]
+                  [--restore-points DIR|off] [--checkpoint-every STEPS]
                   [--draft LANE ...]
                   [--pipeline-depth 1|2] [--sched-policy P]
                   [--step-cost reported] [--width-costs FILE]]
@@ -263,7 +263,7 @@ const USAGE: &str =
                   four rounds (PR-PIECE-WAIT). PR-MLX-3 passed at 256 too
                   (PIECE-256, hosted M1), and page boundaries hold on the
                   served plan; no run on a real M1 yet.
-  --restore-points DIR
+  --restore-points DIR|off
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
                   pool is written to DIR (one file each, indexed in
@@ -279,7 +279,10 @@ const USAGE: &str =
                   no other account can write. What DIR already holds must be
                   this account's own files: a link, a file with a second
                   name or another account's file there refuses the start.
-                  Off by default.
+                  off: none (a folder of that name is ./off). Default:
+                  with --engine mlx --prefix dag on, in RUN_DIR.restore
+                  beside --run-dir, removed when the run ends; else off.
+                  It takes at most half of the disk's free space.
   --checkpoint-every STEPS
                   with --engine: the run record is written into --run-dir as
                   the run goes (each log appended and synced to disk) with a
@@ -503,6 +506,8 @@ const USAGE: &str =
                   reference one unless --engine mlx is given. The run must
                   have been made on this machine with this engine build: what
                   it was attached as is computed again and must be equal.
+                  Lane R reports recall_pass and recall_source rows for
+                  verified drafts, including leave-one-stream-out evidence.
                   --unclosed, in place of --manifest-digest: a run that did
                   not close (no manifest.bin: it stopped on a fault or was
                   killed) is checked up to its last whole checkpoint; prints
@@ -1135,6 +1140,24 @@ fn named_dir(flag: &str, value: String, holds: &str) -> Result<PathBuf, String> 
     Ok(PathBuf::from(value))
 }
 
+/// Packet SSD-ON: where a run with prefix reuse keeps its restore points
+/// when nobody said: beside the run directory, under its name with `.restore`
+/// after it.
+fn restore_beside(run_dir: &Path) -> Result<PathBuf, String> {
+    // By parts, so that `r/` gives `r.restore` and not `r/.restore`.
+    let whole: PathBuf = run_dir.components().collect();
+    if whole.file_name().is_none() {
+        return Err(format!(
+            "--run-dir {}: it has no name to put the restore points beside; name it another way, \
+             or say --restore-points DIR or off",
+            run_dir.display()
+        ));
+    }
+    let mut dir = whole.into_os_string();
+    dir.push(".restore");
+    Ok(dir.into())
+}
+
 /// Holds the run directory and the folder of restore points apart: neither
 /// is the other, and neither sits inside the other. The run record is
 /// written once into its own directory, and restore points live beside it.
@@ -1206,6 +1229,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     let mut engine = None;
     let mut model: Option<PathBuf> = None;
     let mut run_dir: Option<PathBuf> = None;
+    let mut restore_named = false;
     let mut config = ReferenceConfig::default();
     let mut mlx_config = MlxConfig::default();
     let mut draft = DraftFlags::default();
@@ -1538,9 +1562,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--restore-points" => {
                 let v = args.next().ok_or("--restore-points needs a directory")?;
+                restore_named = true;
                 let dir = named_dir("--restore-points", v, "the restore points are kept in")?;
-                config.restore_points = Some(dir.clone());
-                mlx_config.restore_points = Some(dir);
+                let dir = Some(dir).filter(|d| d.as_os_str() != "off");
+                config.restore_points = dir.clone();
+                mlx_config.restore_points = dir;
                 engine_flags.push(("--restore-points", None));
             }
             "--checkpoint-every" => {
@@ -1646,6 +1672,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             let run_dir = run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?;
             if let Some(dir) = &config.restore_points {
                 folders_apart(&run_dir, dir, std::env::current_dir())?;
+            }
+            if !restore_named && chosen == EngineName::Mlx && mlx_config.prefix == PrefixChoice::Dag
+            {
+                mlx_config.restore_points = Some(restore_beside(&run_dir)?);
+                mlx_config.restore_points_by_default = true;
             }
             Some(EngineArgs {
                 model,
@@ -3473,6 +3504,25 @@ fn verify(
                 v.served.depth,
                 v.served.no_ahead.map_or("none", |n| n.name())
             );
+            if let Some(audit) = &v.recall_audit {
+                println!(
+                    "  recall_audit store={} streams={}",
+                    audit.store,
+                    audit.streams.len()
+                );
+                for pass in &audit.passes {
+                    let without = pass
+                        .without
+                        .map_or_else(|| "none".to_owned(), |(id, n)| format!("{id}/{n}"));
+                    println!("  recall_pass seq={} prefix={} stream={} drafted={} accepted={} without_stream_matches={without}",
+                        pass.seq,pass.prefix_len,pass.stream,pass.drafted,pass.accepted);
+                }
+                for (stream, r) in audit.ranked() {
+                    println!("  recall_source stream={stream} atom={} passes={} drafted={} accepted={} mean_q31={} helped={} hurt={} tied={} alone={}",
+                        r.atom.map_or_else(|| "unnamed".to_owned(), |id| id.to_string()),
+                        r.belief.steps(), r.drafted, r.accepted, r.belief.mean().0, r.helped,r.hurt,r.tied,r.alone);
+                }
+            }
             match engine {
                 EngineName::Reference => println!("  {REFERENCE_LABEL}; the replay ran on a fresh reference executor and says nothing about any model"),
                 EngineName::Mlx => println!("  the replay ran every plan again on a fresh MLX engine over {}", model.display()),
@@ -5584,6 +5634,40 @@ mod tests {
             parse(&["--restore-points", "/points"]),
             Err("--restore-points belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".to_string())
         );
+    }
+
+    /// Packet SSD-ON: reuse on the MLX engine keeps what memory gives up on
+    /// the disk unless told not to, in a folder beside the run's; nothing
+    /// else does.
+    #[test]
+    fn a_run_with_reuse_on_the_mlx_engine_has_restore_points_unless_told_off() {
+        let kept = |engine: &str, run: &str, extra: &[&str]| {
+            let mut a = vec!["--engine", engine, "--model", "/m", "--run-dir", run];
+            a.extend(extra);
+            parse(&a).map(|c| match c {
+                Command::Serve {
+                    engine: Some(args), ..
+                } => match args.config {
+                    EngineConfig::Reference(c) => (c.restore_points, false),
+                    EngineConfig::Mlx(c) => (c.restore_points, c.restore_points_by_default),
+                },
+                other => panic!("{other:?}"),
+            })
+        };
+        let dag = ["--prefix", "dag", "--checkpoint-stride", "1"];
+        let own = |d: &str| Ok((Some(PathBuf::from(d)), true));
+        assert_eq!(kept("mlx", "/r", &dag), own("/r.restore"));
+        assert_eq!(kept("mlx", "runs/a/", &dag), own("runs/a.restore"));
+        assert_eq!(kept("mlx", "/r", &[]), Ok((None, false)));
+        assert_eq!(kept("reference", "/r", &dag), Ok((None, false)));
+        for engine in ["mlx", "reference"] {
+            let with = |v| kept(engine, "/r", &[&dag[..], &["--restore-points", v]].concat());
+            assert_eq!(with("off"), Ok((None, false)));
+            assert_eq!(with("./off"), Ok((Some("./off".into()), false)));
+            assert_eq!(with("/p"), Ok((Some("/p".into()), false)));
+        }
+        let said = kept("mlx", "..", &dag).unwrap_err();
+        assert!(said.contains("--restore-points DIR or off"), "{said}");
     }
 
     /// Third review, finding R3-6: the other direction. A run directory

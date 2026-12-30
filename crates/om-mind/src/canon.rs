@@ -56,11 +56,11 @@ impl Writer {
     }
 }
 
-/// Reads one canonical encoding and refuses anything else.
+/// Reads one canonical encoding and refuses anything else: the header here,
+/// the fields through the reader every crate shares.
 pub(crate) struct Reader<'a> {
     what: &'static str,
-    bytes: &'a [u8],
-    at: usize,
+    fields: om_ir::reader::Reader<'a>,
 }
 
 impl<'a> Reader<'a> {
@@ -90,66 +90,40 @@ impl<'a> Reader<'a> {
                 bytes[4], bytes[4]
             )));
         }
-        Ok(Self { what, bytes, at: 5 })
-    }
-
-    fn take(&mut self, n: usize) -> Result<&'a [u8], OmError> {
-        let end = self.at.checked_add(n).filter(|e| *e <= self.bytes.len());
-        match end {
-            Some(end) => {
-                let s = &self.bytes[self.at..end];
-                self.at = end;
-                Ok(s)
-            }
-            None => Err(OmError::Refused(format!(
-                "om-mind decode: {} ends early (at={}, need={n}, len={})",
-                self.what,
-                self.at,
-                self.bytes.len()
-            ))),
-        }
+        let fields = om_ir::reader::Reader::new(&bytes[5..], 5, "om-mind decode");
+        Ok(Self { what, fields })
     }
 
     pub(crate) fn u8(&mut self) -> Result<u8, OmError> {
-        Ok(self.take(1)?[0])
+        self.fields.u8(self.what)
     }
 
     pub(crate) fn u32(&mut self) -> Result<u32, OmError> {
-        let mut a = [0u8; 4];
-        a.copy_from_slice(self.take(4)?);
-        Ok(u32::from_le_bytes(a))
+        self.fields.u32(self.what)
     }
 
     pub(crate) fn u64(&mut self) -> Result<u64, OmError> {
-        let mut a = [0u8; 8];
-        a.copy_from_slice(self.take(8)?);
-        Ok(u64::from_le_bytes(a))
+        self.fields.u64(self.what)
     }
 
     pub(crate) fn q(&mut self) -> Result<Q32_31, OmError> {
-        let mut a = [0u8; 8];
-        a.copy_from_slice(self.take(8)?);
-        Ok(Q32_31(i64::from_le_bytes(a)))
+        self.fields.i64(self.what).map(Q32_31)
     }
 
     pub(crate) fn digest(&mut self) -> Result<Digest32, OmError> {
-        let mut a = [0u8; 32];
-        a.copy_from_slice(self.take(32)?);
-        Ok(Digest32(a))
+        self.fields.digest(self.what)
     }
 
     /// Refuses any byte after the last field.
     pub(crate) fn end(self) -> Result<(), OmError> {
-        if self.at == self.bytes.len() {
-            Ok(())
-        } else {
-            Err(OmError::Refused(format!(
-                "om-mind decode: {} has {} trailing bytes (at={}, len={})",
+        match self.fields.remaining() {
+            0 => Ok(()),
+            extra => Err(OmError::Refused(format!(
+                "om-mind decode: {} has {extra} trailing bytes (at={}, len={})",
                 self.what,
-                self.bytes.len() - self.at,
-                self.at,
-                self.bytes.len()
-            )))
+                self.fields.at(),
+                self.fields.at() + extra
+            ))),
         }
     }
 }

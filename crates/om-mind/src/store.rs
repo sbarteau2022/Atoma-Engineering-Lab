@@ -26,10 +26,12 @@
 
 use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
+use crate::sync::check;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use surrealdb::engine::any::{connect, Any};
 use surrealdb::types::{Bytes, SurrealValue, Value};
 use surrealdb::Surreal;
@@ -44,6 +46,21 @@ pub const DATABASE: &str = "mind";
 /// Most record ids one read of stored bodies asks for.
 const CHUNK: usize = 512;
 
+/// The longest any one call to a server home is waited for. A server that
+/// takes a connection and never answers would hang the open otherwise. An
+/// embedded copy has no such limit: its calls end with the disk's.
+pub const HOME_WAIT: Duration = Duration::from_secs(30);
+
+/// Most times a write is worked out again because another writer moved what it
+/// was worked out from.
+pub(crate) const TRIES: u32 = 64;
+
+/// What the transaction of a write raises when a summary it read has moved.
+const MOVED: &str = "om-mind summary moved";
+
+/// One row as the store holds it: the key and the bytes, neither checked.
+pub(crate) type Row = (String, Vec<u8>);
+
 fn sv<T: SurrealValue>(t: T) -> Value {
     t.into_value()
 }
@@ -52,7 +69,7 @@ fn hex(d: &Digest32) -> String {
     d.to_string()
 }
 
-fn unhex(s: &str) -> Result<Digest32, OmError> {
+pub(crate) fn unhex(s: &str) -> Result<Digest32, OmError> {
     om_ir::digest::unhex(s).map(Digest32).ok_or_else(|| {
         OmError::Refused(format!(
             "om-mind store: a stored key is not 64 lowercase hex characters (key={s})"
@@ -85,8 +102,8 @@ impl Drop for Store {
     /// Shuts the engine down before the handle and the runtime go, so an
     /// embedded copy's directory lock is released when this returns (measured
     /// 2026-12-22: without it a reopen in the same process is refused with
-    /// "LOCK is already locked"). An error here cannot be returned; call
-    /// [`Store::close`] to see it.
+    /// "LOCK is already locked"). An error here cannot be returned; every
+    /// write was already committed when its call answered.
     fn drop(&mut self) {
         let db = &self.db;
         let _ = self.rt.block_on(async { db.shutdown().await });
@@ -116,9 +133,7 @@ fn schema() -> String {
          DEFINE FIELD IF NOT EXISTS key ON summary TYPE string;\n\
          DEFINE FIELD IF NOT EXISTS tab ON summary TYPE int;\n\
          DEFINE FIELD IF NOT EXISTS body ON summary TYPE bytes;\n\
-         DEFINE INDEX IF NOT EXISTS summary_tab ON summary FIELDS tab;\n\
-         DEFINE TABLE IF NOT EXISTS meta SCHEMAFULL;\n\
-         DEFINE FIELD IF NOT EXISTS schema ON meta TYPE int;\n",
+         DEFINE INDEX IF NOT EXISTS summary_tab ON summary FIELDS tab;\n",
     );
     q
 }
@@ -146,18 +161,26 @@ impl Store {
         let err = |what: &str, e: surrealdb::Error| {
             OmError::Refused(format!("om-mind store open: {what}: {e} (url={url})"))
         };
-        let db = rt
-            .block_on(async { connect(url).await })
+        let db = waited(&rt, url, "open", async { connect(url).await })?
             .map_err(|e| err("cannot connect", e))?;
-        rt.block_on(async { db.use_ns(NAMESPACE).use_db(DATABASE).await })
-            .map_err(|e| err("cannot select om/mind", e))?;
+        waited(&rt, url, "open", async {
+            db.use_ns(NAMESPACE).use_db(DATABASE).await
+        })?
+        .map_err(|e| err("cannot select om/mind", e))?;
         let s = Store {
             db,
             rt,
             url: url.to_string(),
             calls: AtomicU64::new(0),
         };
-        s.query(&schema(), Vec::<(&str, Value)>::new(), "define schema")?;
+        // The version is read before anything but its own table is defined: a
+        // store of another version is refused as it was found.
+        s.query(
+            "DEFINE TABLE IF NOT EXISTS meta SCHEMAFULL;\n\
+             DEFINE FIELD IF NOT EXISTS schema ON meta TYPE int;",
+            Vec::<(&str, Value)>::new(),
+            "define schema version",
+        )?;
         let mut res = s.query(
             "SELECT VALUE schema FROM ONLY meta:mind;",
             Vec::<(&str, Value)>::new(),
@@ -166,32 +189,21 @@ impl Store {
         let found: Option<i64> = res
             .take(0)
             .map_err(|e| err("cannot read the schema version", e))?;
-        match found {
-            None => {
-                s.query(
-                    "CREATE meta:mind SET schema = $v;",
-                    vec![("v", sv(i64::from(SCHEMA_VERSION)))],
-                    "write schema",
-                )?;
-            }
-            Some(v) if v == i64::from(SCHEMA_VERSION) => {}
-            Some(v) => {
-                return Err(OmError::Refused(format!(
-                    "om-mind store open: the store holds schema version {v}, this build reads \
-                     {SCHEMA_VERSION} (url={url})"
-                )))
-            }
+        if let Some(v) = found.filter(|v| *v != i64::from(SCHEMA_VERSION)) {
+            return Err(OmError::Refused(format!(
+                "om-mind store open: the store holds schema version {v}, this build reads \
+                 {SCHEMA_VERSION} (url={url})"
+            )));
+        }
+        s.query(&schema(), Vec::<(&str, Value)>::new(), "define schema")?;
+        if found.is_none() {
+            s.query(
+                "CREATE meta:mind SET schema = $v;",
+                vec![("v", sv(i64::from(SCHEMA_VERSION)))],
+                "write schema",
+            )?;
         }
         Ok(s)
-    }
-
-    /// Shuts the engine down and releases the copy (its directory lock, for
-    /// an embedded copy), returning any error the shutdown reports.
-    pub fn close(self) -> Result<(), OmError> {
-        let db = &self.db;
-        self.rt
-            .block_on(async { db.shutdown().await })
-            .map_err(|e| OmError::Refused(format!("om-mind store close: {e} (url={})", self.url)))
     }
 
     /// Where this copy is.
@@ -215,7 +227,7 @@ impl Store {
         for (k, v) in binds {
             call = call.bind((k.into(), v));
         }
-        let res = self.rt.block_on(async { call.await }).map_err(|e| {
+        let res = waited(&self.rt, &self.url, site, async { call.await })?.map_err(|e| {
             OmError::Refused(format!("om-mind store {site}: {e} (url={})", self.url))
         })?;
         let mut res = res;
@@ -241,8 +253,18 @@ impl Store {
     }
 
     /// Every bucket summary of `table`. A bucket with no stored summary is
-    /// empty.
+    /// empty; a damaged one is an error.
     pub fn summaries(&self, table: Table) -> Result<Vec<Summary>, OmError> {
+        self.stored_summaries(table)?
+            .iter()
+            .enumerate()
+            .map(|(b, s)| summary_of(s.as_deref(), table, b as u8))
+            .collect()
+    }
+
+    /// The bytes stored for every bucket summary of `table`, none where no
+    /// summary is stored.
+    pub(crate) fn stored_summaries(&self, table: Table) -> Result<Vec<Option<Vec<u8>>>, OmError> {
         let mut res = self.query(
             "SELECT VALUE [key, body] FROM summary WHERE tab = $t;",
             vec![("t", sv(i64::from(table.code())))],
@@ -255,7 +277,7 @@ impl Store {
                 self.url
             ))
         })?;
-        let mut out = vec![Summary::EMPTY; BUCKETS];
+        let mut out = vec![None; BUCKETS];
         for (key, body) in rows {
             let b: u8 = key
                 .rsplit('-')
@@ -266,18 +288,59 @@ impl Store {
                         "om-mind store: a summary key does not name a bucket (key={key})"
                     ))
                 })?;
-            out[b as usize] = Summary::decode(&body, table, b)?;
+            out[b as usize] = Some(body.to_vec());
         }
         Ok(out)
     }
 
+    /// Every row of `table`, by the bucket its row names, each bucket's rows
+    /// sorted by key. Not checked.
+    pub(crate) fn table_rows(&self, table: Table) -> Result<Vec<Vec<Row>>, OmError> {
+        let q = format!(
+            "SELECT VALUE [key, body, bucket] FROM {} ORDER BY key;",
+            table.name()
+        );
+        let mut res = self.query(&q, Vec::<(&str, Value)>::new(), "read table")?;
+        let rows: Vec<(String, Bytes, i64)> = res.take(0).map_err(|e| {
+            OmError::Refused(format!(
+                "om-mind store read table: {e} (table={}, url={})",
+                table.name(),
+                self.url
+            ))
+        })?;
+        let mut out = vec![Vec::new(); BUCKETS];
+        for (key, body, bucket) in rows {
+            // A bucket number out of range is damage; bucket 0 then holds a
+            // row that is not its own, and says so.
+            let b = usize::from(u8::try_from(bucket).unwrap_or(0));
+            out[b].push((key, body.to_vec()));
+        }
+        Ok(out)
+    }
+
+    /// Every withdrawal row as `(key, body, run)`, the run column being what
+    /// still says which run a row withdraws when its bytes no longer do.
+    pub(crate) fn withdrawal_rows(&self) -> Result<Vec<(String, Vec<u8>, String)>, OmError> {
+        let mut res = self.query(
+            "SELECT VALUE [key, body, run] FROM withdrawal;",
+            Vec::<(&str, Value)>::new(),
+            "read withdrawals",
+        )?;
+        let rows: Vec<(String, Bytes, String)> = res.take(0).map_err(|e| {
+            OmError::Refused(format!(
+                "om-mind store read withdrawals: {e} (url={})",
+                self.url
+            ))
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|(k, b, r)| (k, b.to_vec(), r))
+            .collect())
+    }
+
     /// The rows of one bucket, as `(key, body)`, sorted by key. Not checked:
     /// [`crate::sync`] and the load check every row.
-    pub fn bucket_rows(
-        &self,
-        table: Table,
-        bucket: u8,
-    ) -> Result<Vec<(Digest32, Vec<u8>)>, OmError> {
+    pub fn bucket_rows(&self, table: Table, bucket: u8) -> Result<Vec<Row>, OmError> {
         let q = format!(
             "SELECT VALUE [key, body] FROM {} WHERE bucket = $b ORDER BY key;",
             table.name()
@@ -290,9 +353,7 @@ impl Store {
                 self.url
             ))
         })?;
-        rows.into_iter()
-            .map(|(k, b)| Ok((unhex(&k)?, b.to_vec())))
-            .collect()
+        Ok(rows.into_iter().map(|(k, b)| (k, b.to_vec())).collect())
     }
 
     /// The rows of `table` whose `run` is `run`, as `(key, body)`.
@@ -366,11 +427,27 @@ impl Store {
                 }
             }
         }
-        let puts = unique;
+        // Another writer of this store (a second thread, or a second machine
+        // at a server home) may commit between the reads below and the write.
+        // The write then changes nothing, and is worked out again.
+        for attempt in 1..=TRIES {
+            match self.apply_once(&unique, deletes) {
+                Err(e) if moved(&e) && attempt < TRIES => {
+                    std::thread::sleep(Duration::from_millis(u64::from(attempt.min(20))));
+                }
+                done => return done,
+            }
+        }
+        unreachable!("the last try returns")
+    }
+
+    /// One try of [`Store::apply`]: the summaries are worked out from what is
+    /// read here, and the transaction refuses if one of them has moved since.
+    fn apply_once(&self, puts: &[&Record], deletes: &[(Table, Digest32)]) -> Result<(), OmError> {
         // The current bytes of every row touched, so each summary changes by
         // exactly what is removed and added.
         let mut touched: BTreeMap<(Table, u8), Vec<Digest32>> = BTreeMap::new();
-        for r in &puts {
+        for r in puts {
             let id = r.id();
             touched
                 .entry((r.table(), bucket_of(&id)))
@@ -382,21 +459,41 @@ impl Store {
         }
         let mut sums: BTreeMap<(Table, u8), Summary> = BTreeMap::new();
         let mut old: BTreeMap<(Table, Digest32), Vec<u8>> = BTreeMap::new();
-        let mut by_table: BTreeMap<Table, Vec<Summary>> = BTreeMap::new();
-        for (t, b) in touched.keys() {
-            if !by_table.contains_key(t) {
-                by_table.insert(*t, self.summaries(*t)?);
+        let mut read: BTreeMap<Table, Vec<Option<Vec<u8>>>> = BTreeMap::new();
+        let mut stmts: Vec<String> = Vec::new();
+        let mut binds: Vec<(String, Value)> = Vec::new();
+        for (j, (t, b)) in touched.keys().enumerate() {
+            if !read.contains_key(t) {
+                read.insert(*t, self.stored_summaries(*t)?);
             }
-            sums.insert((*t, *b), by_table[t][*b as usize]);
+            let stored = read[t][usize::from(*b)].as_deref();
+            // A damaged summary stays wrong whatever is added to it, so the
+            // bucket stays refused until a sync rebuilds it from its rows.
+            sums.insert((*t, *b), summary_of(stored, *t, *b).unwrap_or_default());
+            guard(&mut stmts, &mut binds, j, (*t, *b), stored);
         }
-        for ((t, _), ids) in &touched {
+        for ((t, b), ids) in &touched {
             for (id, body) in self.bodies(*t, ids)? {
                 old.insert((*t, id), body);
             }
+            // A damaged row that goes, or is written again, leaves the sum
+            // wrong for good. Where every other row passes, the bucket is
+            // summed again from its rows.
+            let damaged = |id: &Digest32| {
+                old.get(&(*t, *id))
+                    .is_some_and(|body| Record::from_row(*t, id, body).is_err())
+            };
+            if !ids.iter().any(damaged) {
+                continue;
+            }
+            let rows = self.bucket_rows(*t, *b)?;
+            let bad = check(*t, *b, &rows, None).bad;
+            if bad.iter().all(|k| ids.iter().any(|id| hex(id) == *k)) {
+                let now = Summary::of(rows.iter().map(|(_, body)| body.as_slice()));
+                sums.insert((*t, *b), now);
+            }
         }
 
-        let mut stmts: Vec<String> = Vec::new();
-        let mut binds: Vec<(String, Value)> = Vec::new();
         let mut i = 0usize;
         for (t, id) in deletes {
             if let Some(body) = old.remove(&(*t, *id)) {
@@ -408,7 +505,7 @@ impl Store {
                 i += 1;
             }
         }
-        for r in &puts {
+        for r in puts {
             let id = r.id();
             let t = r.table();
             let body = r.encode();
@@ -494,25 +591,24 @@ impl Store {
     }
 
     /// Replaces one bucket with exactly `records` and sets its summary to
-    /// theirs, in one transaction. A record of another table or bucket is
-    /// refused; [`Record::check`] is not run, so the caller has checked them.
-    pub fn replace_bucket(
+    /// theirs, in one transaction that refuses when the stored summary is no
+    /// longer `expect` (another writer moved the bucket since it was read). The
+    /// caller has checked the records and that each is of this table and
+    /// bucket ([`crate::sync`] reads them through its own check).
+    pub(crate) fn replace_bucket(
         &self,
         table: Table,
         bucket: u8,
         records: &[Record],
+        expect: Option<&[u8]>,
     ) -> Result<(), OmError> {
-        let mut stmts = vec![format!("DELETE {} WHERE bucket = $bk;", table.name())];
+        let mut stmts = Vec::new();
         let mut binds: Vec<(String, Value)> = vec![("bk".to_string(), sv(i64::from(bucket)))];
+        guard(&mut stmts, &mut binds, 0, (table, bucket), expect);
+        stmts.push(format!("DELETE {} WHERE bucket = $bk;", table.name()));
         let mut sum = Summary::EMPTY;
         for (i, r) in records.iter().enumerate() {
             let id = r.id();
-            if r.table() != table || bucket_of(&id) != bucket {
-                return Err(OmError::Invalid(format!(
-                    "om-mind store replace bucket: record {id} is not in {} bucket {bucket}",
-                    table.name()
-                )));
-            }
             let body = r.encode();
             sum.add(&body);
             let (run, ends) = row_fields(r);
@@ -540,37 +636,125 @@ impl Store {
         self.transaction(stmts, binds, "replace bucket")
     }
 
-    /// Test and fault-injection only: overwrite one row's body without
-    /// touching its summary, as disk corruption would.
-    #[doc(hidden)]
-    pub fn corrupt_row_for_test(
-        &self,
-        table: Table,
-        id: &Digest32,
-        body: Vec<u8>,
-    ) -> Result<(), OmError> {
-        let q = format!("UPDATE type::record('{}', $k) SET body = $y;", table.name());
-        self.query(
-            &q,
-            vec![("k", sv(hex(id))), ("y", sv(Bytes::from(body)))],
-            "corrupt for test",
-        )
-        .map(|_| ())
+    /// Fault injection for the tests, which damage a store as a disk would:
+    /// one statement, with `$k` and `$y` bound.
+    #[cfg(feature = "fault-hooks")]
+    pub fn raw(&self, q: &str, key: &str, body: &[u8]) -> Result<(), OmError> {
+        let binds = vec![
+            ("k", sv(key.to_string())),
+            ("y", sv(Bytes::from(body.to_vec()))),
+        ];
+        self.query(q, binds, "fault hook").map(|_| ())
     }
+}
 
-    /// Test and fault-injection only: delete one row without touching its
-    /// summary.
-    #[doc(hidden)]
-    pub fn drop_row_for_test(&self, table: Table, id: &Digest32) -> Result<(), OmError> {
-        let q = format!("DELETE type::record('{}', $k);", table.name());
-        self.query(&q, vec![("k", sv(hex(id)))], "drop for test")
-            .map(|_| ())
+/// The summary stored bytes hold; none stored is the empty summary.
+pub(crate) fn summary_of(
+    stored: Option<&[u8]>,
+    table: Table,
+    bucket: u8,
+) -> Result<Summary, OmError> {
+    match stored {
+        None => Ok(Summary::EMPTY),
+        Some(body) => Summary::decode(body, table, bucket),
     }
+}
+
+/// Adds the statement that makes a transaction refuse when the summary of
+/// `(table, bucket)` is no longer `stored`.
+fn guard(
+    stmts: &mut Vec<String>,
+    binds: &mut Vec<(String, Value)>,
+    j: usize,
+    (table, bucket): (Table, u8),
+    stored: Option<&[u8]>,
+) {
+    stmts.push(format!(
+        "IF (SELECT VALUE body FROM ONLY type::record('summary', $g{j})) != $o{j} {{ THROW '{MOVED}' }};"
+    ));
+    binds.push((format!("g{j}"), sv(summary_key(table, bucket))));
+    let old = match stored {
+        Some(body) => sv(Bytes::from(body.to_vec())),
+        None => Value::None,
+    };
+    binds.push((format!("o{j}"), old));
+}
+
+/// Whether a write failed only because another writer got there first.
+pub(crate) fn moved(e: &OmError) -> bool {
+    let said = e.to_string();
+    said.contains(MOVED) || said.contains("Transaction conflict")
+}
+
+/// Runs `call` to its end, or for a server home no longer than [`HOME_WAIT`].
+fn waited<T>(
+    rt: &tokio::runtime::Runtime,
+    url: &str,
+    site: &str,
+    call: impl std::future::Future<Output = T>,
+) -> Result<T, OmError> {
+    if !url.starts_with("ws") {
+        return Ok(rt.block_on(call));
+    }
+    rt.block_on(async { tokio::time::timeout(HOME_WAIT, call).await })
+        .map_err(|_| {
+            OmError::Refused(format!(
+                "om-mind store {site}: the server did not answer in {} s (url={url})",
+                HOME_WAIT.as_secs()
+            ))
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::unhex;
+    use super::{connect, moved, unhex, Store, Value, DATABASE, NAMESPACE};
+    use crate::record::Table;
+
+    /// Two writers meet here by chance only, so the stale read is handed in.
+    #[test]
+    fn a_bucket_is_not_replaced_under_a_summary_that_has_moved() {
+        let dir = std::env::temp_dir().join(format!("om-mind-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::open(&format!("surrealkv://{}", dir.display())).unwrap();
+        let e = s
+            .replace_bucket(Table::Atom, 0, &[], Some(b"read before"))
+            .unwrap_err();
+        assert!(moved(&e), "{e}");
+        assert_eq!(s.stored_summaries(Table::Atom).unwrap()[0], None);
+        s.replace_bucket(Table::Atom, 0, &[], None).unwrap();
+        assert!(s.stored_summaries(Table::Atom).unwrap()[0].is_some());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_of_another_version_is_refused_as_it_was_found() {
+        let dir = std::env::temp_dir().join(format!("om-mind-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = format!("surrealkv://{}", dir.display());
+        Store::open(&url)
+            .unwrap()
+            .raw(
+                "REMOVE TABLE atom; UPDATE meta:mind SET schema = 2;",
+                "",
+                &[],
+            )
+            .unwrap();
+        let e = Store::open(&url).unwrap_err().to_string();
+        assert!(e.contains("schema version 2"), "{e}");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tables = rt.block_on(async {
+            let db = connect(&url).await.unwrap();
+            db.use_ns(NAMESPACE).use_db(DATABASE).await.unwrap();
+            let mut res = db.query("INFO FOR DB;").await.unwrap();
+            let v: Value = res.take(0).unwrap();
+            let _ = db.shutdown().await;
+            format!("{v:?}")
+        });
+        assert!(tables.contains("TABLE link"), "{tables}");
+        assert!(!tables.contains("TABLE atom"), "{tables}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_key_of_64_bytes_that_is_not_ascii_is_refused_and_does_not_panic() {

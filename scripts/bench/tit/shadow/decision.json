@@ -1,0 +1,40 @@
+{
+  "total": 11,
+  "eligible": 7,
+  "folds": [
+    {
+      "crate": "om-calc",
+      "wins": 0,
+      "losses": 1,
+      "ties": 1
+    },
+    {
+      "crate": "om-coord",
+      "wins": 0,
+      "losses": 1,
+      "ties": 1
+    },
+    {
+      "crate": "om-drive",
+      "wins": 0,
+      "losses": 1,
+      "ties": 2
+    },
+    {
+      "crate": "om-ple",
+      "wins": 0,
+      "losses": 0,
+      "ties": 0
+    }
+  ],
+  "unanimous_errors": 0,
+  "awake": 3,
+  "ordinary": 6,
+  "dream": 3,
+  "joined": 0,
+  "novel": 0,
+  "wrong_green": 5,
+  "wrong_tried": 57,
+  "unanimous": 0,
+  "promote": false
+}

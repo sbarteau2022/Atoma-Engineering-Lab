@@ -45,6 +45,18 @@ fn kv(dir: &std::path::Path) -> String {
     format!("surrealkv://{}", dir.display())
 }
 
+/// Overwrites one row's bytes and not its bucket's summary.
+fn corrupt_row(s: &Store, table: Table, id: &Digest32, body: Vec<u8>) {
+    let q = format!("UPDATE type::record('{}', $k) SET body = $y;", table.name());
+    s.raw(&q, &id.to_string(), &body).unwrap();
+}
+
+/// Deletes one row and leaves its bucket's summary.
+fn drop_row(s: &Store, table: Table, id: &Digest32) {
+    let q = format!("DELETE type::record('{}', $k);", table.name());
+    s.raw(&q, &id.to_string(), &[]).unwrap();
+}
+
 /// MIND-G3 and persistence: a minted atom survives close and reopen with the
 /// same bytes, id and payload, and the view digest is unchanged.
 #[test]
@@ -178,8 +190,8 @@ fn g2_clone_checks_resumes_and_refuses_a_corrupt_bucket() {
     .encode();
     let last = body.len() - 5;
     body[last] ^= 0x01; // a phase byte: it still decodes, the summary is off
-    home.corrupt_row_for_test(Table::Atom, &bad, body).unwrap();
-    home.drop_row_for_test(Table::Atom, &other).unwrap();
+    corrupt_row(&home, Table::Atom, &bad, body);
+    drop_row(&home, Table::Atom, &other);
 
     // A fresh clone: those two buckets are refused by name, the rest arrive.
     let c_dir = scratch("g2-c");

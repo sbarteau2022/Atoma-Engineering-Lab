@@ -1,0 +1,422 @@
+Scoped call graph (typed IR DAG) for om-mind at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-mind::absent::MindConfig
+crates/om-mind/src/absent.rs from absent::<impl Mind>::open
+crates/om-mind/src/lib.rs from om-mind (crate root)
+## om-mind::absent::OpenReport
+crates/om-mind/src/absent.rs from absent::<impl Mind>::open
+crates/om-mind/src/lib.rs from om-mind (crate root)
+## om-mind::absent::MintAtom
+crates/om-mind/src/absent.rs from absent::<impl Mind>::mint
+crates/om-mind/src/lib.rs from om-mind (crate root)
+## om-mind::absent::Mind
+crates/om-mind/src/absent.rs from absent::<impl Mind>
+crates/om-mind/src/absent.rs from absent::<impl Mind>::open
+crates/om-mind/src/lib.rs from om-mind (crate root)
+## om-mind::absent::<impl Mind>::open  (none)
+## om-mind::absent::<impl Mind>::view  (none)
+## om-mind::absent::<impl Mind>::mint  (none)
+## om-mind::absent::<impl Mind>::link  (none)
+## om-mind::absent::<impl Mind>::withdraw  (none)
+## om-mind::absent::<impl Mind>::payload  (none)
+## om-mind::blob::Blobs
+crates/om-mind/src/blob.rs from blob::<impl Blobs>
+crates/om-mind/src/blob.rs from blob::<impl Blobs>::open x2
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::Mind
+## om-mind::blob::<impl Blobs>::open
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open
+## om-mind::blob::<impl Blobs>::path  (none)
+## om-mind::blob::<impl Blobs>::put  (none)
+## om-mind::blob::<impl Blobs>::get  (none)
+## om-mind::bucket::BUCKETS
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::load
+crates/om-mind/src/store.rs from store
+crates/om-mind/src/store.rs from store::<impl Store>::summaries
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::sync
+## om-mind::bucket::bucket_of
+crates/om-mind/src/store.rs from store
+crates/om-mind/src/store.rs from store::<impl Store>::apply x5
+crates/om-mind/src/store.rs from store::<impl Store>::replace_bucket
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::read_checked
+## om-mind::bucket::Summary
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::EMPTY x2
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::of
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::decode x2
+crates/om-mind/src/store.rs from store
+crates/om-mind/src/store.rs from store::<impl Store>::summaries
+crates/om-mind/src/store.rs from store::<impl Store>::apply x2
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::read_checked
+## om-mind::bucket::<impl Summary>::EMPTY
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::of
+crates/om-mind/src/store.rs from store::<impl Store>::summaries
+crates/om-mind/src/store.rs from store::<impl Store>::replace_bucket
+crates/om-mind/src/sync.rs from sync::read_checked
+## om-mind::bucket::<impl Summary>::add  (none)
+## om-mind::bucket::<impl Summary>::remove  (none)
+## om-mind::bucket::<impl Summary>::of
+crates/om-mind/src/sync.rs from sync::sync
+## om-mind::bucket::<impl Summary>::encode  (none)
+## om-mind::bucket::<impl Summary>::decode
+crates/om-mind/src/store.rs from store::<impl Store>::summaries
+## om-mind::canon::sha256
+crates/om-mind/src/blob.rs from blob
+crates/om-mind/src/blob.rs from blob::<impl Blobs>::put
+crates/om-mind/src/blob.rs from blob::<impl Blobs>::get
+crates/om-mind/src/bucket.rs from bucket
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::add
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::remove
+crates/om-mind/src/command.rs from command::export
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/record.rs from record
+crates/om-mind/src/record.rs from record::<impl Atom>::id
+crates/om-mind/src/record.rs from record::<impl Link>::id
+crates/om-mind/src/record.rs from record::<impl Trajectory>::id
+crates/om-mind/src/record.rs from record::<impl Withdrawal>::id
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::<impl MindView>::build x3
+## om-mind::command::parse_digest
+crates/om-harness-model/src/context_command.rs from context_command::context
+crates/om-harness-model/src/enrol.rs from enrol::replayed
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::decode
+crates/om-mind/src/command.rs from command::parse x3
+## om-mind::command::Args
+crates/om-harness-model/src/enrol.rs from enrol::write_and_mint
+crates/om-mind/src/command.rs from command::parse
+crates/om-mind/src/command.rs from command::run x2
+## om-mind::command::parse
+crates/om-mind/src/command.rs from command::mind
+## om-mind::command::mind
+crates/om-harness-model/src/main.rs from main
+## om-mind::command::run  (none)
+## om-mind::command::run  (none)
+## om-mind::mind::MindConfig
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open
+## om-mind::mind::HomeState
+crates/om-mind/src/command.rs from command::run x6
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind::OpenReport
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open x3
+## om-mind::mind::OpenReport
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open x2
+## om-mind::mind::MintAtom
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind::<impl Mind>::mint
+## om-mind::mind::Mind
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind::<impl Mind>
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open x2
+## om-mind::mind::<impl Mind>::open  (none)
+## om-mind::mind::<impl Mind>::view  (none)
+## om-mind::mind::<impl Mind>::store_calls  (none)
+## om-mind::mind::<impl Mind>::mint  (none)
+## om-mind::mind::<impl Mind>::link  (none)
+## om-mind::mind::<impl Mind>::link_all  (none)
+## om-mind::mind::<impl Mind>::withdraw  (none)
+## om-mind::mind::<impl Mind>::payload  (none)
+## om-mind::mind::<impl Mind>::write_behind  (none)
+## om-mind::mind::<impl Mind>::store_dir  (none)
+## om-mind::record::Table
+crates/om-mind/src/bucket.rs from bucket
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::encode
+crates/om-mind/src/bucket.rs from bucket::<impl Summary>::decode
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::rebuild
+crates/om-mind/src/record.rs from record::<impl Table>
+crates/om-mind/src/record.rs from record::<impl Table>::ALL x5
+crates/om-mind/src/record.rs from record::<impl Table>::name x5
+crates/om-mind/src/record.rs from record::<impl Table>::code x5
+crates/om-mind/src/record.rs from record::<impl Record>::table x5
+crates/om-mind/src/record.rs from record::<impl Record>::from_row x6
+crates/om-mind/src/store.rs from store
+crates/om-mind/src/store.rs from store::summary_key
+crates/om-mind/src/store.rs from store::<impl Store>::summaries
+crates/om-mind/src/store.rs from store::<impl Store>::bucket_rows
+crates/om-mind/src/store.rs from store::<impl Store>::rows_of_run
+crates/om-mind/src/store.rs from store::<impl Store>::apply x6
+crates/om-mind/src/store.rs from store::<impl Store>::bodies
+crates/om-mind/src/store.rs from store::<impl Store>::replace_bucket
+crates/om-mind/src/store.rs from store::<impl Store>::corrupt_row_for_test
+crates/om-mind/src/store.rs from store::<impl Store>::drop_row_for_test
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::Refused
+crates/om-mind/src/sync.rs from sync::Conflict
+crates/om-mind/src/sync.rs from sync::read_checked
+crates/om-mind/src/withdraw.rs from withdraw
+crates/om-mind/src/withdraw.rs from withdraw::rows_to_remove x9
+crates/om-mind/src/withdraw.rs from withdraw::enforce_withdrawals x2
+## om-mind::record::<impl Table>::ALL
+crates/om-mind/src/mind.rs from mind::load
+crates/om-mind/src/store.rs from store::schema
+crates/om-mind/src/sync.rs from sync::sync
+## om-mind::record::<impl Table>::name  (none)
+## om-mind::record::<impl Table>::code  (none)
+## om-mind::record::AtomClass
+crates/om-harness-model/src/enrol.rs from enrol::write_and_mint
+crates/om-mind/src/absent.rs from absent::MintAtom
+crates/om-mind/src/command.rs from command::Args
+crates/om-mind/src/command.rs from command::parse x3
+crates/om-mind/src/command.rs from command::export
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::MintAtom
+crates/om-mind/src/record.rs from record::<impl AtomClass>
+crates/om-mind/src/record.rs from record::<impl AtomClass>::code x4
+crates/om-mind/src/record.rs from record::<impl AtomClass>::from_code x4
+crates/om-mind/src/record.rs from record::Atom
+crates/om-mind/src/view.rs from view::tests
+## om-mind::record::HyperPoint
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/record.rs from record::<impl HyperPoint>
+crates/om-mind/src/record.rs from record::<impl HyperPoint>::ORIGIN x2
+crates/om-mind/src/record.rs from record::Address
+crates/om-mind/src/record.rs from record::<impl Atom>::decode
+## om-mind::record::<impl HyperPoint>::ORIGIN
+crates/om-mind/src/record.rs from record::<impl Address>::UNPLACED
+## om-mind::record::<impl HyperPoint>::check  (none)
+## om-mind::record::Address
+crates/om-mind/src/absent.rs from absent::MintAtom
+crates/om-mind/src/command.rs from command::run
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::MintAtom
+crates/om-mind/src/record.rs from record::<impl Address>
+crates/om-mind/src/record.rs from record::<impl Address>::UNPLACED x2
+crates/om-mind/src/record.rs from record::Atom
+crates/om-mind/src/record.rs from record::<impl Atom>::decode
+crates/om-mind/src/view.rs from view::tests
+## om-mind::record::<impl Address>::UNPLACED
+crates/om-mind/src/command.rs from command::run
+## om-mind::record::Atom
+crates/om-mind/src/absent.rs from absent
+crates/om-mind/src/absent.rs from absent::<impl Mind>::payload
+crates/om-mind/src/command.rs from command::export
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::mint
+crates/om-mind/src/mind.rs from mind::<impl Mind>::payload
+crates/om-mind/src/record.rs from record::<impl Atom>
+crates/om-mind/src/record.rs from record::<impl Atom>::decode x2
+crates/om-mind/src/record.rs from record::Record::Atom
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::MindView
+crates/om-mind/src/view.rs from view::<impl MindView>::build
+crates/om-mind/src/view.rs from view::<impl MindView>::atom
+crates/om-mind/src/view.rs from view::<impl MindView>::atoms
+## om-mind::record::MAX_TRAJECTORY
+crates/om-mind/src/record.rs from record::<impl Trajectory>::check
+crates/om-mind/src/record.rs from record::<impl Trajectory>::decode
+## om-mind::record::<impl Atom>::id  (none)
+## om-mind::record::<impl Atom>::check  (none)
+## om-mind::record::<impl Atom>::encode  (none)
+## om-mind::record::<impl Atom>::decode
+crates/om-mind/src/record.rs from record::<impl Record>::from_row
+## om-mind::record::LinkKind
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/record.rs from record::<impl LinkKind>
+crates/om-mind/src/record.rs from record::<impl LinkKind>::code x6
+crates/om-mind/src/record.rs from record::<impl LinkKind>::from_code x6
+crates/om-mind/src/record.rs from record::Link
+crates/om-mind/src/view.rs from view::tests
+## om-mind::record::BetaCounts
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/record.rs from record::<impl BetaCounts>
+crates/om-mind/src/record.rs from record::<impl BetaCounts>::PRIOR x2
+crates/om-mind/src/record.rs from record::Link
+crates/om-mind/src/record.rs from record::<impl Link>::decode
+crates/om-mind/src/view.rs from view::tests
+## om-mind::record::<impl BetaCounts>::PRIOR  (none)
+## om-mind::record::Link
+crates/om-mind/src/absent.rs from absent
+crates/om-mind/src/absent.rs from absent::<impl Mind>::link
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::link
+crates/om-mind/src/mind.rs from mind::<impl Mind>::link_all
+crates/om-mind/src/record.rs from record::<impl Link>
+crates/om-mind/src/record.rs from record::<impl Link>::decode x2
+crates/om-mind/src/record.rs from record::Record::Link
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::MindView
+crates/om-mind/src/view.rs from view::<impl MindView>::build x3
+crates/om-mind/src/view.rs from view::<impl MindView>::out_links
+crates/om-mind/src/view.rs from view::<impl MindView>::in_links
+## om-mind::record::<impl Link>::id  (none)
+## om-mind::record::<impl Link>::check  (none)
+## om-mind::record::<impl Link>::encode  (none)
+## om-mind::record::<impl Link>::decode
+crates/om-mind/src/record.rs from record::<impl Record>::from_row
+## om-mind::record::Trajectory
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::mint
+crates/om-mind/src/record.rs from record::<impl Trajectory>
+crates/om-mind/src/record.rs from record::<impl Trajectory>::decode x2
+crates/om-mind/src/record.rs from record::Record::Trajectory
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::MindView
+crates/om-mind/src/view.rs from view::<impl MindView>::build
+crates/om-mind/src/view.rs from view::<impl MindView>::trajectory
+crates/om-mind/src/view.rs from view::<impl MindView>::trajectories
+## om-mind::record::<impl Trajectory>::id  (none)
+## om-mind::record::<impl Trajectory>::check  (none)
+## om-mind::record::<impl Trajectory>::encode  (none)
+## om-mind::record::<impl Trajectory>::decode
+crates/om-mind/src/record.rs from record::<impl Record>::from_row
+## om-mind::record::Withdrawal
+crates/om-mind/src/absent.rs from absent
+crates/om-mind/src/absent.rs from absent::<impl Mind>::withdraw
+crates/om-mind/src/command.rs from command::run x2
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::withdraw
+crates/om-mind/src/record.rs from record::<impl Withdrawal>
+crates/om-mind/src/record.rs from record::<impl Withdrawal>::decode x2
+crates/om-mind/src/record.rs from record::Record::Withdrawal
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::MindView
+crates/om-mind/src/view.rs from view::<impl MindView>::build
+crates/om-mind/src/withdraw.rs from withdraw
+crates/om-mind/src/withdraw.rs from withdraw::withdraw
+## om-mind::record::<impl Withdrawal>::id  (none)
+## om-mind::record::<impl Withdrawal>::check  (none)
+## om-mind::record::<impl Withdrawal>::encode  (none)
+## om-mind::record::<impl Withdrawal>::decode
+crates/om-mind/src/record.rs from record::<impl Record>::from_row
+crates/om-mind/src/withdraw.rs from withdraw::enforce_withdrawals
+## om-mind::record::Record
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::load
+crates/om-mind/src/mind.rs from mind::<impl Mind>::rebuild x2
+crates/om-mind/src/mind.rs from mind::<impl Mind>::mint x2
+crates/om-mind/src/mind.rs from mind::<impl Mind>::link_all x5
+crates/om-mind/src/mind.rs from mind::<impl Mind>::withdraw x4
+crates/om-mind/src/record.rs from record::<impl Record>
+crates/om-mind/src/record.rs from record::<impl Record>::table x5
+crates/om-mind/src/record.rs from record::<impl Record>::id x5
+crates/om-mind/src/record.rs from record::<impl Record>::encode x5
+crates/om-mind/src/record.rs from record::<impl Record>::check x5
+crates/om-mind/src/record.rs from record::<impl Record>::from_row x5
+crates/om-mind/src/store.rs from store
+crates/om-mind/src/store.rs from store::row_fields x6
+crates/om-mind/src/store.rs from store::<impl Store>::apply x2
+crates/om-mind/src/store.rs from store::<impl Store>::replace_bucket
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::read_checked
+crates/om-mind/src/sync.rs from sync::version x6
+crates/om-mind/src/sync.rs from sync::sync x2
+crates/om-mind/src/view.rs from view
+crates/om-mind/src/view.rs from view::<impl MindView>::build x6
+crates/om-mind/src/view.rs from view::<impl MindView>::records x6
+crates/om-mind/src/withdraw.rs from withdraw
+crates/om-mind/src/withdraw.rs from withdraw::withdraw
+## om-mind::record::<impl Record>::table  (none)
+## om-mind::record::<impl Record>::id  (none)
+## om-mind::record::<impl Record>::encode  (none)
+## om-mind::record::<impl Record>::check  (none)
+## om-mind::record::<impl Record>::from_row
+crates/om-mind/src/sync.rs from sync::read_checked
+## om-mind::store::SCHEMA_VERSION
+crates/om-mind/src/store.rs from store::<impl Store>::open x2
+## om-mind::store::NAMESPACE
+crates/om-mind/src/store.rs from store::<impl Store>::open
+## om-mind::store::DATABASE
+crates/om-mind/src/store.rs from store::<impl Store>::open
+## om-mind::store::Store
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::Mind
+crates/om-mind/src/mind.rs from mind::load
+crates/om-mind/src/store.rs from store::<impl std::fmt::Debug for Store>
+crates/om-mind/src/store.rs from store::<impl Drop for Store>
+crates/om-mind/src/store.rs from store::<impl Store>
+crates/om-mind/src/store.rs from store::<impl Store>::open x2
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::read_checked
+crates/om-mind/src/sync.rs from sync::sync x2
+crates/om-mind/src/withdraw.rs from withdraw
+crates/om-mind/src/withdraw.rs from withdraw::rows_to_remove
+crates/om-mind/src/withdraw.rs from withdraw::withdraw
+crates/om-mind/src/withdraw.rs from withdraw::enforce_withdrawals
+## om-mind::store::<impl Store>::open
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open x2
+crates/om-mind/src/mind.rs from mind::<impl Mind>::write_behind
+## om-mind::store::<impl Store>::close  (none)
+## om-mind::store::<impl Store>::url  (none)
+## om-mind::store::<impl Store>::calls  (none)
+## om-mind::store::<impl Store>::summaries  (none)
+## om-mind::store::<impl Store>::bucket_rows  (none)
+## om-mind::store::<impl Store>::rows_of_run  (none)
+## om-mind::store::<impl Store>::links_touching  (none)
+## om-mind::store::<impl Store>::apply  (none)
+## om-mind::store::<impl Store>::replace_bucket  (none)
+## om-mind::store::<impl Store>::corrupt_row_for_test  (none)
+## om-mind::store::<impl Store>::drop_row_for_test  (none)
+## om-mind::sync::Refused
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::OpenReport
+crates/om-mind/src/mind.rs from mind::load x2
+crates/om-mind/src/sync.rs from sync::SyncReport
+crates/om-mind/src/sync.rs from sync::sync x2
+## om-mind::sync::Conflict
+crates/om-mind/src/sync.rs from sync::SyncReport
+crates/om-mind/src/sync.rs from sync::sync
+## om-mind::sync::SyncReport
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::HomeState::Cloned
+crates/om-mind/src/mind.rs from mind::<impl Mind>::write_behind
+crates/om-mind/src/sync.rs from sync::sync
+## om-mind::sync::sync
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open
+crates/om-mind/src/mind.rs from mind::<impl Mind>::write_behind
+## om-mind::view::Loose
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/view.rs from view::MindView
+crates/om-mind/src/view.rs from view::<impl MindView>::loose
+## om-mind::view::MindView
+crates/om-mind/src/absent.rs from absent
+crates/om-mind/src/absent.rs from absent::<impl Mind>::view
+crates/om-mind/src/lib.rs from om-mind (crate root)
+crates/om-mind/src/mind.rs from mind
+crates/om-mind/src/mind.rs from mind::Mind
+crates/om-mind/src/mind.rs from mind::<impl Mind>::view
+crates/om-mind/src/view.rs from view::<impl MindView>
+crates/om-mind/src/view.rs from view::<impl MindView>::empty
+crates/om-mind/src/view.rs from view::<impl MindView>::build x2
+## om-mind::view::<impl MindView>::empty  (none)
+## om-mind::view::<impl MindView>::build
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open
+crates/om-mind/src/mind.rs from mind::<impl Mind>::rebuild
+crates/om-mind/src/mind.rs from mind::<impl Mind>::link_all
+crates/om-mind/src/mind.rs from mind::<impl Mind>::withdraw
+crates/om-mind/src/view.rs from view::<impl MindView>::empty
+## om-mind::view::<impl MindView>::atom  (none)
+## om-mind::view::<impl MindView>::atoms  (none)
+## om-mind::view::<impl MindView>::out_links  (none)
+## om-mind::view::<impl MindView>::in_links  (none)
+## om-mind::view::<impl MindView>::atoms_of_run  (none)
+## om-mind::view::<impl MindView>::trajectory  (none)
+## om-mind::view::<impl MindView>::trajectories  (none)
+## om-mind::view::<impl MindView>::records  (none)
+## om-mind::view::<impl MindView>::is_withdrawn  (none)
+## om-mind::view::<impl MindView>::atom_count  (none)
+## om-mind::view::<impl MindView>::link_count  (none)
+## om-mind::view::<impl MindView>::trajectory_count  (none)
+## om-mind::view::<impl MindView>::loose  (none)
+## om-mind::view::<impl MindView>::digest  (none)
+## om-mind::withdraw::withdraw
+crates/om-mind/src/mind.rs from mind::<impl Mind>::withdraw
+## om-mind::withdraw::enforce_withdrawals
+crates/om-mind/src/sync.rs from sync
+crates/om-mind/src/sync.rs from sync::sync

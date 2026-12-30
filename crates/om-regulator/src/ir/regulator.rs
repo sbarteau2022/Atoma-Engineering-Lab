@@ -4449,6 +4449,7 @@ mod tests {
         };
         assert!(mk(0, 5).is_err());
         assert!(mk(MAX_ENTRIES_LIMIT + 1, 5).is_err());
+        assert!(mk(1, -1).is_err());
         assert!(mk(1, 0).is_err());
         assert!(mk(1, Q32_31::ONE.0).is_err());
         assert!(mk(1, 5).is_ok());

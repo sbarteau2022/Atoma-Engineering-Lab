@@ -1,32 +1,20 @@
-//! The DAG: nodes by span identity, the reuse rule, pins and eviction.
+//! The DAG: nodes by span identity, shared starts, pins and eviction.
 //!
-//! Provenance: written in this repository (§3.5.2). `insert_prompt` and
-//! `import` follow `insert_path` and `import` of `ctx_trie.rs` (see the crate
-//! head), with two changes: a node records who wrote its state, and a record
-//! that does not verify is refused with its index instead of being counted.
+//! Provenance: written in this repository (§3.5.2). `insert_prompt` follows
+//! `insert_path` of `ctx_trie.rs` (see the crate head).
 
 use crate::policy::Policy;
 use om_ir::text::{check_tiling, Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
-use om_transduce::{span_identities, span_identity};
-use sha2::{Digest, Sha256};
+use om_transduce::span_identities;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::ops::Bound;
+use std::sync::Arc;
 
 /// The number of span kinds: the length of the per-kind count arrays,
 /// indexed by `SpanKind::index`.
 pub const KINDS: usize = SpanKind::ALL.len();
-
-/// Who wrote a node's stored state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Writer {
-    /// Prefill chunks under [`crate::next_cut`]: the bytes a fresh prefill
-    /// of any prompt through this node writes. Reusable.
-    Prefill,
-    /// Decode steps, one id a step. Found, not reusable, until a request
-    /// prefills the node.
-    Decode,
-}
 
 /// One span of a request's path: its identity, kind and end. Computed once
 /// when the text is tokenized ([`path_of`]); lookup reads nothing else.
@@ -53,7 +41,7 @@ pub fn path_of(spans: &[Span], ids: &[TokenId], salt: &[u8]) -> Result<Vec<PathS
 }
 
 /// A node of the DAG.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
     pub id: SpanId,
     pub parent: Option<SpanId>,
@@ -61,9 +49,6 @@ pub struct Node {
     /// The node's id positions in any prompt that holds it.
     pub start: u32,
     pub end: u32,
-    /// 1 for a first span.
-    pub depth: u32,
-    pub writer: Writer,
     /// Nodes whose parent this is. Only a node with none can be evicted.
     pub children: u32,
     /// Running requests that hold this node. A pinned node is not evicted.
@@ -80,103 +65,33 @@ impl Node {
     }
 }
 
-/// What a restart needs to rebuild a node; the ids re-derive its identity.
-/// Pins are not kept: the requests that held them did not survive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NodeRecord {
-    pub parent: Option<SpanId>,
-    pub kind: SpanKind,
-    pub start: u32,
-    pub salt: Vec<u8>,
-    pub ids: Vec<TokenId>,
-    pub writer: Writer,
-    pub id: SpanId,
-    pub hits: u64,
-    pub last_use: u64,
-    /// [`record_digest`] of the fields above, written by [`Dag::export`].
-    pub digest: [u8; 32],
-}
-
-/// Domain of [`record_digest`].
-const RECORD_DOMAIN: &[u8] = b"om-dag-record-v1";
-
-/// Packet DAG-2b (ONE_MIND.md §3.5.2, item d). SHA-256 over every field of a
-/// record but the digest itself, in a fixed order with lengths: the span
-/// identity covers the parent, kind, salt and ids, and this also covers the
-/// start, the writer, the hits and the last use, so a record whose writer was
-/// flipped from decode to prefill is refused before it can be reused. It
-/// finds a changed record, not a forged one: whoever can write the store can
-/// write the digest too (a keyed tag is SV-7b's).
-pub fn record_digest(r: &NodeRecord) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(RECORD_DOMAIN);
-    match &r.parent {
-        None => h.update([0u8]),
-        Some(p) => {
-            h.update([1u8]);
-            h.update(p.as_bytes());
-        }
-    }
-    h.update(r.kind.index().to_le_bytes());
-    h.update(r.start.to_le_bytes());
-    h.update((r.salt.len() as u64).to_le_bytes());
-    h.update(&r.salt);
-    h.update((r.ids.len() as u64).to_le_bytes());
-    for id in &r.ids {
-        h.update(id.to_le_bytes());
-    }
-    h.update([match r.writer {
-        Writer::Prefill => 0u8,
-        Writer::Decode => 1,
-    }]);
-    h.update(r.id.as_bytes());
-    h.update(r.hits.to_le_bytes());
-    h.update(r.last_use.to_le_bytes());
-    h.finalize().into()
-}
-
-impl NodeRecord {
-    /// The record with its digest written.
-    pub fn sealed(mut self) -> NodeRecord {
-        self.digest = record_digest(&self);
-        self
-    }
-}
-
-/// Everything [`Dag::from_store`] needs to rebuild the DAG exactly: the
-/// chunk length its stored state was written under, the logical clock, the
-/// per-kind counts the `Value` policy reads, and the nodes, parents first.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Store {
-    pub chunk: u32,
-    pub clock: u64,
-    pub seen: [u64; KINDS],
-    pub reused: [u64; KINDS],
-    pub records: Vec<NodeRecord>,
+/// The ids a node was made from, ordered so that the siblings that begin with
+/// the same ids lie together: what [`Dag::shared_starts`] reads.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Siblings {
+    parent: Option<SpanId>,
+    kind: SpanKind,
+    start: u32,
+    salt: Vec<u8>,
+    ids: Vec<TokenId>,
 }
 
 /// The result of [`Dag::lookup`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Hit {
-    /// Leading spans of the path that are nodes.
-    pub found: usize,
-    /// Ids those spans cover.
-    pub found_ids: u32,
-    /// Leading spans whose stored state may stand in for a fresh prefill:
-    /// found, and every one of them prefill-written.
+    /// Leading spans of the path that are nodes: their stored state may stand
+    /// in for a fresh prefill.
     pub reusable: usize,
     /// Ids those spans cover: where the request's prefill starts.
     pub reusable_ids: u32,
 }
 
 /// The typed context DAG.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Dag {
-    /// The chunk length of [`crate::next_cut`] the stored state was
-    /// written under. State written under another length is other bytes.
-    chunk: u32,
-    nodes: BTreeMap<SpanId, Node>,
-    records: BTreeMap<SpanId, NodeRecord>,
+    /// Each node, with its key in `starts`.
+    nodes: BTreeMap<SpanId, (Node, Arc<Siblings>)>,
+    starts: BTreeMap<Arc<Siblings>, SpanId>,
     clock: u64,
     held_ids: u64,
     /// Nodes ever inserted, by kind index.
@@ -190,24 +105,9 @@ fn refused(what: &str, detail: String) -> OmError {
 }
 
 impl Dag {
-    /// An empty DAG whose state is written in chunks of `chunk` ids.
-    pub fn new(chunk: u32) -> Result<Self, OmError> {
-        if chunk == 0 {
-            return Err(refused("the chunk length is 0", "chunk=0".to_string()));
-        }
-        Ok(Self {
-            chunk,
-            nodes: BTreeMap::new(),
-            records: BTreeMap::new(),
-            clock: 0,
-            held_ids: 0,
-            seen: [0; KINDS],
-            reused: [0; KINDS],
-        })
-    }
-
-    pub fn chunk(&self) -> u32 {
-        self.chunk
+    /// An empty DAG.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn len(&self) -> usize {
@@ -219,7 +119,7 @@ impl Dag {
     }
 
     pub fn get(&self, id: &SpanId) -> Option<&Node> {
-        self.nodes.get(id)
+        self.nodes.get(id).map(|(n, _)| n)
     }
 
     /// Ids held by every node: the quantity the eviction ceiling bounds.
@@ -238,119 +138,10 @@ impl Dag {
         self.clock
     }
 
-    /// Adds a node, or checks the one already under `id` against the caller.
-    #[allow(clippy::too_many_arguments)]
-    fn put(
-        &mut self,
-        id: SpanId,
-        parent: Option<SpanId>,
-        kind: SpanKind,
-        start: u32,
-        salt: &[u8],
-        ids: &[TokenId],
-        writer: Writer,
-        now: u64,
-    ) -> Result<(), OmError> {
-        let end = u32::try_from(ids.len())
-            .ok()
-            .and_then(|len| start.checked_add(len))
-            .ok_or_else(|| {
-                refused(
-                    "a node ends past the id range",
-                    format!("node={id:?}, start={start}, len={}", ids.len()),
-                )
-            })?;
-        // Prefill state under decode state is not what a prefill writes: the
-        // parent's bytes feed the child's. insert_prompt upgrades a path
-        // parents first, so only a broken caller or store reaches this.
-        if writer == Writer::Prefill {
-            if let Some(p) = parent {
-                if self.nodes.get(&p).map(|pn| pn.writer) == Some(Writer::Decode) {
-                    return Err(refused(
-                        "a prefill-written node under a decode-written parent",
-                        format!("node={id:?}, parent={p:?}"),
-                    ));
-                }
-            }
-        }
-        if let Some(n) = self.nodes.get_mut(&id) {
-            if n.parent != parent || n.kind != kind || n.start != start || n.end != end {
-                return Err(refused(
-                    "a node's identity names a different span",
-                    format!(
-                        "node={id:?}, held={}..{}, asked={start}..{end}",
-                        n.start, n.end
-                    ),
-                ));
-            }
-            if writer == Writer::Prefill && n.writer == Writer::Decode {
-                n.writer = Writer::Prefill;
-                if let Some(r) = self.records.get_mut(&id) {
-                    r.writer = Writer::Prefill;
-                }
-            }
-            n.last_use = now;
-            return Ok(());
-        }
-        let depth = match parent {
-            None => 1,
-            Some(p) => {
-                let pn = self.nodes.get_mut(&p).ok_or_else(|| {
-                    refused(
-                        "a node's parent is not in the DAG",
-                        format!("node={id:?}, parent={p:?}"),
-                    )
-                })?;
-                if pn.end != start {
-                    return Err(refused(
-                        "a node does not start where its parent ends",
-                        format!("node={id:?}, start={start}, parent_end={}", pn.end),
-                    ));
-                }
-                pn.children += 1;
-                pn.depth + 1
-            }
-        };
-        self.nodes.insert(
-            id,
-            Node {
-                id,
-                parent,
-                kind,
-                start,
-                end,
-                depth,
-                writer,
-                children: 0,
-                pins: 0,
-                hits: 0,
-                last_use: now,
-            },
-        );
-        self.records.insert(
-            id,
-            NodeRecord {
-                parent,
-                kind,
-                start,
-                salt: salt.to_vec(),
-                ids: ids.to_vec(),
-                writer,
-                id,
-                hits: 0,
-                last_use: now,
-                // Written by `export`, where hits and use times are final.
-                digest: [0; 32],
-            },
-        );
-        self.seen[kind.index() as usize] += 1;
-        self.held_ids += u64::from(end - start);
-        Ok(())
-    }
-
     /// Records a prompt whose state the request now holds, every span of it
-    /// written by prefill (a span it reused was prefill-written already).
-    /// A node first written by decode becomes reusable here. Returns the path.
+    /// written by prefill (a span it reused was written so already). Only
+    /// prefilled state may be recorded: what decode steps write is not what a
+    /// prefill of the same ids writes. Returns the path.
     pub fn insert_prompt(
         &mut self,
         spans: &[Span],
@@ -361,68 +152,54 @@ impl Dag {
         let now = self.tick();
         let mut parent = None;
         for (s, p) in spans.iter().zip(&path) {
-            let span_ids = &ids[s.start as usize..s.end as usize];
-            self.put(
-                p.id,
-                parent,
-                s.kind,
-                s.start,
-                salt,
-                span_ids,
-                Writer::Prefill,
-                now,
-            )?;
+            // The identity fixes the parent, kind, salt and ids, so a node
+            // already held under it is this span.
+            if let Some((n, _)) = self.nodes.get_mut(&p.id) {
+                n.last_use = now;
+            } else {
+                let key = Arc::new(Siblings {
+                    parent,
+                    kind: s.kind,
+                    start: s.start,
+                    salt: salt.to_vec(),
+                    ids: ids[s.start as usize..s.end as usize].to_vec(),
+                });
+                self.starts.insert(Arc::clone(&key), p.id);
+                let node = Node {
+                    id: p.id,
+                    parent,
+                    kind: s.kind,
+                    start: s.start,
+                    end: s.end,
+                    children: 0,
+                    pins: 0,
+                    hits: 0,
+                    last_use: now,
+                };
+                self.nodes.insert(p.id, (node, key));
+                if let Some(up) = parent {
+                    self.node_mut(&up).children += 1;
+                }
+                self.seen[s.kind.index() as usize] += 1;
+                self.held_ids += u64::from(s.end - s.start);
+            }
             parent = Some(p.id);
         }
         Ok(path.iter().map(|p| p.id).collect())
     }
 
-    /// Records a reply generated after `parent` (the prompt's last node), its
-    /// state written by decode steps.
-    pub fn insert_reply(
-        &mut self,
-        parent: &SpanId,
-        kind: SpanKind,
-        ids: &[TokenId],
-        salt: &[u8],
-    ) -> Result<SpanId, OmError> {
-        if ids.is_empty() {
-            return Err(refused("a reply has no ids", format!("parent={parent:?}")));
-        }
-        let start = self
-            .nodes
-            .get(parent)
-            .ok_or_else(|| {
-                refused(
-                    "a reply's parent is not in the DAG",
-                    format!("parent={parent:?}"),
-                )
-            })?
-            .end;
-        let id = span_identity(Some(parent), kind, salt, ids);
-        let now = self.tick();
-        self.put(
-            id,
-            Some(*parent),
-            kind,
-            start,
-            salt,
-            ids,
-            Writer::Decode,
-            now,
-        )?;
-        Ok(id)
+    fn node_mut(&mut self, id: &SpanId) -> &mut Node {
+        &mut self.nodes.get_mut(id).expect("the caller holds its id").0
     }
 
-    /// The longest found and the longest reusable prefix of `path`: one map
-    /// probe per span, no id read. Refuses a path that disagrees with a node
-    /// it finds (a broken caller or a broken store).
+    /// The longest prefix of `path` whose spans are nodes: one map probe per
+    /// span, no id read. Refuses a path that disagrees with a node it finds (a
+    /// broken caller).
     pub fn lookup(&self, path: &[PathSpan]) -> Result<Hit, OmError> {
         let mut hit = Hit::default();
         let mut parent: Option<SpanId> = None;
-        let mut reusable = true;
         for (i, p) in path.iter().enumerate() {
-            let Some(n) = self.nodes.get(&p.id) else {
+            let Some(n) = self.get(&p.id) else {
                 break;
             };
             if n.parent != parent || n.kind != p.kind || n.end != p.end {
@@ -438,13 +215,8 @@ impl Dag {
                     ),
                 ));
             }
-            hit.found = i + 1;
-            hit.found_ids = n.end;
-            reusable &= n.writer == Writer::Prefill;
-            if reusable {
-                hit.reusable = i + 1;
-                hit.reusable_ids = n.end;
-            }
+            hit.reusable = i + 1;
+            hit.reusable_ids = n.end;
             parent = Some(p.id);
         }
         Ok(hit)
@@ -452,20 +224,20 @@ impl Dag {
 
     /// The shared starts of a span (packet DAG-2b, owner 2026-12-17: a block
     /// reused whole or not at all loses a whole document to one changed
-    /// word). Every prefill-written node that follows `parent` with `span`'s
+    /// word). Every node that follows `parent` with `span`'s
     /// kind, start and `salt` and shares at least one id with
     /// `ids[span.start..span.end]`, with the end of the shared ids: longest
     /// first, ties to the smaller identity, so the order does not depend on
-    /// the order of inserts. The node of `span` itself, when it is in the DAG
-    /// and prefill-written, is among them and shares all of it.
+    /// the order of inserts. The node of `span` itself, when it is in the
+    /// DAG, is among them and shares all of it.
     ///
     /// All of them, not only the longest (review N4 of DAG-2b, packet
     /// B1-DAG): the DAG holds no pages, so it cannot say which start is still
     /// cached; the caller asks that of each, and a shorter start whose pages
     /// are cached is then not lost to a longer one whose pages are gone.
     /// Unlike [`Dag::lookup`] this reads ids: a span that differs has no
-    /// identity to probe. It scans the records, which the page pool bounds
-    /// (the ceiling of [`Dag::evict`]).
+    /// identity to probe. It reads the siblings that begin with the span's
+    /// first id and no other node.
     pub fn shared_starts(
         &self,
         parent: Option<SpanId>,
@@ -481,24 +253,30 @@ impl Dag {
             ));
         }
         let ours = &ids[s..e];
-        let mut found: Vec<(SpanId, u32)> = Vec::new();
-        for (id, r) in &self.records {
-            let Some(n) = self.nodes.get(id) else {
-                continue;
-            };
-            if r.parent != parent
-                || r.kind != span.kind
-                || r.start != span.start
-                || r.salt != salt
-                || n.writer != Writer::Prefill
-            {
-                continue;
-            }
-            let shared = r.ids.iter().zip(ours).take_while(|(a, b)| a == b).count() as u32;
-            if shared > 0 {
-                found.push((*id, span.start + shared));
-            }
-        }
+        let Some(&first) = ours.first() else {
+            return Ok(Vec::new());
+        };
+        // The least key of the siblings that begin with `first`.
+        let from = Siblings {
+            parent,
+            kind: span.kind,
+            start: span.start,
+            salt: salt.to_vec(),
+            ids: vec![first],
+        };
+        let mut found: Vec<(SpanId, u32)> = self
+            .starts
+            .range::<Siblings, _>((Bound::Included(&from), Bound::Unbounded))
+            .take_while(|(k, _)| {
+                (k.parent, k.kind, k.start) == (parent, span.kind, span.start)
+                    && k.salt == salt
+                    && k.ids.first() == Some(&first)
+            })
+            .map(|(k, id)| {
+                let shared = k.ids.iter().zip(ours).take_while(|(a, b)| a == b).count();
+                (*id, span.start + shared as u32)
+            })
+            .collect();
         found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         Ok(found)
     }
@@ -515,7 +293,7 @@ impl Dag {
         }
         let now = self.tick();
         for p in &path[..count] {
-            let n = self.nodes.get_mut(&p.id).expect("found by lookup");
+            let n = &mut self.nodes.get_mut(&p.id).expect("found by lookup").0;
             if n.hits == 0 {
                 self.reused[n.kind.index() as usize] += 1;
             }
@@ -530,7 +308,7 @@ impl Dag {
     pub fn pin(&mut self, ids: &[SpanId]) -> Result<(), OmError> {
         let counts = count_ids(ids);
         for (id, c) in &counts {
-            match self.nodes.get(id) {
+            match self.get(id) {
                 Some(n) if n.pins.checked_add(*c).is_some() => {}
                 Some(n) => {
                     return Err(refused(
@@ -547,7 +325,7 @@ impl Dag {
             }
         }
         for (id, c) in counts {
-            self.nodes.get_mut(&id).expect("checked").pins += c;
+            self.node_mut(&id).pins += c;
         }
         Ok(())
     }
@@ -557,7 +335,7 @@ impl Dag {
     pub fn unpin(&mut self, ids: &[SpanId]) -> Result<(), OmError> {
         let counts = count_ids(ids);
         for (id, c) in &counts {
-            match self.nodes.get(id) {
+            match self.get(id) {
                 Some(n) if n.pins >= *c => {}
                 Some(n) => {
                     return Err(refused(
@@ -574,7 +352,7 @@ impl Dag {
             }
         }
         for (id, c) in counts {
-            self.nodes.get_mut(&id).expect("checked").pins -= c;
+            self.node_mut(&id).pins -= c;
         }
         Ok(())
     }
@@ -582,7 +360,7 @@ impl Dag {
     /// Every node, in identity order: what an eviction order outside this
     /// crate reads (packet DAG-3, `om-reuse`).
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
-        self.nodes.values()
+        self.nodes.values().map(|(n, _)| n)
     }
 
     /// The logical clock: the time of the last insert or reuse.
@@ -594,13 +372,13 @@ impl Dag {
     /// ancestors, which keep a child that cannot go.
     pub fn floor_ids(&self) -> u64 {
         let mut kept: BTreeMap<SpanId, u32> = BTreeMap::new();
-        for n in self.nodes.values().filter(|n| n.pins > 0) {
+        for n in self.nodes().filter(|n| n.pins > 0) {
             let mut at = Some(n.id);
             while let Some(id) = at {
                 if kept.contains_key(&id) {
                     break;
                 }
-                let m = &self.nodes[&id];
+                let m = &self.nodes[&id].0;
                 kept.insert(id, m.len());
                 at = m.parent;
             }
@@ -628,6 +406,10 @@ impl Dag {
         ceiling_ids: u64,
         mut order: impl FnMut(&Node, &Node) -> Ordering,
     ) -> Result<Vec<SpanId>, OmError> {
+        let mut out = Vec::new();
+        if self.held_ids <= ceiling_ids {
+            return Ok(out);
+        }
         let floor = self.floor_ids();
         if floor > ceiling_ids {
             return Err(refused(
@@ -638,131 +420,69 @@ impl Dag {
                 ),
             ));
         }
-        let mut out = Vec::new();
-        while self.held_ids > ceiling_ids {
-            // Above the floor some unpinned leaf exists: a node outside the
-            // kept set with no child outside it has no child at all.
-            let victim = self
-                .nodes
-                .values()
-                .filter(|n| n.children == 0 && n.pins == 0)
-                .min_by(|a, b| order(a, b).then(a.id.cmp(&b.id)))
-                .map(|n| n.id)
-                .expect("held above the floor leaves an unpinned leaf");
-            let n = self.nodes.remove(&victim).expect("chosen from the map");
-            self.records.remove(&victim);
-            self.held_ids -= u64::from(n.len());
-            if let Some(p) = n.parent {
-                self.nodes
-                    .get_mut(&p)
-                    .expect("a parent outlives its children")
-                    .children -= 1;
+        let mut before = |a: &Node, b: &Node| order(a, b).then(a.id.cmp(&b.id)).is_lt();
+        // Above the floor some unpinned leaf exists: a node outside the kept
+        // set with no child outside it has no child at all.
+        let can_go = |n: &&Node| n.children == 0 && n.pins == 0;
+        // One victim is the usual case and needs one pass and no copy.
+        let first = self.nodes().filter(can_go).min_by(|a, b| {
+            if before(a, b) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
             }
-            out.push(victim);
+        });
+        let first = *first.expect("held above the floor leaves an unpinned leaf");
+        self.remove(&first);
+        out.push(first.id);
+        if self.held_ids <= ceiling_ids {
+            return Ok(out);
+        }
+        // For more, a binary heap of the leaves with the next victim at its
+        // root, so that they are read once however many of them go.
+        let mut leaves: Vec<Node> = self.nodes().filter(can_go).copied().collect();
+        for i in (0..leaves.len() / 2).rev() {
+            sink(&mut leaves, i, &mut before);
+        }
+        while self.held_ids > ceiling_ids {
+            let victim = leaves[0];
+            out.push(victim.id);
+            match self.remove(&victim) {
+                Some(parent) => leaves[0] = parent,
+                None => {
+                    leaves.swap_remove(0);
+                }
+            }
+            sink(&mut leaves, 0, &mut before);
         }
         Ok(out)
     }
 
-    /// The whole DAG for a restart: records parents before children (by
-    /// depth, then id), with the clock and counts.
-    pub fn export(&self) -> Store {
-        let mut v: Vec<(u32, SpanId)> = self.nodes.values().map(|n| (n.depth, n.id)).collect();
-        v.sort();
-        let records = v
-            .into_iter()
-            .map(|(_, id)| {
-                let n = &self.nodes[&id];
-                NodeRecord {
-                    hits: n.hits,
-                    last_use: n.last_use,
-                    ..self.records[&id].clone()
-                }
-                .sealed()
-            })
-            .collect();
-        Store {
-            chunk: self.chunk,
-            clock: self.clock,
-            seen: self.seen,
-            reused: self.reused,
-            records,
-        }
+    /// Removes a leaf. Returns its parent when that is now a leaf that may go.
+    fn remove(&mut self, leaf: &Node) -> Option<Node> {
+        let (_, key) = self.nodes.remove(&leaf.id).expect("a leaf is held");
+        self.starts.remove(&key);
+        self.held_ids -= u64::from(leaf.len());
+        let n = self.node_mut(&leaf.parent?);
+        n.children -= 1;
+        (n.children == 0 && n.pins == 0).then_some(*n)
     }
+}
 
-    /// Rebuilds a DAG from a store written under chunk length `chunk`. Every
-    /// identity is derived again from the record's ids; the first record that
-    /// does not verify is refused by index and nothing is returned. Counts,
-    /// hits and use times come back exactly as exported.
-    pub fn from_store(store: &Store, chunk: u32) -> Result<Dag, OmError> {
-        if store.chunk != chunk {
-            return Err(refused(
-                "a store was written under another chunk length",
-                format!("stored={}, asked={chunk}", store.chunk),
-            ));
-        }
-        let mut dag = Dag::new(chunk)?;
-        for (i, r) in store.records.iter().enumerate() {
-            if record_digest(r) != r.digest {
-                return Err(refused(
-                    "a record's digest does not match its fields",
-                    format!("record={i}, node={:?}", r.id),
-                ));
-            }
-            let id = span_identity(r.parent.as_ref(), r.kind, &r.salt, &r.ids);
-            if r.ids.is_empty() || id != r.id {
-                return Err(refused(
-                    "a record's identity does not match its ids",
-                    format!("record={i}, held={:?}, derived={id:?}", r.id),
-                ));
-            }
-            if r.parent.is_none() && r.start != 0 {
-                return Err(refused(
-                    "a first span does not start at 0",
-                    format!("record={i}, start={}", r.start),
-                ));
-            }
-            if dag.nodes.contains_key(&r.id) {
-                return Err(refused(
-                    "a record is held twice",
-                    format!("record={i}, node={:?}", r.id),
-                ));
-            }
-            if r.last_use > store.clock {
-                return Err(refused(
-                    "a record was used after the store's clock",
-                    format!("record={i}, last_use={}, clock={}", r.last_use, store.clock),
-                ));
-            }
-            dag.put(
-                r.id, r.parent, r.kind, r.start, &r.salt, &r.ids, r.writer, r.last_use,
-            )
-            .map_err(|e| refused("a record does not fit the DAG", format!("record={i}, {e}")))?;
-            let n = dag.nodes.get_mut(&r.id).expect("just put");
-            n.hits = r.hits;
-            if r.hits > 0 {
-                dag.reused[r.kind.index() as usize] += 1;
+/// Moves the item at `i` down a binary heap until neither child is before it.
+fn sink(heap: &mut [Node], mut i: usize, before: &mut impl FnMut(&Node, &Node) -> bool) {
+    loop {
+        let mut least = i;
+        for child in [2 * i + 1, 2 * i + 2] {
+            if child < heap.len() && before(&heap[child], &heap[least]) {
+                least = child;
             }
         }
-        // `dag.seen` and `dag.reused` now count the held nodes; the store's
-        // counts also cover evicted ones, so they can only be larger.
-        for k in 0..KINDS {
-            let (s, u) = (store.seen[k], store.reused[k]);
-            if u > s || s < dag.seen[k] || u < dag.reused[k] {
-                return Err(refused(
-                    "a store's counts do not cover its records",
-                    format!(
-                        "kind={}, seen={s}, reused={u}, held={}, held_reused={}",
-                        SpanKind::ALL[k].name(),
-                        dag.seen[k],
-                        dag.reused[k]
-                    ),
-                ));
-            }
+        if least == i {
+            return;
         }
-        dag.seen = store.seen;
-        dag.reused = store.reused;
-        dag.clock = store.clock;
-        Ok(dag)
+        heap.swap(i, least);
+        i = least;
     }
 }
 

@@ -1,0 +1,46 @@
+{
+  "total": 24,
+  "eligible": 4,
+  "folds": [
+    {
+      "crate": "om-gate",
+      "wins": 0,
+      "losses": 0,
+      "ties": 2
+    },
+    {
+      "crate": "om-harness-model",
+      "wins": 0,
+      "losses": 0,
+      "ties": 0
+    },
+    {
+      "crate": "om-intel",
+      "wins": 0,
+      "losses": 0,
+      "ties": 0
+    },
+    {
+      "crate": "om-sched",
+      "wins": 0,
+      "losses": 0,
+      "ties": 0
+    },
+    {
+      "crate": "om-torus",
+      "wins": 0,
+      "losses": 0,
+      "ties": 2
+    }
+  ],
+  "unanimous_errors": 0,
+  "awake": 3,
+  "ordinary": 3,
+  "dream": 3,
+  "joined": 0,
+  "novel": 0,
+  "wrong_green": 3,
+  "wrong_tried": 33,
+  "unanimous": 0,
+  "selected": 3
+}

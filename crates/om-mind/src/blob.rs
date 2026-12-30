@@ -71,6 +71,30 @@ impl Blobs {
         Ok(d)
     }
 
+    /// Whether a file stands under `d`.
+    #[cfg(feature = "surreal")]
+    pub(crate) fn holds(&self, d: &Digest32) -> bool {
+        self.path(d).exists()
+    }
+
+    /// Removes the payload named `d`; one that is not there is not an error.
+    #[cfg(feature = "surreal")]
+    pub(crate) fn remove(&self, d: &Digest32) -> Result<(), OmError> {
+        let path = self.path(d);
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io("remove", &path, e)),
+            Ok(()) => {
+                if let Some(parent) = path.parent() {
+                    if let Ok(dirf) = fs::File::open(parent) {
+                        let _ = dirf.sync_all();
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// Reads the payload named `d`, refused unless it hashes to `d` and is
     /// `len` bytes.
     pub fn get(&self, d: &Digest32, len: u64) -> Result<Vec<u8>, OmError> {

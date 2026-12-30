@@ -333,11 +333,15 @@ RT_TEST(rejects_flags_and_reserved) {
 }
 
 RT_TEST(rejects_emit_logits_past_the_hidden_state_value) {
-    REJECTS(f.seqs[0].emit_logits = 3);
-    // 2 (logits and hidden state) is taken alone, never with drafts.
+    REJECTS(f.seqs[0].emit_logits = 4);
+    // 2 (logits and hidden state) and 3 (and the feed-forward rows, packet TC-1) are taken alone, never with drafts.
     Fixture alone = base_recurrent();
     alone.seqs[0].emit_logits = 2;
     validate(alone);
+    Fixture tapped = base_recurrent();
+    tapped.seqs[0].emit_logits = 3;
+    validate(tapped);
+    REJECTS(f.seqs[0].emit_logits = 3; f.drafts.assign(1, 3); f.seqs[0].draft_count = 1);
     Fixture drafted = base_recurrent();
     drafted.drafts.assign(1, 3);
     drafted.seqs[0].draft_count = 1;

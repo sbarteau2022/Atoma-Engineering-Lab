@@ -171,9 +171,10 @@ public:
                 continue;
             }
             const rt_seq_plan& ps = plan.seqs[i];
-            if (ps.emit_logits == 2) {
+            if (ps.emit_logits >= 2) {
                 out.seqs[i].status = RT_UNSUPPORTED;
-                out.seqs[i].error = Diag("reference executor: it has no hidden state to return (emit_logits 2)")
+                out.seqs[i].error = Diag("reference executor: it has no hidden state to return (emit_logits " +
+                                         std::to_string(ps.emit_logits) + ")")
                                         .kv("seq_id", ps.seq_id);
                 continue;
             }
@@ -297,6 +298,22 @@ public:
                             so[j] = decay * so[j] + hashv(mamba ? 7 : 4, id, li, j);
                     }
                     if (r + 1 + D >= s.query_len) states[r + 1 + D - s.query_len].assign(so, so + snapshot_floats_);
+                }
+                // Packet STATE-ADD: a step of one token says what it added, the floats summed into the decayed state.
+                if (plan.seqs[orig[i]].query_len == 1 && D == 0) {
+                    StateUpdate added;
+                    added.reserve(snapshot_floats_ * sizeof(float));
+                    const uint64_t id = sub.tokens[uint64_t(sub.cu_seqlens[i])];
+                    for (uint32_t li = 0; li < layers_.size(); ++li) {
+                        if (!is_recurrent(layers_[li].kind)) continue;
+                        const int salt = layers_[li].kind == RT_LAYER_MAMBA2 ? 7 : 4;
+                        for (uint64_t j = state_off_[li], e = j + layers_[li].state_bytes / 4; j < e; ++j) {
+                            const float f = hashv(salt, id, li, j);
+                            const auto* b = reinterpret_cast<const uint8_t*>(&f);
+                            added.insert(added.end(), b, b + sizeof f);
+                        }
+                    }
+                    snapshots.set_update(s.snapshot_out.index, std::move(added));
                 }
             }
             SeqOutput& so = out.seqs[orig[i]];

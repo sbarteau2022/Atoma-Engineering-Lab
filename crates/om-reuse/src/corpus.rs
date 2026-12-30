@@ -224,7 +224,7 @@ pub fn convert_session(
         let rq = ex.join(format!("{seq}.request.json"));
         let body = read(&rq)?;
         let chat = om_server::text::chat_history(&body)?;
-        let t = edge.program.render_chat(&edge.template, &chat, b"")?;
+        let t = edge.program.render_chat(&edge.template, &chat)?;
         check_tiling(&t.spans, t.ids.len())?;
         let (reply_len, calls) = reply_of(edge, &reply)?;
         let turn = replies[k];

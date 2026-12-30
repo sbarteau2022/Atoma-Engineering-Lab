@@ -435,7 +435,7 @@ fn replay(
     ev: &[(u64, Ev, usize, usize)],
     arm: Arm,
 ) -> Result<Outcome, OmError> {
-    let mut dag = Dag::new(CHUNK)?;
+    let mut dag = Dag::new();
     let mut out = Outcome::default();
     let n = w.reqs.len();
     let mut s0 = S0::new(n);

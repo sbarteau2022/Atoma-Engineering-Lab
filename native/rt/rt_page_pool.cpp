@@ -428,15 +428,20 @@ void PagePool::read_raw(rt_page_ref page, void* out, uint64_t bytes) const {
     const uint64_t esz = use_bf16_ ? 2 : 4;
     if (out == nullptr && bytes != 0) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_raw: out is NULL").kv("bytes", bytes));
     if (bytes != page_floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_raw: byte count does not match the page size").kv("got", bytes).kv("expected", page_floats_ * esz));
+    const uint8_t* from = bytes_of(page);
+    if (bytes) std::memcpy(out, from, bytes);
+}
+
+const uint8_t* PagePool::bytes_of(rt_page_ref page) const {
     const Slot& s = checked(page);
     check_digest(s, page.index, page.generation);
-    if (bytes == 0) return;
+    if (page_floats_ == 0) return nullptr;
 #ifdef RT_HAVE_MLX_EXECUTOR
-    const char* base = use_bf16_ ? reinterpret_cast<const char*>(device_pool_.data<uint16_t>())
-                                 : reinterpret_cast<const char*>(device_pool_.data<float>());
-    std::memcpy(out, base + uint64_t(page.index) * bytes, bytes);
+    const uint8_t* base = use_bf16_ ? reinterpret_cast<const uint8_t*>(device_pool_.data<uint16_t>())
+                                    : reinterpret_cast<const uint8_t*>(device_pool_.data<float>());
+    return base + uint64_t(page.index) * page_floats_ * (use_bf16_ ? 2 : 4);
 #else
-    std::memcpy(out, s.data.data(), bytes);
+    return reinterpret_cast<const uint8_t*>(s.data.data());
 #endif
 }
 
