@@ -830,13 +830,9 @@ impl AcpTools<'_> {
 /// The script of a shell call (`/bin/bash -o pipefail -c SCRIPT`), or the
 /// whole argument vector when it has another form.
 pub fn command_text(command: &Command) -> String {
-    let script = command
-        .args
-        .last()
-        .filter(|_| command.args.len() >= 2 && command.args[command.args.len() - 2] == b"-c");
-    match script {
-        Some(s) => String::from_utf8_lossy(s).into_owned(),
-        None => {
+    match command.args.as_slice() {
+        [.., flag, script] if flag == b"-c" => String::from_utf8_lossy(script).into_owned(),
+        _ => {
             let mut words = vec![String::from_utf8_lossy(&command.program).into_owned()];
             words.extend(
                 command

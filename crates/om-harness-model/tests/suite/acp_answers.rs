@@ -91,6 +91,7 @@ fn an_unknown_session_and_a_prompt_too_long_are_refused() {
     set_mode_answer(&mut editor, 3, unknown, "ask", -32002);
     for (id, len, refused) in [
         (4, MAX_PROMPT_BYTES + 1, true),
+        (6, MAX_PROMPT_BYTES + 2, true),
         (5, MAX_PROMPT_BYTES, false),
     ] {
         prompt(&mut editor, id, &session, &"a".repeat(len));
