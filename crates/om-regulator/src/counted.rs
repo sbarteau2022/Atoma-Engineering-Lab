@@ -114,10 +114,8 @@ impl Seen {
         for f in self.all() {
             total += f.times;
             let at = out.partition_point(|b: &Follow| (b.times, b.last) >= (f.times, f.last));
-            if at < FAN {
-                out.insert(at, *f);
-                out.truncate(FAN);
-            }
+            out.insert(at, *f);
+            out.truncate(FAN);
         }
         (out, total)
     }

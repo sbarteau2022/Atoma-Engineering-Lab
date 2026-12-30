@@ -8,11 +8,21 @@ A1  HOLDS. The six regulator.log files under evidence/m1/ (4,442 receipts each) 
     receipt.
 A2  HOLDS. 200,000 changed logs, each digest and link computed again (up to 60 frames of a recorded log): 35,035 accepted by
     decode_verified, 10,815 of those replayed, the rest refused; no panic.
-A3  NOT MEASURED. Faults were not planted here; GitHub does the full run.
+A3  WRONG. On GitHub 137 of the 467 faults planted in holding.rs and counted.rs passed unnoticed, 29 % (21 of 209 and 116 of 258).
+    The prediction said under 10 %. What was done about them is under PLANTED FAULTS; the whole set was not run again.
 A4  HOLDS. 10,000,000 steps of the conviction law on random returns: one digest of every state, the same on x86_64 and on aarch64
     (under qemu).
 
-NOT RUN: the planted faults.
+PLANTED FAULTS, the whole crate (GitHub): 2,078 tried, 324 not noticed. Each of the 324, after the change made for them:
+    21  removed with the code they were in: three hand-written equalities that say what the derived ones say, a function that was
+        always true, a negative branch no caller could take, and four conditions that could not matter;
+   249  noticed by a new test;
+    45  change no answer any test could see (the hasher and mixing of counted.rs, labels that are only told apart, ties and ends that
+        give the same value);
+     9  left on purpose: the halving of the counted rule's pace at 2^40 (about 600 million steps away), exact ties of two sums, and
+        one exact negative half.
+The files were tried again here one by one; the whole set was not run again here. The whole suite passed on an Apple M1 (GitHub run
+52624572315), before these changes.
 
 Independent review
 Found: no value computed differently and no new panic. To be put right: the format text still said that version 1 is read; a link to the

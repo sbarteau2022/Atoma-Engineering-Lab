@@ -939,10 +939,9 @@ impl Regulator {
         let terms = &terms[..options.len()];
         self.bind_to_belief(subject, decision)?;
         let mode = self.policy.mode();
-        if mode == Mode::Acting
-            && decision.beta().is_some()
-            && uncalibrated(self.policy.weights(), decision.beta())
-        {
+        // No weight or beta can be anything but uncalibrated
+        // ([`Calibration`] has no other variant), so every beta is refused.
+        if mode == Mode::Acting && decision.beta().is_some() {
             return Err(refuse(
                 "regulator.decide",
                 "acting refuses an uncalibrated weight or beta",
@@ -1263,18 +1262,6 @@ impl Regulator {
             }
         }
     }
-}
-
-/// Acting on a version-2 decision is closed while the weights or β are
-/// uncalibrated. `Calibration` has no measured variant, so this is closed
-/// today; a measured variant has to be named in this match.
-fn uncalibrated(
-    weights: Calibration<crate::ir::regulator::Weights>,
-    beta: Option<Calibration<om_ir::q32::Q32_31>>,
-) -> bool {
-    let weights_closed = matches!(weights, Calibration::Uncalibrated { .. });
-    let beta_closed = matches!(beta, Some(Calibration::Uncalibrated { .. }));
-    weights_closed || beta_closed
 }
 
 /// Rebuilds a regulator from a verified log by running every recorded event

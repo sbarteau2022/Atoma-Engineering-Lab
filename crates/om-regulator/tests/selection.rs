@@ -1287,3 +1287,61 @@ fn a_controller_that_drops_its_receipts_decides_the_same() {
         "{e}"
     );
 }
+
+/// Every reason, tie and first rule, as words and as the sealed bytes. The
+/// pin is this code's own output when the test was written.
+#[test]
+fn the_names_and_the_sealed_bytes_of_every_outcome_stay() {
+    use om_regulator::Vocabulary;
+    use sha2::{Digest, Sha256};
+    let cand = |v: KernelVariant, seed| Candidate {
+        variant: v.id(),
+        receipt: LosslessReceipt::FamilyDefinition,
+        seed_cost: seed,
+    };
+    let (mut out, mut reasons) = (String::new(), Vec::new());
+    // Seed costs, exploration, and what the third candidate costs less.
+    for (seeds, exploration, less) in [
+        (vec![Some(900)], 1_000, 0),
+        (vec![Some(900), Some(900)], 200, 0),
+        (vec![None, None], 100, 0),
+        (vec![Some(900), Some(700)], 50, 0),
+        (vec![Some(900), Some(500), Some(400)], 0, 0),
+        (vec![Some(300), Some(900), Some(900)], 200, 0),
+        (vec![Some(300), Some(900), Some(900)], 200, 100),
+    ] {
+        let kinds = [A, B, KernelVariant::MlxQmm];
+        let mut list: Vec<_> = seeds.iter().zip(kinds).map(|(&s, v)| cand(v, s)).collect();
+        list.sort_by_key(|c| c.variant);
+        let from = source(&seeds);
+        let mut c = Controller::new(&policy(), site(), list, tuning(exploration), 7, from).unwrap();
+        let h = c.ledger().header();
+        out += &format!("{}/{} ", h.initial_rule.name(), h.vocabulary.name());
+        assert!(c.ledger().is_empty());
+        for step in 0..120 {
+            let d = c.decide(step).unwrap();
+            let cheap = (d.variant == a()) == (step > 60);
+            let cost = if cheap { 500 } else { 900 };
+            let cost = cost - less * u64::from(d.variant == KernelVariant::MlxQmm.id());
+            let r = c.record(cost).unwrap();
+            let body = r.body();
+            assert_eq!(Sha256::digest(body.encode())[..], r.digest().0[..]);
+            assert_eq!(body.reason.to_string(), body.reason.name());
+            assert_eq!(body.receipt.to_string(), body.receipt.name());
+            reasons.push((body.reason.name(), body.tie.name()));
+        }
+        assert!(!c.ledger().is_empty());
+        out += &format!("{:?} ", c.ledger().head());
+    }
+    reasons.sort_unstable();
+    reasons.dedup();
+    out += &format!("{reasons:?} {}", ExplorationShare::new(5).unwrap());
+    for v in [Vocabulary::Kernel, Vocabulary::Width] {
+        out += v.name();
+    }
+    let got: String = Sha256::digest(out.as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(got, "5859b34594ee15e5", "{out}");
+}

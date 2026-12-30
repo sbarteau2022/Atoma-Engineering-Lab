@@ -1168,7 +1168,7 @@ impl PlanOption {
 /// A decision point, a non-empty bounded list of enumerated options that
 /// belong to it, and the index of the caller's default. Fields are private;
 /// the only constructors are [`Decision::new`] and decoding.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decision {
     point: DecisionPoint,
     len: u8,
@@ -1272,17 +1272,6 @@ impl Decision {
     }
 }
 
-impl PartialEq for Decision {
-    fn eq(&self, other: &Self) -> bool {
-        self.point == other.point
-            && self.default == other.default
-            && self.options() == other.options()
-            && self.beta == other.beta
-            && self.acceptance == other.acceptance
-    }
-}
-impl Eq for Decision {}
-
 /// F of one option, in Q32.31 raw units, by term. There is no kappa field:
 /// kappa is state, never a term of F (Amendment A1.2), so the sum cannot
 /// include it.
@@ -1366,7 +1355,7 @@ const NO_TERMS: OptionTerms = OptionTerms {
 /// What a decision returns. It can only name one of the options of the
 /// decision it was built for, and its mode fixes what it may name: Off and
 /// Shadow name the default, Acting names what the regulator proposed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     chosen: u8,
     proposed: Option<u8>,
@@ -1507,20 +1496,10 @@ impl Verdict {
     }
 }
 
-impl PartialEq for Verdict {
-    fn eq(&self, other: &Self) -> bool {
-        self.chosen == other.chosen
-            && self.proposed == other.proposed
-            && self.mode == other.mode
-            && self.terms() == other.terms()
-    }
-}
-impl Eq for Verdict {}
-
 // ---------------------------------------------------------------- bodies
 
 /// A non-empty ascending list of at most 8 distinct keys.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyList {
     len: u8,
     keys: [ProposerKey; MAX_KEYS_PER_SEQ],
@@ -1557,13 +1536,6 @@ impl KeyList {
         &self.keys[..self.len as usize]
     }
 }
-
-impl PartialEq for KeyList {
-    fn eq(&self, other: &Self) -> bool {
-        self.keys() == other.keys()
-    }
-}
-impl Eq for KeyList {}
 
 /// What a decision is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1009,10 +1009,6 @@ impl Controller {
                 Vocabulary::Kernel if c.receipt == LosslessReceipt::RowInvariant => {
                     Some("a row-invariant receipt names a width, not a kernel variant")
                 }
-                Vocabulary::Width if c.variant.0 == 0 => Some("a width of zero is no width"),
-                Vocabulary::Width if c.receipt != LosslessReceipt::RowInvariant => {
-                    Some("a width candidate's receipt is not row-invariant")
-                }
                 _ => None,
             };
             if let Some(what) = wrong {

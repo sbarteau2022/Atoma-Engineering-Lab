@@ -241,3 +241,34 @@ fn the_rule_is_the_arm_that_was_tested_at_every_chance() {
     );
     assert_eq!(other, 0);
 }
+
+#[test]
+fn a_line_is_as_long_as_what_is_counted_and_a_price_may_be_rounded_up() {
+    let text: Vec<u32> = (0..240).map(|i| i % 12).collect();
+    let run = |prices: &[Price], lengths| {
+        let mut rule = Counted::new(prices, 0, lengths, HISTORY).unwrap();
+        rule.open(1, &text[..24], false);
+        write(&mut rule, &text[24..]);
+        rule
+    };
+    // Sixteen drafts have a price, and twelve tokens are counted.
+    let mut long = run(&[price(16, 160), price(1, 105)], Lengths::Priced);
+    long.draft(1, 16, &[]);
+    assert_eq!(long.line(1).unwrap().len(), 12);
+    // Two drafts have no price of their own.
+    let m1 = M1.map(|(l, h)| price(l, h));
+    assert_eq!(run(&m1, Lengths::Priced).draft(1, 2, &[]).tokens, [0]);
+    assert_eq!(run(&m1, Lengths::Any).draft(1, 2, &[]).tokens, [0, 1]);
+    // A step of more drafts than any length costs nothing, and the pace
+    // stays one token a step until something was paid for.
+    let mut free = Counted::new(&m1, 0, Lengths::Priced, HISTORY).unwrap();
+    free.open(1, &text[..24], false);
+    for &token in &text[24..] {
+        let before = *free.text(1).unwrap().last().unwrap();
+        free.draft(1, 16, &[]);
+        free.take(1, before, &[token], &[row(token)], &[]);
+    }
+    free.draft(1, 16, &[]);
+    free.pay(9, 50);
+    assert_eq!(free.draft(1, 16, &[]).tokens, [0, 1, 2]);
+}
