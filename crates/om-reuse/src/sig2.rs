@@ -11,6 +11,7 @@
 
 use crate::corpus::{bad, read};
 use crate::opt;
+use crate::report::edge_bytes;
 use crate::stats::{median, Mix};
 use om_ir::digest::hex;
 use om_ir::OmError;
@@ -161,14 +162,6 @@ fn parse(dir: &Path) -> Result<Parsed, OmError> {
     Ok((names, edges, Sha256::digest(&bytes).into()))
 }
 
-fn edge_bytes(n: usize, edges: &BTreeSet<(usize, usize)>) -> Vec<u8> {
-    let mut e = format!("om-edges 1\nnodes {n}\n");
-    for (u, v) in edges {
-        let _ = writeln!(e, "{u} {v}");
-    }
-    e.into_bytes()
-}
-
 fn stems() -> Vec<String> {
     let mut v = vec![STEM.to_string()];
     v.extend((1..=CONTROLS).map(|j| format!("{STEM}.typed-{j:02}")));
@@ -193,6 +186,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     if raw.lines().next() != Some("om-bench sig raw 2") {
         return Err(bad("a raw file is not `om-bench sig raw 2`".into()));
     }
+    let mut nodes = None;
     let mut f = Fits {
         nodes: 0,
         d: [[f64::NAN; SEEDS]; 5],
@@ -201,7 +195,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     };
     for l in raw.lines() {
         if let Some(n) = l.strip_prefix("component_nodes ") {
-            f.nodes = n.parse().map_err(|_| bad(format!("`{l}`")))?;
+            nodes = Some(n.parse().map_err(|_| bad(format!("`{l}`")))?);
         }
         let Some(rest) = l.strip_prefix("fit ") else {
             continue;
@@ -242,6 +236,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     if f.d.iter().flatten().any(|d| d.is_nan()) {
         return Err(bad("a raw file lacks one of its 25 fits".into()));
     }
+    f.nodes = nodes.ok_or_else(|| bad("a raw file lacks its component_nodes line".into()))?;
     Ok(Some(f))
 }
 
@@ -385,6 +380,11 @@ pub fn cmd_sig2(args: &[String]) -> Result<(), OmError> {
         }
         "run" => {
             let only = opt(args, "--only");
+            if let Some(o) = only {
+                if !stems().iter().any(|s| s == o) {
+                    return Err(bad(format!("--only {o}: no graph has that name")));
+                }
+            }
             let listed = sums(&sig)?;
             for stem in stems() {
                 if only.is_some_and(|o| o != stem) {

@@ -14,14 +14,14 @@
 //! this one has not; a positive is one this session reads later.
 
 use crate::corpus::{bad, Split};
-use crate::mem2::{load_all, power_line, terms, B, BOOT_SEED, K1, PRESSURE_CENTRE, RESAMPLES};
+use crate::mem2::{load_all, terms};
 use crate::opt;
 use crate::reads::Session;
-use crate::stats::{boot_median, gap_verdict, median};
+use crate::report::{bm25, budget_for, median_gaps, write_graph};
+use crate::stats::median;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
 
 /// Restart probability and iterations of the walk.
 pub const RESTART: f64 = 0.15;
@@ -272,39 +272,11 @@ pub(crate) fn rank<'a>(
         Arm::Bm25 => {
             let docs: BTreeMap<&str, Vec<String>> =
                 c.iter().map(|f| (*f, terms(l.cands[f].text))).collect();
-            let n = docs.len() as f64;
-            let avgdl = docs.values().map(|d| d.len() as f64).sum::<f64>() / n.max(1.0);
             let mut q: BTreeSet<String> = BTreeSet::new();
             for r in &sessions[k].reqs[..=i] {
                 q.extend(terms(&r.text));
             }
-            let mut df: BTreeMap<&str, f64> = BTreeMap::new();
-            for d in docs.values() {
-                let set: BTreeSet<&str> = d.iter().map(String::as_str).collect();
-                for t in set {
-                    *df.entry(t).or_default() += 1.0;
-                }
-            }
-            let mut out = BTreeMap::new();
-            for (f, d) in &docs {
-                let mut tf: BTreeMap<&str, f64> = BTreeMap::new();
-                for t in d {
-                    *tf.entry(t.as_str()).or_default() += 1.0;
-                }
-                let dl = d.len() as f64;
-                let mut sc = 0.0;
-                for (t, &tft) in &tf {
-                    if !q.contains(*t) {
-                        continue;
-                    }
-                    let nt = df[t];
-                    let idf = (1.0 + (n - nt + 0.5) / (nt + 0.5)).ln();
-                    sc +=
-                        idf * tft * (K1 + 1.0) / (tft + K1 * (1.0 - B + B * dl / avgdl.max(1e-12)));
-                }
-                out.insert(*f, sc);
-            }
-            out
+            bm25(&docs, &q)
         }
     };
     sort_by_score(&mut c, &score, l);
@@ -348,16 +320,7 @@ pub(crate) fn scored<'a>(sessions: &[Session], evs: &'a [Ev<'a>]) -> Result<Scor
             "median candidate cost {med} is under 1,024 ids: the budget rule has no value"
         )));
     }
-    let mut best = (1024u64, f64::INFINITY);
-    let mut b = 1024u64;
-    while (b as f64) <= med {
-        let d = (med / b as f64 - PRESSURE_CENTRE).abs();
-        if d < best.1 {
-            best = (b, d);
-        }
-        b += 1024;
-    }
-    let budget = best.0;
+    let budget = budget_for(med);
     let out = format!(
         "budget {budget} median_candidate_ids {med:.1} median_pressure {:.4} scored_lookups {}\n",
         med / budget as f64,
@@ -409,19 +372,7 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
         }
         let _ = writeln!(out, "{line}");
     }
-    for x in ["MRU", "BM25", "POP"] {
-        let gaps: Vec<f64> = held["W"].iter().zip(&held[x]).map(|(a, b)| a - b).collect();
-        let (m, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = gap_verdict(lo, hi);
-        let _ = writeln!(
-            out,
-            "gap W-{x} held n={} median {m:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",
-            gaps.len()
-        );
-        if verdict == "CONTAINS_0" {
-            let _ = writeln!(out, "{}", power_line("W", x, &gaps));
-        }
-    }
+    median_gaps(&mut out, &held, "W", &["MRU", "BM25", "POP"])?;
     print!("{out}");
     Ok(())
 }
@@ -437,22 +388,7 @@ pub fn cmd_ktrace2(args: &[String]) -> Result<(), OmError> {
     for (name, &n) in &id {
         names[n] = name.as_str();
     }
-    let mut e = format!("om-edges 1\nnodes {}\n", names.len());
-    for (u, v) in &edges {
-        let _ = writeln!(e, "{u} {v}");
-    }
-    om_bench::graph::parse_edge_file(e.as_bytes())
-        .map_err(|x| bad(format!("ktrace2 edge file: {x}")))?;
-    let dir = Path::new(out);
-    std::fs::create_dir_all(dir).map_err(|x| OmError::Refused(format!("om-reuse: {out} ({x})")))?;
-    let w = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(name), bytes)
-            .map_err(|x| OmError::Refused(format!("om-reuse: {name} ({x})")))
-    };
-    w("trace2-c1.edges", e.as_bytes())?;
-    let mut nl = names.join("\n");
-    nl.push('\n');
-    w("trace2-c1.nodes", nl.as_bytes())?;
+    write_graph(out, "trace2-c1", &names, &edges)?;
     let count = |p: &str| names.iter().filter(|n| n.starts_with(p)).count();
     println!(
         "nodes {} edges {} sessions {} files {} symbols {}",

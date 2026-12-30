@@ -20,15 +20,18 @@
 //! - what each lookup costs in nodes and edges read, by arm.
 
 use crate::corpus::{bad, Split};
-use crate::mem2::{load_split, BOOT_SEED, RESAMPLES};
+use crate::mem2::load_split;
+use crate::mem2c::fit_line;
 use crate::mem2c::{
     bfs, by_address, by_path, embed_dim, known, over_tenth, query_rows, start, unfit, verdict,
-    Known, Space, Start, BUDGET_IDS, MAX_LEFT_OUT_QUARTERS, MIN_UNTIED,
+    Known, Space, Start, BUDGET_IDS, MIN_UNTIED,
 };
 use crate::mem2x::{events, graph, keep, rank, scored, sort_by_score, Arm, Ev, Lookup};
 use crate::opt;
 use crate::reads::Session;
-use crate::stats::boot_mean;
+use crate::report::{
+    budget_is_slack, excluded, held_positives, left_out, mean_gap, per_session, positives,
+};
 use om_bench::signature::distance;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -425,33 +428,15 @@ fn sweep_unfit(st: &Start2) -> bool {
 /// [--ruled-out FILE] [--timing]`.
 #[allow(clippy::too_many_lines)]
 pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
-    let excluded: BTreeSet<String> = match opt(args, "--excluded") {
-        Some(f) => std::fs::read_to_string(f)
-            .map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => BTreeSet::new(),
-    };
+    let (excluded, tolerant) = excluded(args)?;
     if opt(args, "--code-commit").is_none() {
         return Err(bad("--code-commit HEX: the corpus's pin".into()));
     }
     let timing = args.iter().any(|a| a == "--timing");
-    let (sessions, code, skipped) = load_split(args, &excluded, opt(args, "--excluded").is_some())?;
+    let (sessions, code, skipped) = load_split(args, &excluded, tolerant)?;
     let evs = events(&sessions);
     let (all, ruled, mut out) = scored(&sessions, &evs)?;
-    for (name, why) in &skipped {
-        let _ = writeln!(out, "left_out {name} {why}");
-    }
-    let named = sessions.len() + skipped.len();
-    let _ = writeln!(out, "left_out_total {} of {named}", skipped.len());
-    if skipped.len() * 4 > named * MAX_LEFT_OUT_QUARTERS {
-        print!("{out}");
-        return Err(bad(
-            "over one quarter of the split's sessions are left out: the corpus is void".into(),
-        ));
-    }
+    left_out(&mut out, sessions.len(), &skipped)?;
     let ks: Vec<usize> = (0..sessions.len())
         .filter(|k| all.iter().any(|l| l.0 == *k))
         .collect();
@@ -460,23 +445,7 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
             let _ = writeln!(out, "session {} {} lookups 0", s.name, s.split.name());
         }
     }
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut starts: BTreeMap<usize, Start2> = BTreeMap::new();
-    for chunk in ks.chunks(threads) {
-        let done: Vec<(usize, Start2)> = std::thread::scope(|sc| {
-            let hs: Vec<_> = chunk
-                .iter()
-                .map(|&k| {
-                    let (evs, sessions, code) = (&evs, &sessions, &code);
-                    sc.spawn(move || (k, start2(evs, sessions, code, k)))
-                })
-                .collect();
-            hs.into_iter()
-                .map(|h| h.join().map_err(|_| bad("a fit thread panicked".into())))
-                .collect::<Result<_, _>>()
-        })?;
-        starts.extend(done);
-    }
+    let starts = per_session(&ks, |k| start2(&evs, &sessions, &code, k))?;
     let main_budget = match opt(args, "--budget-ids") {
         Some("ruled") => ruled,
         Some(b) => return Err(bad(format!("--budget-ids {b}: only `ruled` is a reading"))),
@@ -500,39 +469,10 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
             opt(args, "--pin-tree").unwrap_or("-")
         );
         let _ = writeln!(out, "budget_used {budget}");
-        // A lookup whose candidates all fit in the budget cannot tell two rankings apart.
-        let held_lookups: Vec<&Lookup<'_>> = all
-            .iter()
-            .filter(|l| sessions[l.0].split == Split::Held)
-            .map(|l| &l.2)
-            .collect();
-        let fit_all = held_lookups
-            .iter()
-            .filter(|l| l.cands.values().map(|c| c.cost).sum::<u64>() <= budget)
-            .count();
-        let slack = fit_all * 2 > held_lookups.len();
-        let _ = writeln!(
-            out,
-            "budget_holds_every_candidate {fit_all} of {} held lookups",
-            held_lookups.len()
-        );
-        let (mut pos_all, mut pos_over) = (0usize, 0usize);
-        for (_, _, l) in &all {
-            pos_all += l.pos.len();
-            pos_over += l.pos.iter().filter(|f| l.cands[*f].cost > budget).count();
-        }
-        let _ = writeln!(out, "positives {pos_all} cost_over_budget {pos_over}");
-        // A positive no arm can keep scores 0 for every arm: where most are such, nothing is read.
-        let held_pos: usize = held_lookups.iter().map(|l| l.pos.len()).sum();
-        let held_over: usize = held_lookups
-            .iter()
-            .map(|l| l.pos.iter().filter(|f| l.cands[*f].cost > budget).count())
-            .sum();
+        let slack = budget_is_slack(&mut out, &all, &sessions, budget);
+        positives(&mut out, &all, budget);
+        let (held_pos, held_over) = held_positives(&mut out, &all, &sessions, budget);
         let oversize = held_over * 2 > held_pos;
-        let _ = writeln!(
-            out,
-            "held_positives {held_pos} cost_over_budget {held_over}"
-        );
         // The files most often a positive, with their cost: what the lookups are asked for.
         let mut asked: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
         for (_, _, l) in &all {
@@ -556,26 +496,16 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
         for &k in &ks {
             let s = &sessions[k];
             let st = &starts[&k];
-            let fit = |name: &str, sp: &Option<Space>| match sp {
-                Some(x) => format!(
-                    " {name} nodes {} steps {} settled {} loss {:.6}",
-                    x.x.len(),
-                    x.steps,
-                    u8::from(x.settled),
-                    x.loss
-                ),
-                None => format!(" {name} none"),
-            };
             let mut line = format!(
                 "fit session {} graph_nodes {}{}{}{}",
                 s.name,
                 st.base.nodes,
-                fit("TH", &st.base.th),
-                fit("TE", &st.base.te),
-                fit("THT", &st.base.tht)
+                fit_line("TH", &st.base.th),
+                fit_line("TE", &st.base.te),
+                fit_line("THT", &st.base.tht)
             );
             for ((name, _, _), sp) in SWEEP.iter().zip(&st.sweep) {
-                line.push_str(&fit(name, sp));
+                line.push_str(&fit_line(name, sp));
             }
             let _ = writeln!(
                 out,
@@ -715,19 +645,9 @@ pub fn cmd_mem2d(args: &[String]) -> Result<(), OmError> {
         let mut v: BTreeMap<(&str, &str), &str> = BTreeMap::new();
         let claimed = READINGS.iter().flat_map(|r| r.2.iter().copied());
         for (a, b) in claimed.chain(SHOWN) {
-            let gaps: Vec<f64> = held[a].iter().zip(&held[b]).map(|(x, y)| x - y).collect();
-            let (mean, lo, hi) = boot_mean(&gaps, RESAMPLES, BOOT_SEED);
-            let word = verdict2(&gaps, lo, hi);
+            let (_, word) = mean_gap(&mut out, &held, (a, b), verdict2)?;
             v.insert((a, b), word);
-            let (up, down) = (
-                gaps.iter().filter(|g| **g > 0.0).count(),
-                gaps.iter().filter(|g| **g < 0.0).count(),
-            );
-            let _ = writeln!(
-                out,
-                "gap {a}-{b} held n={} mean {mean:.1}bp ci95 [{lo:.1}, {hi:.1}] {word} above {up} below {down}",
-                gaps.len()
-            );
+            out.push('\n');
         }
         // Printed only: the held sessions in corpus order cut in thirds, so the graph grows down the table.
         let third = scored_held.div_ceil(3);

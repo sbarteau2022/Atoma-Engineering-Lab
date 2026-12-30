@@ -152,8 +152,23 @@ pub fn cmd_mem4(args: &[String]) -> Result<(), OmError> {
                 (h + hits, m.max(most))
             })
         };
+        if lines.is_empty() {
+            continue;
+        }
+        if lines.iter().all(|l| l.len() < 2) {
+            return Err(OmError::Refused(format!(
+                "om-reuse mem4: no {} session has a second prompt",
+                split.name()
+            )));
+        }
         let prompt: usize = lines.iter().flatten().map(|p| p.len()).sum();
         let (ceiling, most) = total(Arm::Every, 0);
+        if ceiling == 0 {
+            return Err(OmError::Refused(format!(
+                "om-reuse mem4: no {} prompt repeats anything of the one before",
+                split.name()
+            )));
+        }
         println!(
             "{}: {} sessions, {} prompts, {prompt} prompt tokens; a state at every page: {ceiling} hit tokens, at most {most} states",
             split.name(),

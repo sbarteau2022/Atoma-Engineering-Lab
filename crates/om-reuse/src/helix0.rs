@@ -32,11 +32,12 @@
 
 use crate::corpus::{bad, Split};
 use crate::mem2::{load_split_tracked, BOOT_SEED, RESAMPLES};
-use crate::mem2c::{BUDGET_IDS, MAX_LEFT_OUT_QUARTERS};
+use crate::mem2c::BUDGET_IDS;
 use crate::mem2d::{verdict2, BUDGET_WORK};
 use crate::mem2x::{events, keep, rank, scored, Arm, Ev, Lookup};
 use crate::opt;
 use crate::reads::{Act, Session, Track};
+use crate::report::{excluded, held_positives, left_out, per_session};
 use crate::stats::{boot_mean, Mix};
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -585,34 +586,15 @@ fn counts_line(counts: &[u64; CELLS]) -> String {
 /// `--rows FILE` also writes one line per scored lookup and per candidate.
 #[allow(clippy::too_many_lines)]
 pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
-    let excluded: BTreeSet<String> = match opt(args, "--excluded") {
-        Some(f) => std::fs::read_to_string(f)
-            .map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => BTreeSet::new(),
-    };
+    let (excluded, tolerant) = excluded(args)?;
     if opt(args, "--code-commit").is_none() {
         return Err(bad("--code-commit HEX: the corpus's pin".into()));
     }
-    let (sessions, tracks, code, skipped) =
-        load_split_tracked(args, &excluded, opt(args, "--excluded").is_some())?;
+    let (sessions, tracks, code, skipped) = load_split_tracked(args, &excluded, tolerant)?;
     let evs = events(&sessions);
     let cells = read_cells(&sessions, &tracks)?;
     let (all, _, mut out) = scored(&sessions, &evs)?;
-    for (name, why) in &skipped {
-        let _ = writeln!(out, "left_out {name} {why}");
-    }
-    let named = sessions.len() + skipped.len();
-    let _ = writeln!(out, "left_out_total {} of {named}", skipped.len());
-    if skipped.len() * 4 > named * MAX_LEFT_OUT_QUARTERS {
-        print!("{out}");
-        return Err(bad(
-            "over one quarter of the split's sessions are left out: the corpus is void".into(),
-        ));
-    }
+    left_out(&mut out, sessions.len(), &skipped)?;
     let budget = if opt(args, "--shell-root").is_some() {
         BUDGET_WORK
     } else {
@@ -659,23 +641,7 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     let ks: Vec<usize> = (0..sessions.len())
         .filter(|k| all.iter().any(|l| l.0 == *k))
         .collect();
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut per: BTreeMap<usize, OfSession> = BTreeMap::new();
-    for chunk in ks.chunks(threads) {
-        let done: Vec<(usize, OfSession)> = std::thread::scope(|sc| {
-            let hs: Vec<_> = chunk
-                .iter()
-                .map(|&k| {
-                    let (corpus, all) = (&corpus, &all);
-                    sc.spawn(move || (k, of_session(corpus, all, k)))
-                })
-                .collect();
-            hs.into_iter()
-                .map(|h| h.join().map_err(|_| bad("a tally thread panicked".into())))
-                .collect::<Result<_, _>>()
-        })?;
-        per.extend(done);
-    }
+    let per = per_session(&ks, |k| of_session(&corpus, &all, k))?;
 
     let held = |k: &usize| sessions[*k].split == Split::Held;
     let mut pooled = Tally::default();
@@ -836,15 +802,7 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     }
 
     // PR-MEM-2D's guard, over every held scored lookup.
-    let (mut held_pos, mut held_over) = (0u64, 0u64);
-    for (_, _, l) in all.iter().filter(|l| held(&l.0)) {
-        held_pos += l.pos.len() as u64;
-        held_over += l.pos.iter().filter(|f| l.cands[*f].cost > budget).count() as u64;
-    }
-    let _ = writeln!(
-        out,
-        "held_positives {held_pos} cost_over_budget {held_over}"
-    );
+    let (held_pos, held_over) = held_positives(&mut out, &all, &sessions, budget);
     let a = stage_a(&contrasts, scored_held, &exclusive[1][1], &lookups_by_cell);
     let _ = writeln!(out, "phase_is_real {}", a.phase_is_real);
     let _ = writeln!(

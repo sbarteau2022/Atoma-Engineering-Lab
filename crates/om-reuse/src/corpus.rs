@@ -38,6 +38,12 @@ use std::path::Path;
 
 pub const MAGIC: &str = "om-reuse-corpus v1";
 
+/// The most a reply of a corpus may hold, in ids, and the most that may pass
+/// between a reply and the next request, ms: past these the sums of the
+/// simulators would not fit their numbers.
+const MOST_REPLY_IDS: u64 = 1 << 24;
+const MOST_THINK_MS: u64 = 1_000_000_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Split {
     Dev,
@@ -97,8 +103,12 @@ pub(crate) fn bad(detail: String) -> OmError {
     OmError::Refused(format!("om-reuse corpus: malformed ({detail})"))
 }
 
+pub(crate) fn sha(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 fn sha_hex(bytes: &[u8]) -> String {
-    om_ir::digest::hex(&Sha256::digest(bytes))
+    om_ir::digest::hex(&sha(bytes))
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, OmError> {
@@ -168,6 +178,81 @@ fn reply_of(edge: &Edge, body: &serde_json::Value) -> Result<(u32, Vec<Call>), O
     ))
 }
 
+/// The answered calls of a session folder's relay record, in order: each
+/// request body with its reply. `relay.log` says which calls were answered
+/// (status 200) and names each file by its digest; a file that is cut, changed
+/// or gone ends the run, as does a reply without a message or a log that has
+/// lost lines. A call the upstream refused or that ended in a fault has no
+/// reply and is no request the engine would serve.
+///
+/// `om_server::relay::verify` checks more, and cannot be used here: the
+/// committed sessions of corpus c1 were packed without their forwarded bodies.
+pub(crate) fn answered(dir: &Path) -> Result<Vec<(Vec<u8>, serde_json::Value)>, OmError> {
+    let record = dir.join("record");
+    let said = |what: String| OmError::Refused(format!("om-reuse: {}: {what}", record.display()));
+    let text = |name: &str| {
+        let bytes = read(&record.join(name))?;
+        String::from_utf8(bytes).map_err(|e| said(format!("{name}: {e}")))
+    };
+    let log = text("relay.log")?;
+    let mut lines = log.lines();
+    if !lines.next().is_some_and(|l| l.starts_with("om-relay-v1\t")) {
+        return Err(said("relay.log is not an om-relay-v1 log".into()));
+    }
+    let last = log.lines().last().and_then(|l| l.rsplit_once("\tchain="));
+    if last.map(|(_, chain)| chain) != Some(text("relay.head")?.trim()) {
+        return Err(said("relay.log does not end where relay.head says".into()));
+    }
+    let ex = record.join("exchanges");
+    let requests = std::fs::read_dir(&ex)
+        .map_err(|e| said(format!("exchanges: {e}")))?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".request.json"))
+        .count();
+    let mut out = Vec::new();
+    let mut count = 0;
+    for line in lines {
+        count += 1;
+        let field = |key: &str| {
+            line.split('\t')
+                .filter_map(|f| f.split_once('='))
+                .find_map(|(k, v)| (k == key).then_some(v))
+                .ok_or_else(|| said(format!("relay.log: exchange {count} has no {key}")))
+        };
+        if field("seq")?.parse() != Ok(count) {
+            return Err(said(format!(
+                "relay.log: exchange {count} is not in its place"
+            )));
+        }
+        if field("outcome")? != "status:200" {
+            continue;
+        }
+        let file = |end: &str, key: &str| {
+            let name = format!("{count:06}.{end}");
+            let bytes = read(&ex.join(&name))?;
+            if sha_hex(&bytes) != field(key)? {
+                return Err(said(format!("{name} is not the file relay.log recorded")));
+            }
+            Ok(bytes)
+        };
+        let request = file("request.json", "request")?;
+        let reply = json(&file("response.body", "response")?, &ex)?;
+        if reply["choices"][0]["message"].is_null() {
+            return Err(said(format!("exchange {count} holds no reply message")));
+        }
+        out.push((request, reply));
+    }
+    if requests != count {
+        return Err(said(format!(
+            "relay.log has {count} exchanges and there are {requests} requests"
+        )));
+    }
+    if out.is_empty() {
+        return Err(said("holds no answered exchange".into()));
+    }
+    Ok(out)
+}
+
 /// One recorded session folder: `record/` (the relay's run folder) and `run/`
 /// (the loop's run folder).
 pub fn convert_session(
@@ -176,25 +261,7 @@ pub fn convert_session(
     name: &str,
     split: Split,
 ) -> Result<Session, OmError> {
-    let ex = dir.join("record").join("exchanges");
-    let mut seqs: Vec<String> = std::fs::read_dir(&ex)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {} ({e})", ex.display())))?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|f| f.strip_suffix(".request.json").map(str::to_string))
-        .collect();
-    seqs.sort();
-    // An exchange the upstream refused (a rate limit, say) has no reply and
-    // no answered model call: it is not a request the engine would serve.
-    seqs.retain(|q| {
-        std::fs::read(ex.join(format!("{q}.response.body")))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .is_some_and(|v| !v["choices"][0]["message"].is_null())
-    });
-    if seqs.is_empty() {
-        return Err(bad(format!("{} holds no exchange", ex.display())));
-    }
+    let calls = answered(dir)?;
     let run = dir.join("run");
     let proj = om_telemetry::project_folder(&run)?;
     // Model calls that returned a reply, in order: exchange k answers the
@@ -206,29 +273,26 @@ pub fn convert_session(
         .map(|m| m.turn)
         .collect();
     replies.dedup();
-    if replies.len() != seqs.len() {
+    if replies.len() != calls.len() {
         return Err(bad(format!(
             "{}: {} exchanges but {} answered model calls",
             dir.display(),
-            seqs.len(),
+            calls.len(),
             replies.len()
         )));
     }
     let run_head = std::fs::read_to_string(run.join("loop.head"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "-".into());
-    let mut requests = Vec::with_capacity(seqs.len());
-    for (k, seq) in seqs.iter().enumerate() {
-        let rs = ex.join(format!("{seq}.response.body"));
-        let reply = json(&read(&rs)?, &rs)?;
-        let rq = ex.join(format!("{seq}.request.json"));
-        let body = read(&rq)?;
+    let mut requests = Vec::with_capacity(calls.len());
+    let count = calls.len();
+    for (k, (body, reply)) in calls.into_iter().enumerate() {
         let chat = om_server::text::chat_history(&body)?;
         let t = edge.program.render_chat(&edge.template, &chat)?;
         check_tiling(&t.spans, t.ids.len())?;
         let (reply_len, calls) = reply_of(edge, &reply)?;
         let turn = replies[k];
-        let think_ms = if k + 1 == seqs.len() {
+        let think_ms = if k + 1 == count {
             0
         } else {
             proj.tool_calls
@@ -259,6 +323,12 @@ fn parse_number(s: &str, n: usize) -> Result<u64, OmError> {
         .map_err(|_| bad(format!("line {n}: number {s}")))
 }
 
+/// A number that fits 32 bits (token ids and span ends).
+fn parse_u32(s: &str, n: usize) -> Result<u32, OmError> {
+    s.parse::<u32>()
+        .map_err(|_| bad(format!("line {n}: number {s}")))
+}
+
 fn parse_field(line: &str, key: &str) -> Result<String, OmError> {
     line.strip_prefix(key)
         .and_then(|r| r.strip_prefix(' '))
@@ -281,6 +351,11 @@ fn parse_req_header(
 ) -> Result<(u64, u64, bool, usize, usize), OmError> {
     let think_ms = parse_number(w[1], n)?;
     let reply_len = parse_number(w[2], n)?;
+    if think_ms > MOST_THINK_MS || reply_len > MOST_REPLY_IDS {
+        return Err(bad(format!(
+            "line {n}: think {think_ms} ms, reply {reply_len} ids"
+        )));
+    }
     let reply_tool = parse_number(w[3], n)? == 1;
     let keep = parse_number(w[4], n)? as usize;
     let add = parse_number(w[5], n)? as usize;
@@ -302,13 +377,13 @@ fn parse_ids_line(
         .ok_or_else(|| bad(format!("line {n}: expected ids")))?;
     let mut ids: Vec<TokenId> = prev[..keep].to_vec();
     for t in rest.split(' ').filter(|t| !t.is_empty()) {
-        ids.push(parse_number(t, n)? as TokenId);
+        ids.push(parse_u32(t, n)?);
     }
-    if ids.len() != keep + add {
+    if ids.len().checked_sub(keep) != Some(add) {
         return Err(bad(format!(
             "line {n}: {} ids, want {}",
             ids.len(),
-            keep + add
+            keep.saturating_add(add)
         )));
     }
     Ok(ids)
@@ -330,8 +405,8 @@ fn parse_spans_line(line: &str, n: usize, ids_len: usize) -> Result<Vec<Span>, O
             .ok_or_else(|| bad(format!("line {n}: kind {k}")))?;
         spans.push(Span {
             kind,
-            start: parse_number(p[1], n)? as u32,
-            end: parse_number(p[2], n)? as u32,
+            start: parse_u32(p[1], n)?,
+            end: parse_u32(p[2], n)?,
         });
     }
     check_tiling(&spans, ids_len)?;
@@ -431,6 +506,9 @@ impl Corpus {
                 let l = lines[i].clone();
                 i += 1;
                 if l == "end" {
+                    if s.requests.is_empty() {
+                        return Err(bad(format!("session {} holds no request", s.name)));
+                    }
                     break;
                 }
                 if let Some(rest) = l.strip_prefix("call ") {
@@ -469,7 +547,8 @@ impl Corpus {
                 s.requests.push(Request {
                     ids,
                     spans,
-                    reply_len: reply_len as u32,
+                    reply_len: u32::try_from(reply_len)
+                        .map_err(|_| bad(format!("line {n}: reply {reply_len}")))?,
                     reply_tool,
                     think_ms,
                     calls: Vec::new(),
@@ -478,10 +557,96 @@ impl Corpus {
             sessions.push(s);
         }
 
+        if sessions.is_empty() {
+            return Err(bad("holds no session".into()));
+        }
         Ok(Corpus {
             tokenizer,
             template,
             sessions,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_server::relay::{Answer, Fault, Mode, Record, RelayConfig, UpstreamUrl};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn reply(status: u16, body: &str) -> Result<Answer, Fault> {
+        Ok(Answer {
+            status,
+            content_type: "application/json".into(),
+            passed: Vec::new(),
+            body: body.as_bytes().to_vec(),
+        })
+    }
+
+    /// A session folder whose relay record holds one exchange per outcome.
+    fn session(name: &str, outcomes: &[Result<Answer, Fault>]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("om-reuse-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let run = dir.join("record");
+        std::fs::create_dir_all(&run).unwrap();
+        let cfg = RelayConfig {
+            mode: Mode::Live {
+                url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+                bearer: None,
+                timeout: Duration::from_secs(1),
+            },
+            model: "m".into(),
+            context_window: 4096,
+            run_dir: run.clone(),
+        };
+        let mut record = Record::create(&run, &cfg).unwrap();
+        for (i, o) in outcomes.iter().enumerate() {
+            let request = format!("{{\"n\":{i}}}");
+            record
+                .exchange(request.as_bytes(), request.as_bytes(), o, None)
+                .unwrap();
+        }
+        dir
+    }
+
+    const SAID: &str = r#"{"choices":[{"message":{"content":"a"}}]}"#;
+
+    /// REU-6: which calls were answered is what the record says, and a reply
+    /// that is cut, gone or empty ends the run; none is passed over.
+    #[test]
+    fn a_damaged_reply_ends_the_run_and_a_refused_call_is_no_request() {
+        let refused = reply(429, "slow down");
+        let dir = session("answered", &[reply(200, SAID), refused, reply(200, SAID)]);
+        let got = answered(&dir).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].0, b"{\"n\":2}");
+        let body = dir.join("record/exchanges/000003.response.body");
+        std::fs::write(&body, &SAID[..20]).unwrap();
+        assert!(answered(&dir).is_err(), "a cut reply was passed over");
+        std::fs::remove_file(&body).unwrap();
+        assert!(answered(&dir).is_err(), "a missing reply was passed over");
+        std::fs::write(&body, SAID).unwrap();
+        // A record without its forwarded bodies is what corpus c1 is.
+        for i in 1..=3 {
+            std::fs::remove_file(dir.join(format!("record/exchanges/{i:06}.forwarded.json")))
+                .unwrap();
+        }
+        assert_eq!(answered(&dir).unwrap().len(), 2);
+        let log = dir.join("record/relay.log");
+        let text = std::fs::read_to_string(&log).unwrap();
+        let cut: String = text.lines().take(3).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&log, cut).unwrap();
+        assert!(answered(&dir).is_err(), "a cut log was passed over");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for bad in ["<html>", "{}"] {
+            let dir = session("empty-reply", &[reply(200, SAID), reply(200, bad)]);
+            assert!(answered(&dir).is_err(), "{bad} was passed over");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        let dir = session("none", &[reply(429, "slow down")]);
+        assert!(answered(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

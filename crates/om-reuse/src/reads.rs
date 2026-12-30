@@ -26,7 +26,7 @@
 //! script, and the step (user messages so far, less one) when its result was
 //! read. That is the [`Track`]; a [`Session`] is unchanged by it.
 
-use crate::corpus::{bad, json, read, Edge, Split};
+use crate::corpus::{answered, bad, json, sha, Edge, Split};
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -280,7 +280,7 @@ impl ShellReads<'_> {
             .map_err(|e| bad(format!("{PIN_TREE_FAULT}: {} ({e})", p.display())))?;
         let mut framed = format!("blob {}\0", bytes.len()).into_bytes();
         framed.extend_from_slice(&bytes);
-        let got: String = sha(&framed).iter().map(|b| format!("{b:02x}")).collect();
+        let got = om_ir::digest::hex(&sha(&framed));
         if &got != blob {
             return Err(bad(format!(
                 "{PIN_TREE_FAULT}: {} is not the pinned file (blob {got}, the pin has {blob})",
@@ -346,11 +346,6 @@ pub fn read_path(tool: &str, content: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-fn sha(bytes: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes).into()
-}
-
 /// The text of a message's `content`, as the relay recorded it.
 fn content_text(m: &serde_json::Value) -> String {
     match &m["content"] {
@@ -378,32 +373,10 @@ pub fn load_session_tracked(
     split: Split,
     shell: Option<&ShellReads<'_>>,
 ) -> Result<(Session, Track), OmError> {
-    let ex = dir.join("record").join("exchanges");
-    let mut seqs: Vec<String> = std::fs::read_dir(&ex)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {} ({e})", ex.display())))?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|f| f.strip_suffix(".request.json").map(str::to_string))
-        .collect();
-    seqs.sort();
-    // The same filter as the corpus: an exchange the upstream refused has no
-    // reply and is not a request the engine would serve.
+    // The same calls as the corpus reads (`corpus::answered`).
     let mut bodies = Vec::new();
-    for q in &seqs {
-        let Ok(resp) = read(&ex.join(format!("{q}.response.body"))) else {
-            continue;
-        };
-        let Ok(r) = serde_json::from_slice::<serde_json::Value>(&resp) else {
-            continue;
-        };
-        if r["choices"][0]["message"].is_null() {
-            continue;
-        }
-        let p = ex.join(format!("{q}.request.json"));
-        bodies.push(json(&read(&p)?, &p)?);
-    }
-    if bodies.is_empty() {
-        return Err(bad(format!("{} holds no answered exchange", ex.display())));
+    for (request, _) in answered(dir)? {
+        bodies.push(json(&request, &dir.join("record"))?);
     }
     let mut files: Vec<String> = Vec::new();
     let mut file_ix: BTreeMap<String, u32> = BTreeMap::new();

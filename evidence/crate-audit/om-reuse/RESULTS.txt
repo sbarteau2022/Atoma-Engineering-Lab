@@ -1,0 +1,63 @@
+om-reuse: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs with other
+work running.
+
+STATUS: built and tested by one author; no second reviewer yet. Planted faults are left to GitHub (the crate is over 3,000 lines).
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS: the c1 arms of mem7-sched.txt, and its c3 arms, print every line as recorded (all 18 blocks).
+A2  FAILS on the code it was made for: besides REU-3, mem1 panicked on a corpus with a session of no request. After the fixes, 100,000
+    changed corpus files given to each of mem4, mem1 and pieces: 0 ends other than 0 and 2 (94,091 refused, 5,909 run, for each).
+A3  HOLDS, under emulation: mem1's recorded command built for aarch64 and run under qemu prints the x86_64 bytes (the whole of
+    mem1/precondition.txt).
+A4  HOLDS. REU-6: a cut reply body changes the printed budget and recall of mem2, without a word.
+A5  FAILS. om_server::relay::verify refuses every session of corpus c1: the committed tarball holds no forwarded bodies. The second half
+    held: on c1, c2 and c3 the calls with status 200 are the replies the tools read. The tools now check the digests of request and
+    reply, the head line and the request count themselves.
+A6  HOLDS for every command run to its end both before the fixes (or with a record that the old code gave) and after them; one, mem2d's
+    development run on c2, was not run to its end and is not covered.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                          After
+REU-1   a token id of 4294967297 read as 1                              refused
+REU-2   --budget-gb 18446744074 ran as 0.29 GB; --slots 4294967296      refused; every number has a range
+        printed 0 and ran 1; a large --mean-gap-ms or --prefill-us
+        wrapped
+REU-3   panics in mem4, mem1 and mem2; pieces printed NaN and negative  refused with a reason; mem4 passes over a split with no session
+        times
+REU-5   BM25, SHA-256, the budget rule, the bootstrap, the left-out      once each (report.rs, stats.rs)
+        block, the guards, the fit threads, the gap lines, the graph
+        files: two to four copies
+REU-6   a cut or missing reply was taken for a refused call              the relay's log says which calls were answered; the files are
+                                                                        checked against its digests, or the run ends
+REU-7   unknown options ignored, bad numbers replaced by defaults, a     refused before the command runs; one exception kept: mem2 takes
+        split word `dve` read as held                                   --budget, which PR-MEM-2's frozen command says
+REU-8   sig2 run --only nope did nothing with exit 0; a raw file         refused
+        without component_nodes read as 0 nodes
+Now also refused, where a number was printed before: mem4 on a corpus in which no prompt repeats anything of the one before (it printed
+NaN). The loader's refusal texts for a damaged record are new; they can appear in a `left_out` line of a run with --excluded. No
+recorded run has one.
+
+RECORDS. Run after the fixes and compared byte for byte; `before` means the same command on the code as audited.
+Same bytes as the record: mem1 (mem1/precondition.txt), mem4 (memory-audit/mem4-states.txt), pieces on c1 (piece-plan),
+mem2 --budget, --arms and --arms --diag, mem2x with and without --arms, mem2c on c1 (both budgets) and on c2 (both budgets), mem2p on c2
+and c3, ktrace, ktrace2 on c1, c2 and c3, helix0 on c2, sig2 controls, run and read (every file), and mem4-sched for the 18 blocks of
+mem7-sched.txt, the 24 of mem8-sched.txt and 1 of mem6-bytes.txt. mem2d on c3, both budgets: the same but for the one line that repeats
+the arguments (the code commit was given short and the pin tree lay elsewhere).
+Same before and after (no other record to hold them to): corpus on c1, c3 001-024 and c3 025-048, pieces on the two c3 corpora.
+The rebuilt c1 corpus differs from the committed corpus.txt.gz with both programs: a change in another crate, not in om-reuse.
+Differ from the record, the same before and after: 3 blocks of mem3-code.txt and 9 of mem6-bytes.txt. They were made before later
+changes of om-sched, which mem4-sched runs; this was not traced to one commit.
+The files mem4-sched.txt and mem4-bytes-*.txt are in an older program's line format, and their rule `few` is gone from the code, so they
+cannot be held to their record. 11 of their commands were run before and after: the same bytes (one, without --budget-gb, is refused by
+both). The other budgets and strides they name were not all run.
+NOT RUN TO THE END: mem2d's development run on c2 (mem2d/dev-c2*.txt), stopped by this session's 2 hour limit on a background command
+on a loaded machine. mem2d's code path is covered by its c3 run above.
+
+SIZE: src 10,277 lines on e5ce33f2 (7,575 outside the inline tests), 10,590 after (7,770). The shared code takes out more than it adds, but the checks
+of arguments, of records and of numbers add more than that: the crate did not shrink. tests/ none before, tests/cli.rs 275 lines (9 tests).
+
+LIMITS, stated: the chain digests of a relay record are not recomputed (om-server keeps that function to itself), so a log rewritten
+together with its head is taken. The f64 of the arms uses the platform's ln, log2, powi and cos; x86_64 and aarch64 Linux agree on mem1,
+another C library was not tried.

@@ -20,7 +20,7 @@
 //! prompt once a round, at most [`RUNNING`] running at once.
 
 use crate::corpus::{read, Corpus, Session, Split};
-use crate::opt;
+use crate::{number, opt};
 use om_ir::OmError;
 use om_sched::abi::{PageRef, SnapRef};
 use om_sched::determinism::Mode as DetMode;
@@ -355,6 +355,10 @@ fn on_disk(
     Ok(())
 }
 
+const GB: u64 = 1_000_000_000;
+/// The longest piece `--piece` takes, in tokens.
+const MOST_PIECE: u64 = 1 << 24;
+
 pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let path = opt(args, "--corpus").unwrap_or_else(|| crate::usage("--corpus"));
     let text = String::from_utf8(read(Path::new(path))?)
@@ -368,20 +372,20 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let longest = corpus.sessions.iter().flat_map(|s| &s.requests);
     let longest = longest.map(|r| r.ids.len() as u32 + r.reply_len).max();
     let context = (longest.unwrap_or(1) / PAGE + 1).next_multiple_of(16);
-    let gb = opt(args, "--budget-gb").and_then(|n| n.parse::<u64>().ok());
-    let budget = gb.unwrap_or_else(|| crate::usage("--budget-gb")) * 1_000_000_000;
-    let stride = |name: &str| opt(args, name).and_then(|n| n.parse::<u64>().ok());
-    let least = stride("--from-stride").unwrap_or(1);
-    let most = stride("--to-stride").unwrap_or(u64::MAX);
+    let gb = number(args, "--budget-gb", 0..=u64::MAX / GB)?;
+    let budget = gb.unwrap_or_else(|| crate::usage("--budget-gb")) * GB;
+    let least = number(args, "--from-stride", 0..=u64::MAX)?.unwrap_or(1);
+    let most = number(args, "--to-stride", 0..=u64::MAX)?.unwrap_or(u64::MAX);
     let flag = |name: &str| args.iter().any(|a| a == name);
+    let piece = number(args, "--piece", 0..=MOST_PIECE)?;
     let rule = Rule {
         replies: flag("--replies"),
         decoded: flag("--decoded"),
-        piece: opt(args, "--piece").and_then(|n| n.parse().ok()),
+        piece: piece.and_then(|n| u32::try_from(n).ok()),
         valued: flag("--valued") || flag("--shared"),
         shared: flag("--shared"),
     };
-    let turn: Option<usize> = opt(args, "--in-turn").and_then(|n| n.parse().ok());
+    let turn = number(args, "--in-turn", 0..=u64::MAX)?.and_then(|n| usize::try_from(n).ok());
     for split in [Split::Dev, Split::Held] {
         let of: Vec<&Session> = corpus
             .sessions

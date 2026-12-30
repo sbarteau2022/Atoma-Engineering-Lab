@@ -15,7 +15,7 @@ pub fn run(args: &[String]) -> Result<(), OmError> {
     let [commit, paths] = args else {
         return Err(bad("well-probe COMMIT PATHS".into()));
     };
-    let paths = std::fs::read_to_string(paths).map_err(|e| bad(e.to_string()))?;
+    let paths = std::fs::read_to_string(paths).map_err(|e| bad(format!("{paths}: {e}")))?;
     if commit == "--recall" {
         let (bank, queries): (Vec<Point>, Vec<Point>) =
             serde_json::from_str(&paths).map_err(|e| bad(e.to_string()))?;

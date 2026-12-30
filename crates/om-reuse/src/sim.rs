@@ -40,9 +40,9 @@
 //! capacity, valid in 1.5..=4.0.
 
 use crate::corpus::{Corpus, Split};
-use crate::opt;
 use crate::s0::S0;
 use crate::stats::{boot_median, Mix};
+use crate::{number, opt};
 use om_dag::{path_of, Dag, Node, PathSpan, Policy};
 use om_ir::text::SpanId;
 use om_ir::OmError;
@@ -160,7 +160,7 @@ fn schedule(w: &Work, p: &Params, seed: u64) -> Vec<(u64, Ev, usize, usize)> {
         ready.insert((t, s, 0));
         t += g.below(2 * p.mean_gap_ms + 1);
     }
-    let mut free: Vec<u64> = vec![0; p.slots.max(1) as usize];
+    let mut free: Vec<u64> = vec![0; p.slots as usize];
     let mut ev = Vec::new();
     while let Some((at, s, j)) = ready.pop_first() {
         let r = &w.reqs[s][j];
@@ -499,14 +499,9 @@ pub fn run_seed(
     Ok((pressure, v))
 }
 
-fn num(args: &[String], key: &str, default: u64) -> Result<u64, OmError> {
-    match opt(args, key) {
-        None => Ok(default),
-        Some(v) => v
-            .parse()
-            .map_err(|_| OmError::Refused(format!("om-reuse mem1: {key} {v} is not a number"))),
-    }
-}
+/// The most a time of the schedule may be, per id in microseconds and between
+/// arrivals in milliseconds, so that the sums fit their numbers.
+const MOST_TIME: u64 = 1_000_000_000;
 
 /// Gap of X against Y in basis points: (R_Y − R_X) / R_Y × 10^4.
 fn gap_bp(x: u64, y: u64) -> i64 {
@@ -592,12 +587,22 @@ pub fn parse_mem1_args(args: &[String]) -> Result<Mem1Inputs, OmError> {
         s => return Err(OmError::Refused(format!("om-reuse mem1: --split {s}"))),
     };
     let p = Params {
-        capacity_ids: num(args, "--capacity", 131_072)?,
-        prefill_us: num(args, "--prefill-us", 1_040)?,
-        decode_us: num(args, "--decode-us", 20_000)?,
-        mean_gap_ms: num(args, "--mean-gap-ms", 15_000)?,
-        slots: num(args, "--slots", 4)? as u32,
+        capacity_ids: number(args, "--capacity", 1..=u64::MAX)?.unwrap_or(131_072),
+        prefill_us: number(args, "--prefill-us", 0..=MOST_TIME)?.unwrap_or(1_040),
+        decode_us: number(args, "--decode-us", 0..=MOST_TIME)?.unwrap_or(20_000),
+        mean_gap_ms: number(args, "--mean-gap-ms", 0..=MOST_TIME)?.unwrap_or(15_000),
+        slots: u32::try_from(number(args, "--slots", 1..=65_536)?.unwrap_or(4))
+            .map_err(|_| OmError::Refused("om-reuse mem1: --slots".into()))?,
     };
+    if !corpus
+        .sessions
+        .iter()
+        .any(|s| split.is_none_or(|x| s.split == x))
+    {
+        return Err(OmError::Refused(
+            "om-reuse mem1: the corpus has no session of that split".into(),
+        ));
+    }
     let seeds: Vec<u64> =
         match (opt(args, "--seeds-from-commit"), opt(args, "--seeds")) {
             (Some(h), None) => seeds_from_commit(h)?,

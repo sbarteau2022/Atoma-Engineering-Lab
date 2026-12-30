@@ -14,7 +14,8 @@
 use crate::corpus::{bad, Edge, Split};
 use crate::opt;
 use crate::reads::{load_session_tracked, Session, ShellReads, Track};
-use crate::stats::{boot_median, gap_verdict, median, Mix};
+use crate::report::{bm25, budget_for, median_gaps, write_graph};
+use crate::stats::{boot_median, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +30,6 @@ pub const PRESSURE_CENTRE: f64 = 2.449_489_742_783_178;
 pub const DEPTH: usize = 4;
 pub const DECAY: f64 = 0.5;
 /// BM25 constants (Robertson and Zaragoza 2009).
-pub const K1: f64 = 1.2;
-pub const B: f64 = 0.75;
 /// G-STAT: resamples and seed.
 pub const RESAMPLES: usize = 10_000;
 pub const BOOT_SEED: u64 = 20_261_221;
@@ -328,35 +327,8 @@ fn rank(
                 .iter()
                 .map(|&f| (f, terms(&kn.latest[&f].text)))
                 .collect();
-            let n = docs.len() as f64;
-            let avgdl = docs.values().map(|d| d.len() as f64).sum::<f64>() / n.max(1.0);
             let q: BTreeSet<String> = terms(&s.reqs[i].text).into_iter().collect();
-            let mut df: BTreeMap<&str, f64> = BTreeMap::new();
-            for d in docs.values() {
-                let set: BTreeSet<&str> = d.iter().map(String::as_str).collect();
-                for t in set {
-                    *df.entry(t).or_default() += 1.0;
-                }
-            }
-            let mut score: BTreeMap<u32, f64> = BTreeMap::new();
-            for (&f, d) in &docs {
-                let mut tf: BTreeMap<&str, f64> = BTreeMap::new();
-                for t in d {
-                    *tf.entry(t.as_str()).or_default() += 1.0;
-                }
-                let dl = d.len() as f64;
-                let mut sc = 0.0;
-                for t in &q {
-                    let Some(&tft) = tf.get(t.as_str()) else {
-                        continue;
-                    };
-                    let nt = df[t.as_str()];
-                    let idf = (1.0 + (n - nt + 0.5) / (nt + 0.5)).ln();
-                    sc +=
-                        idf * tft * (K1 + 1.0) / (tft + K1 * (1.0 - B + B * dl / avgdl.max(1e-12)));
-                }
-                score.insert(f, sc);
-            }
+            let score = bm25(&docs, &q);
             c.sort_by(|a, b| {
                 score[b]
                     .partial_cmp(&score[a])
@@ -439,11 +411,7 @@ pub fn budget(sessions: &[Session]) -> Result<(u64, f64, f64, usize), OmError> {
         return Err(bad("no scored lookup in the corpus".into()));
     }
     let m = median(&totals);
-    let x = m / PRESSURE_CENTRE / 1024.0;
-    let lo = (x.floor() as u64).max(1) * 1024;
-    let hi = (x.ceil() as u64).max(1) * 1024;
-    let d = |b: u64| (m / b as f64 - PRESSURE_CENTRE).abs();
-    let b = if d(lo) <= d(hi) { lo } else { hi };
+    let b = budget_for(m);
     Ok((b, m, m / b as f64, totals.len()))
 }
 
@@ -593,9 +561,10 @@ pub(crate) fn load_split_tracked(
     ))
 }
 
-/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--arms [--diag]]`.
+/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--budget] [--arms [--diag]]`.
 ///
-/// Without `--arms` it prints the budget line alone. `--diag` (after `--arms`)
+/// Without `--arms` it prints the budget line alone (`--budget` says the same,
+/// as PR-MEM-2's frozen command does). `--diag` (after `--arms`)
 /// prints the priors and the post-hoc diagnostic instead of the arms. It also
 /// takes the loading options `--code-commit`, `--shell-root` and `--pin-tree`.
 pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
@@ -661,21 +630,7 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
         }
         let _ = writeln!(out, "{line}");
     }
-    for x in ["MRU", "BM25"] {
-        let t = &held["T"];
-        let other = &held[x];
-        let gaps: Vec<f64> = t.iter().zip(other).map(|(a, b)| a - b).collect();
-        let (med, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = gap_verdict(lo, hi);
-        let _ = writeln!(
-            out,
-            "gap T-{x} held n={} median {med:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",
-            gaps.len()
-        );
-        if verdict == "CONTAINS_0" {
-            let _ = writeln!(out, "{}", power_line("T", x, &gaps));
-        }
-    }
+    median_gaps(&mut out, &held, "T", &["MRU", "BM25"])?;
     print!("{out}");
     Ok(())
 }
@@ -804,23 +759,8 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
             }
         }
     }
-    let mut e = format!("om-edges 1\nnodes {}\n", names.len());
-    for (u, v) in &edges {
-        let _ = writeln!(e, "{u} {v}");
-    }
-    // The bytes must parse as PR-MEM-3's measurer reads them.
-    om_bench::graph::parse_edge_file(e.as_bytes())
-        .map_err(|x| bad(format!("ktrace edge file: {x}")))?;
-    let dir = Path::new(out);
-    std::fs::create_dir_all(dir).map_err(|x| OmError::Refused(format!("om-reuse: {out} ({x})")))?;
-    let w = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(name), bytes)
-            .map_err(|x| OmError::Refused(format!("om-reuse: {name} ({x})")))
-    };
-    w("trace-c1.edges", e.as_bytes())?;
-    let mut nl = names.join("\n");
-    nl.push('\n');
-    w("trace-c1.nodes", nl.as_bytes())?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    write_graph(out, "trace-c1", &names, &edges)?;
     println!(
         "nodes {} edges {} files {}",
         names.len(),
@@ -833,6 +773,7 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::{B, K1};
 
     use crate::reads::{CallNode, ReadEv, Req};
 

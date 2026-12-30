@@ -13,12 +13,12 @@
 //! It is a labelled reading on corpora already read: it takes no ledger row.
 
 use crate::corpus::{bad, Split};
-use crate::mem2::{load_split, BOOT_SEED, RESAMPLES};
-use crate::mem2c::{BUDGET_IDS, MAX_LEFT_OUT_QUARTERS};
+use crate::mem2::load_split;
+use crate::mem2c::BUDGET_IDS;
 use crate::mem2d::{verdict2, BUDGET_WORK};
 use crate::mem2x::{events, keep, rank, scored, sort_by_score, Arm, Lookup};
 use crate::opt;
-use crate::stats::boot_mean;
+use crate::report::{budget_is_slack, excluded, held_positives, left_out, mean_gap};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,59 +193,23 @@ pub fn cmd_mem2p(args: &[String]) -> Result<(), OmError> {
     let read = |f: &str| {
         std::fs::read_to_string(f).map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))
     };
-    let excluded: BTreeSet<String> = match opt(args, "--excluded") {
-        Some(f) => read(f)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => BTreeSet::new(),
-    };
+    let (excluded, tolerant) = excluded(args)?;
     let rec_text = opt(args, "--recorded").map(read).transpose()?;
     let rec = rec_text.as_deref().map(recorded).transpose()?;
     let rec_walk = rec_text.as_deref().map(recorded_walk).unwrap_or_default();
-    let (sessions, code, skipped) = load_split(args, &excluded, opt(args, "--excluded").is_some())?;
+    let (sessions, code, skipped) = load_split(args, &excluded, tolerant)?;
     let evs = events(&sessions);
     let (all, _, mut out) = scored(&sessions, &evs)?;
-    for (name, why) in &skipped {
-        let _ = writeln!(out, "left_out {name} {why}");
-    }
-    let named = sessions.len() + skipped.len();
-    let _ = writeln!(out, "left_out_total {} of {named}", skipped.len());
-    if skipped.len() * 4 > named * MAX_LEFT_OUT_QUARTERS {
-        print!("{out}");
-        return Err(bad(
-            "over one quarter of the split's sessions are left out: the corpus is void".into(),
-        ));
-    }
+    left_out(&mut out, sessions.len(), &skipped)?;
     let budget = if opt(args, "--shell-root").is_some() {
         BUDGET_WORK
     } else {
         BUDGET_IDS
     };
     let _ = writeln!(out, "budget_used {budget}");
-    let held_lookups: Vec<&Lookup<'_>> = all
-        .iter()
-        .filter(|l| sessions[l.0].split == Split::Held)
-        .map(|l| &l.2)
-        .collect();
-    let fit_all = held_lookups.iter().filter(|l| l.total <= budget).count();
-    let slack = fit_all * 2 > held_lookups.len();
-    let _ = writeln!(
-        out,
-        "budget_holds_every_candidate {fit_all} of {} held lookups",
-        held_lookups.len()
-    );
-    let held_pos: usize = held_lookups.iter().map(|l| l.pos.len()).sum();
-    let held_over: usize = held_lookups
-        .iter()
-        .map(|l| l.pos.iter().filter(|f| l.cands[*f].cost > budget).count())
-        .sum();
+    let slack = budget_is_slack(&mut out, &all, &sessions, budget);
+    let (held_pos, held_over) = held_positives(&mut out, &all, &sessions, budget);
     let oversize = held_over * 2 > held_pos;
-    let _ = writeln!(
-        out,
-        "held_positives {held_pos} cost_over_budget {held_over}"
-    );
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     let (mut pairs_held, mut lookups_held) = (0usize, 0usize);
     let (mut walk_nodes, mut walk_ends, mut walk_n) = (0.0, 0.0, 0usize);
@@ -330,19 +294,9 @@ pub fn cmd_mem2p(args: &[String]) -> Result<(), OmError> {
     }
     let mut v: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for (a, b) in gaps_of {
-        let gaps: Vec<f64> = held[a].iter().zip(&held[b]).map(|(x, y)| x - y).collect();
-        let (mean, lo, hi) = boot_mean(&gaps, RESAMPLES, BOOT_SEED);
-        let word = verdict2(&gaps, lo, hi);
+        let (_, word) = mean_gap(&mut out, &held, (a, b), verdict2)?;
         v.insert((a, b), word);
-        let (up, down) = (
-            gaps.iter().filter(|g| **g > 0.0).count(),
-            gaps.iter().filter(|g| **g < 0.0).count(),
-        );
-        let _ = writeln!(
-            out,
-            "gap {a}-{b} held n={} mean {mean:.1}bp ci95 [{lo:.1}, {hi:.1}] {word} above {up} below {down}",
-            gaps.len()
-        );
+        out.push('\n');
     }
     for name in ARMS
         .iter()

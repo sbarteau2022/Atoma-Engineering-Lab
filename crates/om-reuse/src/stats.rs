@@ -42,38 +42,33 @@ pub fn median(v: &[f64]) -> f64 {
     }
 }
 
-/// Median and bootstrap 95% interval of the median.
-pub fn boot_median(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
+/// `stat` of the values and its bootstrap 95% interval.
+fn boot(v: &[f64], resamples: usize, seed: u64, stat: fn(&[f64]) -> f64) -> (f64, f64, f64) {
     let mut g = Mix(seed);
     let n = v.len();
-    let mut meds: Vec<f64> = (0..resamples)
+    let mut of: Vec<f64> = (0..resamples)
         .map(|_| {
             let s: Vec<f64> = (0..n).map(|_| v[g.below(n as u64) as usize]).collect();
-            median(&s)
+            stat(&s)
         })
         .collect();
-    meds.sort_by(f64::total_cmp);
-    let lo = meds[resamples * 25 / 1000];
-    let hi = meds[(resamples * 975 / 1000).min(resamples - 1)];
-    (median(v), lo, hi)
+    of.sort_by(f64::total_cmp);
+    let lo = of[resamples * 25 / 1000];
+    let hi = of[(resamples * 975 / 1000).min(resamples - 1)];
+    (stat(v), lo, hi)
+}
+
+/// Median and bootstrap 95% interval of the median.
+pub fn boot_median(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
+    boot(v, resamples, seed, median)
 }
 
 /// Mean and bootstrap 95% interval of the mean (PR-MEM-2C: a median of
 /// mostly tied sessions is 0 whatever the untied ones say).
 pub fn boot_mean(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
-    let mut g = Mix(seed);
-    let n = v.len();
-    let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
-    let mut means: Vec<f64> = (0..resamples)
-        .map(|_| {
-            let s: Vec<f64> = (0..n).map(|_| v[g.below(n as u64) as usize]).collect();
-            mean(&s)
-        })
-        .collect();
-    means.sort_by(f64::total_cmp);
-    let lo = means[resamples * 25 / 1000];
-    let hi = means[(resamples * 975 / 1000).min(resamples - 1)];
-    (mean(v), lo, hi)
+    boot(v, resamples, seed, |s| {
+        s.iter().sum::<f64>() / s.len() as f64
+    })
 }
 
 /// G-STAT's reading of a bootstrap interval (PR-MEM-2 stage A and PR-MEM-2B,
