@@ -74,6 +74,7 @@ mod text_yield;
 mod tree_turn;
 mod turn_options;
 mod typed_schema;
+mod wire_faults;
 mod wire_form;
 mod work_bounds;
 mod work_plans;
