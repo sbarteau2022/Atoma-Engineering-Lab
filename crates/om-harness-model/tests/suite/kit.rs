@@ -301,6 +301,13 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     };
     let receipt = std::fs::read_to_string(out.join("trial.txt")).unwrap();
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    // Each run that passed made calls, and its line says how many.
+    let passed = receipt.lines().filter(|l| l.contains(" passed=yes "));
+    assert!(passed.clone().count() > 0, "{receipt}");
+    assert!(
+        passed.clone().all(|l| !l.contains(" calls=0 ")),
+        "{receipt}"
+    );
     let (folder, said) = (
         with(&receipt, "run-folder"),
         with(&receipt, "credential-reach: "),
@@ -471,6 +478,8 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     // With no skill, `skill` takes no name and says so.
     let second = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(second.contains("You have no skills yet."), "{second}");
+    // A kit of no pack says nothing of packs.
+    assert!(!second.contains("A pack is packs/NAME"), "{second}");
     let plan = plan_of(&run1);
     assert!(plan.tool(b"skill").is_some());
     let text = String::from_utf8_lossy(&plan.parts().system).into_owned();

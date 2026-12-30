@@ -142,6 +142,8 @@ fn a_version_1_decomposition_takes_no_tree() {
         COMMIT,
         "--max-lines",
         "1000",
+        "--max-slices",
+        "1",
         "--manifest-out",
         s(&manifest),
         s(&decomposition),
@@ -198,4 +200,88 @@ fn a_manifest_takes_no_more_exclusions_than_the_bound() {
             }
         };
     }
+}
+
+/// A version 2 decomposition is read against its base tree: `check` and
+/// `submit` take the trees they need, and no other verb's.
+#[test]
+fn a_version_2_decomposition_takes_the_trees_of_its_verb() {
+    let dir = TempDir::new("slice-trees");
+    let root = dir.path().join("tree");
+    let cargo = "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    write(&root, "Cargo.toml", cargo);
+    write(&root, "src/lib.rs", "pub fn a() {}\npub fn b() {}\n");
+    let (manifest, decomposition) = (dir.path().join("m"), dir.path().join("d"));
+    ok(&slice(&[
+        "plan",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--area",
+        "src/",
+        "--max-lines",
+        "1",
+        "--manifest-out",
+        s(&manifest),
+        s(&decomposition),
+    ]));
+    let (d, m, tree) = (s(&decomposition), s(&manifest), s(&root));
+    let other = s(dir.path());
+    for (args, says) in [
+        (vec!["check", d, m], "give --workspace DIR"),
+        // Said before what another verb's option would be.
+        (
+            vec!["check", d, m, "--spliced-out", "x"],
+            "give --workspace DIR",
+        ),
+        // Said before a base tree that is not the manifest's is read.
+        (
+            vec!["submit", d, m, "s01", m, "--workspace", other],
+            "needs --submitted-workspace",
+        ),
+        (
+            vec![
+                "check",
+                d,
+                m,
+                "--workspace",
+                tree,
+                "--submitted-workspace",
+                tree,
+            ],
+            "belongs to slice submit",
+        ),
+    ] {
+        let why = refused(&slice(&args), 1);
+        assert!(why.contains(says), "{args:?}: {why}");
+    }
+}
+
+/// A C macro's span ends with its line break, and its lines are still the
+/// lines it is written on.
+#[cfg(feature = "c-family")]
+#[test]
+fn a_definition_that_ends_in_a_line_break_takes_its_own_lines_only() {
+    let dir = TempDir::new("slice-macro");
+    let root = dir.path().join("tree");
+    let source = "#define A 1\n#define B 2\n#define C 3\n";
+    write(&root, "src/a.c", source);
+    let cargo = "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    write(&root, "Cargo.toml", cargo);
+    write(&root, "src/lib.rs", "");
+    let out = dir.path().join("d");
+    let said = ok_stdout(&slice(&[
+        "plan",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--area",
+        "src/a.c",
+        "--max-lines",
+        "1",
+        s(&out),
+    ]));
+    assert!(said.contains("allocations=3 allocated_lines=3 "), "{said}");
 }

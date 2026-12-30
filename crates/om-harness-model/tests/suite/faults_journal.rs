@@ -28,6 +28,11 @@ fn an_end_is_torn_only_as_one_append_leaves_it() {
             false,
         ),
         ("a frame cut short", framed(1000, b"abc"), true),
+        (
+            "zeros inside a sector, then bytes",
+            [vec![0; 100], vec![1; 100]].concat(),
+            false,
+        ),
     ] {
         match after(&tail) {
             Ok(r) => assert!(torn && r.torn_bytes == tail.len(), "{what}"),
@@ -59,4 +64,12 @@ fn an_entry_that_does_not_follow_the_last_is_not_written() {
     let e = journal.append(&b.entries()[at]).unwrap_err().to_string();
     assert!(e.contains("out of chain order"), "{e}");
     assert_eq!(journal.written(), at as u64);
+    // As many entries as `a`'s run holds, and another head.
+    let mut journal = FileJournal::create(&dir.path().join("other")).unwrap();
+    for entry in b.entries() {
+        journal.append(entry).unwrap();
+    }
+    assert_eq!(b.len(), a.len());
+    let e = journal.finish(&a, dir.path()).unwrap_err().to_string();
+    assert!(e.contains("does not hold the run's log"), "{e}");
 }

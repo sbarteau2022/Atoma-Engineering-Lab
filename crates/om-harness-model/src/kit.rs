@@ -1744,6 +1744,7 @@ mod tests {
         let live = version(&k, l.live).unwrap();
         w(&version_dir(&k, l.live), "skills/half/SKILL.md", "cut");
         assert!(keep_version(&k, &l, l.live, &live).is_err());
+        assert!(remove_dir(&version_dir(&k, l.live).join("skills/half/SKILL.md")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

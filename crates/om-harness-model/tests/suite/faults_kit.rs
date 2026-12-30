@@ -294,3 +294,49 @@ fn a_pack_s_list_and_a_kit_file_s_bytes_are_bounded() {
         assert!(why.contains("a carriage return or a NUL byte"), "{why}");
     }
 }
+
+/// A description is 1 to 1024 bytes, a pack's list holds its bound, `revert`
+/// wants its reason, and a kit's identity is the recorded bytes: domain,
+/// count, then each path with its length and its file's SHA-256.
+#[test]
+fn a_kit_s_bounds_are_exact_and_its_identity_is_the_recorded_bytes() {
+    let dir = TempDir::new("kit-exact");
+    for (len, taken) in [(0, false), (1, true), (1024, true), (1025, false)] {
+        let draft = dir.path().join(format!("d{len}"));
+        let front = format!(
+            "---\nname: s\ndescription: {}\n---\nBody.\n",
+            "d".repeat(len)
+        );
+        write(&draft, "skills/s/SKILL.md", &front);
+        match read_tree(&draft, false) {
+            Ok(_) => assert!(taken, "{len}"),
+            Err(why) => assert!(!taken && why.contains("empty or longer"), "{len}: {why}"),
+        }
+    }
+    let draft = dir.path().join("full");
+    let names: Vec<String> = (0..MAX_PACK_LIST).map(|i| format!("m{i}")).collect();
+    let pack = format!(
+        "---\nname: p\ndescription: says so\nmcp: {}\n---\nBody.\n",
+        names.join(", ")
+    );
+    write(&draft, "packs/p/PACK.md", &pack);
+    let mut recorded = Vec::new();
+    for part in [b"om-kit-manifest-v1".as_slice(), b"packs/p/PACK.md"] {
+        recorded.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        recorded.extend_from_slice(part);
+        if part.starts_with(b"om-") {
+            recorded.extend_from_slice(&1u64.to_le_bytes());
+        }
+    }
+    recorded.extend_from_slice(&sha(pack.as_bytes()).0);
+    let out = ok_stdout(&om_kit(&["check", s(&draft)]));
+    assert!(
+        out.starts_with(&format!("kit: {} ", sha(&recorded))),
+        "{out}"
+    );
+    let o = om_kit(&[
+        "revert", "nowhere", "--to", "x", "--by", "me", "--reason", "",
+    ]);
+    let why = refused(&o, 1);
+    assert!(why.contains("--reason is one line"), "{why}");
+}
