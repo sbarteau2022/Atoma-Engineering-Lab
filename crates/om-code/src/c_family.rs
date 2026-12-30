@@ -37,8 +37,8 @@
 //! - a name is longer than the encoding holds (`name_bound`);
 //! - a construct this build does not model stands where a fact would be: a
 //!   function definition whose declarator names nothing, two symbols with
-//!   one span, an `#include` with no readable operand, or more symbols or
-//!   references than a unit may hold, or symbols whose nodes add up past
+//!   one span, an `#include` with no readable operand, or symbols whose
+//!   nodes add up past
 //!   [`bounds::MAX_C_RENDERED_BYTES`] (`not_modelled`).
 //!
 //! The floor keeps the identifiers the file writes ([`identifiers`]): every
@@ -46,10 +46,11 @@
 //! digit, at its first occurrence, wherever it stands (a comment and a
 //! string count: the scan is wider than the code, never narrower). A file
 //! longer than [`bounds::MAX_C_UNIT_BYTES`] (than [`MAX_UNIT_BYTES`] for
-//! `.mm` and `.metal`, which are only scanned), an identifier longer than
-//! 256 bytes and more distinct identifiers than a unit may hold are
-//! refusals (status `refused`): then nothing is known about the file and
-//! every query widens to it.
+//! `.mm` and `.metal`, which are only scanned) and an identifier longer
+//! than 256 bytes are refusals (status `refused`): then nothing is known
+//! about the file and every query widens to it. A file this short cannot
+//! write more symbols, references or distinct identifiers than a unit may
+//! hold.
 //!
 //! No bound here is a clock: the outcome is a function of the bytes. The
 //! parser's time was measured linear in the length of the file, with a
@@ -166,8 +167,8 @@ use crate::bounds;
 use crate::code_graph::{
     AbiItem, AbiRole, ClaimedRef, CodePath, FloorReason, Hole, HoleKind, IncludeForm, Language,
     ModDecl, ParseStatus, PathAttr, Place, Reference, Span, Symbol, SymbolKind, UnitFacts,
-    Visibility, ANONYMOUS_NAMESPACE, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES,
-    MAX_SYMBOL_NAME_BYTES, MAX_UNIT_BYTES,
+    Visibility, ANONYMOUS_NAMESPACE, MAX_SEGMENTS, MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES,
+    MAX_UNIT_BYTES,
 };
 use crate::line_of;
 use crate::render::{sha256, PIECE};
@@ -250,16 +251,6 @@ fn floor(
             )
         }
     };
-    if names.len() > MAX_ELEMENTS {
-        return refused(
-            1,
-            format!(
-                "a file at the floor ({}) writes {} distinct identifiers, more than a unit may hold ({MAX_ELEMENTS})",
-                reason.text(),
-                names.len()
-            ),
-        );
-    }
     let claimed = names
         .into_iter()
         .map(|(name, span)| ClaimedRef {
@@ -879,12 +870,10 @@ fn declared<'t>(mut d: Node<'t>) -> Declared<'t> {
         if kind == "function_declarator" {
             // Parentheses around a bare name change nothing: `int (f)(void)`.
             while inner.kind() == "parenthesized_declarator" {
-                match inner_declarator(inner) {
-                    Some(c) if is_name(c.kind()) || c.kind() == "parenthesized_declarator" => {
-                        inner = c
-                    }
-                    _ => break,
-                }
+                let Some(c) = inner_declarator(inner) else {
+                    break;
+                };
+                inner = c;
             }
             function = is_name(inner.kind());
         } else {
@@ -943,7 +932,8 @@ fn parameter_names(list: Node<'_>, out: &mut HashSet<usize>) {
             if cur.goto_next_sibling() {
                 break;
             }
-            if !cur.goto_parent() || cur.node().id() == list.id() {
+            // The cursor cannot leave `list`, the node it was made from.
+            if !cur.goto_parent() {
                 return;
             }
         }
@@ -999,7 +989,7 @@ impl<'s> Collector<'s> {
         // What a surface costs is what its node holds, and symbols may
         // share a node's text: one count over the file, before rendering.
         self.rendered += node.end_byte() - node.start_byte();
-        if self.syms.len() >= MAX_ELEMENTS || self.rendered > bounds::MAX_C_RENDERED_BYTES {
+        if self.rendered > bounds::MAX_C_RENDERED_BYTES {
             self.fail(FloorReason::NotModelled, span);
             return None;
         }
@@ -1272,8 +1262,7 @@ impl<'s> Collector<'s> {
         if let Some(t) = node.child_by_field_name("type") {
             let has_body = t.child_by_field_name("body").is_some();
             if has_body {
-                let inner = Ctx { outer: None, ..ctx };
-                self.type_specifier(t, span_of(t), inner, work);
+                self.type_specifier(t, span_of(t), ctx, work);
             }
         }
         let function = |d| matches!(declared(d), Declared::Function(_));
@@ -1366,9 +1355,10 @@ impl<'s> Collector<'s> {
             "string_literal" if raw.len() >= 2 => (IncludeForm::Quote, &raw[1..raw.len() - 1]),
             "system_lib_string" if raw.len() >= 2 => (IncludeForm::Angle, &raw[1..raw.len() - 1]),
             "identifier" => (IncludeForm::Computed, raw),
+            // The grammar makes the called name of an include an identifier.
             "call_expression" => match p.child_by_field_name("function") {
-                Some(f) if f.kind() == "identifier" => (IncludeForm::Computed, self.text(f)),
-                _ => return self.fail(FloorReason::NotModelled, span_of(node)),
+                Some(f) => (IncludeForm::Computed, self.text(f)),
+                None => return self.fail(FloorReason::NotModelled, span_of(node)),
             },
             _ => return self.fail(FloorReason::NotModelled, span_of(node)),
         };
@@ -1412,9 +1402,6 @@ impl<'s> Collector<'s> {
             guard,
             ..
         } = self;
-        if refs.len() > MAX_ELEMENTS {
-            return Err((FloorReason::NotModelled, point(0)));
-        }
         let mut order: Vec<usize> = (0..syms.len()).collect();
         order.sort_by(|&a, &b| {
             syms[a]

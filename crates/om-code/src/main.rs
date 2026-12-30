@@ -559,9 +559,6 @@ impl Totals {
                 String::from_utf8_lossy(reason)
             ));
         }
-        if f.language == Language::CFamily && matches!(f.status, ParseStatus::Refused { .. }) {
-            return;
-        }
         self.symbols += f.symbols.len();
         self.references += f.references.len();
         self.matches += f.matches.len();
@@ -703,12 +700,7 @@ fn print_outside_dirs(outside: &[String]) {
     let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
     for p in outside {
         let top: Vec<&str> = p.split('/').take(2).collect();
-        let dir = if top.len() == 2 && p.contains('/') && p.matches('/').count() >= 2 {
-            top.join("/")
-        } else {
-            p.to_string()
-        };
-        *dirs.entry(dir).or_default() += 1;
+        *dirs.entry(top.join("/")).or_default() += 1;
     }
     for (d, n) in &dirs {
         println!("outside {d}: {n} Rust files in no workspace member, not linked");

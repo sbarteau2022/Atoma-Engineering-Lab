@@ -357,3 +357,127 @@ fn a_changed_enum_has_hard_and_soft_seams_and_the_method_floor() {
         "one line for one file"
     );
 }
+
+/// Two crates that do not know each other, and in the first a file with
+/// several reasons to widen to it, a twin, and a trait-asked method.
+fn two_crates() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Cargo.toml", "[workspace]\nmembers = [\"k\", \"w\", \"y\", \"z\"]\n"),
+        ("k/Cargo.toml", K),
+        (
+            "k/src/lib.rs",
+            "pub mod kind;\npub mod lone;\npub mod many;\n#[cfg(unix)]\npub fn twin() {}\n#[cfg(windows)]\npub fn twin() {}\n",
+        ),
+        (
+            "k/src/kind.rs",
+            "pub enum Kind {\n    A,\n}\nimpl Kind {\n    pub fn tag(&self) -> u8 {\n        1\n    }\n}\npub struct Held;\n",
+        ),
+        // No link ties this file to the changed one.
+        ("k/src/lone.rs", "pub fn lonely() {}\nunknown!(tag);\n"),
+        (
+            "k/src/many.rs",
+            "use crate::kind::Kind;\npub fn one(k: &Kind) -> u8 {\n    k.tag()\n}\npub fn two(k: &Kind) -> u8 {\n    k.tag()\n}\npub fn three() {\n    unknown!(Kind, tag);\n}\npub fn four(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n    }\n}\n",
+        ),
+        // It names `k` only by a call that two twins answer.
+        (
+            "w/Cargo.toml",
+            "[package]\nname = \"w\"\n[dependencies]\nk = { path = \"../k\" }\n",
+        ),
+        ("w/src/lib.rs", "pub fn f() {\n    k::twin();\n    unknown!(Kind);\n}\n"),
+        ("y/Cargo.toml", "[package]\nname = \"y\"\n"),
+        ("y/src/lib.rs", "unknown!(Held);\n"),
+        ("z/Cargo.toml", "[package]\nname = \"z\"\n"),
+        (
+            "z/src/lib.rs",
+            "pub fn far(v: &Far) -> u8 {\n    unknown!(Kind);\n    v.tag()\n        + v.tag()\n}\n",
+        ),
+    ]
+}
+
+/// Each seam on a line, and how many files the narrowing left out.
+fn listed(found: (Vec<CodeSeam>, usize)) -> String {
+    let mut out = String::new();
+    for s in &found.0 {
+        out.push_str(&format!(
+            "{:?} {}:{} {} | {}\n",
+            s.class,
+            String::from_utf8_lossy(&s.path),
+            s.line,
+            s.within
+                .as_deref()
+                .map_or("-".into(), |w| String::from_utf8_lossy(w).into_owned()),
+            s.why
+        ));
+    }
+    out.push_str(&format!("left out {}\n", found.1));
+    out
+}
+
+#[test]
+fn the_seams_of_two_crates_wide_and_narrowed_are_these() {
+    let g = build(&two_crates());
+    let changed = |name: &str| vec![(b"k/src/kind.rs".to_vec(), name.as_bytes().to_vec())];
+    let mut got = String::new();
+    for name in ["Kind", "<impl Kind>::tag", "Held"] {
+        for narrow in [false, true] {
+            got.push_str(&format!("== {name} {narrow}\n"));
+            got.push_str(&listed(g.seams_of(&changed(name), narrow).expect("seams")));
+        }
+    }
+    assert_eq!(got, TWO_WANT);
+}
+
+#[test]
+fn what_this_build_reads_is_said_as_it_is() {
+    let g = build(&base());
+    let built = cfg!(feature = "c-family");
+    assert_eq!(g.c_family(), built);
+    assert_eq!(om_code::c_family_enabled(), built);
+    // The one C file of the tree is not read without the parser.
+    assert_eq!(g.c_family_not_read(), usize::from(!built));
+    let e = om_code::unit(
+        "notes.txt",
+        om_harness::agent::workspace::file_key(b"notes.txt", &COMMIT, b""),
+        b"",
+    )
+    .expect_err("not code");
+    assert_eq!(e.to_string(), format!("om-code: {} (notes.txt)", e.what));
+}
+
+const TWO_WANT: &str = r##"== Kind false
+Hard k/src/many.rs:12 four | match in many::four
+Use k/src/kind.rs:4 <impl Kind> | refers_to from kind::<impl Kind>
+Use k/src/many.rs:1 - | imports from many
+Use k/src/many.rs:2 one | refers_to from many::one
+Use k/src/many.rs:5 two | refers_to from many::two
+Use k/src/many.rs:11 four | refers_to from many::four
+Use k/src/many.rs:13 four | refers_to from many::four
+File k/src/many.rs:0 - | line 3: a call .tag() claimed by name only: its receiver may be the changed type (and 1 more sites in this file) (and more sites in this file)
+File w/src/lib.rs:0 - | line 3: macro_call hole: the macro call unknown! is not looked into
+File z/src/lib.rs:0 - | line 2: macro_call hole: the macro call unknown! is not looked into (and more sites in this file)
+left out 0
+== Kind true
+Hard k/src/many.rs:12 four | match in many::four
+Use k/src/kind.rs:4 <impl Kind> | refers_to from kind::<impl Kind>
+Use k/src/many.rs:1 - | imports from many
+Use k/src/many.rs:2 one | refers_to from many::one
+Use k/src/many.rs:5 two | refers_to from many::two
+Use k/src/many.rs:11 four | refers_to from many::four
+Use k/src/many.rs:13 four | refers_to from many::four
+File k/src/many.rs:0 - | line 3: a call .tag() claimed by name only: its receiver may be the changed type (and 1 more sites in this file) (and more sites in this file)
+File w/src/lib.rs:0 - | line 3: macro_call hole: the macro call unknown! is not looked into
+left out 1
+== <impl Kind>::tag false
+File k/src/lone.rs:0 - | line 2: macro_call hole: the macro call unknown! is not looked into
+File k/src/many.rs:0 - | line 3: a call .tag() claimed by name only: its receiver may be the changed type (and 1 more sites in this file) (and more sites in this file)
+File z/src/lib.rs:0 - | line 3: a call .tag() claimed by name only: its receiver may be the changed type (and 1 more sites in this file)
+left out 0
+== <impl Kind>::tag true
+File k/src/many.rs:0 - | line 3: a call .tag() claimed by name only: its receiver may be the changed type (and 1 more sites in this file) (and more sites in this file)
+left out 2
+== Held false
+File y/src/lib.rs:0 - | line 1: macro_call hole: the macro call unknown! is not looked into
+left out 0
+== Held true
+left out 1
+"##;

@@ -778,3 +778,28 @@ impl CodePort for LinkedCode {
         Ok(self.listed(path)?.bytes.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Provenance: written in this repository, packet of the planted
+    //! faults, 2026-12-30.
+
+    use super::trait_of_impl;
+
+    #[test]
+    fn the_trait_of_an_impl_name_is_the_last_word_of_its_path() {
+        let of = |name: &str| {
+            trait_of_impl(name.as_bytes()).map(|t| String::from_utf8_lossy(t).into_owned())
+        };
+        assert_eq!(of("<impl Port for T>").as_deref(), Some("Port"));
+        assert_eq!(of("m::<impl a::Port<X> for T>").as_deref(), Some("Port"));
+        assert_eq!(
+            of("<impl a::Port<for<'a> fn()> for T>").as_deref(),
+            Some("Port")
+        );
+        // No trait, even where the type is written with a space.
+        assert_eq!(of("<impl dyn Tr>"), None);
+        assert_eq!(of("<impl T>"), None);
+        assert_eq!(of("plain"), None);
+    }
+}

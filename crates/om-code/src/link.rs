@@ -453,9 +453,9 @@ type Member = (Option<Res>, bool);
 /// No identifier holds this byte: the key of a name no scope binds.
 const UNBOUND: &[u8] = &[0];
 
-/// A cut at the depth bound ([`MAX_DEPTH`]); [`usize::MAX`] is a scope
-/// lookup cut at its own cycle, any smaller number an import being resolved.
-const DEEP: usize = usize::MAX - 1;
+/// A cut at the depth bound ([`MAX_DEPTH`]) or a scope lookup cut at its own
+/// cycle; any smaller number is an import being resolved.
+const CUT: usize = usize::MAX;
 
 /// The one budget of the link step, for what it makes that the input does
 /// not pay for: each placement of a unit after its first (a file that
@@ -512,7 +512,7 @@ struct Linker<'a> {
     member_memo: HashMap<(usize, Vec<u8>), (Member, usize)>,
     member_active: HashSet<(usize, Vec<u8>)>,
     /// Cycle cuts: imports skipped because they were being resolved, and
-    /// `usize::MAX` for a scope lookup cut short by its own cycle. A result
+    /// [`CUT`] for a lookup cut short by its own cycle or its depth. A result
     /// computed across a cut is not memoized (it may lack what the cut hid).
     cuts: Vec<usize>,
     /// What was found across a cut, with the cuts: it stands until the
@@ -619,9 +619,9 @@ fn place_admits(place: &Place, k: SymbolKind) -> bool {
             k,
             SymbolKind::Variant | SymbolKind::Const | SymbolKind::Static | SymbolKind::Struct
         ),
-        Place::MethodCallName => k == SymbolKind::Function,
-        // An include names a file, never a symbol of a Rust scope.
-        Place::Include { .. } => false,
+        // A method call is counted by name and never resolved, and an include
+        // names a file: neither names a symbol of a Rust scope.
+        Place::MethodCallName | Place::Include { .. } => false,
     }
 }
 
@@ -777,7 +777,12 @@ impl<'a> Linker<'a> {
                 line: 0,
                 what: format!("symbol {i} has no in-file path (the facts break a rule)"),
             })?;
-            let len = base_q.len() + 2 + in_file.len();
+            let mut qpath = base_q.clone();
+            if !qpath.is_empty() {
+                qpath.extend_from_slice(b"::");
+            }
+            qpath.extend_from_slice(&in_file);
+            let len = qpath.len();
             if len > MAX_QPATH_BYTES {
                 return Err(LinkError {
                     file: u.path.clone(),
@@ -792,11 +797,6 @@ impl<'a> Linker<'a> {
             let symbol = if again { 3 * ITEM_COST + len } else { 0 };
             self.charge(symbol + 4 * len.saturating_sub(ITEM_COST));
             self.within_budget(&u.path)?;
-            let mut qpath = base_q.clone();
-            if !qpath.is_empty() {
-                qpath.extend_from_slice(b"::");
-            }
-            qpath.extend_from_slice(&in_file);
             let parent = match s.parent {
                 Some(p) => local.get(p as usize).copied(),
                 None => Some(module),
@@ -928,13 +928,7 @@ impl<'a> Linker<'a> {
             match found.as_slice() {
                 [child] => {
                     let child = *child;
-                    let cpath = &units[child].path;
-                    let cdir = if d.path_attr != PathAttr::None || cpath.ends_with("/mod.rs") {
-                        dir_of(cpath).to_string()
-                    } else {
-                        child_dir
-                    };
-                    self.place(krate, child, gsym, cdir, depth + 1)?;
+                    self.place(krate, child, gsym, child_dir, depth + 1)?;
                 }
                 [] => {
                     self.without_file.insert(gsym);
@@ -1008,7 +1002,7 @@ impl<'a> Linker<'a> {
         }
         self.charge(STEP_COST);
         if self.depth >= MAX_DEPTH || self.spent > LINK_BUDGET {
-            self.cuts.push(DEEP);
+            self.cuts.push(CUT);
             return Res::Fail(Reason::ReexportDepth);
         }
         let outer = self.enter();
@@ -1018,11 +1012,7 @@ impl<'a> Linker<'a> {
         let scope = im.scope;
         let krate = self.placements[im.placement].krate;
         let path = im.path.clone();
-        let mut segs = path.segments.clone();
-        if segs.len() > 1 && segs.last().is_some_and(|s| s == b"self") {
-            segs.pop();
-        }
-        let res = self.resolve_segments(scope, krate, &segs, path.global, false);
+        let res = self.resolve_segments(scope, krate, &path.segments, path.global, false);
         let hop = self.hop_of(i);
         let res = match res {
             Res::Syms(cands) => {
@@ -1079,7 +1069,8 @@ impl<'a> Linker<'a> {
 
     /// Once the first lookup has its answer, nothing is half found.
     fn settle(&mut self) {
-        if self.depth == 0 && self.member_active.is_empty() {
+        // No scope is being looked into outside a level of depth.
+        if self.depth == 0 {
             self.cuts.clear();
             self.open_members.clear();
         }
@@ -1089,7 +1080,7 @@ impl<'a> Linker<'a> {
     /// was cut at is still being resolved.
     fn stands(&self, cuts: &[usize]) -> bool {
         cuts.iter()
-            .all(|&c| c >= DEEP || matches!(self.imp_state[c], ImpState::Visiting))
+            .all(|&c| c == CUT || matches!(self.imp_state[c], ImpState::Visiting))
     }
 
     /// A remembered answer is copied out each time it is met.
@@ -1158,11 +1149,11 @@ impl<'a> Linker<'a> {
             return r;
         }
         if self.depth >= MAX_DEPTH || self.spent > LINK_BUDGET {
-            self.cuts.push(DEEP);
+            self.cuts.push(CUT);
             return (Some(Res::Fail(Reason::ReexportDepth)), false);
         }
         if !self.member_active.insert(asked.clone()) {
-            self.cuts.push(usize::MAX);
+            self.cuts.push(CUT);
             return (None, false);
         }
         let outer = self.enter();
@@ -1466,7 +1457,7 @@ impl<'a> Linker<'a> {
             }
             SymbolKind::Struct => self.assoc(s, seg),
             SymbolKind::Trait => match self.children.get(&(s, seg.to_vec())) {
-                Some(items) if !items.is_empty() => Res::Syms(
+                Some(items) => Res::Syms(
                     items
                         .iter()
                         .map(|&sym| Cand {
@@ -1622,6 +1613,15 @@ pub fn link(
     units: Vec<LinkUnit>,
     c_family_not_read: usize,
 ) -> Result<Linked, LinkError> {
+    link_counted(ws, units, c_family_not_read).map(|(linked, _)| linked)
+}
+
+/// [`link`], with what it charged against [`LINK_BUDGET`].
+fn link_counted(
+    ws: &Workspace,
+    units: Vec<LinkUnit>,
+    c_family_not_read: usize,
+) -> Result<(Linked, usize), LinkError> {
     let mut all = units;
     all.sort_by(|a, b| a.path.cmp(&b.path));
     for w in all.windows(2) {
@@ -1936,7 +1936,6 @@ pub fn link(
                 None
             } else {
                 match alias {
-                    Some(a) if a == b"_" => None,
                     Some(a) => Some(a.clone()),
                     None => {
                         let segs = &r.path.segments;
@@ -2133,7 +2132,7 @@ pub fn link(
                                 (seen & ns == 0).then_some(seen | ns)
                             })
                             .is_some();
-                        if c.len() > 1 && disjoint && matches!(r.place, Place::Import { .. }) {
+                        if disjoint && matches!(r.place, Place::Import { .. }) {
                             // One import, one name in each namespace: every
                             // target is imported. The first is the outcome,
                             // the rest proven here.
@@ -2636,12 +2635,13 @@ pub fn link(
         line: 0,
         what: format!("the graph breaks a rule of code_link (a bug of this crate): {e}"),
     })?;
-    Ok(Linked {
+    let linked = Linked {
         graph,
         outside,
         abi_sites,
         abi_outside,
-    })
+    };
+    Ok((linked, lk.spent))
 }
 
 /// The digest of a graph: SHA-256 of `"om-code-graph-v2" 0x00` and its
@@ -2651,3 +2651,6 @@ pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
         &g.encode()?,
     )))
 }
+
+#[cfg(test)]
+mod tests;

@@ -286,6 +286,13 @@ mod tests {
     }
 
     #[test]
+    fn only_a_mark_of_an_inner_attribute_may_stand_before_its_bracket() {
+        let inner = render(ts("#![doc = \"x\"] y"));
+        assert_eq!(inner, render(ts("y")));
+        assert_ne!(render(ts("#$[doc = \"x\"] y")), render(ts("y")));
+    }
+
+    #[test]
     fn whitespace_comments_and_doc_comments_move_nothing() {
         let a = "/// doc\n#[derive(Clone)]\npub enum E { A, B(u8) }";
         let b = "#[derive( Clone )] // x\n  pub   enum E {\n A ,\n /* y */ B ( u8 ) }";

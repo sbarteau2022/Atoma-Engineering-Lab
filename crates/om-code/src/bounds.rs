@@ -413,6 +413,54 @@ mod tests {
     }
 
     #[test]
+    fn each_mark_that_changes_the_count_changes_it_by_this_much() {
+        let chains: Vec<(&str, usize)> = [
+            "a || b, c, d, e",
+            "a | |b, c| d, e",
+            "A<fn() -> u8, b, c>",
+            "A<x => y, z, w",
+            "A<x>, y, z, w",
+            "x {} ::a b c",
+            "x {} #[a] y z w",
+            "x {} 'l: y z",
+            "x {} : y z w",
+            "x {} += y z w",
+            "#(a) b c",
+            "a |< b, c, d",
+            "a =< b, c, d",
+            "a -< b, c, d",
+            "x {} := y z w",
+        ]
+        .into_iter()
+        .map(|s| (s, reach(s).chain))
+        .collect();
+        assert_eq!(chains, CHAINS);
+        // Of two places equally long or deep, the first is named.
+        let two = reach("a b c;\nd e f;");
+        assert_eq!((two.chain, two.chain_line), (4, 1));
+        let deep = reach("(());\n(());");
+        assert_eq!((deep.depth, deep.depth_line), (2, 1));
+    }
+
+    const CHAINS: [(&str, usize); 15] = [
+        ("a || b, c, d, e", 5),
+        ("a | |b, c| d, e", 9),
+        ("A<fn() -> u8, b, c>", 12),
+        ("A<x => y, z, w", 4),
+        ("A<x>, y, z, w", 5),
+        ("x {} ::a b c", 5),
+        ("x {} #[a] y z w", 3),
+        ("x {} 'l: y z", 5),
+        ("x {} : y z w", 6),
+        ("x {} += y z w", 7),
+        ("#(a) b c", 4),
+        ("a |< b, c, d", 8),
+        ("a =< b, c, d", 8),
+        ("a -< b, c, d", 8),
+        ("x {} := y z w", 7),
+    ];
+
+    #[test]
     fn bracket_depth_counts_and_stops_at_the_bound() {
         assert_eq!(bracket_depth(b""), Ok(0));
         assert_eq!(bracket_depth(b"f(a[1]) { g(); }"), Ok(2));

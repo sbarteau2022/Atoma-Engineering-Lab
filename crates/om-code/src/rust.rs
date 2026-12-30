@@ -540,7 +540,9 @@ fn parse_std(name: &str, body: TokenStream) -> Option<Parsed> {
 
 fn named_format_value(e: &Expr) -> Option<&Expr> {
     match e {
-        Expr::Assign(a) if a.attrs.is_empty() => match &*a.left {
+        // The parser puts an attribute written first on the left side, so
+        // the assignment itself has none.
+        Expr::Assign(a) => match &*a.left {
             Expr::Path(p) if p.qself.is_none() && p.path.get_ident().is_some() => Some(&a.right),
             _ => None,
         },

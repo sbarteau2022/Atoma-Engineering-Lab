@@ -462,14 +462,6 @@ impl IncludeForm {
             IncludeForm::Computed => 0x03,
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            IncludeForm::Quote => "quote",
-            IncludeForm::Angle => "angle",
-            IncludeForm::Computed => "computed",
-        }
-    }
 }
 
 impl Place {

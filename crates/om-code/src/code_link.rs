@@ -205,15 +205,6 @@ impl UnitStanding {
             UnitStanding::Floored => 0x04,
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            UnitStanding::Placed => "placed",
-            UnitStanding::Unplaced => "unplaced",
-            UnitStanding::Refused => "refused",
-            UnitStanding::Floored => "floored",
-        }
-    }
 }
 
 /// One file of the manifest: a `.rs` file that lies in a workspace member,

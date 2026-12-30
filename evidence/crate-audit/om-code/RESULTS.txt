@@ -102,3 +102,74 @@ MARGIN: e5ce33f2 charges 54,000,000 units now (margin 11); the most of a registr
 BYTES: the five recorded trees link to the bytes of e5ce33f2; every registry crate links to the graph it did after the review round;
 index digests as stated above.
 TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226 passed, 1 ignored.
+
+PLANTED FAULTS
+
+397 faults that no test noticed (planted on the hosted runner). Each one still
+in the code was planted again after the tests were written, with cargo-mutants
+on the listed lines only, with om-code/c-family on as that runner has it. The
+slow tests the runner skips were skipped here too.
+
+noticed now   321
+removed        47
+equivalent     17
+left           12
+
+One of those noticed is noticed only in a build without om-code/c-family
+(main.rs code_paths, the count of C paths such a build cannot read, += to *=):
+with the feature on the line is never reached, so a run with the feature on
+will list it again.
+
+Removed, each a condition or function whose absence changes no output:
+  c_family.rs: the element bounds that a file of at most 1 MiB cannot reach;
+    a context reset that was never different; two guards the C grammar or the
+    tree cursor already give (the called name of an include is an identifier;
+    a cursor cannot leave the node it was made from); a guard on parentheses.
+  link.rs: a second depth marker, a placed-directory choice with one value, a
+    condition on the settling depth, the removal of a trailing `self` from an
+    import (the path walk already passes over it), and match arms and guards
+    that could not differ.
+  main.rs, contract.rs, rust.rs: conditions that were always or never true.
+  code_graph.rs, code_link.rs: two name() functions nothing called.
+
+Equivalent:
+  c_family.rs linkage_guard, three comparisons: the extra case is an empty
+    line, or two spans that cannot touch.
+  c_family.rs include, two guards on a length of 2: a shorter literal does
+    not parse.
+  c_family.rs item, the reset of the outer span: the grammar puts nothing
+    inside a template that would read it.
+  code_graph.rs in_file_path, two: checked facts have each parent before its
+    child.
+  contract.rs innermost and issue, port.rs dependencies and within: the case
+    that differs is an empty symbol, or a site that starts where an item ends.
+  contract.rs moved, the guard for an unchanged file: only spares work.
+  contract_command.rs mode: the two answers are only compared with each other
+    (!= to ==), and the other (delete !) is in code not built on unix.
+  link.rs clamp_detail: cutting 4096 bytes to 4096 changes nothing.
+  rust.rs span: a span never starts after it ends.
+
+Left:
+  code_link.rs check_graph_counts (3): needs a graph of more than 16,777,216
+    elements.
+  link.rs, the comparisons of spent with LINK_BUDGET (8): they differ only at
+    exactly the budget, or in how long a refused run goes on. The slow budget
+    test does not notice them either.
+  link.rs binds (1): a module that binds nothing is walked anyway; only the
+    charge and the walk differ.
+
+One defect was found and fixed: the check of a qualified name's length counted
+two bytes of "::" where the name has no prefix (a C-family file, a crate's
+root), so a name of 65,535 or 65,536 bytes was refused. No recorded result
+changes: such a refusal writes nothing.
+
+Two things were found and not changed, because a change would alter a linked
+graph or a contract:
+  The value `self` in a method is read as a path, and the link step proves a
+    RefersTo link from the method to its module.
+  The narrowed view (seams_of and unresolved_through) keeps the files of a
+    crate that hold a symbol of it, so a file of that crate with only macro
+    calls is left out.
+
+Charges against LINK_BUDGET and the digests in the golden tests are pinned
+from a run; the graphs and text were read against their sources.
