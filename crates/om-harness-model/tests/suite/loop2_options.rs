@@ -271,6 +271,26 @@ fn the_stall_limit_option_records_each_attempt_and_closes_a_stalled_run() {
     assert_eq!(choices, vec!["moved", "stalled"]);
     assert_eq!(p.runs[0].outcome.as_deref(), Some("stalled"));
     indexed(&dir, &out);
+    assert!(
+        om_harness_model::arms::measure(&log)
+            .unwrap()
+            .own_stop_failing
+    );
+    // A run the turn limit ended after a failed attempt did not stop on it.
+    let look = json_call("c1", "shell", serde_json::json!({"script": "echo look"}));
+    let peer = Peer::start(&[&attempt(0), &look]);
+    let out = dir.path().join("limit");
+    let flags = [
+        "--verifier",
+        "engineering_verify",
+        "--stall-limit",
+        "3",
+        "--max-turns",
+        "2",
+    ];
+    ok(&om_loop(&peer, &out, &task_file(&dir), &flags));
+    let m = om_harness_model::arms::measure(&read_run(&out).1).unwrap();
+    assert!(!m.passed && !m.own_stop_failing, "{m:?}");
 }
 
 #[cfg(not(feature = "edge"))]

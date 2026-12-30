@@ -89,6 +89,12 @@ fn run_txt_says_what_holds_the_commands_in_the_work_folder() {
         assert!(said.contains(line), "{options:?}: {said}");
         assert!(said.contains(control), "{options:?}: {said}");
     }
+    // A run folder inside the work folder is refused.
+    let inside = ["--work-dir", work.to_str().unwrap()];
+    let out = work.join("run");
+    let o = started(&Peer::start(&[]), &dir, &out, &inside);
+    let why = refused(&o, 1);
+    assert!(why.contains("is inside it or holds it"), "{why}");
 }
 
 /// The credential line names the shell as a reader only in a run that has

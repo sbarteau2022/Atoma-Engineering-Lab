@@ -7,7 +7,10 @@
 use super::common::*;
 use super::{coord_runs, dispatch};
 use om_harness::ir::harness::Digest32;
-use om_harness::ir::harness_loop::{ArgValue, Confinement, ModelRequest, ProcessTool, Sampling};
+use om_harness::ir::harness_loop::{
+    ArgValue, Confinement, ModelRequest, ProcessTool, Sampling, MAX_REPLY_CALLS,
+    MAX_USER_TURN_BYTES,
+};
 use om_harness::ir::work_plan::{Order, Solution, Step, WorkPlan};
 use om_harness::JournalPort;
 use om_harness_model::arms::{cell_args, Arm, Cell};
@@ -19,6 +22,10 @@ use om_harness_model::kit_trial::{parse_receipt, verdict, Totals};
 use om_harness_model::memory::ShardMemory;
 use om_harness_model::meter::{read_model_name, write_model_name, FILE_MODEL_NAME, MAX_NAME};
 use om_harness_model::record_lines::Reach;
+use om_harness_model::steps::decode;
+use om_harness_model::stream::assemble;
+use om_harness_model::task_set::parse_task_set;
+use om_harness_model::turns_file::parse_turns;
 use om_harness_model::wire;
 use om_harness_model::work_core::{End, StepId, WorkCore};
 use std::path::Path;
@@ -295,6 +302,14 @@ fn a_trial_with_an_empty_arm_is_void_and_a_bad_run_line_is_refused() {
     text += "verdict void: 4 baseline and 4 candidate runs left no record that replays\n";
     let why = parse_receipt(&text).unwrap_err();
     assert!(why.contains("do not cover the declared tasks"), "{why}");
+    // A receipt of no task is no receipt.
+    let mut text = head.replace("tasks=1", "tasks=0");
+    for arm in ["baseline", "candidate"] {
+        text += &format!("arm {arm} runs=0 passed=0 tokens=0 changed_calls=0 no_record=0\n");
+    }
+    text += "verdict void: 0 baseline and 0 candidate runs left no record that replays\n";
+    let why = parse_receipt(&text).unwrap_err();
+    assert!(why.contains("invalid task count"), "{why}");
 }
 
 /// `--parallel` is a number from 1 to the bound, or the command is refused.
@@ -440,4 +455,40 @@ fn a_whole_reply_with_null_tool_calls_is_read() {
     ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &[]));
     let said = std::fs::read_to_string(out.join("run.txt")).unwrap();
     assert!(said.contains("outcome: Finished\n"), "{said}");
+}
+
+/// Each of these readers holds its bound and its form to the byte.
+#[test]
+fn the_readers_of_a_run_s_files_hold_their_bounds_exactly() {
+    // A turn of the most bytes a turn holds.
+    let mut turns = format!("om-loop turns v1\nturn 2 {MAX_USER_TURN_BYTES}\n").into_bytes();
+    turns.extend(vec![b'x'; MAX_USER_TURN_BYTES]);
+    turns.push(b'\n');
+    assert_eq!(parse_turns(&turns).unwrap().len(), 1);
+    // A path of a task set holds no control character.
+    let d = "05".repeat(32);
+    let set = format!("om-loop task set v1\ntask t1\nsource dir ws/a\u{1}b {d}\n");
+    let why = parse_task_set(set.as_bytes()).err().unwrap();
+    assert!(why.contains("not a relative path"), "{why}");
+    // A listing names a path once.
+    let mut entry = b"d\x01\0\0\0a".to_vec();
+    entry.extend_from_slice(&[0; 16]);
+    assert!(decode(&entry).is_ok());
+    let why = decode(&[&entry[..], &entry].concat()).err().unwrap();
+    assert!(why.contains("cannot stand there"), "{why}");
+    // A streamed reply holds no more calls than the loop takes.
+    for (calls, taken) in [(MAX_REPLY_CALLS, true), (MAX_REPLY_CALLS + 1, false)] {
+        let calls: Vec<String> = (0..calls)
+            .map(|i| format!(r#"{{"index":{i},"id":"c{i}","type":"function","function":{{"name":"f","arguments":"{{}}"}}}}"#))
+            .collect();
+        let chunk = format!(
+            r#"{{"choices":[{{"index":0,"delta":{{"tool_calls":[{}]}},"finish_reason":"tool_calls"}}]}}"#,
+            calls.join(",")
+        );
+        let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+        match assemble(body.as_bytes()) {
+            Ok(_) => assert!(taken),
+            Err(e) => assert!(!taken && e.to_string().contains("more calls"), "{e}"),
+        }
+    }
 }

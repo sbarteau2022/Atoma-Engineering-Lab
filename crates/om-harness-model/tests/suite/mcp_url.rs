@@ -109,6 +109,14 @@ fn the_url_options_refuse_what_belongs_to_a_process() {
             "--mcp-url and --mcp-server",
         ),
         (
+            vec!["--mcp-url", url, "--mcp-server", &program],
+            "--mcp-url and --mcp-server",
+        ),
+        (
+            vec!["--mcp-url", url, "--mcp-server-sha256", &sha],
+            "--mcp-url and --mcp-server",
+        ),
+        (
             vec!["--mcp-url", url, "--mcp-arg", "x", "--mcp-tool", "echo"],
             "--mcp-arg is of an MCP server's process",
         ),

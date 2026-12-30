@@ -590,6 +590,7 @@ fn a_choice_minted_under_another_policy_or_mode_is_refused() {
     let t: Vec<_> = (0..20).map(|i| turn(100 + 120 * i, 20, 0)).collect();
     let four: Vec<_> = t.iter().flat_map(|t| [*t; 4]).collect();
     let keeps = measured(past(4, &t), 3000, &four);
+    let mut earlier: Option<Decision> = None;
     for (name, runs, honest_moves) in [("moves", growing(4), true), ("keeps", keeps, false)] {
         let peer = Peer::start(&["finish-call"]);
         let out = dir.path().join(name);
@@ -620,6 +621,14 @@ fn a_choice_minted_under_another_policy_or_mode_is_refused() {
         let same: Vec<_> = same.iter().collect();
         let check = verify_acting(&out, &plan, &same).unwrap();
         assert_eq!(check.moved, usize::from(honest_moves));
+
+        // The other run's decision, under the acting policy, is not the one
+        // these past runs give.
+        if let Some(other) = earlier.replace(honest) {
+            let forged = minted(&out, &log, acting, &other);
+            let e = refusal(&out, &plan, &forged);
+            assert!(e.contains("not the one its past runs give"), "{name}: {e}");
+        }
 
         // All weights zero: every option costs nothing, so the first wins.
         let zero = Policy::new(

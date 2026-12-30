@@ -5,6 +5,7 @@
 
 use super::common::*;
 use om_harness::agent::LoopOption;
+use om_harness::ir::harness_loop::LoopOutcome;
 use om_harness::sha256;
 use om_harness_model::past_runs::{
     past_run, PastRun, PastRuns, PastTurn, ResetCost, Rule, MAX_PAST_RUNS_BYTES,
@@ -228,7 +229,9 @@ fn the_directory_with_more_files_named_both_ways_is_the_run_s_own() {
     let replies = [
         say(
             0,
-            "true /w/s/k/c.rs k/c.rs /w/s/k/b.rs k/b.rs /w/s/k/c.rs s/k/c.rs",
+            // A name of no listed extension is not a file's: these two
+            // would be a second directory, and then there is none.
+            "true /w/s/k/c.rs k/c.rs /w/s/k/b.rs k/b.rs /w/s/k/c.rs s/k/c.rs /v/o/k/x.zz k/x.zz",
         ),
         say(1, "yes abcdefg | head -c 600 # /w/s/k/a.rs"),
         say(2, "true k/a.rs"),
@@ -287,7 +290,7 @@ fn a_paper_check_counts_the_runs_its_choice_made_dearer() {
     all.runs
         .extend(runs(Rule::Paper, 10, 2, None, &[100, 130, 160, 190, 220]).runs);
     // A run of one call costs the same either way, and is not dearer.
-    all.runs.extend(runs(Rule::Paper, 20, 2, None, &[100]).runs);
+    all.runs.extend(runs(Rule::Paper, 20, 3, None, &[100]).runs);
     fs::write(&file, all.encode()).unwrap();
     let said = check(&file, "500");
     assert!(said.contains(" dearer_runs=2 "), "{said}");
@@ -330,4 +333,21 @@ fn past_runs_takes_a_cached_price_of_at_most_the_whole_price() {
             "{price}: {said}"
         );
     }
+}
+
+/// A run that ended before the model answered once spent nothing: it is not
+/// a past run.
+#[test]
+fn a_run_with_no_reply_is_not_taken() {
+    // The run's wall ends before the first answer comes.
+    let peer = Peer::start(&["slow\t4000"]);
+    let dir = TempDir::new("past-silent");
+    let out = dir.path().join("run");
+    om_loop_unlimited(&peer, &out, &task_file(&dir), &["--wall-seconds", "1"]);
+    let closed = read_run(&out).1.closed();
+    assert!(
+        !matches!(closed, None | Some(LoopOutcome::ModelFailed(_))),
+        "{closed:?}"
+    );
+    assert!(past_run(&out, None, Rule::Measured).unwrap().is_none());
 }

@@ -226,8 +226,24 @@ fn a_check_is_an_invariant_or_an_answer_only_with_work_between() {
     use super::common::*;
     let dir = TempDir::new("enrol-between");
     let cargo = "printf '#!/bin/sh\\ntest -f ok || { echo \"test result: FAILED\"; exit 1; }\\n' > cargo; chmod +x cargo";
-    let (x, y) = ("./cargo test -p x", "cd . && ./cargo test -p y");
-    let scripts = [cargo, x, x, "touch ok", x, "touch more", x, y, x, y];
+    // `x` is piped: its status is the check's only under the shell's
+    // `pipefail`. The last script holds `y`'s words only as part of others.
+    let (x, y) = ("./cargo test -p x | cat", "cd . && ./cargo test -p y");
+    let last = "./cargo test -p yz";
+    let scripts = [
+        cargo,
+        x,
+        x,
+        "touch ok",
+        x,
+        "touch more",
+        x,
+        y,
+        x,
+        y,
+        "touch z",
+        last,
+    ];
     let mut lines: Vec<String> = (scripts.iter().enumerate())
         .map(|(i, script)| super::report::shell(&format!("c{i}"), script))
         .collect();

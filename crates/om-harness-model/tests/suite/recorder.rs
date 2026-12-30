@@ -205,6 +205,8 @@ fn a_run_that_ends_in_an_error_leaves_its_transcript_its_faults_and_its_partial_
     assert!(run_txt.contains("\nerror: harness.store:"), "{run_txt}");
     assert!(run_txt.contains("\nhttp_exchanges: 2\n"), "{run_txt}");
     assert!(run_txt.contains("\nfaults: 1\n"), "{run_txt}");
+    // This run names no judge, so none is said to be left unasked.
+    assert!(!run_txt.contains("judges:"), "{run_txt}");
     assert!(
         run_txt.contains("fault: turn=1 site=ModelCall { attempt: 1 } text=")
             && run_txt.contains("503"),
@@ -370,6 +372,10 @@ fn a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal() {
         ),
         "{run_txt}"
     );
+    // The loop stopped it, but no attempt failed: not a stop on its own
+    // failing work.
+    let m = om_harness_model::arms::measure(&read_run(&out).1).unwrap();
+    assert!(!m.passed && !m.own_stop_failing, "{m:?}");
 }
 
 /// `--shell-seconds` (2026-12-21, for agent sessions that build and test in a

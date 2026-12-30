@@ -4353,10 +4353,10 @@ mod tests {
     #[test]
     fn a_cause_is_one_line_of_at_most_512_bytes() {
         assert_eq!(cause_line(" a\nb\tc "), "a b c");
-        let long = "é".repeat(400);
+        let long = format!("a{}", "é".repeat(400));
         let c = cause_line(&long);
         assert!(c.len() <= MAX_CAUSE_BYTES && c.len() >= MAX_CAUSE_BYTES - 1);
-        assert!(c.chars().all(|x| x == 'é'));
+        assert!(c.chars().skip(1).all(|x| x == 'é'));
     }
 
     #[test]

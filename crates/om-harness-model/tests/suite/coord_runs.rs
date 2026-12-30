@@ -911,6 +911,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     let c0 = row("C0-off");
     assert_eq!((c0[3].as_str(), c0[4].as_str()), ("1", "0"), "{text}");
     assert_eq!(&c0[8..], ["0", "0", "1", "0"], "{text}");
+    // One task with a record: the tokens per task are its tokens.
+    assert_eq!(c0[7], c0[5], "{text}");
     assert!(
         row("C0-on")[3..].join(" ").starts_with("not run:"),
         "{text}"
