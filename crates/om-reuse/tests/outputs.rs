@@ -258,18 +258,6 @@ fn mem4_sched_of_two_sessions() {
         args.extend_from_slice(strides);
         pinned(&run(&args), sha, &[]);
     }
-    // Three held sessions in turn in 2 GB: the pools are too small for them,
-    // so pages and states go to the folder.
-    let three = d.file("three.txt", &slice(&corpus_c1(), &["s02", "s20", "s23"]));
-    let mut args = vec!["mem4-sched", "--corpus", &three, "--budget-gb", "2"];
-    args.extend(["--disk", "--from-stride", "16"]);
-    let written =
-        "  a state every 16 pages, room for all: 584 pages and 37 states written, 1206730752 bytes: resumed 320640";
-    pinned(
-        &run(&args),
-        "ba86a26d9f9c9c2adf7eeb751ad0417a6121a24908856a5d554360f1ada38d81",
-        &[written],
-    );
 }
 
 #[test]

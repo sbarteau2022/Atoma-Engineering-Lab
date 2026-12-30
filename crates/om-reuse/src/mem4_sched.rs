@@ -306,6 +306,11 @@ fn same_bytes(
     }
 }
 
+/// What that many pages and states take, raw.
+fn written_bytes([pages, states]: [u64; 2]) -> u64 {
+    pages * PAGE_BYTES + states * STATE_BYTES
+}
+
 /// The folders tried: a fifth, a tenth and a twentieth of `all` bytes, the
 /// files raw, the pages coded 1.395 to 1, or the states coded 1.13 to 1 too.
 fn folders(all: u64) -> impl Iterator<Item = (u64, &'static str, Disk)> {
@@ -345,7 +350,7 @@ fn on_disk(
         state: STATE_BYTES,
     };
     let (s, [pages, states]) = run(&arm, Some(raw), groups)?;
-    let all = pages * PAGE_BYTES + states * STATE_BYTES;
+    let all = written_bytes([pages, states]);
     println!(
         "  a state every {each} pages, room for all: {pages} pages and {states} states written, {all} bytes: resumed {}",
         resumed(prompt, &s)
@@ -604,5 +609,31 @@ mod tests {
         assert_eq!(tried[0], (5, "raw", 200, 786_432, 20_201_472));
         assert_eq!(tried[4], (10, "pages coded", 100, 563_750, 20_201_472));
         assert_eq!(tried[8], (20, "both coded", 50, 563_750, 17_877_408));
+    }
+
+    /// Six prompts of eight pages each in a pool of twenty: pages and states
+    /// are given up, and go to the folder.
+    #[test]
+    fn what_the_pools_give_up_is_written() {
+        let sessions: Vec<Session> = (0..6u32)
+            .map(|k| session(&[(k * 1_000..k * 1_000 + 500).collect()]))
+            .collect();
+        let each: Vec<[&Session; 1]> = sessions.iter().map(|s| [s]).collect();
+        let groups: Vec<&[&Session]> = each.iter().map(|g| &g[..]).collect();
+        let a = Arm {
+            rule: Rule::default(),
+            stride: 1,
+            snapshots: 12,
+            pages: 20,
+            budget: None,
+        };
+        let room = Disk {
+            budget: u64::MAX / 4,
+            page: PAGE_BYTES,
+            state: STATE_BYTES,
+        };
+        let (_, written) = run(&a, Some(room), &groups).unwrap();
+        assert_eq!(written, [18, 12]);
+        assert_eq!(written_bytes([2, 3]), 2 * 786_432 + 3 * 20_201_472);
     }
 }
