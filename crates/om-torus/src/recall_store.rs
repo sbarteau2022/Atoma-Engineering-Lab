@@ -558,6 +558,11 @@ impl Store {
         })
     }
 
+    /// The stream position `pos` belongs to, as the leave-one-stream-out read counts them; `None` past the end.
+    pub fn stream_of(&self, pos: u32) -> Option<u32> {
+        self.stream.get(pos as usize).copied()
+    }
+
     /// The name of the stream position `pos` belongs to, in a named store
     /// (packet CIRC-3). `None` in an unnamed store or past the end.
     pub fn name_of(&self, pos: u32) -> Option<[u8; 32]> {

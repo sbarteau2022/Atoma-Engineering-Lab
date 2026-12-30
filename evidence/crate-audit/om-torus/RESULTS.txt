@@ -26,7 +26,7 @@ PLANTED FAULTS, the whole crate (GitHub): 2,144 tried, 261 not noticed. Each of 
     19  left on purpose: ends that only absurd inputs reach (Phase::add above about 1e16, the sixth shift of the ledger's guard, a
         width of 2^32), and the two cases below.
 The whole set was run again on GitHub (run 52699330547): 2,074 tried, 47 not noticed. 44 are the last two groups; the other three were in
-Store::stream_of, which nothing calls, removed since.
+Store::stream_of, which om-drive calls and om-drive's tests notice; a test here notices them since.
 
 SEEN, NOT CHANGED, because served values would move:
     Phase::add leaves the phase outside [0, 2 pi) for a step of about 1e16 or more: one subtraction of the turn is not enough there.

@@ -474,3 +474,13 @@ fn what_stands_behind_an_offer_is_the_longest_matches_and_their_votes() {
     assert_eq!(behind(&[5, 1, 2, 3], None), Some((3, 4, 2)));
     assert_eq!(behind(&[5, 5, 5], None), None);
 }
+
+#[test]
+fn each_position_knows_its_stream() {
+    let s = Store::build(CARD_PARAMS, &[vec![7; 2], vec![8; 3], vec![9; 1]]).unwrap();
+    let of: Vec<_> = (0..7).map(|pos| s.stream_of(pos)).collect();
+    assert_eq!(
+        of,
+        [Some(0), Some(0), Some(1), Some(1), Some(1), Some(2), None]
+    );
+}
