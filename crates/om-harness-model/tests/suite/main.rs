@@ -14,6 +14,7 @@
 mod common;
 mod context;
 
+mod acp_answers;
 mod acp_edge;
 mod aggregate;
 mod app_edge;
@@ -29,6 +30,7 @@ mod ctx2_options;
 mod ctx3_slices;
 mod dispatch;
 mod enrol;
+mod gate_bounds;
 mod gate_runs;
 mod govern;
 mod govern_handback;
@@ -68,6 +70,7 @@ mod tree_turn;
 mod turn_options;
 mod typed_schema;
 mod wire_form;
+mod work_bounds;
 mod work_plans;
 mod work_recall;
 mod work_run;

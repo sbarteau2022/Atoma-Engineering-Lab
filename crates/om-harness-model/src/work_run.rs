@@ -1035,7 +1035,6 @@ impl Call<'_> {
             },
             why,
             output,
-            exit: Some(exit),
             ..Did::passed()
         }
     }

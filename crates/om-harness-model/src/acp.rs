@@ -1844,10 +1844,7 @@ pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
                     }
                 }
                 (n, false) if CONTROL_FILES.contains(&n) => take_file(root, &path, &mut found),
-                (_, true)
-                    if !meta.file_type().is_symlink()
-                        && !matches!(name.as_str(), "target" | "node_modules") =>
-                {
+                (_, true) if !matches!(name.as_str(), "target" | "node_modules") => {
                     if depth < CONTROL_WALK_DEPTH {
                         stack.push((path, depth + 1));
                     } else {

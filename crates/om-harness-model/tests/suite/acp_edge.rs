@@ -40,12 +40,12 @@ fn named_or_kept(said: &str, project: &Path, shown: &str, disk: &str) {
     }
 }
 
-fn call(id: &str, tool: &str, args: Value) -> String {
+pub(super) fn call(id: &str, tool: &str, args: Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
 /// An editor: writes requests, collects every line the agent writes.
-struct Editor {
+pub(super) struct Editor {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<Value>,
@@ -53,7 +53,7 @@ struct Editor {
 }
 
 impl Editor {
-    fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+    pub(super) fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
         Editor::spawn(
             names_no_proxy(&mut Command::new(recorder_path())),
             peer,
@@ -68,7 +68,12 @@ impl Editor {
         Editor::spawn(names_no_proxy(&mut command), peer, sessions, &[])
     }
 
-    fn spawn(command: &mut Command, peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+    pub(super) fn spawn(
+        command: &mut Command,
+        peer: &Peer,
+        sessions: &Path,
+        extra: &[&str],
+    ) -> Editor {
         let mut child = command
             .arg("acp")
             .arg("--sessions")
@@ -102,13 +107,13 @@ impl Editor {
         }
     }
 
-    fn send(&mut self, v: Value) {
+    pub(super) fn send(&mut self, v: Value) {
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{v}").unwrap();
         stdin.flush().unwrap();
     }
 
-    fn next(&mut self) -> Value {
+    pub(super) fn next(&mut self) -> Value {
         let v = self
             .lines
             .recv_timeout(Duration::from_secs(60))
@@ -119,7 +124,7 @@ impl Editor {
 
     /// Reads until the answer to request `id`; returns it and the
     /// notifications before it. Answers a permission request with `choice`.
-    fn until(&mut self, id: i64, choice: Option<&str>) -> (Value, Vec<Value>) {
+    pub(super) fn until(&mut self, id: i64, choice: Option<&str>) -> (Value, Vec<Value>) {
         let mut notes = Vec::new();
         loop {
             let v = self.next();
@@ -140,14 +145,14 @@ impl Editor {
         }
     }
 
-    fn close(mut self) {
+    pub(super) fn close(mut self) {
         drop(self.stdin.take());
         let status = self.child.wait().unwrap();
         assert!(status.success(), "om-loop acp exited {status}");
     }
 }
 
-fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
+pub(super) fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
     notes
         .iter()
         .filter(|n| {
@@ -157,7 +162,7 @@ fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-fn open_session(editor: &mut Editor, cwd: &Path) -> String {
+pub(super) fn open_session(editor: &mut Editor, cwd: &Path) -> String {
     editor.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
         "protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true},
         "clientInfo":{"name":"test-editor","version":"0"}}}));
@@ -173,7 +178,7 @@ fn open_session(editor: &mut Editor, cwd: &Path) -> String {
     new["result"]["sessionId"].as_str().unwrap().to_string()
 }
 
-fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
+pub(super) fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
     editor.send(
         json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
         "sessionId": session, "prompt": [{"type":"text","text": text}]}}),
@@ -934,7 +939,7 @@ fn asks(notes: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn set_mode(editor: &mut Editor, id: i64, session: &str, mode: &str) {
+pub(super) fn set_mode(editor: &mut Editor, id: i64, session: &str, mode: &str) {
     editor.send(json!({"jsonrpc":"2.0","id":id,"method":"session/set_mode","params":{"sessionId": session, "modeId": mode}}));
     let (answer, _) = editor.until(id, None);
     assert!(answer["result"].is_object(), "{answer}");
@@ -1153,7 +1158,7 @@ fn a_walk_past_its_depth_says_so() {
 
 // ---- Second read (same file, "Second read, at b2f6ad24").
 
-fn said_of(notes: &[Value]) -> String {
+pub(super) fn said_of(notes: &[Value]) -> String {
     updates(notes, "agent_message_chunk")
         .iter()
         .map(|u| u["content"]["text"].as_str().unwrap().to_string())
