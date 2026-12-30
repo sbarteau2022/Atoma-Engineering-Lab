@@ -476,6 +476,30 @@ fn corpus_of_four_sessions() {
         "95470d87410edbbc6886949bc5d49726dc15f9d9d3512c5c0e78eb598e35db98",
         &[],
     );
+
+    // A session of c3 as well: c1's record holds no tool times, c3's does.
+    let c3 = l.d.0.join("c3");
+    std::fs::create_dir_all(&c3).unwrap();
+    let tar = Command::new("tar")
+        .arg("-C")
+        .arg(&c3)
+        .arg("-xJf")
+        .arg(evidence("corpus-c3/sessions.tar.xz"))
+        .arg("sessions/s006")
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    let split = evidence("corpus-c3/split.txt");
+    let dir = l.d.path("c3/sessions/s006");
+    let mut args = vec!["corpus"];
+    args.extend(l.args[2..4].iter().map(String::as_str));
+    args.extend(["--split", &split, "--out", &out, &dir]);
+    run(&args);
+    pinned(
+        &text_of(&out),
+        "3507b7cb614b1ccd74b19aa076b62d279f8f376925b825ba351979166f4304bd",
+        &[],
+    );
 }
 
 #[test]
