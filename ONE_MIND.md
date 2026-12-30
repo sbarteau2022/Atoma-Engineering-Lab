@@ -5098,6 +5098,8 @@ Status: **FROZEN 2026-12-21**, revision 3, at the commit that introduced this li
 **Raw files and rerun.** `evidence/mem/mem1/precondition.txt`, written at the commit after the freeze by: `cargo run --release -p om-reuse -- mem1 --corpus <(gunzip -c evidence/mem/corpus-c1/corpus.txt.gz) --split all --arms H0,S0,R1,V1,ORACLE,INF --capacity 131072 --mean-gap-ms 15000 --slots 4 --prefill-us 1040 --decode-us 20000 --seeds-from-commit <freeze commit> --power > evidence/mem/mem1/precondition.txt`. The simulator's own tests (`cargo test -p om-reuse`: INF is the floor and `over` is equal for every arm on a synthetic corpus, a large cache makes every arm INF, a run is deterministic, FCFS never runs more than the slots, the seed rule) pass before the freeze (reader F9).
 <!-- PREREG:PR-MEM-1:END -->
 
+*Note, 2026-12-30 (§3.3.2, `om-reuse`).* Corpus c1 no longer rebuilds byte for byte from its recorded sessions: `om-server`'s chat reader, which the block above names, reads chat bodies otherwise since the freeze. The committed `corpus.txt.gz` is what every analysis read and reads; no line of the block changes.
+
 <!-- PREREG:PR-MEM-2:BEGIN -->
 ### PR-MEM-2 — Does geometry add anything beyond the typed DAG?
 
