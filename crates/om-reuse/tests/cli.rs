@@ -206,21 +206,21 @@ fn a_corpus_with_nothing_to_measure_is_refused_without_a_panic() {
 fn piece_times_that_say_nothing_are_refused() {
     let d = Dir::new("pieces");
     let c = d.file("c.txt", &corpus());
-    for (tokens, ms) in [
-        ("0", "64:6061,256:4323"),
-        ("4028", "64:6061,64:4323"),
-        ("4028", "64:-6061,256:-4323"),
-        ("4028", "64:100,256:5000"),
-        ("4028", "64:NaN,256:4323"),
-        ("4028", "64:6061"),
-        ("4028", "0:6061,256:4323"),
-        ("4028", "64:0,256:0"),
+    for (tokens, ms, why) in [
+        ("0", "64:6061,256:4323", "--tokens is a count"),
+        ("4028", "64:6061,64:4323", "pieces"),
+        ("4028", "64:-6061,256:-4323", "pieces"),
+        ("4028", "64:100,256:5000", "pieces"),
+        ("4028", "64:NaN,256:4323", "pieces"),
+        ("4028", "64:6061", "--ms is L:MS"),
+        ("4028", "0:6061,256:4323", "pieces"),
+        ("4028", "64:0,256:0", "pieces"),
         // A line of no negative part through a time below nothing.
-        ("4028", "64:3001,256:3000,4096:-1"),
+        ("4028", "64:3001,256:3000,4096:-1", "pieces"),
     ] {
         refused(
             &["pieces", "--corpus", &c, "--tokens", tokens, "--ms", ms],
-            "pieces",
+            why,
         );
     }
 }
