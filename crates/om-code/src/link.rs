@@ -69,7 +69,10 @@
 //! through itself: a lookup that reaches a declaration being resolved skips
 //! it (so `use serde;` finds the crate, and a cycle of re-exports finds
 //! nothing and is unresolved), and a result computed across such a skip is
-//! not kept for reuse. A name missing in a module that holds an item-level
+//! not kept for reuse. What a skip hides depends on where a walk entered the
+//! cycle, so there the order of the `mod` declarations can decide between a
+//! proven link and an unresolved one (a `use` that names its own scope,
+//! beside a glob that supplies the name, reached first from outside). A name missing in a module that holds an item-level
 //! macro call is [`Reason::MacroInScope`], and a name bound in a scope
 //! reached by a glob but unresolved there keeps that reason. At the end, the
 //! candidates are narrowed to the namespace the place asks for (types for a
@@ -458,9 +461,18 @@ const DEEP: usize = usize::MAX - 1;
 /// not pay for: each placement of a unit after its first (a file that
 /// `#[path]` declares N times, with M lines, is N times M), qualified names
 /// past their first [`ITEM_COST`] bytes, every candidate kept past the first
-/// (N definitions of one name and M calls of it) and every step of a lookup.
-/// A unit is about a byte held, and a step is [`STEP_COST`]. A bound on the
-/// input holds none of these.
+/// (N definitions of one name and M calls of it), each time it is made or
+/// copied from a memo, and every step of a lookup, down to each target of a
+/// glob. A unit is about a byte held, and a step is [`STEP_COST`]. A bound on
+/// the input holds none of these.
+///
+/// The loops of the step and what pays for each: placing a unit again, its
+/// references, symbols, matches, macro calls and ABI names (at the top of
+/// `place`); the lookups, [`STEP_COST`] for each import, scope, glob, glob
+/// target and candidate, and [`cost_of`] for candidates made or copied; the
+/// includes and ABI sites, their candidates; the crates, their preludes. The
+/// loops left are linear in symbols, references and links already charged or
+/// read from the input, or bounded by [`MAX_DEPTH`] (parents, cuts).
 pub const LINK_BUDGET: usize = 600_000_000;
 
 /// The charge of one symbol, reference or crate made, before its bytes.
@@ -488,6 +500,8 @@ struct Linker<'a> {
     syms: Vec<GSym>,
     placements: Vec<Placement>,
     crates: Vec<CrateInfo>,
+    /// The root module of each package's library.
+    libs: HashMap<String, usize>,
     children: HashMap<(usize, Vec<u8>), Vec<usize>>,
     exported_macros: HashMap<(usize, Vec<u8>), Vec<usize>>,
     imports: Vec<Import>,
@@ -750,7 +764,9 @@ impl<'a> Linker<'a> {
                 self.charge(2 * ITEM_COST + bytes);
             }
             let arms: usize = facts.matches.iter().map(|m| m.arms.len()).sum();
-            self.charge(ITEM_COST * (1 + arms + facts.abi.len()));
+            // The matches and the macro calls are walked once a placement.
+            let walked = facts.matches.len() + facts.holes.len();
+            self.charge(ITEM_COST * (1 + arms + facts.abi.len()) + STEP_COST * walked);
             self.within_budget(&u.path)?;
         }
         let root = self.crates[krate].root.clone();
@@ -984,6 +1000,7 @@ impl<'a> Linker<'a> {
             ImpState::Done(r, height) if self.depth + height <= MAX_DEPTH => {
                 let (r, height) = (r.clone(), *height);
                 self.reached(height);
+                self.copied(&r);
                 return r;
             }
             ImpState::Visiting => return Res::Fail(Reason::ImportCycle),
@@ -1075,6 +1092,19 @@ impl<'a> Linker<'a> {
             .all(|&c| c >= DEEP || matches!(self.imp_state[c], ImpState::Visiting))
     }
 
+    /// A remembered answer is copied out each time it is met.
+    fn copied(&mut self, r: &Res) {
+        if let Res::Syms(c) = r {
+            self.charge(cost_of(c));
+        }
+    }
+
+    fn copied_member(&mut self, m: &Member) {
+        if let Some(r) = &m.0 {
+            self.copied(r);
+        }
+    }
+
     /// Keeps the cuts made since `mark`, once each, less `own`.
     fn keep_cuts(&mut self, mark: usize, own: Option<usize>) {
         let mut tail: Vec<usize> = self.cuts[mark..]
@@ -1116,6 +1146,7 @@ impl<'a> Linker<'a> {
         if let Some((r, height)) = self.member_memo.get(&key).filter(|x| x.1 <= room) {
             let (r, height) = (r.clone(), *height);
             self.reached(height);
+            self.copied_member(&r);
             return r;
         }
         let open = self.open_members.get(&asked);
@@ -1123,6 +1154,7 @@ impl<'a> Linker<'a> {
             let (r, height) = (r.clone(), *height);
             self.cuts.extend_from_slice(cuts);
             self.reached(height);
+            self.copied_member(&r);
             return r;
         }
         if self.depth >= MAX_DEPTH || self.spent > LINK_BUDGET {
@@ -1219,6 +1251,12 @@ impl<'a> Linker<'a> {
                 Res::Fail(r) => glob_fail = glob_fail.or(Some(r)),
                 Res::Syms(targets) => {
                     for t in targets {
+                        // One name may be many modules, and one glob of it
+                        // many targets.
+                        self.charge(STEP_COST);
+                        if self.spent > LINK_BUDGET {
+                            break;
+                        }
                         match self.syms[t.sym].kind {
                             // A module with no globs that does not
                             // bind the name has nothing to say.
@@ -1280,19 +1318,13 @@ impl<'a> Linker<'a> {
         }
         match self.crates[krate].prelude.get(n)? {
             Extern::Outside => Some(Res::External),
-            Extern::Member(pkg) => {
-                let found = self
-                    .crates
-                    .iter()
-                    .find(|c| c.kind == TargetKind::Lib && c.package == *pkg);
-                Some(match found {
-                    Some(c) => Res::Syms(vec![Cand {
-                        sym: c.root_module,
-                        via: Vec::new(),
-                    }]),
-                    None => Res::Fail(Reason::NoSuchName),
-                })
-            }
+            Extern::Member(pkg) => Some(match self.libs.get(pkg) {
+                Some(&root) => Res::Syms(vec![Cand {
+                    sym: root,
+                    via: Vec::new(),
+                }]),
+                None => Res::Fail(Reason::NoSuchName),
+            }),
         }
     }
 
@@ -1623,6 +1655,7 @@ pub fn link(
         syms: Vec::new(),
         placements: Vec::new(),
         crates: Vec::new(),
+        libs: HashMap::new(),
         children: HashMap::new(),
         exported_macros: HashMap::new(),
         imports: Vec::new(),
@@ -1701,6 +1734,9 @@ pub fn link(
         let prelude = ws.extern_prelude(pkg, t.kind);
         lk.charge(ITEM_COST + root.len() + prelude.len() * ITEM_COST);
         lk.within_budget(&t.root)?;
+        if t.kind == TargetKind::Lib {
+            lk.libs.entry(pkg.name.clone()).or_insert(module);
+        }
         lk.crates.push(CrateInfo {
             root: root.clone(),
             package: pkg.name.clone(),

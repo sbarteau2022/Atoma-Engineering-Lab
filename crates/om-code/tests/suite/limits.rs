@@ -533,6 +533,34 @@ fn what_is_made_from_two_small_numbers_is_refused_by_the_budget() {
                 "S::f();".repeat(8000)
             )),
         ),
+        (
+            "one glob of a name that is many modules",
+            lib(format!(
+                "fn g() {{ {} }}\n{}use a::*;\nmod h {{ {} }}\n",
+                (0..20_000).map(|i| format!("q{i}();")).collect::<String>(),
+                "mod a {}\n".repeat(20_000),
+                (0..20_000)
+                    .map(|i| format!("pub fn q{i}() {{}}\n"))
+                    .collect::<String>()
+            )),
+        ),
+        (
+            "macro calls of a file placed many times",
+            many_of_one_file(20_000, "m!();\n".repeat(100_000)),
+        ),
+        (
+            "many candidates copied from a memo again and again",
+            lib(format!(
+                "mod x {{ {} }}\n{}mod s {{ {} }}\nfn g() {{ s::f(); }}\n",
+                "pub fn f() {}\n".repeat(3000),
+                (0..3000)
+                    .map(|i| format!("pub mod m{i} {{ pub use super::x::*; }}\n"))
+                    .collect::<String>(),
+                (0..3000)
+                    .map(|i| format!("pub use super::m{i}::*;\n"))
+                    .collect::<String>()
+            )),
+        ),
     ] {
         let e = link_within(120, files).expect_err("refused");
         assert!(e.contains("budget is spent"), "{shape}: {e}");
