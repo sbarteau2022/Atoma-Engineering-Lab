@@ -763,6 +763,7 @@ mod tests {
             ("ids 5 6", "idx 5 6", 6),
             ("spans 0:0:2", "spans 0:0", 7),
             ("call f {}\nreq 0 1 0 2 1", "call f {}\nrex 0 1 0 2 1", 9),
+            ("req 0 1 0 0 2", "req 0 1 0 0 2 9", 5),
             ("ids 7", "ids 7 8", 10),
             ("spans 0:0:3", "spans 0:0:x", 11),
         ] {

@@ -512,4 +512,12 @@ mod tests {
         assert_eq!(read("g.nodes"), "a\nb\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn most_positives_are_more_than_half() {
+        assert!(!most_are_over((10, 5)));
+        assert!(most_are_over((10, 6)));
+        assert!(most_are_over((3, 2)));
+        assert!(!most_are_over((0, 0)));
+    }
 }

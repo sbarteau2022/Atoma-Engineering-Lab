@@ -54,7 +54,7 @@ fn boot(v: &[f64], resamples: usize, seed: u64, stat: fn(&[f64]) -> f64) -> (f64
         .collect();
     of.sort_by(f64::total_cmp);
     let lo = of[resamples * 25 / 1000];
-    let hi = of[(resamples * 975 / 1000).min(resamples - 1)];
+    let hi = of[resamples * 975 / 1000];
     (stat(v), lo, hi)
 }
 
