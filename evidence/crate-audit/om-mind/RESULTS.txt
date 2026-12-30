@@ -36,3 +36,6 @@ before this change it did not. A1 to A4 were not measured again.
 
 Apple M1 (GitHub, 02c4bc9f, run 52593878653): 44 tests pass with `surreal`, 2 are ignored (cost measurements). That is the
 code before the tests A5 names were added; those pass on Linux, 60 with `surreal` and 17 without.
+
+CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").

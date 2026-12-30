@@ -46,3 +46,6 @@ Could be seen only by an argument whose result stands on, or within about 1e-4 o
 
 Apple M1 (GitHub, 02c4bc9f, run 52593878653): the whole suite, 14 tests, passes.
 NOT DONE: nothing was run on Metal or CUDA. The C++ and Metal ports of these functions were not changed and not compared again.
+
+CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").

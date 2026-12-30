@@ -46,3 +46,6 @@ PLANTED FAULTS LEFT (13 of 309; each gives the same answers as the code it repla
 LIMITS, stated: one word of megabytes takes as long as before.
 Apple M1 (GitHub, 02c4bc9f, run 52593878653): 73 tests pass, 11 are ignored (they need a model's files or measure time).
 NOT DONE: nothing was run on Metal or CUDA.
+
+CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").
