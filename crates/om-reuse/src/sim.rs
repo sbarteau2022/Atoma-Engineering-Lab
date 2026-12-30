@@ -977,6 +977,9 @@ mod tests {
         assert!(go(&[(2.0, 500), (2.0, 501)]));
         assert!(v(&[(2.0, 499), (2.0, 500)]).contains("median 499 bp"));
         assert!(nogo(&[(2.0, 499), (2.0, 500)]));
+        // Five seeds: the third of the five in order.
+        let five = [600, 800, 650, 750, 700].map(|g| (2.0, g));
+        assert!(v(&five).contains("median 700 bp"));
     }
 
     /// One session, one slot: 192 ids and 20 of reply take 599 ms, the tool

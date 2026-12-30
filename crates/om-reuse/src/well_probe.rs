@@ -456,6 +456,8 @@ mod tests {
         let column: Vec<Point> = (0..13).map(|i| [0., f64::from(i) * 0.25, 1.5]).collect();
         let split = Cell::make(&column, (0..13).collect(), 0);
         assert_eq!(split.children.len(), 4);
+        let two = Cell::make(&column, (0..13).collect(), 1);
+        assert_eq!(two.children.len(), 2);
         let same = vec![[0., 0., 1.]; 13];
         let last = Cell::make(&same, (0..13).collect(), -32);
         assert_eq!(last.children.len(), 1);
