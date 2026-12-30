@@ -45,3 +45,31 @@ Seen in the sweep and not a fault of the answers: a damaged file can also make `
 MEM-5, found after the report above: the memory folder was made under the umask (0755 here). `open` now takes it through
 `om_private::keep`, as om-mind does: for this account only, and refused where a folder above it is writable by others. A symbolic link to the folder is
 followed first.
+
+## The ledger (2026-12-29): MEM-1 closed by a change of the folder's format
+
+The owner decided it. `om-memory.ledger` holds the count of entries and the sum of their content digests modulo 2^256, with
+magic, version and a SHA-256 of its own bytes (92 bytes, mode 0600). `SCHEMA_VERSION` is 2. `open` and `verify` read every
+entry back and refuse a shard that does not add up, naming the folder and the found and wanted counts.
+
+**Order of a write.** `ledger.next` (temporary file, sync, rename, sync of the folder); one operation to the engine; flush;
+`ledger.next` renamed over the ledger, sync of the folder. At open a shard that adds up to the ledger had nothing of the write,
+one that adds up to `ledger.next` had all of it and is finished; any other is refused. So a save costs one flush and three disk
+syncs for the ledger (the owner was told two): the third makes the final rename durable. Without it the order stays sound
+after a power cut; dropping it is the owner's to choose.
+
+Found while doing it, and fixed with it:
+
+| Id | Severity | Finding |
+|---|---|---|
+| MEM-6 | medium | one flipped bit in the stored BM25 vectors changes a recall while every entry, `len` and `verify` stay as they were; the open and `verify` now compare each stored vector with its summary's |
+| MEM-7 | low | one flipped bit in `mutable_id_tracker.mappings` or `deleted/status.dat` makes the engine abort the process on a failed allocation of 48 to 64 GB. Loud, not silent, and not fixed: no catch reaches an abort |
+
+**For callers.** `Memory::migrated` says that this open gave a version 1 folder its ledger, and how many entries it held;
+om-hosted and om-loop print it. `commit` is durable when it returns, and `flush` after it does nothing. A tampered or damaged
+entry is now refused at `open`, not first at the recall that meets it. The memory port identity of om-harness-model changes with
+the schema.
+
+**Not covered.** MEM-7. The index files the engine writes only after `optimize` (nothing outside the tests calls it). A power
+cut, which no test here can make. A writer of the folder, who can write a ledger too. A folder restored whole from an older
+copy. A refused folder stays open, and locked, until the process ends.

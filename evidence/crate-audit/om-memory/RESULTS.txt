@@ -22,3 +22,29 @@ pass. The unit test of the limit moved into the last of them, since the check mo
 again.
 
 Apple M1 (GitHub, 02c4bc9f, run 52593878653): 40 tests pass with `edge`, 1 is ignored (a cost measurement).
+
+SECOND PART, the ledger (4798227f), measured 2026-12-29 on the same shared machine, load average 12 to 21 throughout, so the
+times are upper bounds more than costs.
+
+C1  holds.  2,000 entries, every entry asked for by its own words: 92 damages (the earlier 22 files and the ledger), 31 answered
+    right, 61 refused at open, 0 refused later, 0 wrong.  On 3f469c5d: 88 damages, 2 wrong.
+C2  holds.  624 flips of the stored vectors: 134 answered right, 490 refused, 0 wrong.  On 3f469c5d the default size of the same
+    test (42 flips) has 1 wrong.
+C3  holds.  A SIGKILL at each of the 8 stop points of a commit and of a withdrawal, at each point of a migration and of the
+    making of a folder, and 12 kills at any moment of a run of writes: no refusal, no part of a batch.  Seen failing with the
+    ledger written only after the engine, and only before it.
+C4  holds.  At 1,000 entries, release: old commit with flush, median 16.0 ms and 8.0 ms in two runs; new commit 20.0 ms in both
+    (1.25 and 2.5 times).  A bare old commit, which was not durable, took 0.03 to 0.17 ms.
+C5  holds.  Open, median of 5, old build against new, release, two runs:
+      1,000 entries     12 ms,  12 ms  against    44 ms,   34 ms   (22 to 32 us an entry added)
+      10,000 entries    39 ms,  32 ms  against   377 ms,  304 ms   (27 to 34 us)
+      100,000 entries  255 ms, 244 ms  against  3.21 s,  2.27 s    (20 to 30 us)
+    Migration of those folders, made by the old build: 0.03 to 0.06 s, 0.24 to 0.33 s, 1.5 to 3.4 s.
+C6  holds.  The folders the old build made at 1,000, 10,000 and 100,000 entries migrate, and each ledger sum equals the sum of
+    the content digests computed apart.  The recall digests before and after are compared by a test on a version 1 folder of 30
+    entries, not on the old build's folders.
+
+Planted faults.  cargo-mutants on the diff stopped at its limit of 45 minutes with 36 of 97 done (identity.rs and ledger.rs):
+30 caught, 6 unviable, 0 missed.  It did not reach store.rs.  Nine faults were put into store.rs by hand (the two orders above
+and accepting any sum, no refusal after a failed write, a verify that compares nothing, no vector check, the record written
+before the ledger at migration, no flush, ledger.next left behind): each failed a test.
