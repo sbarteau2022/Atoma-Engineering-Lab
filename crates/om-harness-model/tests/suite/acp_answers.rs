@@ -121,8 +121,13 @@ fn auto_is_refused_when_the_change_cannot_be_recorded() {
     let sessions = dir.path().join("sessions");
     let peer = Peer::start(&[]);
     let mut command = Command::new("/bin/sh");
+    // Its standard error goes nowhere: the limit would also stop it where the
+    // test run's own output is a file.
     command
-        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\" 2>/dev/null",
+        ])
         .arg(recorder_path());
     let mut editor = Editor::spawn(names_no_proxy(&mut command), &peer, &sessions, &[]);
     let session = open_session(&mut editor, &project);
