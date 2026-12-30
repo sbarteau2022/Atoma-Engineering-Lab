@@ -428,6 +428,104 @@ fn the_command_mints_shows_opens_and_withdraws() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// ONE_MIND.md §3.7.25 Part 4: atoms minted with no place are in no tile.
+/// Minting them again with a place keeps their ids and replaces their
+/// records, `find` then reads them by tile and by touching tiles, `show`
+/// prints the tile, and the same holds after a reopen. A later mint that
+/// would put the older address back is refused and changes nothing.
+#[test]
+fn an_unplaced_atom_is_placed_by_minting_it_again_and_found_by_its_tile() {
+    use om_mind::command::{parse, run, Args};
+    use om_mind::tile::middle_point;
+    use om_mind::TileWord;
+    let dir = scratch("place");
+    let f1 = dir.join("one.txt");
+    let f2 = dir.join("two.txt");
+    std::fs::write(&f1, b"first").unwrap();
+    std::fs::write(&f2, b"second").unwrap();
+    let mind_dir = dir.join("mind").display().to_string();
+    let args = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+    let mint = |addresses: Vec<Address>| Args {
+        addresses,
+        ..args(&[
+            "--dir",
+            &mind_dir,
+            "--run",
+            &"0a".repeat(32),
+            "--receipt",
+            &"0b".repeat(32),
+            "--class",
+            "x",
+            &f1.display().to_string(),
+            &f2.display().to_string(),
+        ])
+    };
+    let find = |v: &[&str]| run("find", &args(&[&["--dir", &mind_dir], v].concat())).unwrap();
+
+    let first = run("mint", &mint(vec![])).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(find(&["--tile", "-"]), vec!["tile - atoms 0".to_string()]);
+
+    let place = |word: &str, pos: u64| Address {
+        tile: TileWord::parse(word).unwrap(),
+        point: middle_point(pos, 4).unwrap(),
+        phase: [0, 0],
+        version: 1,
+    };
+    let e = run("mint", &mint(vec![place("01", 0)])).unwrap_err();
+    assert!(e.contains("addresses=1, files=2"), "{e}");
+    let again = run("mint", &mint(vec![place("01", 0), place("011", 3)])).unwrap();
+    assert_eq!(first, again, "a place is not part of an atom's id");
+    let (one, two) = (
+        first[0].strip_prefix("atom ").unwrap(),
+        first[1].strip_prefix("atom ").unwrap(),
+    );
+
+    let opened = run("open", &args(&["--dir", &mind_dir])).unwrap();
+    assert!(opened.contains(&"atoms 2".to_string()), "{opened:?}");
+    let shown = run("show", &args(&["--dir", &mind_dir, "--atom", two])).unwrap();
+    assert!(shown.contains(&"tile 011".to_string()), "{shown:?}");
+    assert!(shown.iter().any(|l| l.ends_with(" version 1")), "{shown:?}");
+
+    assert_eq!(
+        find(&["--tile", "0"]),
+        vec![
+            "tile 0 atoms 2".to_string(),
+            format!("atom {one} tile 01"),
+            format!("atom {two} tile 011"),
+        ]
+    );
+    assert_eq!(
+        find(&["--tile", "011"]),
+        vec![
+            "tile 011 atoms 1".to_string(),
+            format!("atom {two} tile 011")
+        ]
+    );
+    assert_eq!(find(&["--tile", "1"]), vec!["tile 1 atoms 0".to_string()]);
+    // `01` touches its child `011`; `0`, a crossing back, holds no atom.
+    assert_eq!(
+        find(&["--tile", "01", "--touching"]),
+        vec![
+            "tile 01 atoms 2".to_string(),
+            format!("atom {one} tile 01"),
+            format!("atom {two} tile 011"),
+        ]
+    );
+    assert_eq!(
+        find(&["--tile", "0", "--touching"]),
+        vec!["tile 0 atoms 1".to_string(), format!("atom {one} tile 01")]
+    );
+    let e = run("find", &args(&["--dir", &mind_dir])).unwrap_err();
+    assert!(e.contains("--tile is required"), "{e}");
+
+    let e = run("mint", &mint(vec![])).unwrap_err();
+    assert!(e.contains("holds a higher address version"), "{e}");
+    assert!(e.contains("held=1, asked=0"), "{e}");
+    assert_eq!(find(&["--tile", "-"])[0], "tile - atoms 2");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Packets CIRC-2 and CIRC-4: `export` writes every text atom the mind
 /// serves, each file the atom's bytes and named by its id, with a manifest
 /// in id order; a withdrawn run's atoms are absent from the next export,

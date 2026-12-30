@@ -664,6 +664,55 @@ fn a_judged_run_mints_its_supported_statement_and_the_minds_export_is_rechecked(
         ])),
         format!("library {manifest}\natoms 1 sourced 1\nstand 1\nfailed 0\n")
     );
+
+    // ONE_MIND.md §3.7.25 Part 4: the statement was minted on the tile of
+    // its paper's abstract and is found there, under the paper, and not on
+    // the side of the tree that holds runs.
+    let find = |mind: &Path, tile: &str| {
+        ok_stdout(&om_loop_args(&[
+            "mind",
+            "find",
+            "--dir",
+            mind.to_str().unwrap(),
+            "--tile",
+            tile,
+        ]))
+    };
+    let paper = om_mind::place::paper_tile("arxiv:2401.00001v2", None).unwrap();
+    let text = om_mind::place::paper_tile("arxiv:2401.00001v2", Some("abstract")).unwrap();
+    let id = listed.split(' ').nth(1).unwrap();
+    assert_eq!(
+        find(&mind, &text.to_string()),
+        format!("tile {text} atoms 1\natom {id} tile {text}\n")
+    );
+    assert_eq!(
+        find(&mind, &paper.to_string()),
+        format!("tile {paper} atoms 1\natom {id} tile {text}\n")
+    );
+    assert_eq!(find(&mind, "1"), "tile 1 atoms 0\n");
+
+    // The stored run read again mints the same atom on the same tile, into
+    // a new mind and into the one that holds it.
+    for (n, into) in [dir.path().join("mind-again"), mind.clone()]
+        .iter()
+        .enumerate()
+    {
+        let again = dir.path().join(format!("enrol-again-{n}"));
+        ok_stdout(&om_loop_args(&[
+            "mind",
+            "enrol",
+            "--run-dir",
+            out.to_str().unwrap(),
+            "--out",
+            again.to_str().unwrap(),
+            "--dir",
+            into.to_str().unwrap(),
+        ]));
+        assert_eq!(
+            find(into, "-"),
+            format!("tile - atoms 1\natom {id} tile {text}\n")
+        );
+    }
 }
 
 /// The chat of the minting pilot (PR-DISTILL-X1, ONE_MIND.md §6): `om-loop

@@ -80,6 +80,7 @@ use om_harness::ir::harness_loop::{
     ModelReply, ToolTarget,
 };
 use om_harness::{replay_loop, sha256, DeliverableStore, DirStore, LoopLog};
+use om_mind::place::{self, Place};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -122,12 +123,15 @@ impl Kind {
     }
 }
 
-/// One atom's payload and the turns of the chain it was read from.
+/// One atom's payload, the turns of the chain it was read from, and what
+/// places it in the mind ([`om_mind::place`]). The place is in neither the
+/// payload nor the receipt: an atom's id does not say where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextAtom {
     pub kind: Kind,
     pub payload: Vec<u8>,
     pub turns: Vec<u32>,
+    pub place: Place,
 }
 
 /// What one run gave.
@@ -452,6 +456,12 @@ fn derive<S: DeliverableStore>(
         }
     };
     let summary = load(store, &summary, "finish summary")?;
+    // An atom of the run's work is placed by the first turn it was read
+    // from, among the turns up to and with the finish.
+    let placed = |turns: &[u32]| Place::Run {
+        turn: turns.iter().min().map_or(0, |t| u64::from(*t)),
+        of: u64::from(turn) + 1,
+    };
     let mut atoms = vec![TextAtom {
         kind: Kind::VerifiedResult,
         payload: payload(
@@ -463,6 +473,7 @@ fn derive<S: DeliverableStore>(
             ],
         ),
         turns: vec![turn],
+        place: placed(&[turn]),
     }];
 
     let mut by_script: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -487,13 +498,15 @@ fn derive<S: DeliverableStore>(
         match (passed.first(), passed.last()) {
             (Some(_), _) if !status_speaks(script, s.calls[at[0]].pipefail) => masked += 1,
             (Some(a), Some(b)) if a != b && !work(&s.calls, *a, *b).is_empty() => {
+                let turns: Vec<u32> = passed.iter().map(|i| s.calls[*i].turn).collect();
                 atoms.push(TextAtom {
                     kind: Kind::Invariant,
                     payload: payload(
                         Kind::Invariant,
                         &[("check", check.as_bytes()), ("script", script.as_bytes())],
                     ),
-                    turns: passed.iter().map(|i| s.calls[*i].turn).collect(),
+                    place: placed(&turns),
+                    turns,
                 });
             }
             (Some(_), _) => alone += 1,
@@ -554,6 +567,7 @@ fn derive<S: DeliverableStore>(
                     ],
                 ),
                 turns: vec![c.turn, to],
+                place: placed(&[c.turn, to]),
             });
         }
     }
@@ -587,6 +601,7 @@ fn derive<S: DeliverableStore>(
                 ],
             ),
             turns: vec![a.turn, b.turn],
+            place: placed(&[a.turn, b.turn]),
         });
     }
 
@@ -709,6 +724,9 @@ pub struct Cited {
     pub statement: String,
     pub quote: String,
     pub citation: Citation,
+    /// The length in bytes of the text the quote stands in: with the
+    /// citation's start it places the statement's atom.
+    pub text_bytes: u64,
 }
 
 struct Citations {
@@ -775,6 +793,12 @@ fn citations<S: DeliverableStore>(
             out.repeated += 1;
             continue;
         }
+        let text_bytes = lib.text(&citation.text).map(|t| t.bytes).ok_or_else(|| {
+            format!(
+                "{at} names a text the library does not list (text={})",
+                citation.text
+            )
+        })?;
         out.accepted.push(Cited {
             turn: call.turn,
             request: call.request,
@@ -782,6 +806,7 @@ fn citations<S: DeliverableStore>(
             statement: statement.to_string(),
             quote: quote.to_string(),
             citation,
+            text_bytes,
         });
     }
     Ok(out)
@@ -808,6 +833,11 @@ fn sourced(c: &Cited) -> TextAtom {
             ],
         ),
         turns: vec![c.turn],
+        place: Place::Text {
+            id: c.citation.text.clone(),
+            at: c.citation.start,
+            of: c.text_bytes,
+        },
     }
 }
 
@@ -1236,8 +1266,15 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
 }
 
 /// Writes an enrolment's atoms and receipt into `out` (a new directory) and,
-/// with a mind folder, mints them there.
+/// with a mind folder, mints them there, each at the address its place gives
+/// it ([`om_mind::place`], rule `om-place 1`). An atom the rule cannot place
+/// stops the enrolment before anything is written.
 fn write_and_mint(e: &Enrolment, out: &Path, mind: Option<PathBuf>) -> Result<Vec<String>, String> {
+    let addresses = e
+        .atoms
+        .iter()
+        .map(|a| place::address(&e.run, &a.place))
+        .collect::<Result<Vec<_>, _>>()?;
     new_folder(out)?;
     let write = |name: String, bytes: &[u8]| -> Result<PathBuf, String> {
         let p = out.join(name);
@@ -1266,6 +1303,7 @@ fn write_and_mint(e: &Enrolment, out: &Path, mind: Option<PathBuf>) -> Result<Ve
                 class: Some(om_mind::AtomClass::Text),
                 trajectory: true,
                 files,
+                addresses,
                 ..Default::default()
             },
         )?);

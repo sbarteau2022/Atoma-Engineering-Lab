@@ -4,8 +4,9 @@
 //! Provenance: written in this repository (packet MIND-1, 2026-12-22; design
 //! ONE_MIND.md §3.5.4). The atom classes W, H and X are the distillation
 //! carry's (`evidence/intake/distillation/CARRY.txt`); the H³×T² address is
-//! the owner's (MetaHackathon `hypermind-nested-kv`, read as reference only).
-//! No source file is carried.
+//! the owner's (MetaHackathon `hypermind-nested-kv`, read as reference only);
+//! the tile of an address is ONE_MIND.md §3.7.25's ([`crate::tile`], packet
+//! CITE-1, 2026-12-30). No source file is carried.
 //!
 //! Identity and placement are kept apart (§3.5.1 rule 4, "coordinates name,
 //! hashes authorize"): an atom's id is the SHA-256 of what it IS (class,
@@ -14,6 +15,7 @@
 //! a new address version, without changing the id.
 
 use crate::canon::{sha256, Reader, Writer};
+use crate::tile::{in_middle, TileWord};
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
@@ -146,24 +148,57 @@ impl HyperPoint {
     }
 }
 
-/// Where an atom is placed: a Lorentz point of H³ and a phase on T² (two
-/// angles, each in units of a whole turn as in `om-torus`).
+/// Where an atom is placed: a tile of the space of §3.7.25, a Lorentz point
+/// of H³ in that tile's own frame (the tile's hub is the origin), and a phase
+/// on T² (two angles, each in units of a whole turn as in `om-torus`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Address {
+    /// The tile. The root tile for an atom that is not placed.
+    pub tile: TileWord,
     pub point: HyperPoint,
     pub phase: [u32; 2],
-    /// For whoever re-places the atom to bump; nothing in this crate does.
+    /// For whoever places or re-places the atom to raise: where two minds
+    /// hold one atom at two addresses, the higher version is kept.
     pub version: u32,
 }
 
 impl Address {
-    /// The origin of H³ at phase zero, version 0: where an atom sits before it
-    /// is fitted.
+    /// The hub of the root tile at phase zero, version 0: where an atom sits
+    /// before it is placed.
     pub const UNPLACED: Address = Address {
+        tile: TileWord::ROOT,
         point: HyperPoint::ORIGIN,
         phase: [0, 0],
         version: 0,
     };
+
+    /// Checks the point is on the hyperboloid and, for an atom in a tile
+    /// other than the root, that the address has a version above 0 (so it
+    /// replaces the unplaced copy another mind may hold) and that the point
+    /// is in the middle of the tile, the only part a point is stored for.
+    pub fn check(&self) -> Result<(), OmError> {
+        self.point.check()?;
+        if self.tile.is_empty() {
+            return Ok(());
+        }
+        if self.version == 0 {
+            return Err(OmError::Invalid(format!(
+                "om-mind address: an atom placed in a tile needs an address version above 0 \
+                 (tile={}, version=0)",
+                self.tile
+            )));
+        }
+        if !in_middle(&self.point) {
+            return Err(OmError::Invalid(format!(
+                "om-mind address: the point is outside the middle of its tile, x0 above the \
+                 square root of 2 (tile={}, x0_raw={}, limit_squared_q62={})",
+                self.tile,
+                self.point.0[0].0,
+                2i128 << 62
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// An atom of knowledge. Its payload bytes live in a content-addressed file
@@ -187,6 +222,8 @@ const LINK_MAGIC: &[u8; 4] = b"OMLK";
 const TRAJ_MAGIC: &[u8; 4] = b"OMTR";
 const WDRAW_MAGIC: &[u8; 4] = b"OMWD";
 const V1: u8 = 1;
+/// An atom with a tile word (packet CITE-1). Only an atom is written as it.
+const V2: u8 = 2;
 
 /// The most atoms one trajectory may list.
 pub const MAX_TRAJECTORY: usize = 1 << 20;
@@ -213,15 +250,20 @@ impl Atom {
         sha256(&w.finish())
     }
 
-    /// Checks the rules every stored atom keeps: a receipt, and a point on
-    /// the hyperboloid.
+    /// Checks the rules every stored atom keeps: a receipt, and an address
+    /// that passes [`Address::check`].
     pub fn check(&self) -> Result<(), OmError> {
         need_receipt("atom", &self.receipt)?;
-        self.address.point.check()
+        self.address.check()
     }
 
+    /// The stored bytes. An atom in the root tile is written as version 1,
+    /// byte for byte what this crate wrote before an address had a tile; an
+    /// atom in any other tile is version 2, the same fields and then the
+    /// tile word ([`TileWord::raw`]).
     pub fn encode(&self) -> Vec<u8> {
-        let mut w = Writer::new(ATOM_MAGIC, V1);
+        let tile = self.address.tile;
+        let mut w = Writer::new(ATOM_MAGIC, if tile.is_empty() { V1 } else { V2 });
         w.u8(self.class.code());
         w.digest(&self.payload);
         w.u64(self.payload_len);
@@ -233,12 +275,18 @@ impl Atom {
         w.u32(self.address.phase[0]);
         w.u32(self.address.phase[1]);
         w.u32(self.address.version);
+        if !tile.is_empty() {
+            let (len, hi, lo) = tile.raw();
+            w.u8(len);
+            w.u64(hi);
+            w.u64(lo);
+        }
         w.finish()
     }
 
     /// Reads [`Atom::encode`]'s bytes and runs [`Atom::check`] on the result.
     pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
-        let mut r = Reader::open("atom", bytes, ATOM_MAGIC, V1)?;
+        let (mut r, written) = Reader::open_one_of("atom", bytes, ATOM_MAGIC, &[V1, V2])?;
         let class = AtomClass::from_code(r.u8()?)?;
         let payload = r.digest()?;
         let payload_len = r.u64()?;
@@ -247,6 +295,19 @@ impl Atom {
         let point = HyperPoint([r.q()?, r.q()?, r.q()?, r.q()?]);
         let phase = [r.u32()?, r.u32()?];
         let version = r.u32()?;
+        let tile = if written == V2 {
+            let tile = TileWord::from_raw(r.u8()?, r.u64()?, r.u64()?)?;
+            if tile.is_empty() {
+                return Err(OmError::Refused(
+                    "om-mind decode: an atom in the root tile is written as version 1 \
+                     (found=2, want=1)"
+                        .to_string(),
+                ));
+            }
+            tile
+        } else {
+            TileWord::ROOT
+        };
         r.end()?;
         let a = Atom {
             class,
@@ -255,6 +316,7 @@ impl Atom {
             run,
             receipt,
             address: Address {
+                tile,
                 point,
                 phase,
                 version,
@@ -625,6 +687,87 @@ mod tests {
             receipt: d(202),
         };
         assert_eq!(Withdrawal::decode(&w.encode()).unwrap(), w);
+    }
+
+    #[test]
+    fn an_unplaced_atom_keeps_its_version_1_bytes_and_a_placed_one_is_version_2() {
+        // Version 1, field by field, as it was before an address had a tile.
+        let a = atom(1);
+        let mut v1 = b"OMAT\x01\x03".to_vec();
+        v1.extend([1u8; 32]);
+        v1.extend(10u64.to_le_bytes());
+        v1.extend([200u8; 32]);
+        v1.extend([201u8; 32]);
+        v1.extend((1i64 << 31).to_le_bytes());
+        v1.extend([0u8; 24]);
+        v1.extend([0u8; 12]);
+        assert_eq!(a.encode(), v1);
+        assert_eq!(v1.len(), 154);
+
+        let mut placed = a;
+        placed.address = Address {
+            tile: TileWord::parse("0110").unwrap(),
+            point: crate::tile::middle_point(1, 3).unwrap(),
+            phase: [0, 0],
+            version: 1,
+        };
+        let v2 = placed.encode();
+        assert_eq!((v2[4], v2.len()), (2, 154 + 17));
+        assert_eq!(
+            v2[5..154 - 4],
+            v1[5..154 - 4],
+            "the fields before the address version"
+        );
+        assert_eq!(
+            v2[154..],
+            [4, 0, 0, 0, 0, 0, 0, 0, 0x60, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(Atom::decode(&v2).unwrap(), placed);
+        assert_eq!(placed.id(), a.id());
+
+        let refused = |bytes: &[u8], word: &str| {
+            let e = Atom::decode(bytes).unwrap_err().to_string();
+            assert!(e.contains(word), "{e}");
+        };
+        // Version 2 with no crossing, a set bit past the crossings, a short
+        // and a long record, and a version this build does not read.
+        let mut root = v1.clone();
+        root[4] = 2;
+        root.extend([0u8; 17]);
+        refused(&root, "root tile");
+        let mut stray = v2.clone();
+        stray[154 + 9] = 1;
+        refused(&stray, "past its 4 crossings");
+        refused(&v2[..v2.len() - 1], "atom");
+        let mut long = v2.clone();
+        long.push(0);
+        refused(&long, "trailing");
+        let mut v3 = v1.clone();
+        v3[4] = 3;
+        refused(&v3, "reads only [1, 2]");
+        // Version 1 holds no tile word: the same bytes after it are trailing.
+        let mut old = v1.clone();
+        old.extend(&v2[154..]);
+        refused(&old, "trailing");
+
+        // A placed atom needs a version above 0 and a point in the middle.
+        let mut v0 = placed;
+        v0.address.version = 0;
+        assert!(v0.check().is_err());
+        refused(&v0.encode(), "version above 0");
+        let mut far = placed;
+        // (17/8, 15/8, 0, 0) is on the hyperboloid, and 17/8 is past √2.
+        far.address.point = HyperPoint([
+            Q32_31(17 << 28),
+            Q32_31(15 << 28),
+            Q32_31::ZERO,
+            Q32_31::ZERO,
+        ]);
+        far.address.point.check().unwrap();
+        refused(&far.encode(), "outside the middle");
+        // The same point with no tile is where this crate always allowed it.
+        far.address.tile = TileWord::ROOT;
+        far.check().unwrap();
     }
 
     #[test]

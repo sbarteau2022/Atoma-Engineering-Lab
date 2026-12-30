@@ -8,11 +8,15 @@
 //! store: that is how rule 1 holds by construction, and a test counts the
 //! store's calls across view reads to show it. Atoms are sorted by id (a read
 //! is a binary search); links are adjacency arrays (CSR) indexed by an atom's
-//! position; trajectories are sorted by id. Ranking over addresses (rule 5)
-//! is not here: it is the DAG-4 address lookup (R-050), which reads this view.
+//! position; trajectories are sorted by id. Placed atoms are also sorted by
+//! their tile ([`crate::tile`], packet CITE-1), so the atoms of a tile, of
+//! every tile under a word, and of the tiles that touch a tile are each read
+//! without a scan. Ranking over addresses (rule 5) is not here: it is the
+//! DAG-4 address lookup (R-050), which reads this view.
 
 use crate::canon::sha256;
 use crate::record::{Atom, Link, Record, Trajectory, Withdrawal};
+use crate::tile::TileWord;
 use om_ir::digest::Digest32;
 use std::collections::BTreeSet;
 
@@ -42,6 +46,9 @@ pub struct MindView {
     withdrawals: Vec<Withdrawal>,
     /// `(run, atom position)`, sorted.
     by_run: Vec<(Digest32, u32)>,
+    /// `(tile, atom position)` of every atom in a tile other than the root,
+    /// sorted.
+    by_tile: Vec<(TileWord, u32)>,
     loose: Loose,
     digest: Digest32,
 }
@@ -122,6 +129,13 @@ impl MindView {
             .map(|(i, (_, a))| (a.run, i as u32))
             .collect();
         by_run.sort_by_key(|a| (a.0 .0, a.1));
+        let mut by_tile: Vec<(TileWord, u32)> = atoms
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, a))| !a.address.tile.is_empty())
+            .map(|(i, (_, a))| (a.address.tile, i as u32))
+            .collect();
+        by_tile.sort_unstable();
 
         // The view digest: SHA-256 over every served record's encoding, in a
         // fixed order (atoms by id, links by position, trajectories by id,
@@ -153,6 +167,7 @@ impl MindView {
             withdrawn,
             withdrawals: wds,
             by_run,
+            by_tile,
             loose,
             digest,
         }
@@ -202,6 +217,50 @@ impl MindView {
             .take_while(|(r, _)| r == run)
             .map(|(_, p)| self.atom_ids[*p as usize])
             .collect()
+    }
+
+    /// The placed atoms in `tile` and in every tile whose word goes on from
+    /// it, in the order of the tiles and by id inside one. The root tile
+    /// gives every placed atom; an atom that is not placed is in none.
+    pub fn atoms_under(&self, tile: &TileWord) -> Vec<Digest32> {
+        let last = tile.last_under();
+        let start = self.by_tile.partition_point(|(t, _)| t < tile);
+        self.by_tile[start..]
+            .iter()
+            .take_while(|(t, _)| *t <= last)
+            .map(|(_, p)| self.atom_ids[*p as usize])
+            .collect()
+    }
+
+    /// The placed atoms in exactly `tile`, by id.
+    pub fn atoms_in(&self, tile: &TileWord) -> Vec<Digest32> {
+        let start = self.by_tile.partition_point(|(t, _)| t < tile);
+        self.by_tile[start..]
+            .iter()
+            .take_while(|(t, _)| t == tile)
+            .map(|(_, p)| self.atom_ids[*p as usize])
+            .collect()
+    }
+
+    /// The placed atoms in `tile` and in the tiles that touch it among the
+    /// tiles a word names: the one a crossing back and the two a crossing
+    /// further ([`crate::tile`]). The tile's own atoms come first.
+    pub fn atoms_touching(&self, tile: &TileWord) -> Vec<Digest32> {
+        let mut out = self.atoms_in(tile);
+        let near = [
+            tile.parent().filter(|t| !t.is_empty()),
+            tile.child(false).ok(),
+            tile.child(true).ok(),
+        ];
+        for t in near.into_iter().flatten() {
+            out.extend(self.atoms_in(&t));
+        }
+        out
+    }
+
+    /// How many atoms are in a tile other than the root.
+    pub fn placed_count(&self) -> usize {
+        self.by_tile.len()
     }
 
     /// Every record the view serves, plus its withdrawals: what a rebuild
@@ -350,5 +409,63 @@ mod tests {
         assert_eq!(v2.out_links(&a.id()).len(), 1);
         assert!(v2.is_withdrawn(&d(11)));
         assert_eq!(v2.loose().withdrawn_left_out, 2);
+    }
+
+    #[test]
+    fn placed_atoms_are_read_by_tile_under_a_word_and_from_touching_tiles() {
+        let word = |s: &str| TileWord::parse(s).unwrap();
+        let place = |seed: u8, tile: &str, pos: u64| {
+            let mut a = atom(seed, 10);
+            a.address = Address {
+                tile: word(tile),
+                point: crate::tile::middle_point(pos, 4).unwrap(),
+                version: 1,
+                ..Address::UNPLACED
+            };
+            a
+        };
+        let unplaced = atom(1, 10);
+        let (p, q) = (place(2, "01", 0), place(3, "01", 1));
+        let (r, s, t) = (place(4, "010", 0), place(5, "0110", 3), place(6, "1", 2));
+        let v = MindView::build([unplaced, p, q, r, s, t].map(Record::Atom));
+        assert_eq!((v.atom_count(), v.placed_count()), (6, 5));
+        let ids = |atoms: &[Atom]| {
+            let mut ids: Vec<Digest32> = atoms.iter().map(Atom::id).collect();
+            ids.sort_by_key(|d| d.0);
+            ids
+        };
+
+        // One tile, by id.
+        assert_eq!(v.atoms_in(&word("01")), ids(&[p, q]));
+        assert!(v.atoms_in(&word("0")).is_empty());
+        assert!(v.atoms_in(&TileWord::ROOT).is_empty());
+
+        // A word and all that goes on from it: tile after tile.
+        let mut want = ids(&[p, q]);
+        want.extend([r.id(), s.id()]);
+        assert_eq!(v.atoms_under(&word("01")), want);
+        assert_eq!(v.atoms_under(&word("0")), want);
+        want.push(t.id());
+        assert_eq!(v.atoms_under(&TileWord::ROOT), want);
+        assert_eq!(v.atoms_under(&word("011")), vec![s.id()]);
+        assert!(v.atoms_under(&word("00")).is_empty());
+
+        // The tile, the one a crossing back and the two a crossing on:
+        // "0110" is two crossings from "01" and is not read.
+        let mut near = ids(&[p, q]);
+        near.push(r.id());
+        assert_eq!(v.atoms_touching(&word("01")), near);
+        let mut near = ids(&[p, q]);
+        near.push(s.id());
+        assert_eq!(v.atoms_touching(&word("011")), near);
+        assert_eq!(v.atoms_touching(&TileWord::ROOT), vec![t.id()]);
+
+        // Where an atom is placed is in the view's digest and not in its id.
+        let mut moved = p;
+        moved.address.tile = word("11");
+        assert_eq!(moved.id(), p.id());
+        let w = MindView::build([unplaced, moved, q, r, s, t].map(Record::Atom));
+        assert_ne!(w.digest(), v.digest());
+        assert_eq!(w.atoms_in(&word("11")), vec![p.id()]);
     }
 }

@@ -1379,7 +1379,7 @@ fn usage(why: &str) -> ExitCode {
          a version 2 run template with no task, or one dispatch of a coordinated plan (EDGE-5)\n\
          om-loop step RUN [TURN [--out DIR]]  a finished run opened at a turn: the request, the files, time and tokens used\n\
          om-loop context RUN [--depth N]   what a finished run hands the contract of the work that goes on from it\n\
-         om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
+         om-loop mind open|mint|withdraw|write-behind|show|find --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
     );
     ExitCode::from(2)

@@ -240,7 +240,10 @@ impl Mind {
 
     /// Mints `atoms` for `run` under `receipt`: payloads to files first, then
     /// the atoms (and, when `trajectory` is set, the trajectory through them
-    /// in order) in one transaction. Returns the atom ids in order.
+    /// in order) in one transaction. Returns the atom ids in order. An atom
+    /// the mind holds is written again at the address given, which is how an
+    /// unplaced atom gets its place; an address version lower than the one
+    /// held is refused.
     pub fn mint(
         &mut self,
         run: Digest32,
@@ -265,7 +268,18 @@ impl Mind {
                 address: m.address,
             };
             a.check()?;
-            ids.push(a.id());
+            let id = a.id();
+            // An address is not part of the id, so a mint can move an atom;
+            // it must not put back an older address, as `sync` would not.
+            let held = self.view.atom(&id).map(|h| h.address.version);
+            if let Some(held) = held.filter(|v| *v > a.address.version) {
+                return Err(OmError::Invalid(format!(
+                    "om-mind mint: the mind holds a higher address version of this atom \
+                     (atom={id}, held={held}, asked={})",
+                    a.address.version
+                )));
+            }
+            ids.push(id);
             recs.push(Record::Atom(a));
         }
         if trajectory && !ids.is_empty() {

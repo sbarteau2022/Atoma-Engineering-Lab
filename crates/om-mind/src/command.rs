@@ -10,6 +10,7 @@
 //! om-loop mind withdraw    --dir DIR --run HEX --receipt HEX
 //! om-loop mind write-behind --dir DIR --home URL
 //! om-loop mind show        --dir DIR --atom HEX
+//! om-loop mind find        --dir DIR --tile WORD [--touching]
 //! om-loop mind export      --dir DIR --out NEWDIR
 //! ```
 //!
@@ -22,7 +23,14 @@
 //! `--trajectory` the trajectory through them in the order given; it prints
 //! each atom id. A minting run (T-7, the distillation protocol) can put
 //! atoms in the mind this way; a plain `om-loop` run with `--enrol-mind DIR`
-//! also mints through [`run`] at a verified close.
+//! also mints through [`run`] at a verified close, and gives each atom the
+//! address it is placed at ([`Args::addresses`]; the command line has no
+//! flag for one). `find` (packet CITE-1) reads placed atoms by their tile
+//! ([`crate::tile`]): WORD is `-` for the root tile or one `0` or `1` a
+//! crossing; it prints `tile WORD atoms N` and then `atom ID tile WORD` for
+//! every atom in WORD's tile or a tile whose word goes on from it, tile
+//! after tile, and with `--touching` for the atoms of WORD's own tile, the
+//! tile a crossing back and the two a crossing further.
 //! `export` (packet CIRC-2) writes every text atom the mind serves to a new
 //! or empty directory, one file per atom named by its id (`<id>.txt`, the payload's
 //! bytes, read back against their digest), and `atoms.txt`, one line per
@@ -43,6 +51,7 @@ const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
        om-loop mind withdraw --dir DIR --run HEX --receipt HEX\n\
        om-loop mind write-behind --dir DIR --home URL\n\
        om-loop mind show --dir DIR --atom HEX\n\
+       om-loop mind find --dir DIR --tile WORD [--touching]\n\
        om-loop mind export --dir DIR --out NEWDIR";
 
 /// Parses 64 lowercase hex characters.
@@ -68,6 +77,14 @@ pub struct Args {
     pub files: Vec<std::path::PathBuf>,
     /// `--out`: the directory `export` writes, new or empty.
     pub out: Option<std::path::PathBuf>,
+    /// `mint`, from a caller in code only: where each FILE's atom is placed,
+    /// in the order of the files. Empty mints every atom unplaced; any other
+    /// length than the files' is refused.
+    pub addresses: Vec<crate::Address>,
+    /// `--tile`: the tile `find` reads.
+    pub tile: Option<crate::TileWord>,
+    /// `--touching`: `find` reads the tile and the tiles that touch it.
+    pub touching: bool,
 }
 
 /// Parses the flags after the subcommand name.
@@ -96,6 +113,12 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
             }
             "--trajectory" => a.trajectory = true,
             "--out" => a.out = Some(val("--out")?.into()),
+            "--tile" => {
+                let word = val("--tile")?;
+                a.tile =
+                    Some(crate::TileWord::parse(&word).map_err(|why| format!("--tile: {why}"))?)
+            }
+            "--touching" => a.touching = true,
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             file => a.files.push(file.into()),
         }
@@ -219,14 +242,21 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
             if args.files.is_empty() {
                 return Err("mint needs at least one FILE".to_string());
             }
+            if !args.addresses.is_empty() && args.addresses.len() != args.files.len() {
+                return Err(format!(
+                    "mint needs one address a FILE or none (addresses={}, files={})",
+                    args.addresses.len(),
+                    args.files.len()
+                ));
+            }
             let mut atoms = Vec::with_capacity(args.files.len());
-            for f in &args.files {
+            for (i, f) in args.files.iter().enumerate() {
                 let payload =
                     std::fs::read(f).map_err(|e| format!("{e} (file={})", f.display()))?;
                 atoms.push(MintAtom {
                     class,
                     payload,
-                    address: Address::UNPLACED,
+                    address: args.addresses.get(i).copied().unwrap_or(Address::UNPLACED),
                 });
             }
             let (mut m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
@@ -293,9 +323,28 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
                     a.address.phase[1],
                     a.address.version
                 ),
+                format!("tile {}", a.address.tile),
                 format!("out_links {}", m.view().out_links(&id).len()),
                 format!("in_links {}", m.view().in_links(&id).len()),
             ])
+        }
+        "find" => {
+            let tile = need(&args.tile, "--tile")?;
+            let (m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let view = m.view();
+            let ids = if args.touching {
+                view.atoms_touching(&tile)
+            } else {
+                view.atoms_under(&tile)
+            };
+            let mut out = vec![format!("tile {tile} atoms {}", ids.len())];
+            for id in ids {
+                let a = view
+                    .atom(&id)
+                    .ok_or_else(|| format!("atom {id} is in the tile index and not in the mind"))?;
+                out.push(format!("atom {id} tile {}", a.address.tile));
+            }
+            Ok(out)
         }
         "export" => {
             let out = need(&args.out, "--out")?;
@@ -367,6 +416,14 @@ mod tests {
         assert!(parse(&["--run".into(), "AB".repeat(32)]).is_err());
         assert!(parse(&["--run".into(), "ab".into()]).is_err());
         assert!(parse(&["--class".into(), "q".into()]).is_err());
+        let a = parse(&["--tile".into(), "0110".into(), "--touching".into()]).unwrap();
+        assert_eq!(a.tile.map(|t| t.to_string()), Some("0110".to_string()));
+        assert!(a.touching);
+        assert_eq!(
+            parse(&["--tile".into(), "-".into()]).unwrap().tile,
+            Some(crate::TileWord::ROOT)
+        );
+        assert!(parse(&["--tile".into(), "012".into()]).is_err());
         assert!(parse(&["--nope".into()]).is_err());
     }
 
