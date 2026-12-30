@@ -178,6 +178,29 @@ fn mem1_power_of_two_sessions() {
     );
 }
 
+/// Seeds from a commit id: the first two groups of four hex digits are the
+/// first two seeds.
+#[test]
+fn mem1_takes_its_seeds_from_a_commit() {
+    let d = Dir::new("commit");
+    let c = d.file("two.txt", &slice(&corpus_c1(), &["s10", "s23"]));
+    let id = "00010002000300040005000600070008000900a0";
+    let out = run(&[
+        "mem1",
+        "--corpus",
+        &c,
+        "--arms",
+        "INF",
+        "--seeds-from-commit",
+        id,
+    ]);
+    let seeds: Vec<&str> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix("seed ")?.split(' ').next())
+        .collect();
+    assert_eq!(seeds, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "160"]);
+}
+
 #[test]
 fn mem4_and_pieces_of_corpus_c1() {
     let d = Dir::new("mem4");
@@ -633,4 +656,43 @@ fn helix0_of_four_sessions() {
         "441d81627bdce27e6296417e58ad4c1ebc2e5deee578ae578e2e9e076a1df8e0",
         &[],
     );
+}
+
+/// With `--excluded`, a session the loader refuses is left out and said; a
+/// quarter of the split is still allowed. Without it, and for a pinned tree
+/// that is not the pin, the run stops.
+#[test]
+fn a_session_the_loader_refuses() {
+    let l = Load::new("tolerant", &["s02", "s10", "s20"]);
+    std::fs::create_dir_all(l.d.0.join("sessions/x/record")).unwrap();
+    let split = std::fs::read_to_string(&l.args[7]).unwrap() + "x held\n";
+    std::fs::write(&l.args[7], split).unwrap();
+    let none = l.d.file("excluded.txt", "");
+    let out = l.run("helix0", &["--excluded", &none]);
+    assert!(out.contains("left_out x loader "), "{out}");
+    assert!(out.contains("left_out_total 1 of 4"), "{out}");
+
+    let stops = |more: &[&str], why: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_om-reuse"))
+            .current_dir(repo())
+            .arg("helix0")
+            .args(&l.args)
+            .args(more)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && said.contains(why), "{said}");
+    };
+    stops(&[], "");
+    let empty = l.d.path("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let pin = [
+        "--excluded",
+        &none,
+        "--shell-root",
+        "/app",
+        "--pin-tree",
+        &empty,
+    ];
+    stops(&pin, "pin-tree");
 }

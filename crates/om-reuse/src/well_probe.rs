@@ -380,6 +380,7 @@ mod tests {
         assert_eq!(rows[0].0, (0..K).collect::<Vec<_>>());
         assert!(recall(&bank, &[[0., 0., 0.]]).is_err());
         assert!(recall(&bank[..K - 1], &[q]).is_err());
+        assert_eq!(recall(&bank[..K], &[q]).unwrap()[0].0.len(), K);
     }
     #[test]
     fn octaves_boundaries_and_ties() {

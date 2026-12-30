@@ -920,4 +920,31 @@ mod tests {
         }
         assert_eq!(of(&s, 2000), (2, 2, 1000));
     }
+
+    /// The budget binds past it, not at it: the lookups total 1,000 and 2,000.
+    #[test]
+    fn a_budget_that_holds_every_candidate_does_not_bind() {
+        let (mut s, c) = alternating();
+        for r in &mut s.reqs {
+            r.reads[0].cost = 1000;
+        }
+        let said = |b| {
+            diag(
+                std::slice::from_ref(&s),
+                std::slice::from_ref(&c),
+                &[0.5; 5],
+                b,
+            )
+        };
+        assert!(
+            said(2000).contains("lookups 2 budget_binds 0 "),
+            "{}",
+            said(2000)
+        );
+        assert!(
+            said(1999).contains("lookups 2 budget_binds 1 "),
+            "{}",
+            said(1999)
+        );
+    }
 }

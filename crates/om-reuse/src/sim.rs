@@ -234,10 +234,8 @@ fn peak_demand(w: &Work, ev: &[(u64, Ev, usize, usize)]) -> u64 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub recompute: u64,
-    pub reused: u64,
     pub prompt: u64,
     pub over: u64,
-    pub evicted: u64,
 }
 
 /// Precomputes, for the ORACLE arm, the arrival indices at which each node
@@ -307,7 +305,6 @@ fn compute_reuse(
     }
     let limit = shared.min(r.len.saturating_sub(1));
     let reused = limit / CHUNK * CHUNK;
-    out.reused += u64::from(reused);
     out.recompute += u64::from(r.len - reused);
     out.prompt += u64::from(r.len);
     let count = r
@@ -353,6 +350,16 @@ fn insert_prompt_and_pin(
     Ok(())
 }
 
+/// R1's value density of a node, as a fraction: (rho_s + rho_x) x
+/// (reused + 1) / (seen + 2) of its kind x (32,768 + start).
+fn density(rate: u128, x: u64, age: u64, (seen, reused): (u64, u64), start: u32) -> (u128, u128) {
+    let c = 32_768 + u128::from(start);
+    let num = u128::from(reused + 1) * c;
+    let den = u128::from(seen + 2);
+    let rx = u128::from(x) * 1_000_000_000 / u128::from(age + 10_000);
+    ((rate + rx) * num, den)
+}
+
 /// Evicts, for the given arm, down to `ceiling` ids and returns the evicted
 /// node ids.
 #[allow(clippy::too_many_arguments)]
@@ -381,15 +388,11 @@ fn evict_arm(
             // not): (rho_s + rho_x) x P(reuse | kind) x
             // (32,768 + start), the recompute per id at the
             // span's depth.
-            let value = |n: &Node| -> (u128, u128) {
+            let value = |n: &Node| {
                 let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
-                let (seen, reused) = kinds[n.kind.index() as usize];
-                let c = 32_768 + u128::from(n.start);
-                let num = u128::from(reused + 1) * c;
-                let den = u128::from(seen + 2);
-                let rx =
-                    u128::from(x) * 1_000_000_000 / u128::from(t.saturating_sub(birth) + 10_000);
-                ((s0.rate(o, t) + rx) * num, den)
+                let age = t.saturating_sub(birth);
+                let kind = kinds[n.kind.index() as usize];
+                density(s0.rate(o, t), x, age, kind, n.start)
             };
             dag.evict_by(ceiling, |a, b| {
                 let (va, da) = value(a);
@@ -471,7 +474,6 @@ fn replay(
                     let gone = evict_arm(
                         arm, &mut dag, ceiling, &mut s0, t, s, &owner, &touches, arrival,
                     )?;
-                    out.evicted += gone.len() as u64;
                     for id in gone {
                         owner.remove(&id);
                     }
@@ -740,21 +742,27 @@ pub fn print_mem1_power(rungs: &[(String, Vec<f64>)]) {
     for (name, g) in rungs {
         let mut line = format!("power {name}:");
         for n in 3..=15usize {
-            let mut mix = Mix(0x5EED_0000 + n as u64);
-            let mut pass = 0;
-            for _ in 0..2_000 {
-                let s: Vec<f64> = (0..n)
-                    .map(|_| g[mix.below(g.len() as u64) as usize])
-                    .collect();
-                let (_, lo, _) = boot_median(&s, 1_000, mix.next());
-                if lo > 0.0 {
-                    pass += 1;
-                }
-            }
-            line.push_str(&format!(" n{n}={:.2}", f64::from(pass) / 2_000.0));
+            line.push_str(&format!(" n{n}={:.2}", power_share(g, n)));
         }
         println!("{line}");
     }
+}
+
+/// Of 2,000 resamples of `n` of the gaps, the share whose bootstrap interval
+/// lies above 0.
+fn power_share(g: &[f64], n: usize) -> f64 {
+    let mut mix = Mix(0x5EED_0000 + n as u64);
+    let mut pass = 0;
+    for _ in 0..2_000 {
+        let s: Vec<f64> = (0..n)
+            .map(|_| g[mix.below(g.len() as u64) as usize])
+            .collect();
+        let (_, lo, _) = boot_median(&s, 1_000, mix.next());
+        if lo > 0.0 {
+            pass += 1;
+        }
+    }
+    f64::from(pass) / 2_000.0
 }
 
 /// `om-reuse mem1 --corpus FILE [--split dev|held|all]
@@ -940,10 +948,8 @@ mod tests {
     fn the_verdict_follows_g_mem_4_at_each_threshold() {
         let out = |r: u64| Outcome {
             recompute: r,
-            reused: 0,
             prompt: 10_000,
             over: 0,
-            evicted: 0,
         };
         let table = |rows: &[(f64, i64)]| -> Vec<(u64, f64, Vec<Outcome>)> {
             rows.iter()
@@ -971,5 +977,107 @@ mod tests {
         assert!(go(&[(2.0, 500), (2.0, 501)]));
         assert!(v(&[(2.0, 499), (2.0, 500)]).contains("median 499 bp"));
         assert!(nogo(&[(2.0, 499), (2.0, 500)]));
+    }
+
+    /// One session, one slot: 192 ids and 20 of reply take 599 ms, the tool
+    /// takes 500 ms, then 293 ids and 20 of reply take 704 ms.
+    #[test]
+    fn a_request_is_ready_when_the_reply_has_ended_and_the_tool_has_run() {
+        let c = corpus(1, 2);
+        let w = Work::new(&c, None).unwrap();
+        let p = Params {
+            mean_gap_ms: 0,
+            slots: 1,
+            ..params(1_000)
+        };
+        let want = [
+            (0, Ev::Ready, 0, 0),
+            (0, Ev::Arrive, 0, 0),
+            (599, Ev::Finish, 0, 0),
+            (1099, Ev::Ready, 0, 1),
+            (1099, Ev::Arrive, 0, 1),
+            (1803, Ev::Finish, 0, 1),
+        ];
+        assert_eq!(schedule(&w, &p, 9), want);
+    }
+
+    /// Session 0 runs with 192 ids and 1,000 of reply while session 1 waits
+    /// with 101 ids of its own beyond the shared 128.
+    #[test]
+    fn a_waiting_request_counts_in_the_demand() {
+        let mut c = corpus(2, 1);
+        c.sessions[0].requests[0].reply_len = 1000;
+        let w = Work::new(&c, None).unwrap();
+        let p = Params {
+            mean_gap_ms: 0,
+            slots: 1,
+            ..params(1_000)
+        };
+        assert_eq!(peak_demand(&w, &schedule(&w, &p, 9)), 1293);
+    }
+
+    /// Two cross hits over 20 s of age are 100,000 to the rate's 5; the kind
+    /// was reused 3 times of 7 seen, and the node starts at id 100.
+    #[test]
+    fn the_value_density_by_hand() {
+        assert_eq!(
+            density(5, 2, 10_000, (7, 3), 100),
+            (100_005 * 4 * 32_868, 9)
+        );
+    }
+
+    /// The second session reuses the shared 128 ids of the first: one cross
+    /// hit, and the node is its own from then on.
+    #[test]
+    fn a_hit_by_another_session_is_counted_once() {
+        let c = corpus(2, 1);
+        let w = Work::new(&c, None).unwrap();
+        let (mut dag, mut owner, mut out) = (Dag::new(), BTreeMap::new(), Outcome::default());
+        insert_prompt_and_pin(&mut dag, &w, 0, 0, &w.reqs[0][0], &mut owner, 7).unwrap();
+        let shared = w.reqs[0][0].path[0].id;
+        assert_eq!(owner[&shared], (0, 7, 0));
+        for _ in 0..2 {
+            compute_reuse(&mut dag, &w, 1, 0, &w.reqs[1][0], &mut owner, &mut out).unwrap();
+            assert_eq!(owner[&shared], (1, 7, 1));
+        }
+        assert_eq!(out.prompt - out.recompute, 2 * 128);
+    }
+
+    /// A prompt of 192 ids with 20 of reply is over a budget of 211, not 212.
+    #[test]
+    fn a_budget_is_over_only_below_what_is_pinned() {
+        let c = corpus(1, 1);
+        let w = Work::new(&c, None).unwrap();
+        for (capacity, over) in [(212, 0), (211, 1)] {
+            let (_, v) = run_seed(&w, &params(capacity), 1, &[Arm::H0]).unwrap();
+            assert_eq!(v[0].over, over, "{capacity}");
+        }
+    }
+
+    /// Three draws of +1 and -1 pass only when all are +1, about one in eight.
+    #[test]
+    fn the_power_share_of_sure_and_of_even_gaps() {
+        assert_eq!(power_share(&[1.0], 3), 1.0);
+        assert_eq!(power_share(&[-1.0], 3), 0.0);
+        assert_eq!(power_share(&[1.0, -1.0], 3), 0.119);
+    }
+
+    /// Four gaps take the middle two; no gap above 0 is no spread within it.
+    #[test]
+    fn the_median_of_four_gaps_and_a_median_of_nothing() {
+        let out = |r: u64| Outcome {
+            recompute: r,
+            prompt: 10_000,
+            over: 0,
+        };
+        let table = |gaps: &[u64]| -> Vec<(u64, f64, Vec<Outcome>)> {
+            gaps.iter()
+                .map(|&g| (g, 2.0, vec![out(10_000), out(10_000 - g)]))
+                .collect()
+        };
+        let four = verdict(&table(&[900, 600, 700, 800]), 0, 1);
+        assert!(four.contains("median 750 bp"), "{four}");
+        let none = verdict(&table(&[0, 0, 0]), 0, 1);
+        assert!(none.ends_with("max - min 0 (c false)"), "{none}");
     }
 }
