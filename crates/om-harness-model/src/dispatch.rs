@@ -3713,6 +3713,37 @@ mod tests {
         dir
     }
 
+    /// The dispatcher's own check of a handback: a slice it issued no
+    /// contract for is refused, and so is a run folder with no sealed record.
+    #[test]
+    fn a_handback_is_checked_against_its_own_contract_and_run() {
+        let dir = scratch("governing");
+        let (work, commit) = (dir.join("work"), [7; 20]);
+        fs::create_dir(&work).unwrap();
+        let contract = Contract {
+            packet: "P/s".into(),
+            base: "c0".into(),
+            graph: om_ir::digest::Digest32([1; 32]),
+            may_leave: 0,
+            unresolved: 0,
+            untied: 0,
+            touched: vec![],
+            places: vec![],
+            context: vec![],
+        };
+        let checker = Governing {
+            base: HeldTree::now(&work, &commit, &[]).unwrap(),
+            issued: vec![("a".into(), contract)],
+        };
+        let mut port = crate::workspace::DirWorkspace::open(&work).unwrap();
+        let sent = crate::slice_command::manifest_of(&mut port, &commit, &[]).unwrap();
+        let other = checker.check("b", &dir, &sent).unwrap_err();
+        assert!(other.contains("no contract was issued"), "{other}");
+        let unsealed = checker.check("a", &dir, &sent).unwrap_err();
+        assert!(!unsealed.contains("no contract"), "{unsealed}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// The one reader of a plain number, which the template, the task set, the
     /// gate file, the turns file and the coordination policy share.
     #[test]

@@ -1394,7 +1394,12 @@ fn apply(
                 Ok(()) => {}
                 // Removed by an integration that was interrupted.
                 Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
-                Err(x) => return Err(format!("cannot remove {}: {x}", t.display())),
+                Err(x) => {
+                    let (t, into) = (t.display(), into.display());
+                    return Err(format!(
+                        "cannot remove {t}: {x}; {into} is part written: run this command again to finish"
+                    ));
+                }
             }
         }
     }
@@ -2086,6 +2091,29 @@ mod tests {
     use super::*;
 
     const BLOCK: &str = "\n**Design.** Two slices raise a() and b().\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 20 | b() returns anything else |\n\nText after the table.\n";
+
+    /// A removal that fails stops the writing and says the folder is part
+    /// written. A directory stands where the file was, which no account can
+    /// remove as a file.
+    #[test]
+    fn a_failed_removal_is_said() {
+        let d = std::env::temp_dir().join(format!("om-govern-remove-{}", std::process::id()));
+        fs::create_dir_all(d.join("gone")).unwrap();
+        let tree = |entries| om_harness::agent::slice::Manifest {
+            workspace: b"w".to_vec(),
+            commit: vec![0; 20],
+            entries,
+        };
+        let base = tree(vec![om_harness::agent::slice::ManifestEntry {
+            path: b"gone".to_vec(),
+            content: sha256(b""),
+            key: sha256(b""),
+        }]);
+        let why = apply(&d, &d, &base, &tree(vec![])).unwrap_err();
+        assert!(why.contains("cannot remove"), "{why}");
+        assert!(why.contains("is part written"), "{why}");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     /// A run stopped after the record and before its head leaves a folder
     /// that is still read, whole, and that the next entry sets right. Every
