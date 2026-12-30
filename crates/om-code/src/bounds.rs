@@ -82,12 +82,11 @@
 //!   before the parser runs: `<` opened again and again inside one
 //!   statement with no `>`, the slowest shape measured. It takes that one
 //!   shape out early; it is not what bounds the work (the byte bound is).
-//! - [`MAX_C_DECLARATORS`]: declarators of one declaration that declares a
-//!   function or a type name. The surface of each such symbol keeps the
-//!   commas between all of them.
-//! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
-//!   symbol's digest reads its whole node, so the work is the file's
-//!   length times this depth at most.
+//! - [`MAX_C_RENDERED_BYTES`]: the lengths of the nodes that symbols are
+//!   made of, added over the file. Each symbol's digests read its node, and
+//!   many may share one (the declarators of a declaration, the namespaces
+//!   around a name).
+//! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another.
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
@@ -97,8 +96,10 @@ pub const MAX_C_UNIT_BYTES: usize = 1 << 20;
 pub const MAX_C_BRACKET_DEPTH: usize = 256;
 /// Deepest syntax tree a C-family file may have.
 pub const MAX_C_TREE_DEPTH: usize = 2048;
-/// Most functions, or type names, one C-family declaration may declare.
-pub const MAX_C_DECLARATORS: usize = 1024;
+/// Most bytes of nodes a C-family file's symbols may read between them:
+/// eight times the longest file, so a file whose symbols do not share text
+/// is inside it, and about two seconds of work past it.
+pub const MAX_C_RENDERED_BYTES: usize = 8 * MAX_C_UNIT_BYTES;
 /// Most symbols (namespaces, classes) that may enclose a C-family symbol.
 pub const MAX_C_SYMBOL_DEPTH: usize = 32;
 

@@ -38,7 +38,8 @@
 //! - a construct this build does not model stands where a fact would be: a
 //!   function definition whose declarator names nothing, two symbols with
 //!   one span, an `#include` with no readable operand, or more symbols or
-//!   references than a unit may hold (`not_modelled`).
+//!   references than a unit may hold, or symbols whose nodes add up past
+//!   [`bounds::MAX_C_RENDERED_BYTES`] (`not_modelled`).
 //!
 //! The floor keeps the identifiers the file writes ([`identifiers`]): every
 //! maximal run of ASCII letters, digits and `_` that does not start with a
@@ -656,6 +657,7 @@ fn collect(
         abi: Vec::new(),
         guard,
         fault: None,
+        rendered: 0,
     };
     c.walk(root);
     if let Some((reason, at)) = c.fault {
@@ -957,6 +959,8 @@ struct Collector<'s> {
     guard: Option<Guard>,
     /// The first construct that keeps the file at the floor.
     fault: Option<(FloorReason, Span)>,
+    /// Bytes of the nodes rendered into symbols so far.
+    rendered: usize,
 }
 
 impl<'s> Collector<'s> {
@@ -992,7 +996,10 @@ impl<'s> Collector<'s> {
             self.fail(FloorReason::NestingBound, span);
             return None;
         }
-        if self.syms.len() >= MAX_ELEMENTS {
+        // What a surface costs is what its node holds, and symbols may
+        // share a node's text: one count over the file, before rendering.
+        self.rendered += node.end_byte() - node.start_byte();
+        if self.syms.len() >= MAX_ELEMENTS || self.rendered > bounds::MAX_C_RENDERED_BYTES {
             self.fail(FloorReason::NotModelled, span);
             return None;
         }
@@ -1223,10 +1230,8 @@ impl<'s> Collector<'s> {
     /// Calls `f` for each `declarator` child of `node` that `makes` a
     /// symbol, with the span the symbol takes and the node ids its surface
     /// leaves out (the other declarators). A surface keeps the commas
-    /// between them all, so each symbol costs as much as there are
-    /// declarators: a declaration that makes symbols and has more than
-    /// [`bounds::MAX_C_DECLARATORS`] declarators of any kind keeps the file
-    /// at the file floor.
+    /// between them all, so each symbol costs as much as the declaration is
+    /// long ([`bounds::MAX_C_RENDERED_BYTES`]).
     fn each_declarator<'t>(
         &mut self,
         node: Node<'t>,
@@ -1240,9 +1245,6 @@ impl<'s> Collector<'s> {
             .children_by_field_name("declarator", &mut cur)
             .collect();
         let chosen: Vec<Node<'t>> = ds.iter().copied().filter(|d| makes(*d)).collect();
-        if !chosen.is_empty() && ds.len() > bounds::MAX_C_DECLARATORS {
-            return self.fail(FloorReason::NotModelled, span);
-        }
         let mut others: HashSet<usize> = ds.iter().map(|d| d.id()).collect();
         for d in chosen {
             others.remove(&d.id());
@@ -1288,10 +1290,17 @@ impl<'s> Collector<'s> {
         };
         let mut skip: HashSet<usize> = HashSet::new();
         let mut cur = node.walk();
-        for (i, child) in node.children(&mut cur).enumerate() {
-            let is_body = node.field_name_for_child(i as u32) == Some("body");
-            if is_body || child.kind() == "field_initializer_list" {
-                skip.insert(child.id());
+        // By the cursor: asking the node for a child's field by its index
+        // walks the children before it, and a comment is a child.
+        if cur.goto_first_child() {
+            loop {
+                let child = cur.node();
+                if cur.field_name() == Some("body") || child.kind() == "field_initializer_list" {
+                    skip.insert(child.id());
+                }
+                if !cur.goto_next_sibling() {
+                    break;
+                }
             }
         }
         let text = self.fn_name(name);
