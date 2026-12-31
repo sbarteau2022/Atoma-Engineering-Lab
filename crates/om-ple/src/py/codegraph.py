@@ -57,7 +57,7 @@ class File:
     def __init__(self, path, tree):
         self.path = path
         self.defs = {}  # qualified name -> (kind, node)
-        self.imports = {}  # local name -> (module, name or None)
+        self.imports = {}  # local name -> (module, name or None, lexical owner)
         self.bound = {}  # top-level name -> how often it is bound
         self.calls = []  # (caller, name as written, line)
         self.touches = []  # (caller, "reads"/"writes", literal path, line)
@@ -91,10 +91,10 @@ class File:
             return
         if isinstance(node, ast.Import):
             for a in node.names:
-                self.imports[a.asname or a.name.split(".")[0]] = (a.name if a.asname else a.name.split(".")[0], None)
+                self.imports[a.asname or a.name.split(".")[0]] = (a.name if a.asname else a.name.split(".")[0], None, within)
         elif isinstance(node, ast.ImportFrom):
             for a in node.names:
-                self.imports[a.asname or a.name] = ("." * node.level + (node.module or ""), a.name)
+                self.imports[a.asname or a.name] = ("." * node.level + (node.module or ""), a.name, within)
         elif isinstance(node, ast.Call):
             name = dotted(node.func)
             if name is None and isinstance(node.func, ast.Attribute):
@@ -157,7 +157,11 @@ def resolve(read, file, within, name):
         target = name if name in file.defs else (head if not rest else None)
         return (file.path, target) if target else None
     if head in file.imports:
-        module, what = file.imports[head]
+        module, what, owner = file.imports[head]
+        # A function-local import is not a module binding. Keep possible
+        # closure and class lookups by name until scope resolution proves them.
+        if owner and owner != within:
+            return None
         if what is None:
             at, target = module_file(read, file.path, module), rest
         else:
@@ -224,7 +228,7 @@ def main():
             called = sorted({place(*to) if to else n for n, _, to in top})
             if called:
                 lines.append(f"  when run, calls: {', '.join(called)}")
-            local = {m for m, _ in file.imports.values()}
+            local = {m for m, _, _ in file.imports.values()}
             if local:
                 named = [f"{m} (={module_file(read, path, m)[len(folder):]})" if module_file(read, path, m) else m for m in sorted(local)]
                 lines.append(f"  imports: {', '.join(named)}")

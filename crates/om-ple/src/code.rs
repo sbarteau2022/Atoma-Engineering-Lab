@@ -141,6 +141,25 @@ mod tests {
     }
 
     #[test]
+    fn a_local_import_does_not_prove_a_sibling_call() {
+        let lab = stand::desk("Find load checks");
+        let files = [
+            lab.file("rules.py", b"def check(x): return x > 0\n"),
+            lab.file("caller.py", b"def scoped():\n    from rules import check\n    return check(1)\ndef unrelated():\n    return check(0)\n"),
+        ];
+        let scoped = graph(&lab.desk.session, "", "scoped", &files);
+        assert!(
+            scoped.contains("calls, proven:") && scoped.contains("rules.py:check"),
+            "{scoped}"
+        );
+        let sibling = graph(&lab.desk.session, "", "unrelated", &files);
+        assert!(
+            sibling.contains("calls, by name: check") && !sibling.contains("calls, proven:"),
+            "{sibling}"
+        );
+    }
+
+    #[test]
     fn a_graph_is_shown_only_when_it_was_made() {
         let stand = stand::desk("x");
         let session = &stand.desk.session;
