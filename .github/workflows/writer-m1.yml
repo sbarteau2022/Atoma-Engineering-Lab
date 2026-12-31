@@ -1,5 +1,5 @@
 # The paired benchmark of issue 348 on a hosted Apple GPU: the receipt writer as it is against the candidate patch in
-# evidence/hypercore/writer. By hand, or when this file changes on the issue's branch. Not a merge check.
+# evidence/hypercore/writer (its PREREG.txt says what is expected). By hand, or when this file changes on the issue's branch. Not a merge check.
 name: writer-m1
 
 on:

@@ -6,7 +6,10 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 3 ] && [ -n "${OM_MLX_ROOT:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
-git diff --quiet HEAD || { echo "the tree has changes: commit them, so that the arms have names" >&2; exit 1; }
+# What the arms are built from and run by. The rest is not looked at: on a disk that folds case, evidence files whose names
+# differ in case alone read as changed in a clean checkout.
+git diff --stat --exit-code HEAD -- crates native scripts evidence/hypercore Cargo.toml Cargo.lock >&2 ||
+    { echo "the tree has changes: commit them, so that the arms have names" >&2; exit 1; }
 mkdir -p "$3"; OUT=$(cd "$3" && pwd); MODEL=$(cd "$2" && pwd); W=$(mktemp -d); TREE=$PWD
 trap '[ ! -e "$W/tree" ] || git worktree remove --force "$W/tree"; rm -rf "$W"' EXIT
 T=${CARGO_TARGET_DIR:-$W/target}
