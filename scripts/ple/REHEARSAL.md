@@ -51,8 +51,9 @@ Three falsifiable checks before a paid trial
 * Give two workers overlapping inputs and outputs in either order. Scheduling
   must refuse the stale copy before dispatch. Shared read-only inputs must pass.
 
-The entry and local Rust benchmark arms use verified recovery. Pass
-`--no-verified-reset` to baseline.py for an archive-only comparison.
+The entry and local Rust benchmark arms default to archive and recall.
+Pass `--verified-reset` to baseline.py for the stricter comparison. Three
+unsuccessful readbacks can end that run.
 Compare the same provider, task, window and worker policy. Check
 `rust_verified_reset` in results.json and keep both records.
 
@@ -75,6 +76,11 @@ For an existing trusted task, retain records using OM_PLE_RECORDS before startin
 ```sh
 python3 -I -B scripts/ple/observe.py RECORD HANDED --bin target/debug > observability.json
 ```
+
+Inspect each agent’s `post_tool_cache` for first requests following tool execution.
+Retries are excluded. Missing provider counts appear under `absent`. If no
+paired usage is reported, hit and token totals are null. Cache marks alone
+cannot establish savings. Compare with provider billing.
 
 Review nonzero exits. Recovered finish refusals remain visible. Rejected tool calls, missing timing chains, waived rules, unrechecked calculations and replay errors require inspection. This script runs outside the evaluator. Its report and the synthetic record are separate from the official dev export.
 
@@ -133,12 +139,15 @@ Boolean `accepted`. The short form `mass <= 3.5 kg` applies when the task
 names all four fields. It selects the same-named formula or, absent that,
 the sole formula with compatible units. Resolve ambiguity explicitly.
 
-All primary formula inputs must cite the same document path. At least one
-must be a named SITREP given. Matching givens are compared with the workbook
+Each primary input must cite a document represented by a matching SITREP
+given in the formula. Each contributing document needs such a given. Matching givens are compared with the workbook
 and go through the existing source reader, including its limits on images
 and incomplete text. Use exact quantities representable as JSON numbers.
-The declared unit must match exactly. Preflight reports conflicts and
-repeating finish cannot waive an active scalar check. Other formats and
+The declared unit must match exactly. Preflight reports conflicts.
+Finish rechecks the current files on every attempt. After three scalar
+refusals (one with under five minutes left), a remaining failure closes
+as partial once other gates allow closure. The loop can finish, but PLE
+records a waiver and marks the result unverified. Inspect the receipt. Other formats and
 free-form requirements retain their existing checks. A wrong or missing
 requirement, an incorrect formula and an incorrect independent recheck can
 still defeat this protection.
@@ -162,6 +171,12 @@ response previews up to six limits. Query `graph(of="context", about="limit-2")`
 for a candidate's original line, quotation, location, source and proposed
 comparison. Ordinals belong to one survey. Use the content id to check
 that the same evidence still exists after a fresh survey.
+
+In SITREP, optional `limit_reviews` rows carry a survey `key` (L-…),
+`because` and `status`. Use `linked` with an existing `requirement` ID,
+or `open` or `excluded` without an ID. Preflight reports coverage.
+Resurveying drops reviews whose evidence changed, even at the same value.
+Links are advisory. They never satisfy a scalar check.
 
 Check which revision and conditions apply. For a governing limit, file
 a quoted given, have it independently certified and reference its name in
@@ -201,11 +216,14 @@ The lead names a rechecked calc formula after the arrow. Use `<`, `<=`,
 `>`, `>=`, `==`, inclusive `between`, or equality with absolute tolerance
 (`±` and `+/-`). Arithmetic uses exact rationals. A tolerance controls the
 decision only. The JSON number must still equal the workbook result in
-the declared unit. Each flat JSON file shares one `unit`, one governing
-`source` for formula inputs and one Boolean `accepted` across its fields.
+the declared unit. Each flat JSON file shares one `unit`, one `source` field for formula inputs and one Boolean `accepted` across its fields.
 Set it true exactly when all applicable limits pass. A correctly reported
 out-of-range measurement can therefore have a valid delivery with
 `accepted` false. Use this schema only when the requested output allows it.
+
+For one document, `source` is a single path string. For multiple documents,
+use an array with each exact path once, in any order, only if the task
+permits this. Preserve any stricter output schema the task requires.
 
 A single JSON deliverable may omit the filename prefix. For ambiguous
 basenames use the requested relative path. The checker reads only paths

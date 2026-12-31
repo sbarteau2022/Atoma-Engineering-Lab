@@ -114,7 +114,7 @@ pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String,
         out.push_str(&claim.render());
     }
     if !limits.is_empty() {
-        out.push_str("Candidate bounds only (bounded scan). Verify applicability, revision and units before binding a SITREP check. Use graph context about limit-N.\n");
+        out.push_str("Candidate bounds only (bounded scan). Verify applicability, revision and units. Record L- keys in sitrep limit_reviews. Use graph context about limit-N.\n");
         for (n, limit) in limits.iter().take(6).enumerate() {
             let _ = writeln!(out, "limit-{} {}", n + 1, limit.render());
         }
@@ -596,6 +596,28 @@ mod tests {
             "{hit}"
         );
         assert!(lab.desk.board.sitrep().is_none());
+        let key = lab.desk.board.limits()[1].key.clone();
+        assert!(crate::gate::preflight(&lab.desk, &lab.desk.session).contains("2 unreviewed"));
+        lab.report(&serde_json::json!({"objective":"Check","environment":"shop","open":["review"],"requirements":[{"id":"R","text":"Gap","check":"measure"}],
+            "limit_reviews":[{"key":key,"status":"linked","requirement":"R","because":"released"}]}).to_string());
+        let saved = lab.desk.board.sitrep().unwrap();
+        assert!(lab
+            .desk
+            .board
+            .limit_coverage()
+            .unwrap()
+            .contains("1 linked"));
+        let graph = crate::context::Graph::lead(&lab.desk);
+        assert!(graph.about(&graph.slice(""), "limit-2").contains("measure"));
+        lab.file("release.md", b"Gap shall not exceed 4 mm.\nRevision C");
+        run();
+        assert!(lab
+            .desk
+            .board
+            .limit_coverage()
+            .unwrap()
+            .contains("2 unreviewed"));
+        assert!(lab.desk.board.report(saved).unwrap_err().contains("stale"));
         lab.file("release.md", b"Review manually.\n");
         run();
         assert_eq!(lab.desk.board.limits().len(), 1);

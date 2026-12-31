@@ -168,7 +168,7 @@ Call finish on its own. Its summary is your report, under 700 words: for each re
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
         let lead = if desk.settings.adaptive && desk.settings.subagents > 0 {
-            "\nWork solo. Use survey, calc, source files and preflight yourself. Team tools are locked until the harness reports context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
+            "\nWork solo. Use survey, calc, source files and preflight yourself. For a named $given limit, file its check and call certify_givens for an independent reading. Engineering delegation stays locked until context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
         } else if desk.settings.subagents > 0 {
             LEAD
         } else {
@@ -798,6 +798,9 @@ pub fn run_agent(
         shelf,
         Some(cutoff),
     )?;
+    if packet.is_none() && settings.adaptive && settings.subagents > 0 {
+        model.adaptive_lead = Some((desk.clone(), started + work));
+    }
     let engine = Engine::without_executor()
         .attach(executor)
         .map_err(|e| e.to_string())?;
@@ -874,10 +877,21 @@ pub fn run_agent(
         run.faults.len()
     ));
     let summary = run.summary.map(|(_, bytes)| bytes).unwrap_or_default();
+    let mut summary = String::from_utf8_lossy(&summary).into_owned();
+    let mut how = format!("{:?}", run.outcome);
+    if let Some(why) = &gate.unresolved_delivery {
+        how.push_str(" with unresolved delivery check");
+        if !summary.is_empty() {
+            summary.push_str(&format!(
+                "\nPartial result. Delivery unverified. {}",
+                crate::packet::clip(why, 1024)
+            ));
+        }
+    }
     Ok(Ended {
-        finished: run.outcome == LoopOutcome::Finished,
-        how: format!("{:?}", run.outcome),
-        summary: String::from_utf8_lossy(&summary).into_owned(),
+        finished: run.outcome == LoopOutcome::Finished && gate.unresolved_delivery.is_none(),
+        how,
+        summary,
     })
 }
 
@@ -891,6 +905,20 @@ impl Desk {
 
     pub fn brigade(&self) -> bool {
         self.settings.subagents > 0 && (!self.settings.adaptive || self.session.engineering())
+    }
+
+    /// A threshold requires a blind reading even when engineering stays solo.
+    pub(crate) fn needs_limit_reader(&self) -> bool {
+        self.board.sitrep().is_some_and(|report| {
+            report.requirements.iter().any(|r| {
+                crate::quantity::dependencies(&r.check).iter().any(|name| {
+                    report
+                        .givens
+                        .iter()
+                        .any(|g| g.name == *name && !g.standing.certified())
+                })
+            })
+        })
     }
 
     pub fn can_expand(&self, left: Duration) -> bool {
@@ -984,6 +1012,52 @@ mod tests {
         assert!(!d.can_expand(time));
         d.session.start_engineering();
         assert!(d.brigade());
+    }
+
+    #[test]
+    fn solo_offers_reader_after_named_limit_and_can_close_partial() {
+        let mut lab = stand::desk("Limit 3 kg. Write shipment.json.");
+        let path = lab.file(
+            "shipment.json",
+            br#"{"mass":2,"source":"brief","unit":"kg","accepted":true}"#,
+        );
+        lab.change().deliverables = vec![path];
+        lab.change().settings.adaptive = true;
+        lab.change().settings.cache_marks = true;
+        lab.change().settings.subagents = 3;
+        let report = serde_json::json!({
+            "objective": "Check mass", "environment": "lab",
+            "requirements": [{"id":"R1", "text":"mass", "check":"mass <- load <= $cap kg"}],
+            "givens": [{"name":"cap", "what":"load cap", "value":"3", "unit":"kg",
+                        "document":"brief", "place":"limit", "quote":"3 kg"}]
+        });
+        let calls = stand::model(&mut lab, move |n, _| match n {
+            0 => ("sitrep", report.to_string()),
+            _ => ("finish", r#"{"summary":"Check shipment."}"#.into()),
+        });
+        let end = run_agent(&lab.desk, None, Duration::from_secs(260), None).unwrap();
+        assert!(
+            !end.finished && end.summary.contains("Delivery unverified"),
+            "{}",
+            end.summary
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        for (i, body) in calls.iter().enumerate() {
+            let data: serde_json::Value = serde_json::from_str(body).unwrap();
+            let tools = data["tools"].as_array().unwrap();
+            let has = |name: &str| tools.iter().any(|t| t["function"]["name"] == name);
+            assert_eq!(has("certify_givens"), i > 0);
+            assert!(!has("delegate"));
+            if i == 1 {
+                let last = data["messages"].as_array().unwrap().last().unwrap();
+                assert_eq!(last["role"], "tool");
+                assert!(last.to_string().contains("cache_control"));
+            }
+        }
+        assert!(!lab.record("waived").is_empty());
+        crate::receipts::close(&lab.desk, &lab.desk.session, &Ok(end.summary)).unwrap();
+        crate::receipts::replay(&lab.folder, None).unwrap();
     }
 
     #[test]

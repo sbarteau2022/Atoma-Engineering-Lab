@@ -432,6 +432,80 @@ fn states(record: &Path) -> Vec<String> {
 }
 
 #[test]
+fn adaptive_solo_can_complete_a_blind_read_without_engineering() {
+    let place = Place::new("solo-limit");
+    std::fs::write(
+        place.at("loads.csv"),
+        "name,kg\nbeam,9.8\nhalf-sample,4.9\n",
+    )
+    .unwrap();
+    let (base, asked) = brigade(|n, body| {
+        let id = format!("c{n}");
+        match results(body).len() {
+            0 => {
+                let mut report = sitrep();
+                report["requirements"][0]["check"] = json!("mass <- load <= $m kg");
+                call(&id, "sitrep", report)
+            }
+            1 => call(
+                &id,
+                "calc",
+                json!({"action":"run", "book":"notes/half.jsonl", "lines":[
+                    {"given":"m","value":"9.8","unit":"kg","source":"loads.csv"},
+                    {"given":"sample","value":"4.9","unit":"kg","source":"loads.csv"},
+                    {"line":"load","formula":"m/2","unit":"kg"},
+                    {"recheck":"load","formula":"sample"}
+                ]}),
+            ),
+            2 => call(
+                &id,
+                "write_file",
+                json!({"path":"results.json",
+                "content":r#"{"mass":4.9,"unit":"kg","source":"loads.csv","accepted":true}"#}),
+            ),
+            _ => call(
+                &id,
+                "finish",
+                json!({"summary":"Half the mass satisfies the limit."}),
+            ),
+        }
+    });
+    let (mut ws, dir) = connect_keeping(
+        "gemini-test",
+        &base,
+        &[("OM_PLE_SUBAGENTS", "3"), ("OM_PLE_ADAPTIVE", "true")],
+        true,
+    );
+    send(
+        &mut ws,
+        place.task(
+            7200,
+            "Write half the mass from loads.csv in results.json. Check against the full mass.",
+        ),
+    );
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let leads: Vec<_> = asked.iter().filter(|b| who(b) == Who::Lead).collect();
+    assert!(leads.iter().all(|b| !tools(b).contains(&"delegate")));
+    assert!(tools(leads[1]).contains(&"certify_givens"));
+    assert!(asked.iter().any(|b| who(b) == Who::Reader), "{logs}");
+    let last = leads.last().unwrap();
+    assert!(
+        answers(last).any(|(id, answer)| id == CERTIFY && answer.contains("CERTIFIED:")),
+        "{:?}",
+        answers(last).collect::<Vec<_>>()
+    );
+    assert!(!tools(last).contains(&"certify_givens"));
+    drop(asked);
+    assert!(
+        !logs.contains("partial result") && !logs.contains("finish is taken with"),
+        "{logs}"
+    );
+    records_after(ws, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_left_out() {
     let place = Place::new("flow");
     std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
@@ -1347,6 +1421,21 @@ fn allocation_restart(adaptive: bool) {
     let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
     let lead = results(last(Who::Lead));
     if adaptive {
+        let mut turns = asked.iter().filter(|body| who(body) == Who::Lead);
+        let initial = tools(turns.next().unwrap());
+        for hidden in [
+            "delegate",
+            "certify_givens",
+            "team",
+            "integrate",
+            "sign_off",
+        ] {
+            assert!(!initial.contains(&hidden), "{hidden}");
+        }
+        let unlocked = tools(turns.next().unwrap());
+        assert!(unlocked.contains(&"delegate") && unlocked.contains(&"certify_givens"));
+        assert!(!unlocked.contains(&"sign_off"));
+        assert!(tools(last(Who::Lead)).contains(&"sign_off"));
         assert!(lead[0].contains("Context pressure detected"));
         for role in [Who::Lead, Who::Engineer] {
             let offered = tools(last(role));

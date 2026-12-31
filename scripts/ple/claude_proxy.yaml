@@ -6,7 +6,8 @@
 # back as they came, `reasoning_effort`. That gateway is LiteLLM before Claude
 # on Vertex AI (kit/model_proxy/config.yaml). This file is the same LiteLLM,
 # same version, before Anthropic's own Messages API, so a dev run meets the
-# request and reply shapes of the evaluation and pays cache prices.
+# request and reply shapes of the evaluation with cache marks. Verify cache reads
+# from provider usage and billing before estimating any savings.
 #
 #   export ANTHROPIC_API_KEY=...                  # in the environment only, never in a file here
 #   export MODEL_PROXY_KEY=$(openssl rand -hex 24)

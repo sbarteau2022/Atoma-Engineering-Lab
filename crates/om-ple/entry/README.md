@@ -55,6 +55,12 @@ The entry starts solo. Three is the ceiling for parallel engineering packages.
   capped at half the window), with at least 600 working seconds left.
   A large prompt allows the lead to split separable work. The lead can still
   finish alone. Child usage and cumulative spend do not trigger expansion.
+  The lead initially sees survey and SITREP. Filing a named `$given`
+  check can unlock the independent reader without starting engineering.
+  Team controls appear while a reader is running. The generic calculator
+  reminder runs at most once in adaptive solo mode and stops in the last
+  five minutes. Unresolved scalar checks close as partial after bounded
+  retries and are recorded in the receipt.
   Once an engineer starts, integration and whole-result sign-off stay active.
   This threshold is a heuristic. Set false for the fixed team comparison.
   Set `OM_PLE_SUBAGENTS=0` for no engineering packages.
@@ -63,7 +69,7 @@ The entry starts solo. Three is the ceiling for parallel engineering packages.
   work resumes. Three wrong readbacks end the run. The lead is prompted
   to retrieve the current board and workers to read their scoped reports.
   The next step is a proposal. Engineering correctness still requires checks.
-  Set false for the earlier message archive and recall tools.
+  The entry defaults to false for message archive and recall.
 * `OM_PLE_BLIND_CHECK=true` requests a separate solution when time allows.
   Automatic comparison covers JSON and, with readers installed, CSV, Excel
   and supported archive members. Without readers, explicitly listed JSON

@@ -271,7 +271,7 @@ def main():
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--minutes", type=int, default=45)
     ap.add_argument("--effort", default="high")
-    ap.add_argument("--verified-reset", action=argparse.BooleanOptionalAction, default=True,
+    ap.add_argument("--verified-reset", action=argparse.BooleanOptionalAction, default=False,
                     help="require a checked context readback for all Rust arms")
     ap.add_argument("--arms", default="rust-solo,rust-adaptive,google")
     ap.add_argument("--cache", type=pathlib.Path, help="where the dataset's tasks are kept, outside git")

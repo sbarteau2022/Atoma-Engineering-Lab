@@ -36,6 +36,8 @@ pub struct Readers {
 /// Review leads only. They carry no certification or execution authority.
 #[derive(Clone, Debug)]
 pub struct Limit {
+    /// Stable across survey order, retired by a source revision.
+    pub key: String,
     pub document: String,
     pub place: String,
     pub rule: String,
@@ -46,8 +48,8 @@ pub struct Limit {
 impl Limit {
     pub fn render(&self) -> String {
         format!(
-            "{} from {:?} [{} {}] in {:?}",
-            self.rule, self.quote, self.document, self.place, self.text
+            "{} {} from {:?} [{} {}] in {:?}",
+            self.key, self.rule, self.quote, self.document, self.place, self.text
         )
     }
 }
@@ -227,6 +229,10 @@ impl Readers {
         );
         let (node, json) = self.run(&what, dir, &args, ends)?;
         let path = |name: &str| names.get(name).cloned().unwrap_or(name.to_string());
+        // Hash each contributing file once. A changed revision note matters
+        // even when the numeric line and its location have not changed.
+        let mut digests = BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
         let limits = node
             .get("limits")
             .and_then(|m| m.value.as_array())
@@ -243,9 +249,32 @@ impl Readers {
                 if quote.is_empty() || !text.contains(quote) || !crate::quantity::candidate(rule) {
                     return None;
                 }
+                let bytes = if document == givens::BRIEF {
+                    brief.as_bytes()
+                } else {
+                    files
+                        .iter()
+                        .find(|(path, _)| path == &document)?
+                        .1
+                        .as_slice()
+                };
+                let digest = digests
+                    .entry(document.clone())
+                    .or_insert_with(|| om_harness::sha256(bytes));
+                let location = place(item, &json);
+                let mut identity = Vec::from(digest.0);
+                for part in [document.as_str(), &location, text, quote, rule] {
+                    identity.extend_from_slice(&(part.len() as u64).to_le_bytes());
+                    identity.extend_from_slice(part.as_bytes());
+                }
+                let key = format!("L-{}", &om_harness::sha256(&identity).to_string()[..24]);
+                if !seen.insert(key.clone()) {
+                    return None;
+                }
                 Some(Limit {
+                    key,
                     document,
-                    place: place(item, &json),
+                    place: location,
                     text: text.to_owned(),
                     quote: quote.to_owned(),
                     rule: rule.to_owned(),

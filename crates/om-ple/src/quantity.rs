@@ -181,8 +181,21 @@ impl<'a> Check<'a> {
         if member("unit")?.as_str() != Some(self.unit) {
             return Err(format!("Use unit {} for {}", self.unit, self.field));
         }
-        if member("source")?.as_str() != Some(source) {
-            return Err(format!("Cite current source {source} for {name}"));
+        let cited = member("source")?;
+        let matches = if source.len() == 1 {
+            cited.as_str() == source.first().copied()
+        } else {
+            cited.as_array().is_some_and(|items| {
+                items.len() == source.len()
+                    && items
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<BTreeSet<_>>()
+                        == source
+            })
+        };
+        if !matches {
+            return Err(format!("Cite current source(s) {source:?} for {name}. For multiple sources use an exact list only if the task permits that schema."));
         }
         self.accepts(&expected, report, documents)
     }
@@ -195,7 +208,7 @@ fn origin<'a>(
     name: &str,
     report: &'a Sitrep,
     documents: &mut Sources,
-) -> Result<&'a str, String> {
+) -> Result<BTreeSet<&'a str>, String> {
     let rows: BTreeMap<_, _> = book.rows().map(|r| (r.entry.name.as_str(), r)).collect();
     let mut todo = vec![name];
     let mut seen = BTreeSet::new();
@@ -226,19 +239,25 @@ fn origin<'a>(
             sources.insert(g.document.as_str());
         }
     }
-    if sources.len() != 1 {
+    if sources.is_empty() {
         return Err(format!(
-            "Link {name} to one governing document through matching calc and SITREP givens"
+            "Link {name} to governing documents through matching calc and SITREP givens"
         ));
     }
-    let document = *sources.first().unwrap();
     for key in seen {
         let entry = rows[key].entry;
-        if entry.formula.is_none() && entry.source.as_deref() != Some(document) {
-            return Err(format!("Input {key} does not cite {document}. Resolve mixed or superseded inputs before reporting one source."));
+        if entry.formula.is_none()
+            && !entry
+                .source
+                .as_deref()
+                .is_some_and(|doc| sources.contains(doc))
+        {
+            return Err(format!(
+                "Input {key} lacks a matching SITREP source. Check for superseded inputs."
+            ));
         }
     }
-    Ok(document)
+    Ok(sources)
 }
 
 /// A reader may only suggest a literal predicate, never a field binding.
@@ -462,7 +481,7 @@ mod tests {
             br#"{"mass":3.5,"unit":"kg","source":"scale.csv","accepted":true}"#,
         );
         lab.file("scale.csv", b"gross,tare,net\n4000,500,3500\n");
-        let lines = [
+        let mut lines = [
             json!({"given":"gross","value":"4000","unit":"g","source":"scale.csv"}),
             json!({"given":"tare","value":"500","unit":"g","source":"scale.csv"}),
             json!({"given":"net","value":"3500","unit":"g","source":"scale.csv"}),
@@ -554,5 +573,43 @@ mod tests {
         assert!(issue().unwrap().contains("not in scale.csv"));
         report("mass <- load ~ 3.5 kg", "scale.csv");
         assert!(issue().unwrap().contains("Malformed"));
+        // A two-document formula needs exactly its current inputs, in either order.
+        lab.file("scale.csv", b"item,g\ngross,4000\nnet,3500\n");
+        lab.file("tare.csv", b"tare\n500\n");
+        lines[1]["source"] = json!("tare.csv");
+        let entries: Vec<_> = lines[..5]
+            .iter()
+            .map(|line| {
+                let bytes = serde_json::to_vec(line).unwrap();
+                om_calc::Entry::from_json(&om_json::parse(&bytes).unwrap(), &bytes).unwrap()
+            })
+            .collect();
+        let (text, _) = om_calc::call("", om_calc::Action::Run, &entries, &[]).unwrap();
+        desk.board.book(crate::board::LEAD, "scale.jsonl", &text);
+        lab.report(&json!({"objective":"Weigh shipment","environment":"warehouse",
+            "requirements":[{"id":"R","text":"check mass","check":"mass <- load <= 3.5 kg"}],
+            "givens":[{"name":"gross","what":"gross weight","value":"4000","unit":"g","document":"scale.csv","place":"line 2","quote":"gross,4000"},
+                      {"name":"tare","what":"tare weight","value":"500","unit":"g","document":"tare.csv","place":"line 2","quote":"500"}]}).to_string());
+        let deliver = |source| {
+            lab.file(
+                "shipment.json",
+                &serde_json::to_vec(
+                    &json!({"mass":3.5,"unit":"kg","source":source,"accepted":true}),
+                )
+                .unwrap(),
+            );
+            issue()
+        };
+        for bad in [
+            json!("scale.csv"),
+            json!(["tare.csv", "tare.csv"]),
+            json!(["scale.csv", "latest.csv"]),
+            json!(["scale.csv", "tare.csv", "tare.csv"]),
+        ] {
+            assert!(deliver(bad).is_some());
+        }
+        assert_eq!(deliver(json!(["tare.csv", "scale.csv"])), None);
+        lab.file("tare.csv", b"tare\n501\n");
+        assert!(issue().unwrap().contains("not in tare.csv"));
     }
 }

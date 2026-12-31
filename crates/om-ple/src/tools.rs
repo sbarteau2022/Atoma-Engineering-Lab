@@ -492,10 +492,16 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     param("value", text(1024), true, "The number alone as its source writes it, or the text (a date, a revision, an edition, a grade such as C30/37). A range is two givens."),
                     param("what", text(1024), true, "What it is, so that one who has not seen the value finds the same: the item, the case, the row and column meant. Never the value itself."),
                 ]}, "One given.", 200), false, "Values the work rests on, each with its unit and the exact words of its source."),
+                param("limit_reviews", list(ParamType::Object { props: vec![
+                    param("because",text(512),true,"Why the source governs, is excluded or needs review."),
+                    param("key", text(26),true,"The L- key from the current survey or graph."),
+                    param("requirement",text(64),false,"Existing requirement id for linked only."),
+                    param("status",one_of(&["linked","excluded","open"]),true,"Linked to a requirement, excluded with reason, or unresolved."),
+                ]},"One disposition.",96),false,"Account for candidate limits. A link does not certify a given or pass a check."),
                 param("objective", text(8192), false, "The full scope: what is to be delivered and for what."),
                 param("open", list(text(2048), "One question.", 64), false, "What is not settled."),
                 param("requirements", list(ParamType::Object { props: vec![
-                    param("check", text(1024), true, "How it is checked. For JSON with numeric FIELD, unit, source and Boolean accepted, use FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==). Prefix FIELD with FILE.json:: for multiple files. Inclusive intervals use between LOW HIGH or == CENTER +/- WIDTH. Use $given for a certified limit in the same unit. All checks on a file must hold for accepted=true. LINE must be a rechecked calc formula. Use one document path as the source for all formula inputs. Match governing input names and paths in calc and SITREP."),
+                    param("check", text(1024), true, "For JSON with FIELD, unit, source and Boolean accepted use [FILE.json::]FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==, between LOW HIGH, == CENTER +/- WIDTH). Name a rechecked calc formula and use $given for certified bounds in matching units. All checks must hold for accepted=true. Match input names and paths in calc and SITREP. Multiple source paths require an array allowed by the task."),
                     param("id", text(64), true, "A short id, for example R1."),
                     param("text", text(2048), true, "What the result must meet."),
                 ]}, "One requirement.", 200), false, "Every requirement of the task: each result asked for with its unit and tolerance, deliverables, formats, limits, criteria."),
@@ -1396,16 +1402,6 @@ impl PleTools {
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
         }
-        if !self.desk.brigade() {
-            let left = self.ends.saturating_duration_since(Instant::now());
-            return match call {
-                Call::Delegate(..) | Call::CertifyGivens(..) if !self.desk.can_expand(left) =>
-                    Some("Work solo. The latest lead prompt still fits or too little budget remains to delegate.".into()),
-                Call::SignOff(..) | Call::Integrate(..) | Call::Team(..) =>
-                    Some("Work solo until an engineer has started.".into()),
-                _ => None,
-            };
-        }
         if let Some(names) = team::at_work(&self.desk) {
             let reads = matches!(
                 call,
@@ -1425,6 +1421,18 @@ impl PleTools {
                     names.join(", ")
                 ));
             }
+        }
+        if !self.desk.brigade() {
+            let left = self.ends.saturating_duration_since(Instant::now());
+            return match call {
+                Call::CertifyGivens(..) if self.desk.needs_limit_reader()=>None,
+                Call::Delegate(..) | Call::CertifyGivens(..) if !self.desk.can_expand(left) =>
+                    Some("Work solo. File a named limit before requesting certification. Delegation needs context pressure and sufficient budget.".into()),
+                Call::Team(..) if team::at_work(&self.desk).is_some()=>None,
+                Call::SignOff(..) | Call::Integrate(..) | Call::Team(..) =>
+                    Some("Work solo until an engineer has started.".into()),
+                _ => None,
+            };
         }
         let path = match call {
             Call::Write(path, _) | Call::Edit(path, _, _) => Some(*path),
@@ -1825,6 +1833,24 @@ mod tests {
         assert_eq!(lead.hold(&delegate), None);
         lab.desk.session.start_engineering();
         assert!(lead.hold(&Call::Write("out.zip", "data")).is_some());
+    }
+
+    #[test]
+    fn adaptive_named_limit_permits_only_the_blind_reader() {
+        let mut lab = stand::desk("Limit 3 kg");
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let mut lead = tools(&lab, None, HOUR);
+        let delegate = Call::Delegate(Vec::new(), 10);
+        lab.report(r#"{"objective":"Check mass","environment":"lab","requirements":[{"id":"R1","text":"mass","check":"mass <- load <= $cap kg"}],"givens":[{"name":"cap","what":"load cap","value":"3","unit":"kg","document":"brief","place":"limit","quote":"3 kg"}]}"#);
+        assert_eq!(lead.hold(&Call::CertifyGivens(10)), None);
+        assert!(lead.hold(&delegate).is_some());
+        assert!(!lab.desk.brigade());
+        lab.desk
+            .board
+            .stand("cap", crate::givens::Standing::Confirmed)
+            .unwrap();
+        assert!(lead.hold(&Call::CertifyGivens(10)).is_some());
     }
 
     /// What the lead of a brigade is refused, and how often.

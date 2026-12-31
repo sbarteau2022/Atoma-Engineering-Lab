@@ -260,8 +260,9 @@ impl Graph {
             );
             excerpts.push((i, text));
         }
+        let report = board.sitrep();
         for (n, limit) in board.limits().iter().enumerate() {
-            let edges = if limit.document == crate::givens::BRIEF {
+            let mut edges: Vec<_> = if limit.document == crate::givens::BRIEF {
                 excerpts
                     .iter()
                     .filter(|(_, text)| text.trim() == limit.text.trim())
@@ -274,14 +275,23 @@ impl Graph {
                     .into_iter()
                     .collect()
             };
+            let mut description = limit.render();
+            if let Some(review) = report
+                .as_ref()
+                .and_then(|r| r.limit_reviews.iter().find(|r| r.key == limit.key))
+            {
+                let _ = write!(description, " [{}: {}]", review.status, review.because);
+                if let Some(i) = graph.at(Kind::Requirement, &review.requirement) {
+                    edges.push((Edge::About, i));
+                }
+            }
             graph.add(
                 Kind::Limit,
                 &format!("limit-{}", n + 1),
-                &limit.render(),
+                &description,
                 edges,
             );
         }
-        let report = board.sitrep();
         for claim in board.claims().unwrap_or_default() {
             let mut edges: Vec<_> = claim
                 .same
@@ -582,6 +592,9 @@ pub fn live(desk: &crate::plan::Desk) -> String {
         }
     } else {
         let _ = writeln!(out, "Task: {}", desk.task.instruction);
+    }
+    if let Some(coverage) = board.limit_coverage() {
+        let _ = writeln!(out, "{coverage}");
     }
     out.push_str(&board.render());
     let graph = Graph::lead(desk);

@@ -7,5 +7,6 @@ serve: python3 {src}/serve.py
 env:
   # Solo until context pressure justifies separable work.
   OM_PLE_ADAPTIVE: "true"
-  OM_PLE_VERIFIED_RESET: "true"
+  # Retain the turn archive until verified readback has live-model evidence.
+  OM_PLE_VERIFIED_RESET: "false"
   OM_PLE_SUBAGENTS: "3"

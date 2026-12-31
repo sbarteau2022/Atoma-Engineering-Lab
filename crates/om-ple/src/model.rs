@@ -205,6 +205,9 @@ pub struct StreamPort {
     named: u64,
     /// The offers of the last request that had any.
     offered: Vec<ToolOffer>,
+    // Filter only the provider presentation. The immutable plan still
+    // authorizes and records each call, including attempts at hidden tools.
+    pub(crate) adaptive_lead: Option<(std::sync::Arc<crate::plan::Desk>, Instant)>,
     /// Pictures of a request the endpoint took.
     taken: HashSet<String>,
     /// Pictures it refused: said to be left out, and not sent again.
@@ -329,6 +332,7 @@ impl StreamPort {
             kept: HashMap::new(),
             named: 0,
             offered: Vec::new(),
+            adaptive_lead: None,
             taken: HashSet::new(),
             refused: HashSet::new(),
             silent: false,
@@ -865,6 +869,24 @@ impl StreamPort {
     ) -> Result<ModelReply, ModelError> {
         if !request.tools.is_empty() {
             self.offered.clone_from(&request.tools);
+            if let Some((desk, ends)) = &self.adaptive_lead {
+                if !desk.brigade() {
+                    let busy = crate::team::at_work(desk).is_some();
+                    let left = ends.saturating_duration_since(Instant::now());
+                    let expand = !busy && desk.can_expand(left);
+                    let certify = expand
+                        || (!busy
+                            && left >= crate::delegate::LEAST_TO_SIGN
+                            && desk.needs_limit_reader());
+                    self.offered.retain(|tool| match tool.name.as_slice() {
+                        b"delegate" => expand,
+                        b"certify_givens" => certify,
+                        b"team" => busy,
+                        b"integrate" | b"sign_off" => false,
+                        _ => true,
+                    });
+                }
+            }
         }
         let mut ends = Instant::now() + Duration::from_millis(wall_millis);
         if let Some(cutoff) = self.cutoff {

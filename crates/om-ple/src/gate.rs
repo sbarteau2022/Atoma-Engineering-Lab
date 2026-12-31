@@ -20,8 +20,8 @@
 //! - A signer: it filed what it found on the files it was given, or that there
 //!   is nothing.
 //!
-//! A declared scalar delivery check must pass before finish. For the other
-//! rules the lead is refused [`REFUSALS`] times for each reason and not for ever: a
+//! A scalar check that exhausts its retries leaves an explicit partial result.
+//! The lead is refused at most [`REFUSALS`] times for each reason and not for ever: a
 //! run that cannot satisfy a rule must still be able to end. What is waived
 //! is a line of the board's record and of the log.
 
@@ -194,6 +194,10 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         );
     }
     let mut text = format!("{} tracked paths, {} findings. Checks include ZIP member integrity, directory inventories and selected syntax checks. Verify contents and hard constraints independently.", files.len(), findings.len());
+    if let Some(coverage) = desk.board.limit_coverage() {
+        text.push('\n');
+        text.push_str(&coverage);
+    }
     for finding in findings.iter().take(24) {
         text.push_str("\n- ");
         text.extend(finding.chars().take(400));
@@ -212,6 +216,7 @@ pub struct FinishGate {
     refused: BTreeMap<&'static str, u32>,
     /// What [`FinishGate::waive`] has said.
     waived: BTreeSet<String>,
+    pub(crate) unresolved_delivery: Option<String>,
     /// What the reader said of each version of a deliverable it was run on,
     /// by path and SHA-256.
     opened: BTreeMap<String, Opened>,
@@ -227,6 +232,7 @@ impl FinishGate {
             ends,
             refused: BTreeMap::new(),
             waived: BTreeSet::new(),
+            unresolved_delivery: None,
             opened: BTreeMap::new(),
             told: BTreeSet::new(),
         }
@@ -344,8 +350,20 @@ impl FinishGate {
     fn lead(&mut self) -> Option<String> {
         let desk = self.desk.clone();
         let asked = desk.standing();
-        if let Some(why) = crate::quantity::issue(&desk, &desk.session, &asked) {
-            return Some(why);
+        if !desk.brigade()
+            && crate::team::at_work(&desk).is_some()
+            && self.may("active reader", REFUSALS)
+        {
+            return Some(
+                "The independent reader is still working. Call team to wait or stop it.".into(),
+            );
+        }
+        self.unresolved_delivery = crate::quantity::issue(&desk, &desk.session, &asked);
+        if let Some(why) = self.unresolved_delivery.clone() {
+            let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+            if self.may("scalar delivery", if late { 1 } else { REFUSALS }) {
+                return Some(why);
+            }
         }
         let (issues, skipped) = crate::delivery::review(&desk, &desk.session, &asked, true);
         for note in skipped {
@@ -459,7 +477,13 @@ impl FinishGate {
         if let Some(why) = self.second(&desk) {
             return Some(why);
         }
-        self.worked(&desk)
+        let refusal = self.worked(&desk);
+        if refusal.is_none() {
+            if let Some(why) = &self.unresolved_delivery {
+                self.waive(&format!("with unresolved scalar delivery: {why}"));
+            }
+        }
+        refusal
     }
 
     /// What the calculator still has to do with the files handed in: the
@@ -490,7 +514,9 @@ impl FinishGate {
         }
         if desk.board.worked() == 0 {
             // A task that asks for no number must be able to end.
-            let most = if numbers.is_empty() || late {
+            let most = if desk.settings.adaptive && !desk.brigade() {
+                u32::from(!late && self.unresolved_delivery.is_none())
+            } else if numbers.is_empty() || late {
                 1
             } else {
                 REFUSALS
@@ -693,6 +719,9 @@ impl VerifierPort for FinishGate {
             Some(packet) => self.child(&packet, summary).err(),
         };
         Ok(match refused {
+            None if self.unresolved_delivery.is_some() => {
+                VerifyAnswer::Pass(b"partial: unresolved scalar delivery".to_vec())
+            }
             None => VerifyAnswer::Pass(b"passed".to_vec()),
             Some(why) => VerifyAnswer::Fail(why.into_bytes()),
         })
@@ -939,6 +968,44 @@ mod tests {
             assert!(gate.lead().unwrap().contains("missing or empty"));
         }
         assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
+    #[test]
+    fn adaptive_solo_limits_calculator_friction_and_records_waivers() {
+        let mut lab = stand::desk("Write measurements from the CAD program.");
+        let out = lab.file("out.json", br#"{"width":10,"length":30}"#);
+        lab.change().deliverables = vec![out];
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let mut regular = gate(&lab, later());
+        assert!(regular.lead().unwrap().contains("calc tool"));
+        assert_eq!(regular.lead(), None);
+        let mut late = gate(&lab, Instant::now() + Duration::from_secs(60));
+        assert_eq!(late.lead(), None);
+        assert!(lab.record("waived").join("").contains("no line worked"));
+    }
+
+    #[test]
+    fn unresolved_scalar_is_bounded_and_never_reported_as_clean() {
+        let mut lab = stand::desk("Write mass, unit, source and accepted in shipment.json.");
+        let out = lab.file(
+            "shipment.json",
+            br#"{"mass":3,"unit":"kg","source":"a","accepted":true}"#,
+        );
+        lab.change().deliverables = vec![out];
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        lab.report(r#"{"objective":"Check mass","environment":"lab","requirements":[{"id":"R1","text":"mass","check":"mass <= 5 kg"}],"open":["no givens"]}"#);
+        let mut g = gate(&lab, later());
+        for _ in 0..REFUSALS {
+            assert!(g.lead().unwrap().contains("compatible calc"));
+        }
+        assert_eq!(g.lead(), None);
+        assert!(g.unresolved_delivery.is_some());
+        assert!(lab
+            .record("waived")
+            .join("")
+            .contains("unresolved scalar delivery"));
     }
 
     /// The model works no number in its head: as long as the files hold

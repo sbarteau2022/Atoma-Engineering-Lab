@@ -16,6 +16,19 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def post_tool_cache(detail):
+    """Count first requests after executed tools once per turn, excluding retries."""
+    turns = {row["turn"] + 1 for row in detail["tool_call_rows"]
+             if row["disposition"] == "ran" and row["tool"] not in ("finish", "recall")}
+    calls = [call for call in detail["model_calls"]
+             if call["turn"] in turns and call["attempt"] == 1]
+    paired = [call for call in calls if type(call["cached"]) is int and type(call["input"]) is int]
+    return dict(eligible=len(calls), reported=len(paired), absent=len(calls) - len(paired),
+                hits=sum(call["cached"] > 0 for call in paired) if paired else None,
+                cached_tokens=sum(call["cached"] for call in paired) if paired else None,
+                input_tokens=sum(call["input"] for call in paired) if paired else None)
+
+
 def timing_matches(row, call):
     """run_times represents an untimed readback as zero. Keep it distinct."""
     ms = int(row[4])
@@ -104,6 +117,7 @@ def audit(record, handed, binaries):
             if call["tool"] != "finish" and call["ending"] != "passed":
                 problems.append(f"{agent['agent']} {call['tool']} ended {call['ending']}")
         agents.append(dict(agent=agent["agent"], tokens=agent["tokens"], timings=timings,
+                           post_tool_cache=post_tool_cache(detail),
                            finish_refusals=detail["quality"]["finish_refused"], tools=detail["tool_calls"]))
     routing = {key: facts.get(key) for key in ("adaptive", "window", "subagents", "prompt_trigger",
                                               "engineering_started", "blind_check", "verified_reset")}

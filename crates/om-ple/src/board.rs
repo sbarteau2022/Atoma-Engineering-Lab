@@ -44,6 +44,15 @@ pub struct Conflict {
     pub because: String,
 }
 
+/// A lead's disposition records accountability, never certification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitReview {
+    pub key: String,
+    pub status: String,
+    pub requirement: String,
+    pub because: String,
+}
+
 /// The master situation report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sitrep {
@@ -51,6 +60,7 @@ pub struct Sitrep {
     pub environment: String,
     pub givens: Vec<Given>,
     pub requirements: Vec<Requirement>,
+    pub limit_reviews: Vec<LimitReview>,
     pub conflicts: Vec<Conflict>,
     pub decisions: Vec<String>,
     pub open: Vec<String>,
@@ -130,6 +140,20 @@ impl Sitrep {
                     }
                 })
                 .collect(),
+            limit_reviews: list(args, "limit_reviews")
+                .iter()
+                .map(|item| LimitReview {
+                    key: take(item, "key", "limit review"),
+                    status: take(item, "status", "limit review"),
+                    requirement: item
+                        .get("requirement")
+                        .and_then(|m| m.value.as_str())
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
+                    because: take(item, "because", "limit review"),
+                })
+                .collect(),
             conflicts: list(args, "conflicts")
                 .iter()
                 .map(|c| {
@@ -157,6 +181,29 @@ impl Sitrep {
         faults.extend(unique(names, "givens").err());
         let ids = report.requirements.iter().map(|r| r.id.as_str());
         faults.extend(unique(ids, "requirements").err());
+        faults.extend(
+            unique(
+                report.limit_reviews.iter().map(|r| r.key.as_str()),
+                "limit reviews",
+            )
+            .err(),
+        );
+        for review in &report.limit_reviews {
+            let valid = match review.status.as_str() {
+                "linked" => report
+                    .requirements
+                    .iter()
+                    .any(|r| r.id == review.requirement),
+                "excluded" | "open" => review.requirement.is_empty(),
+                _ => false,
+            };
+            if !valid {
+                faults.push(format!(
+                    "{} needs linked with an existing requirement id, or excluded/open without one",
+                    review.key
+                ));
+            }
+        }
         if faults.is_empty() {
             Ok(report)
         } else {
@@ -176,6 +223,13 @@ impl Sitrep {
         out.push_str("Requirements:\n");
         for r in &self.requirements {
             let _ = writeln!(out, "- {}: {} (checked by: {})", r.id, r.text, r.check);
+        }
+        for r in &self.limit_reviews {
+            let _ = writeln!(
+                out,
+                "Limit review {} {} {} ({})",
+                r.key, r.status, r.requirement, r.because
+            );
         }
         if !self.conflicts.is_empty() {
             out.push_str("Sources that disagree:\n");
@@ -470,6 +524,17 @@ impl Board {
     /// changed go back, and what was signed on them counts no more: returned
     /// are the words that say so.
     pub fn report(&self, mut sitrep: Sitrep) -> Result<Vec<String>, String> {
+        if !sitrep.limit_reviews.is_empty() {
+            let held = self.held();
+            for review in &sitrep.limit_reviews {
+                if !held.limits.iter().any(|limit| limit.key == review.key) {
+                    return Err(format!(
+                        "Unknown or stale limit {}. Check the current survey.",
+                        review.key
+                    ));
+                }
+            }
+        }
         let previous = self.sitrep().unwrap_or_default();
         let global = previous.objective != sitrep.objective
             || previous.environment != sitrep.environment
@@ -597,6 +662,49 @@ impl Board {
         self.record_survey(claims, files, Vec::new())
     }
 
+    /// A survey can suggest false positives. Keep coverage advisory and
+    /// separate from the executable acceptance checks.
+    pub(crate) fn limit_coverage(&self) -> Option<String> {
+        let held = self.held();
+        if held.limits.is_empty() {
+            return None;
+        }
+        let reviews = held
+            .sitrep
+            .as_ref()
+            .map_or(&[][..], |r| r.limit_reviews.as_slice());
+        let (mut linked, mut excluded, mut open) = (0, 0, 0);
+        let mut pending = Vec::new();
+        for (n, limit) in held.limits.iter().enumerate() {
+            match reviews
+                .iter()
+                .find(|r| r.key == limit.key)
+                .map(|r| r.status.as_str())
+            {
+                Some("linked") => linked += 1,
+                Some("excluded") => excluded += 1,
+                status => {
+                    if status == Some("open") {
+                        open += 1;
+                    }
+                    if pending.len() < 6 {
+                        pending.push(format!("limit-{} {} {}", n + 1, limit.key, limit.rule));
+                    }
+                }
+            }
+        }
+        let unreviewed = held.limits.len() - linked - excluded - open;
+        let mut text=format!("Survey candidates (advisory): {unreviewed} unreviewed, {open} open, {linked} linked, {excluded} excluded. Links do not prove compliance.");
+        if !pending.is_empty() {
+            let _ = write!(
+                text,
+                " Inspect with graph and record limit_reviews in sitrep. First pending: {}",
+                pending.join(", ")
+            );
+        }
+        Some(text)
+    }
+
     pub(crate) fn limits(&self) -> Vec<crate::documents::Limit> {
         self.held().limits.clone()
     }
@@ -611,6 +719,7 @@ impl Board {
             self.note(
                 "limit_candidate",
                 &[
+                    ("key", &limit.key),
                     ("document", &limit.document),
                     ("place", &limit.place),
                     ("text", &limit.text),
@@ -639,6 +748,11 @@ impl Board {
         }
         let mut held = self.held();
         held.claims = Some(claims);
+        if let Some(report) = held.sitrep.as_mut() {
+            report
+                .limit_reviews
+                .retain(|review| limits.iter().any(|limit| limit.key == review.key));
+        }
         held.limits = limits;
         held.surveyed = files;
         Ok(())
