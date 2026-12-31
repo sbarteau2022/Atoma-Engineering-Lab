@@ -1418,6 +1418,79 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: the callers of one server against each other, and a developer against a web page. Held by: the salt, the refusal of `Origin`, private record folders, bounds. If a layer fails: a named refusal, or the server stops taking work. Off by: nothing. Shown by: `crates/om-server/tests/{reuse_principals,record_writers}.rs`, `crates/om-ple/tests/limits.rs`, `crates/om-drive/tests/journal.rs`.
 
+**32 to 34. `om-torus`, `om-regulator`, `om-reuse` (audited together on main `e5ce33f2`).** 10,424, 15,517 and 10,277 lines of source before, 10,297, 15,027 and 12,087 after (with the 396 lines of a command that main added; another file it added is the crate `om-tile` now); 5, 4 and 0 dependents. They are the memory that is read by phase, the governor of the loop, and the pages of prompt state a server may use again. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| TOR-1 | medium | The guard against platform mathematics read 9 files of `om-torus` and said all; 8 modules were not read, the two served ones among them | it reads every module, up to its test module |
+| TOR-2 | medium | A leak under half a Q32.31 unit kept a weight for ever and said nothing | refused; a read of more than 2^24 steps too |
+| TOR-3, TOR-4 | low | The clock cut an argument out of range; `coeffs` and `phi` gave wrong numbers above degree 32 | refused by name |
+| TOR-5 | open | `RunningQ` loses its hull at high degree (first reads empty at n=24) | §3.7; `kernel.rs` and its Metal twin together, the owner's |
+| TOR-6 | low | A receipt chain with no shipped user | removed |
+| REG-1 | medium | A regulator log of version 1 was accepted and could not be written back or replayed | version 1 is refused by its number; none is recorded |
+| REG-2, REG-3 | low | `cordic` only passed `om-fixed` on; `epistemic` had no caller | removed; what §3.7 and the preregistrations name stays |
+| REU-1, REU-2 | medium | A token id past 32 bits wrapped to another token; budgets, slots and times wrapped or ran as other numbers | refused; every number has a range |
+| REU-3 | medium | Damaged input made three commands panic and one print times that are no number or below zero | refused with the reason |
+| REU-5 | low | BM25, SHA-256, the budget rule, the bootstrap and five more were written two to four times | once each |
+| REU-6 | medium | A cut or missing reply in a recorded session was taken for a refused call and changed the budget printed | the relay's log says which calls were answered; files are checked against its digests |
+| REU-7, REU-8 | low | Unknown options were ignored and a bad number became the default | refused before the command runs |
+
+*What the records say now.* Every recorded command of `om-reuse` that was run again prints its recorded bytes, but 3 blocks of `mem3-code.txt` and 9 of `mem6-bytes.txt`: they were made before later changes of `om-sched` and differ in the same way before and after this audit. One development run (`mem2d` on c2) was not run to its end. Corpus c1 no longer rebuilds byte for byte from its sessions, with the code of before or after: `om-server` reads chat bodies otherwise since. The committed `corpus.txt.gz` is what the analyses read.
+
+*Independent review.* `om-torus` and `om-regulator`: no wrong number. `om-reuse`: no changed number on any recorded input; six of its fixes could be taken out unnoticed, and each has a test now that was seen to fail without it.
+
+*Predictions checked* (`evidence/crate-audit/om-{torus,regulator,reuse}/`, preregistered). 10,000 random stores read under the five rules, and 10,000,000 steps of the conviction law: one digest each on x86-64 and ARM64, and on big-endian s390x for the stores. 200,000 changed stores and 200,000 changed logs: no panic. The 4,442 recorded receipts replay with no difference. For `om-reuse`, 100,000 changed corpus files given to each of three commands: every one refused or run, no panic. Two of its predictions were wrong: the first form of the code did panic, and the committed sessions hold no bodies to verify a receipt chain against, so the tools check the digests they can.
+
+*Planted faults.* On GitHub 261 of 2,144 (`om-torus`) and 324 of 2,078 (`om-regulator`) went unnoticed. Of those 585, 68 went with redundant code, 419 are noticed by a new test, 70 change no answer and 28 are left on purpose, named in the results. The prediction, under 10% unnoticed, was wrong for both. A second run of the whole set on the changed code left 47 of 2,074 and 54 of 2,034: those of the last two groups, and 3 that a test notices since. For `om-reuse` 994 of 2,761 went unnoticed: 837 are noticed by a test now, 98 went with redundant code, 29 change no answer and 30 are left on purpose. The second run left 55 of 965, every one of them in those last two groups.
+
+*Math certificate.* The served read of `om-torus` computes in integers. The conviction law computes in `f64` with add, multiply, divide, min and max alone, which IEEE makes the same everywhere; one report value that no receipt holds uses a platform `exp`. The f64 references of the kernel use the platform's `cos` and `sin` and decide nothing. `om-reuse` uses `f64` with the platform's `ln`, `log2`, `powi` and `cos` in what it prints and decides nothing that is served; x86-64 and ARM64 Linux print the same bytes for `mem1`. The loss that `mem2c`, `mem2d` and `well-probe` print for a fit is no exact number across machines: glibc has one `exp`, `ln` and `cos` for processors with FMA and one for those without, and one loss read 0.000466 on GitHub's machines for 0.000464 here. In the 16 whole-output tests no count, recall or reading differs with it. The code stays as it is, because other mathematics would move the recorded figures.
+
+*Trust boundary (R23).* A store, a log and a page read back from disk can be damaged or written by another; keys, values and counts come from callers.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A store of phases | its bytes must write back to themselves | bounds on degree and range | a store that is whole and says something else |
+| A regulator log | every digest and link worked out again | the replay decides again | a log written whole by the owner of the folder |
+
+*Security card (§3.9).* Opens: nothing. For whom: this account's own records. Held by: digests and refusals by name. If a layer fails: a named refusal of one store or one log. Off by: nothing. Shown by: `crates/om-torus/tests/refusals.rs`, `crates/om-regulator/tests/`.
+
+**35 to 37. `om-code`, `om-ares`, `om-harness-model` (audited together on main `e5ce33f2`).** 15,450, 9,838 and 39,609 lines of source before, 16,366, 10,317 and 39,689 after (the added lines of the first two are bounds and tests inside the source files); 1, 2 and 3 dependents. They read a workspace into a graph, show runs in the app, and run the agent loop against a model. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| CD-1 to CD-3 | high | A source file or a manifest could end the process by its nesting, or by a chain of renames | one bound for each; refused by name |
+| CD-4 to CD-6, CD-12 | high | 920 bytes made the link take 11 s and 1.5 GB; 11 modules that glob each other 20 s | one budget over the link step, and answers that do not depend on the order of uses; in a cycle of imports the order of `mod` lines still can decide |
+| CD-7, CD-10 | medium | One C declaration of 8,000 names took over 60 s | past 8 MiB of text read by its symbols the file stands at file level |
+| CD-8, CD-9 | medium | A module declared for two systems failed the whole link; a renamed library was not found | one module; found by its library's name |
+| CD-13 | medium | A listed file that is a link was followed out of the tree under review | one reader, which refuses it |
+| AR-1 to AR-4 | low | Three helpers of the app edge written again beside the shared ones | the shared ones |
+| G1 | medium | A pipe left by a jailed command held the harness past its wall | one opener that does not wait and refuses pipes and devices |
+| G2, G3 | medium | A grown file and a long reply were taken whole into memory | bounds: 512 MiB in scope after a change step, 32 MiB a reply |
+| MDL-1 | medium | `dispatch verify` panicked on a record cut short | refused |
+| MDL-2 | low | A commit sent again after a failed flush flushed nothing | settled with the ledger of `om-memory` |
+| macOS | medium | A run whose folder was renamed or closed under it kept no record on a Mac | written through the folder's own number; where the owner took its own right to enter the folders above, macOS gives no way and the run says so |
+
+*What changes for a user.* A stream may be 48 MiB on the wire and a reply 32 MiB assembled. A change step of a work plan fails when it leaves more than 512 MiB in scope or its copy is over 8 GiB; the runner that holds this rule is `om-loop work runner v6`. `run.txt` is its owner's alone. No record, plan, receipt or graph recorded in this repository reads otherwise; five recorded trees link to the same bytes.
+
+*Predictions checked* (`evidence/crate-audit/om-{code,ares,harness-model}/`, preregistered). 200,000 changed files in 50,000 linked workspaces and 100,000 changed records: no abort, no panic. One was wrong: `om-harness-model` came out 66 lines over its prediction.
+
+*Independent review.* Two rounds each for `om-code` and `om-harness-model`, one for `om-ares`. The reviewers found inputs that still ran for a minute or more in `om-code` (all are charged now) and a report that followed a linked folder in `om-harness-model`. Each fault was checked, then fixed with a test that failed before. Left and stated: 400 integration tests that share a common module of some 3,300 lines are refused by the budget. On Apple's M1 the first run of `om-harness-model` had 67 failures; the last has none in 649 tests.
+
+*Planted faults.* On GitHub 397 of 2,297 (`om-code`), 112 of 743 (`om-ares`) and 689 of 4,334 (`om-harness-model`) went unnoticed. They were tried again after the new tests, with every fault of the same kind in the same function: 36 of 529, 6 of 137 and 165 of 876 were left. Of the 36 and the 6, 20 change no answer, 15 are left on purpose, and 7 lie in code only a build without the C reader reaches, where a test notices each. Of the 165, 50 are noticed by a test written since, 47 change nothing that can be seen, 13 are noticed only in a build with another feature or by another user, and 55 are left on purpose; each is named in the results.
+
+*Math certificate.* `om-ares` has no float. `om-code` has one, a percentage it prints. `om-harness-model` writes seconds into a campaign receipt and into one message of a work plan. None decides anything.
+
+*Trust boundary (R23).* A tree under review, a model's reply, a tool server's answer and a request from the page are not trusted.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A tree to index | one reader: no link, no pipe, a bound on size | bounds on depth and on the work of the link | a graph that is right about a hostile tree |
+| What a command left in a work folder | one opener; pieces and a bound | the wall of the run | files inside the bounds |
+| A model's reply | a bound on the wire and one on the reply | strict reading | words, which the gate judges |
+| A request to the app edge | host and origin, then the gate | roles, and a decision log | what the token's role allows |
+
+*Security card (§3.9).* Opens: nothing new. For whom: a developer against the tree and the model at work. Held by: bounds, one reader, the jail. If a layer fails: a named refusal of one file, one step or one run. Off by: nothing. Shown by: `crates/om-code/tests/suite/`, `crates/om-harness-model/tests/suite/`, `crates/om-ares/tests/`.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
