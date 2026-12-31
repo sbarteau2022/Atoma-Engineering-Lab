@@ -3868,6 +3868,7 @@ dependencies = [
  "om-json",
  "om-private",
  "om-task",
+ "om-tile",
  "om-times",
  "rustls",
  "rustls-native-certs",
@@ -3925,6 +3926,7 @@ dependencies = [
  "om-sched",
  "om-server",
  "om-telemetry",
+ "om-tile",
  "om-transduce",
  "serde_json",
  "sha2 0.10.9",
@@ -4010,6 +4012,10 @@ dependencies = [
  "om-ir",
  "rusqlite",
 ]
+
+[[package]]
+name = "om-tile"
+version = "0.1.0"
 
 [[package]]
 name = "om-times"

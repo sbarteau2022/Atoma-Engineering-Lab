@@ -33,6 +33,7 @@ pub mod model;
 pub mod packet;
 pub mod plan;
 mod quantity;
+mod recall;
 pub mod receipts;
 pub mod second;
 pub mod session;

@@ -8,6 +8,33 @@ The lead should keep a small or tightly coupled remainder. A large prompt permit
 
 The threshold is an engineering hypothesis. Early history compaction or absent prompt counts can leave a difficult task solo. A large irrelevant input can unlock delegation prematurely. Compare rust-solo, rust-adaptive and rust-team on the same tasks and provider limits. Measure score, calls, wall time, retry rate, missing work and the actual number of agents. A scripted endpoint exercises control flow only.
 
+## Automatic task intake and graph recall
+
+Before the lead's first model request, the harness indexes the objective,
+requested files, first 200 opening paths and first 64 numbered or numeric
+lines of the brief. Those lines preserve original words and units. They
+remain unverified. The lead must still survey the sources and certify givens
+where the task requires it. Survey results link to matching source paths,
+verbatim brief sentences and givens naming the claim. Open points and failed
+attempts come from the current SITREP. The graph is rebuilt on each query.
+
+The lead sees a snapshot capped at 2,400 bytes plus a truncation notice.
+Python parsing uses the existing isolated AST reader with a five-second
+execution limit, up to 200 eligible paths, 64,000 bytes of quoted path
+arguments and 1 MB per file. A missing inventory or an empty snapshot cannot
+establish that the project contains no code. Use `graph(of="code")` for a
+fresh view after edits. Other languages receive no automatic call analysis.
+
+Use `graph(of="context", about="brief-L2")` for the second line if indexed.
+A `%id` selects a content revision and an `@tile` groups nodes by kind and
+outgoing relation types using the shared three-bit face codec. These groups
+carry no confidence or geometric distance. Unknown addresses return no hit.
+Names precede BM25 over visible names and text. Up to five text seeds start
+a bidirectional walk capped at four hops and 40 nodes. The common objective
+does not connect unrelated packages. Beyond one hop, use the displayed id
+to request full details. The independent reader and second route have no
+graph access. No external index or cross-task memory is loaded.
+
 ## R22 engineering continuity
 
 The lead owns the master report. A package depends on the requirements it

@@ -754,6 +754,10 @@ pub fn run_agent(
         },
     )?;
     let mut task_text = task_text(task, packet, &transport, work) + &lost;
+    if packet.is_none() {
+        task_text.push_str(&crate::code::intake(desk));
+        task_text.push('\n');
+    }
     if watched {
         task_text.push_str(&format!(
             "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks, and refuses a finish while one is missing.\n",
@@ -985,6 +989,9 @@ mod tests {
     #[test]
     fn verified_reset_requires_readback_before_recovering_live_state() {
         let mut lab = stand::desk("Check the answer.");
+        lab.file("beam.py", b"def shear_check(): return 3\n");
+        lab.change().opening =
+            crate::workspace::Opening::read(&lab.desk.session, &lab.app()).unwrap();
         let settings = &mut lab.change().settings;
         settings.verified_reset = true;
         settings.window = 100_000;
@@ -1011,6 +1018,10 @@ mod tests {
                 )
             }
             3 => ("sitrep", "{}".into()),
+            4 => (
+                "graph",
+                r#"{"of":"context","about":"recompute load"}"#.into(),
+            ),
             _ => ("finish", r#"{"summary":"done"}"#.into()),
         });
         let result = run_agent(&lab.desk, None, Duration::from_secs(120), None);
@@ -1024,7 +1035,9 @@ mod tests {
         assert!(calls[1].contains("== goal (sha256="));
         assert!(calls[2].contains("wrong"));
         assert!(calls[2].contains("wrong readback 1"));
+        assert!(calls[0].contains("shear_check"));
         assert!(calls[4].contains("Objective: Check beam"));
+        assert!(calls[5].contains("Text candidates only"));
         assert!(result.unwrap().finished);
         crate::receipts::close(&lab.desk, &lab.desk.session, &Ok("done".into())).unwrap();
         crate::receipts::replay(&lab.folder, None).unwrap();

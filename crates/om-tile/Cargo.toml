@@ -1,0 +1,10 @@
+[package]
+name = "om-tile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared memory tile address codec for trajectory experiments and task recall."
+
+[lints]
+workspace = true

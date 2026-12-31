@@ -271,9 +271,7 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     if apps {
         out.extend([Kind::McpFind, Kind::McpCall]);
     }
-    if role.is_some() || team {
-        out.push(Kind::Graph);
-    }
+    out.push(Kind::Graph);
     if role.is_none() && team {
         out.extend(readers.then_some(Kind::Survey));
         out.extend([
@@ -549,7 +547,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             "graph",
             "Show how the work hangs together. context: the objective, givens, requirements, packages, files, calculated lines and findings, each with an id and what it rests on. code: the functions and classes of the program files, what each calls and is called by (proven, or only by name), and the files they read and write.",
             vec![
-                param("about", text(256), false, "Only what has this in its name (or a context id), in full, with what rests on it or calls it."),
+                param("about", text(256), false, "Code name, or context %id, @structural tile, name or words. Text matches are leads only. Follow dependencies up to four hops."),
                 param("of", one_of(&["code", "context"]), true, "Which graph."),
             ],
         ),
@@ -1196,7 +1194,11 @@ impl PleTools {
         let board = &self.desk.board;
         let scope = self.packet.as_ref().map(|p| p.scope.as_str());
         let out = if of == "context" {
-            let graph = Graph::of(board);
+            let graph = if scope.is_none() {
+                Graph::lead(&self.desk)
+            } else {
+                Graph::of(board)
+            };
             let slice = graph.slice(scope.unwrap_or_default());
             match about {
                 "" => graph.render(&slice, true),
@@ -1733,12 +1735,11 @@ mod tests {
     use crate::stand::{self, Stand};
     use std::time::Duration;
 
-    /// The graph of the run is offered to a subagent and to a root that has a
-    /// team, to no one alone.
     #[test]
-    fn the_graph_is_offered_where_there_is_a_team() {
+    fn solo_and_team_can_query_the_graph_but_the_blind_reader_cannot() {
         for (role, team, offered) in [
-            (None, false, false),
+            (None, false, true),
+            (Some(Role::Reader), true, false),
             (None, true, true),
             (Some(Role::Engineer), false, true),
             (Some(Role::Engineer), true, true),
@@ -1784,7 +1785,7 @@ mod tests {
         let solo = kinds(None, false, false, false, false);
         assert!(
             !solo.contains(&Kind::Sitrep)
-                && !solo.contains(&Kind::Graph)
+                && solo.contains(&Kind::Graph)
                 && solo.contains(&Kind::Bash)
         );
     }

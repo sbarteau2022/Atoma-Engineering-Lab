@@ -159,6 +159,12 @@ pub struct Opening {
 }
 
 impl Opening {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter_map(|line| line.split_once('\t').map(|(path, _)| path))
+    }
+
     pub fn read(session: &Session, workdir: &str) -> Result<Opening, String> {
         let at = must(session, "date +%s.%N", 60)?.trim().to_string();
         if om_calc::Rat::parse(&at).is_err() {

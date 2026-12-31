@@ -14,6 +14,7 @@ name = "om-reuse"
 path = "src/main.rs"
 
 [dependencies]
+om-tile = { path = "../om-tile" }
 om-ir = { path = "../om-ir" }
 om-dag = { path = "../om-dag" }
 om-transduce = { path = "../om-transduce" }

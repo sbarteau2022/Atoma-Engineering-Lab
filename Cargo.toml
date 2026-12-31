@@ -30,6 +30,7 @@ members = [
     "crates/om-frontier",
     "crates/om-dag",
     "crates/om-reuse",
+    "crates/om-tile",
     "crates/om-ffread",
     "crates/om-memory",
     "crates/om-telemetry",
