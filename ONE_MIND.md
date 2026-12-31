@@ -12106,6 +12106,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | PLE builds the lead's task DAG and a bounded Python graph before the first model request. Graph recall uses content ids and structural tiles, then scoped text ranking and a dependency walk. | Preserve the source wording through resets. Keep survey claims separate from certified givens and keep both blind passes independent. Share the tile codec with om-reuse without loading the offline trajectory corpus. |
 | 2026-12-31 | PLE survey surfaces unverified limits from the brief and project text with exact quotes, locations and links to sources in the lead graph. | A bound may occur only in a supporting document. Preserve contradictory claims first and leave decisions about scope and governing revisions with the lead. A new survey replaces the previous candidates. |
 | 2026-12-31 | Integrated the PLE CAD and scenario reviewers into an offline pre-submission check. Tested masked deliveries through om-ple. Used fixed-point logarithms for BM25 ranking and deterministic ties. | A correct report can accompany a wrong part. Keep expected verdicts outside the task and require review for conflicting axes and dimensional relative tolerances. |
+| 2026-12-31 | PLE links Python AST facts in a session-local typed Rust index and traces callers and literal file consumers. | Recheck changed inputs and downstream reports without reparsing unchanged files. Partial coverage is visible and graph results cannot certify delivery. |
 
 ---
 
