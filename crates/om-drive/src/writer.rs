@@ -662,13 +662,14 @@ mod tests {
     /// checkpoint after each plan and the whole states at the end. `gap` is
     /// the time the engine would take between plans. The bytes are filled in,
     /// not computed by a model. Returns the encoded log, each plan's time in
-    /// `step`, and the wall time with the drain and the last sync in it.
+    /// `step` and in `checkpoint`, and the wall time with the drain and the last
+    /// sync in it.
     fn wave(
         streams: u64,
         (prompt, decode): (u32, u32),
         gap: std::time::Duration,
         name: &str,
-    ) -> (Vec<u8>, Vec<u64>, u64) {
+    ) -> (Vec<u8>, Vec<[u64; 2]>, u64) {
         let id = identity();
         let dir = std::env::temp_dir().join(format!("om-writer-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -694,8 +695,9 @@ mod tests {
                 d.plan_id = u64::from(k) + 1;
                 w.step(r, d, Some(prove), measured()).unwrap();
             }
-            sent.push(at.elapsed().as_nanos() as u64);
+            let steps = at.elapsed().as_nanos() as u64;
             w.checkpoint(parts(), Arc::clone(&journal)).unwrap();
+            sent.push([steps, at.elapsed().as_nanos() as u64 - steps]);
         }
         for r in 1..=streams {
             let end = Some(State::Copied(filled(r, u32::MAX, WHOLE)));
@@ -724,13 +726,15 @@ mod tests {
             for round in 0..5 {
                 let gap = std::time::Duration::from_millis(gap);
                 let (head, sent, wall) = wave(streams, (4, 128), gap, "cost");
-                let mut added = sent[4..].to_vec();
+                let mut added: Vec<u64> = sent[4..].iter().map(|s| s[0]).collect();
                 added.sort_unstable();
+                let saved = sent[4..].iter().map(|s| s[1]).sum::<u64>() / added.len() as u64;
                 println!(
-                    "WRITER streams={streams} round={round} whole_ms={:.3} added_ms={:.4} added_p99_ms={:.4} wall_ms={:.1} head={:02x}{:02x}{:02x}{:02x}",
-                    ms(sent[..4].iter().sum::<u64>() / 4),
+                    "WRITER streams={streams} round={round} whole_ms={:.3} added_ms={:.4} added_p99_ms={:.4} checkpoint_ms={:.4} wall_ms={:.1} head={:02x}{:02x}{:02x}{:02x}",
+                    ms(sent[..4].iter().map(|s| s[0]).sum::<u64>() / 4),
                     ms(added.iter().sum::<u64>() / added.len() as u64),
                     ms(added[(added.len() - 1) * 99 / 100]),
+                    ms(saved),
                     ms(wall), head[0], head[1], head[2], head[3],
                 );
             }
