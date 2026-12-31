@@ -600,13 +600,12 @@ mod tests {
         assert!(r.contains("source NOT-READ"));
         // Mixed curvature is best, and one seed ties the hyperbolic end, then
         // the flat end.
-        for (split, level) in [(4, 0.15), (0, 0.2)] {
+        for (level, hyp) in [(0.15, 0.15), (0.2, 0.25)] {
             let mut t = fits(0.2, 0.1, 0.15);
-            t.d[split][0] = level;
-            t.d[2][0] = level;
+            (t.d[2][0], t.d[4][0]) = (level, hyp);
             assert!(
                 reading(&t, &c).contains("curvature NO-PREFERENCE"),
-                "{split}"
+                "{level}"
             );
         }
         let mut loose = c.clone();
