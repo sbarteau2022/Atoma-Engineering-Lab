@@ -1,0 +1,24 @@
+
+running 1 test
+
+test writer_stream has been running for over 60 seconds
+TTFT wave=0 id=1 ns=42931671620
+TTFT wave=0 id=2 ns=42931648391
+TTFT wave=0 id=3 ns=42931638970
+TTFT wave=0 id=4 ns=42931633545
+TTFT wave=0 id=5 ns=42931627707
+TTFT wave=0 id=6 ns=42931619728
+TTFT wave=0 id=7 ns=42931613784
+TTFT wave=0 id=8 ns=42931608602
+STEP wave=0 at_ns=42931758815 tokens=8 handoff_ns=29547150
+STEP wave=0 at_ns=64884973805 tokens=8 handoff_ns=1868535
+STEP wave=0 at_ns=76396273550 tokens=8 handoff_ns=2281932
+STEP wave=0 at_ns=85769438363 tokens=8 handoff_ns=705253
+STEP wave=0 at_ns=93815656892 tokens=8 handoff_ns=1461997
+STEP wave=0 at_ns=101822316692 tokens=8 handoff_ns=718333
+DONE width=8 waves=1 completions=8 tokens=48 wall_ns=101872997807 tokens_sha256=0f52364653ffd29347e9c7b65e64d7fa0fb9c9b2e4d20084e3ef1530ac467f10 core_head=07b36ac8615796d87a886e7653c520223f70800bdb9c1e5253f1300b56b22c81 manifest=ee419fbf1dfd64e0c491e289f50518280b04fd8d2e59293003e4751dd70c984f
+VERIFIED manifest=ee419fbf1dfd64e0c491e289f50518280b04fd8d2e59293003e4751dd70c984f
+test writer_stream ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 359.18s
+

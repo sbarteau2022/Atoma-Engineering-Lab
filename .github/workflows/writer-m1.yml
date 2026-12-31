@@ -60,6 +60,7 @@ jobs:
         run: |
           CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/writer_m1.sh "$BITS" "$RUNNER_TEMP/model" "$RUNNER_TEMP/out"
           python3 -IB scripts/bench/writer_pairs.py bound "$RUNNER_TEMP/out"
+          python3 -IB scripts/bench/writer_pairs.py read "$RUNNER_TEMP/out" "$RUNNER_TEMP/out/results-$BITS.csv"
 
       - name: Keep the record
         if: always()

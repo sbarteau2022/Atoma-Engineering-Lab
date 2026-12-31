@@ -25,3 +25,8 @@ Predictions
 Kill: W3 false. If W2 is false the ceiling above is wrong, and why is found before anything else.
 Decision: passes the gate, the pull request offers the candidate. Fails, main's writer stays, and the patches and numbers are kept.
 Not shown: the owner's M1, with 8 cores and a real GPU; om-server's HTTP path; prompts longer than a page.
+
+Amendment 1, 2026-12-31, before any Metal number was read (the first run died before it built; the second was stopped in its first pairs and
+not looked at). W3 named the wrong thing. The core log's head covers each receipt's measured times (om-core log.rs), so it differs between any
+two runs, the base against itself included. W3 is now: the same tokens, and the same SHA-256 over the receipts' own digests, which leave times
+out. It was found on the CPU, where the arms' tokens were equal and their heads were not. No other prediction and no threshold changes.

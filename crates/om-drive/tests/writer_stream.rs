@@ -14,6 +14,7 @@
 mod mlx_fixture;
 use mlx_fixture::{attach, held};
 
+use om_core::CoreLog;
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec};
 use om_drive::{Executor, ShutdownMode};
 use om_ir::digest::Digest32;
@@ -122,15 +123,24 @@ fn serve(
     driver.shutdown(ShutdownMode::Drain).unwrap();
     let closed = driver.finish(run).unwrap();
     let wall = now();
+    // Off the clock. A receipt's own digest leaves its times out; the log's
+    // head covers them, so it differs between any two runs.
+    let core = std::fs::read(run.join(om_drive::run::FILE_CORE)).unwrap();
+    let core = CoreLog::decode_verified(&core, closed.manifest.heads.core).unwrap();
+    let mut receipts = Sha256::new();
+    for entry in core.entries() {
+        receipts.update(entry.digest().0);
+    }
     if say {
         for line in lines {
             println!("{line}");
         }
         println!(
-            "DONE width={width} waves={waves} completions={} tokens={delivered} wall_ns={wall} tokens_sha256={:x} core_head={} manifest={}",
+            "DONE width={width} waves={waves} completions={} tokens={delivered} wall_ns={wall} tokens_sha256={:x} receipts={} receipts_sha256={:x} manifest={}",
             waves * width,
             tokens.finalize(),
-            closed.manifest.heads.core,
+            core.entries().len(),
+            receipts.finalize(),
             closed.digest,
         );
     }

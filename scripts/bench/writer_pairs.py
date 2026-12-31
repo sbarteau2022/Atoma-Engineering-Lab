@@ -2,8 +2,8 @@
 
   run   each pair is two fresh processes of crates/om-drive/tests/writer_stream.rs, base first in odd pairs and
         candidate first in even ones, at 4 and then 8 streams. Every process's own lines are kept as they came.
-  read  the kept lines of one or both precisions to one CSV. Nothing is dropped. Refuses arms whose tokens or core
-        log differ, a process that did not close its run, and fewer than 128 completions or full-width intervals.
+  read  the kept lines of one or both precisions to one CSV. Nothing is dropped. Refuses arms whose tokens or receipts
+        differ (their times aside), a process that did not close its run, and fewer than 128 completions or full-width intervals.
   bound the ceiling: what each cell's throughput would be if the hand-over cost nothing.
 
 Usage: python3 -IB scripts/bench/writer_pairs.py run --bits 4 --model DIR --base BIN --candidate BIN --out DIR
@@ -78,7 +78,7 @@ def cell(path, least):
     return {
         "row": (int(done["tokens"]) / wall * 1e9, statistics.mean(handoff) / 1e6, p99(gaps) / 1e6,
                 p99([int(t["ns"]) for t in line["TTFT"]]) / 1e6, int(line["PEAK"][0]["bytes"])),
-        "same": (done["tokens_sha256"], done["core_head"], done["tokens"]),
+        "same": (done["tokens_sha256"], done["receipts_sha256"], done["receipts"], done["tokens"]),
         "handed": sum(int(s["handoff_ns"]) for s in steps) / wall,
     }
 
@@ -96,8 +96,8 @@ def read(a):
     for bits, width in sorted({k[:2] for k in found}):
         said = {c["same"] for k, c in found.items() if k[:2] == (bits, width)}
         if len(said) != 1:
-            raise SystemExit(f"{bits}-bit at {width}: the arms' tokens or core logs differ: {said}")
-        print(f"{bits}-bit at {width}: every process gave the same tokens and the same core log")
+            raise SystemExit(f"{bits}-bit at {width}: the arms' tokens or receipts differ: {said}")
+        print(f"{bits}-bit at {width}: every process gave the same tokens and the same receipts, times aside")
     with open(a.csv, "w", encoding="utf-8") as f:
         f.write(HEADER + "\n")
         for (bits, width, pair, arm), c in sorted(found.items()):
