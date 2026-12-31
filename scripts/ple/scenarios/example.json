@@ -1,0 +1,221 @@
+{
+ "schema": "ple-scenario/1",
+ "name": "Canopy beam: snow, storm uplift and service, all numbers made up",
+ "givens": {
+  "E": {
+   "value": 200,
+   "unit": "GPa",
+   "source": "test basis"
+  },
+  "A": {
+   "value": 5000,
+   "unit": "mm^2",
+   "source": "test basis"
+  },
+  "I": {
+   "value": 8000,
+   "unit": "cm^4",
+   "source": "test basis"
+  },
+  "S": {
+   "value": 500,
+   "unit": "cm^3",
+   "source": "test basis"
+  },
+  "w": {
+   "value": 10,
+   "unit": "kN/m",
+   "source": "test basis"
+  },
+  "L": {
+   "value": 6,
+   "unit": "m",
+   "source": "test basis",
+   "plus": 0.05,
+   "minus": 0.05
+  },
+  "snow": {
+   "value": 6,
+   "unit": "kN/m",
+   "source": "test basis"
+  },
+  "wind": {
+   "value": 7,
+   "unit": "kN/m",
+   "source": "test basis"
+  },
+  "fy": {
+   "value": 235,
+   "unit": "MPa",
+   "source": "test basis"
+  },
+  "k": {
+   "value": 0.9,
+   "unit": "1",
+   "source": "test basis"
+  },
+  "deep": {
+   "value": 25,
+   "unit": "mm",
+   "source": "test basis"
+  },
+  "g1": {
+   "value": 1.2,
+   "unit": "1",
+   "source": "test basis"
+  },
+  "g2": {
+   "value": 1.6,
+   "unit": "1",
+   "source": "test basis"
+  },
+  "up": {
+   "value": 0.9,
+   "unit": "1",
+   "source": "test basis"
+  },
+  "hold": {
+   "value": 25,
+   "unit": "kN",
+   "source": "test basis"
+  },
+  "near": {
+   "value": 5,
+   "unit": "%",
+   "source": "test basis"
+  }
+ },
+ "systems": {
+  "s": {
+   "kind": "frame",
+   "nodes": {
+    "a": [
+     "0",
+     "0"
+    ],
+    "b": [
+     "L",
+     "0"
+    ]
+   },
+   "members": {
+    "m": {
+     "ends": [
+      "a",
+      "b"
+     ],
+     "E": "E",
+     "A": "A",
+     "I": "I",
+     "S": "S"
+    }
+   },
+   "supports": {
+    "a": [
+     "x",
+     "y",
+     "turn"
+    ],
+    "b": [
+     "y"
+    ]
+   },
+   "loads": [
+    {
+     "case": "D",
+     "member": "m",
+     "wy": "-w"
+    },
+    {
+     "case": "S",
+     "member": "m",
+     "wy": "-snow"
+    },
+    {
+     "case": "W",
+     "member": "m",
+     "wy": "wind"
+    }
+   ]
+  }
+ },
+ "scenarios": [
+  {
+   "name": "dead and snow",
+   "factors": {
+    "D": "g1",
+    "S": "g2",
+    "W": 0
+   },
+   "event": {
+    "kind": "snow",
+    "level": "50 year",
+    "source": "test basis"
+   }
+  },
+  {
+   "name": "storm uplift",
+   "factors": {
+    "D": "up",
+    "S": 0,
+    "W": "g2"
+   },
+   "event": {
+    "kind": "wind",
+    "level": "700 year",
+    "source": "test basis"
+   }
+  },
+  {
+   "name": "service",
+   "factors": {
+    "D": "1",
+    "S": "1",
+    "W": 0
+   }
+  }
+ ],
+ "limits": [
+  {
+   "id": "strength",
+   "quantity": "s.m.stress",
+   "most": "k*fy",
+   "source": "test basis",
+   "estimate": {
+    "value": "(g1*w+g2*snow)*L*L/8/S",
+    "scenario": "dead and snow",
+    "by": "hand",
+    "within": "near"
+   }
+  },
+  {
+   "id": "stiffness",
+   "quantity": "s.m.sag",
+   "most": "deep",
+   "source": "test basis",
+   "estimate": {
+    "value": "(w+snow)*L*L*L*L/(185*E*I)",
+    "scenario": "service",
+    "by": "hand",
+    "within": "near"
+   }
+  },
+  {
+   "id": "anchor",
+   "quantity": "s.b.uplift",
+   "most": "hold",
+   "source": "test basis",
+   "estimate": {
+    "value": "3*(g2*wind-up*w)*L/8",
+    "scenario": "storm uplift",
+    "by": "hand",
+    "within": "near"
+   }
+  }
+ ],
+ "required_events": [
+  "snow",
+  "wind"
+ ],
+ "derived": {}
+}
