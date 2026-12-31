@@ -1,0 +1,74 @@
+Janitor run 2026-12-31 (routine "Daily janitor v7", 05:37 Central)
+Base: origin/main a420e608 (merge of PR 346). Window swept: 9d59e281 (merge of PR 318, the last janitor
+change on main, 2026-12-28)..a420e608, 70 first-parent commits,
+798 code files changed (+109,256 / -17,208 lines).
+
+STEP 0: BRANCHES. No PR is open. Every commit of these 100 remote branches is in origin/main:
+  claude/bugfix-frontier-1798240594, claude/bugfix-harness-1798238120, claude/bugfix-harness-tail-1798
+  250093, claude/bugfix-mid-crates-1798239185, claude/bugfix-sched-1798239636, claude/bugfix-small-cra
+  tes-1798237743, claude/coord1-live-1797984451, claude/fingerprint-added, claude/own-state, claude/pi
+  ece-parity-results, claude/ple-cad-audit, claude/ple-entry-clean-1798222008, claude/ple-scenarios, c
+  laude/project-thread-0oow7h, claude/project-thread-0xjo64, claude/project-thread-0xjo64-gap, claude/
+  project-thread-308ntd, claude/project-thread-42a96l, claude/project-thread-441lx4, claude/project-th
+  read-4jqnzs, claude/project-thread-5n1v4e, claude/project-thread-7psh64, claude/project-thread-85ix0
+  6, claude/project-thread-aotvjx, claude/project-thread-c5xh0d, claude/project-thread-cxm1ab, claude/
+  project-thread-gs3phd, claude/project-thread-h9rquv, claude/project-thread-hvnjld, claude/project-th
+  read-j39gwa, claude/project-thread-j41gva, claude/project-thread-lqvyhg, claude/project-thread-mc96m
+  s, claude/project-thread-mq3p1u, claude/project-thread-o2fx4p, claude/project-thread-pi18sr, claude/
+  project-thread-psstyb, claude/project-thread-qsktgr, claude/project-thread-s9hoo6, claude/project-th
+  read-sea30y, claude/project-thread-shfniu, claude/project-thread-sz292f, claude/project-thread-t3jxy
+  u, claude/project-thread-tpfnin, claude/project-thread-ulob10, claude/project-thread-uuokev, claude/
+  project-thread-vsifyu, claude/project-thread-wv1pyo, claude/project-thread-xmrkmm, claude/project-th
+  read-xzksn1, claude/project-thread-yebbp2, claude/project-thread-ysh38f, claude/remove-unread-sandbo
+  x-copies, claude/spill-off-step, claude/ssd-default, claude/undo-pr-340-1798657538, codex/om-coord-s
+  hared-name-rule, codex/om-harness-model-shared-readers, experiment/tit-routing, submit/block-1-conju
+  nction-order, submit/conv-windows-joined, submit/docs-upkeep, submit/docs-upkeep-2026-12-23, submit/
+  docs-upkeep-2026-12-24, submit/docs-upkeep-2026-12-28, submit/flux-clk-1-instrument, submit/fork-1-r
+  22, submit/govern-2-handback, submit/harness-verification, submit/helix-0-stage-a, submit/m1-ai1-202
+  6-12-23, submit/m1-att-2026-12-22, submit/m1-gdb-2026-12-22, submit/m1-gpubusy-2026-12-22, submit/m1
+  -inf1d-2026-12-22, submit/m1-pr170-2026-12-22, submit/m1-recordcost-2026-12-22, submit/m1-res-2026-1
+  2-22, submit/m1-rowsprof-2026-12-22, submit/m1-share-2026-12-22, submit/m1-ts1e-2026-12-22, submit/m
+  1-unp-2026-12-22, submit/mac-baseline-red-2026-12-26, submit/metal-compile-ci, submit/night-fixes-20
+  26-12-23, submit/night-fixes-2026-12-24, submit/night-fixes-2026-12-25, submit/night-fixes-2026-12-2
+  6, submit/night-fixes-2026-12-28, submit/night-fixes-2026-12-29, submit/night-fixes-2026-12-30, subm
+  it/night-fixes-2026-12-31, submit/om-loop-workspace-jail, submit/piece-256-default, submit/rows-and-
+  page-refusals, submit/serve-pieces-512, submit/tc-0-ff-read, submit/two-plane-design-docs, submit/wh
+  y-1-bound-contract, submit/xport-0-transport-audit
+  REFUSED: `git push origin --delete <branch>` exits non-zero for each (the session proxy does not
+  allow ref deletion). Not worked around; the owner deletes them from the Mac.
+
+STEP 1: DELETIONS. The only open row in ONE_MIND §8.9 is DEL-5, marked M1 (mlx-feature code).
+  Not deleted here; it waits for a run that can build and test it on the M1. No §8.7 row changed.
+
+STEP 2: GATES (on submit/docs-upkeep-2026-12-31; no code changed, so no cargo test is owed):
+  GitHub CI on main a420e608: gate run success (scope success, other jobs skipped by path filter).
+  om-freeze verify (28 entries ok), check holes, boundary, doc, prov syn, claims, wiring,
+    intake parity: all exit 0.
+  fold_log.py --check-pr origin/main, gen_index.py --check: exit 0. check_readme.py: README OK.
+
+STEP 3: NO SYNTHETIC CODE. Searched the added non-test lines of crates/*/src, native/rt and
+  scripts for todo!/unimplemented!/TODO/FIXME/placeholder/stub/mock/fake/dummy/hard-coded,
+  stand-in wording, model-family names and known model constants (vocab sizes, rope theta, eos ids).
+  - No stubs, TODO-returns or fixed-value results in Rust or C++ source.
+  - "todo" hits (om-ple context.rs:496, quantity.rs:205-215, om-reuse well_probe.rs:202-207,
+    om-drive restore.rs:153-158, scripts/ple/baseline.py:382-390) are work-list variables;
+    om-code link.rs:1001 is an enum arm.
+  - "placeholder" in scripts/bench/mint_x1.sh:72-73,181 is a dummy API key in the key's format that
+    the session proxy replaces (the documented way to reach a proxied host); not a value pretending
+    to compute.
+  - om-harness-model main.rs:4777-4795 "stand-ins" are argument fillers used only to validate a
+    judge template before a run; they are never run.
+  - Model names in scripts (kaggle_run.py:42-44, trap_run.py:5, mint_x1.sh:69, step_inproc.sh:17,
+    matrix_inventory.py:3) name the model a run or measurement uses; config, not model facts in code.
+  - FOR THE OWNER: crates/om-ple/src/model.rs:110-147 (Settings::read, added 2026-12-30) holds a
+    table of model-family facts in code: context window and image support keyed by a part of
+    MODEL_NAME ("claude" 200,000; "gemini", "beam", "nemotron-3.5-super-vl", "kimi", "gemma-4"
+    262,144; "gpt-oss", "glm" 131,072; "llama-4-maverick" 524,288), and a reply cap of 8,192 for
+    "llama-4-maverick" (model.rs:144-148). OM_PLE_CONTEXT_WINDOW / OM_PLE_MAX_OUTPUT_TOKENS /
+    OM_PLE_IMAGES override it and an unknown model is refused, so nothing is guessed silently, but
+    the numbers are written in code rather than read at attach time (e.g. from the endpoint's
+    /v1/models context_length, or a pinned settings file). Not mechanical to fix (the PLE endpoint
+    may not report a window); not changed here.
+  - Resolved since 2026-12-28: scripts/ple/scripted_model.py (the mock outside tests/) is gone.
+
+STEP 4: README AND INDEX. gen_index.py and check_readme.py report nothing stale; no edit.
