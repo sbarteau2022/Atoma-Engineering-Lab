@@ -1,1 +1,0 @@
-| 2026-12-31 | Freeze the paired HyperCore writer performance gate in scripts/bench/writer_gate.py. | Require delivered throughput and tail checks alongside reduced handoff time. |
