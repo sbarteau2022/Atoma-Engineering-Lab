@@ -75,14 +75,14 @@ def normal(t):
 def stl(triangles, path, flip_normals=False):
     s = -1 if flip_normals else 1
     body = b"".join(struct.pack("<12fH", *(s * k for k in normal(t)), *t[0], *t[1], *t[2], 0) for t in triangles)
-    Path(path).write_bytes(b"synthetic".ljust(80, b"\0") + struct.pack("<I", len(triangles)) + body)
+    Path(path).write_bytes(b"testpart".ljust(80, b"\0") + struct.pack("<I", len(triangles)) + body)
 
 
 def ascii_stl(triangles, path):
-    out = ["solid synthetic"]
+    out = ["solid testpart"]
     for t in triangles:
         out += ["facet normal %.6e %.6e %.6e" % normal(t), "outer loop", *("vertex %.9e %.9e %.9e" % p for p in t), "endloop", "endfacet"]
-    Path(path).write_text("\n".join(out + ["endsolid synthetic", ""]))
+    Path(path).write_text("\n".join(out + ["endsolid testpart", ""]))
 
 
 def moved(triangles, f):
@@ -120,13 +120,13 @@ def _about(nominal, room):
 
 
 SECOND = {
-    "schema": "ple-cad-audit/1", "name": "Synthetic block", "units": "mm", "axes": {"x": "length", "y": "width", "z": "height"},
+    "schema": "ple-cad-audit/1", "name": "Test block", "units": "mm", "axes": {"x": "length", "y": "width", "z": "height"},
     "datum": {"origin": "envelope_centre", "tolerance": 0.05}, "envelope": {"x": _about(100, 0.1), "y": _about(60, 0.1), "z": _about(10, 0.1)},
     "holes": [{"id": "H", "kind": "through", "centre": [-30, 12], "diameter": _about(8, 0.05), "position_tolerance_diameter": 0.1},
               {"id": "U", "kind": "blind", "face": "-z", "centre": [21, -9], "diameter": _about(20, 0.05), "depth": _about(2.5, 0.05),
                "position_tolerance_diameter": 0.1}],
     "solids": 1, "mesh": {"units": "mm", "max_chord_error": 0.05, "max_step_difference": 0.01}}
-THIRD = {**SECOND, "name": "Synthetic tag", "corner_radius": _about(20, 0.1), "holes": [
+THIRD = {**SECOND, "name": "Test tag", "corner_radius": _about(20, 0.1), "holes": [
     {"id": "H", "kind": "through", "centre": [5, 3], "diameter": _about(4, 0.05), "position_tolerance_diameter": 0.1}]}
 GOOD_REPORT = {"units": "mm", "holes": 10, "accepted": True, "status": "pass", "envelope": [320, 220, 16]}
 
