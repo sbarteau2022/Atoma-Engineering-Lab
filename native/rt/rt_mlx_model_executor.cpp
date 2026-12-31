@@ -53,6 +53,7 @@
 #include "rt_tops.h"
 #include "rt_qmv_rows.h"
 #include "rt_qmv_rows_few.h"
+#include "rt_row_route.h"
 #include "rt_gdn_one.h"
 #include "rt_sha256.h"
 
@@ -1214,6 +1215,7 @@ private:
     // have; the others are its launches of up to kCudaRowsMost rows.
     mx::array library_rows(const mx::array& x, const QLinear& q) const {
         const bool ours = cuda_rows(q);
+        if (tracing_rows_) ++(ours ? building_.cuda : building_.library);
         const int most = ours ? rt::kCudaRowsMost : 7;
         const auto call = [&](const mx::array& rows) { return ours ? cuda_product(rows, q) : linear(rows, q); };
         const int N = x.shape(0), H = x.shape(-1);
@@ -1229,7 +1231,10 @@ private:
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
         // The exact product takes each row on its own already, at any count of rows.
-        if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
+        if (exact_) {
+            if (tracing_rows_) ++building_.exact;
+            return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
+        }
         if (!rt::kMlxMetal) return library_rows(x, q);
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
@@ -1238,7 +1243,9 @@ private:
         // one launch.
         // The counts of rows a kernel of their own was measured faster for take that one (rt_qmv_rows_few.h, packet
         // ROWS-FEW). Each row's bits are the same in both, so which one ran changes no reply.
-        if (rt::qmv_rows_few_held(q.bits, N) != 0)
+        const bool few = rt::qmv_rows_few_held(q.bits, N) != 0;
+        if (tracing_rows_) building_.metal(q.bits, H, q.weight.shape(0), few);
+        if (few)
             return mx::reshape(rt_qmv_rows_few(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                                {N, 1, q.weight.shape(0)}, *s_);
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
@@ -1887,6 +1894,7 @@ private:
     }
     void clear_ahead() const {
         ahead_.clear();
+        ahead_route_ = {};
         ahead_void_ = false;
     }
     // No plan can use the pass enqueued ahead from here on. Its K/V rows and recurrent state are arrays of its own
@@ -1906,6 +1914,7 @@ private:
             std::lock_guard<std::mutex> lk(ahead_mu_);
             void_ahead();
             gone.swap(ahead_);
+            ahead_route_ = {};
             ahead_void_ = false;
         }
         if (!gone.empty()) mx::synchronize(*s_);
@@ -1924,7 +1933,7 @@ private:
     // The pass enqueued ahead, in `in`'s order, if it was built for exactly these sequences and each plan is the one it
     // was built for; else it is discarded and the result is empty. Part of a pass is never claimed: which kernels a
     // pass runs depends on how many rows it has, and the receipt names them from the plan. Nothing is held on return.
-    std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in) const {
+    std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in, RowRoute* route = nullptr) const {
         std::vector<StepGraph> out;
         {
             std::lock_guard<std::mutex> lk(ahead_mu_);
@@ -1934,6 +1943,7 @@ private:
                     if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
             if (!ahead_void_ && at.size() == in.size() && ahead_.size() == in.size()) {
                 for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
+                if (route) *route = std::move(ahead_route_);
                 counts_.used += at.size();
                 clear_ahead();
                 return out;
@@ -1957,7 +1967,7 @@ private:
 #endif
     }
     // Holds `next`, already enqueued, as the step after the one `in` plans.
-    void hold_ahead(const std::vector<StepIn>& in, std::vector<StepGraph> next) const {
+    void hold_ahead(const std::vector<StepIn>& in, std::vector<StepGraph> next, RowRoute route = {}) const {
         const uint32_t P = layout_.page_tokens;
         std::lock_guard<std::mutex> lk(ahead_mu_);
         for (size_t i = 0; i < in.size(); ++i) {
@@ -1966,6 +1976,7 @@ private:
                                    {s.blocks, s.blocks + (s.ctx + 1 + P - 1) / P}, s.plan->snapshot_out,
                                    std::move(next[i])});
         }
+        ahead_route_ = std::move(route);
         counts_.enqueued += in.size();
     }
 
@@ -2424,6 +2435,9 @@ private:
     // encode holds this pass's encode (0 when it was enqueued by the step before) plus the next pass's build and
     // encode, and wait is what the host then waited for this pass's outputs.
     struct RowsProfile {
+        RowRoute consumed;
+        uint64_t next_generation = 0;
+        double next_build_ms = 0, next_enqueue_ms = 0;
         double build_ms = 0, encode_ms = 0, wait_ms = 0, host_cpu_ms = 0;
         // Inside build_ms: the host's time in attention_streams over all layers, and of that in paged_sdpa_streams
         // (its checks, block tables, launch groups and pipeline lookups, which every layer repeats).
@@ -2436,7 +2450,7 @@ private:
     // `whole`: these sequences are the whole plan. Only then is the next pass enqueued ahead, as run_seq does for a
     // plan of one sequence: another sequence's step in the plan would run after it and discard it.
     std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
-                                    bool whole, RowsProfile* prof = nullptr) const {
+                                    bool whole, uint64_t plan_id, RowsProfile* prof) const {
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         auto cpu_ms = [] {
@@ -2451,10 +2465,26 @@ private:
         };
         const auto t0 = clk::now();
         const double c0 = prof ? cpu_ms() : 0;
-        std::vector<StepGraph> graphs = take_ahead(in);
+        // Only the worker builds. Disarm counting even if MLX throws.
+        auto build = [&](const std::vector<StepGraph>* prev) {
+            if (!prof) return build_rows(in, pages, snapshots, prev);
+            struct Reset {
+                bool& active;
+                ~Reset() { active = false; }
+            } reset{tracing_rows_};
+            building_ = {};
+            building_.generation = ++generation_;
+            building_.producer = plan_id;
+            tracing_rows_ = true;
+            return build_rows(in, pages, snapshots, prev);
+        };
+        std::vector<StepGraph> graphs = take_ahead(in, prof ? &prof->consumed : nullptr);
         const bool hit = !graphs.empty();
         attn_host_ms_ = sdpa_host_ms_ = 0;
-        if (!hit) graphs = build_rows(in, pages, snapshots, nullptr);
+        if (!hit) {
+            graphs = build(nullptr);
+            if (prof) prof->consumed = std::move(building_);
+        }
         std::vector<mx::array> outs = outs_of(graphs);
         const auto t_built = clk::now();
         const double attn_host = attn_host_ms_, sdpa_host = sdpa_host_ms_;  // before a pass built ahead adds its own
@@ -2473,9 +2503,16 @@ private:
         clk::time_point t_enc1;
         if (arm) {
             if (!hit) mx::async_eval(outs);
-            std::vector<StepGraph> next = build_rows(in, pages, snapshots, &graphs);
+            const auto start = prof ? clk::now() : clk::time_point{};
+            std::vector<StepGraph> next = build(&graphs);
+            const auto built = prof ? clk::now() : clk::time_point{};
             enqueue_ahead(next);
-            hold_ahead(in, std::move(next));
+            if (prof) prof->next_generation = building_.generation;
+            hold_ahead(in, std::move(next), std::move(building_));
+            if (prof) {
+                prof->next_build_ms = ms(start, built);
+                prof->next_enqueue_ms = ms(built, clk::now());
+            }
             t_enc1 = clk::now();
             for (mx::array& o : outs) o.wait();
         } else {
@@ -3781,11 +3818,16 @@ private:
     bool gd_one_ = false;
     bool moe_general_ = false;
     bool profile_ = false;
-    // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the three after it: a step runs on
+    // Worker only. The held copy follows the pass under ahead_mu_.
+    mutable uint64_t generation_ = 0;
+    mutable RowRoute building_;
+    mutable bool tracing_rows_ = false;
+    // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the held pass: a step runs on
     // the engine's worker, the end of a sequence comes from the caller's thread. Nobody waits for the device or runs a
     // step while holding it.
     bool overlap_ = false;
     mutable std::mutex ahead_mu_;
+    mutable RowRoute ahead_route_;
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable bool ahead_void_ = false;   // no plan may use what ahead_ holds
     mutable OverlapCounts counts_;
@@ -3989,7 +4031,9 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
         }
         std::vector<StepGraph> graphs;
         RowsProfile prof;
-        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots, who.size() == n, profile_ ? &prof : nullptr); }))
+        if (!guard({}, who, [&] {
+                graphs = run_rows(in, pages, snapshots, who.size() == n, plan.plan_id, profile_ ? &prof : nullptr);
+            }))
             continue;
         const auto t_commit0 = std::chrono::steady_clock::now();
         uint64_t rows_bytes_out = 0;
@@ -4007,13 +4051,20 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             }
             const double writeback_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_commit0).count();
+            const auto& route = prof.consumed;
             std::fprintf(stderr,
                          "RT_PROFILE rows_in_one_pass=%zu ctx_min=%u ctx_max=%u build_ms=%.3f encode_ms=%.3f "
                          "wait_ms=%.3f writeback_ms=%.3f host_bytes_out=%llu attn_paged=%u host_cpu_ms=%.3f "
-                         "graph_nodes=%zu overlap=%d ahead_hit=%d attn_host_ms=%.3f sdpa_host_ms=%.3f\n",
+                         "graph_nodes=%zu overlap=%d ahead_hit=%d attn_host_ms=%.3f sdpa_host_ms=%.3f "
+                         "plan=%llu generation=%llu producer=%llu next_generation=%llu next_build_ms=%.3f "
+                         "next_enqueue_ms=%.3f qmv4=%u few4=%u qmv8=%u few8=%u exact=%u library=%u cuda=%u metal_shapes=%s\n",
                          who.size(), ctx_min, ctx_max, prof.build_ms, prof.encode_ms, prof.wait_ms, writeback_ms,
                          (unsigned long long)rows_bytes_out, prof.attn_paged, prof.host_cpu_ms, prof.graph_nodes,
-                         int(prof.ahead), int(prof.hit), prof.attn_host_ms, prof.sdpa_host_ms);
+                         int(prof.ahead), int(prof.hit), prof.attn_host_ms, prof.sdpa_host_ms,
+                         (unsigned long long)plan.plan_id, (unsigned long long)route.generation,
+                         (unsigned long long)route.producer, (unsigned long long)prof.next_generation,
+                         prof.next_build_ms, prof.next_enqueue_ms, route.generic4, route.few4, route.generic8,
+                         route.few8, route.exact, route.library, route.cuda, route.signature().c_str());
         }
     }
     for (size_t i : alone)

@@ -402,6 +402,9 @@ jobs:
       - name: baseline.py tests
         run: python3 -I -B scripts/ple/tests/test_baseline.py
 
+      - name: HyperCore route and crossover tests
+        run: python3 -I -B scripts/bench/test_hypercore.py
+
       - name: bench.py tests
         run: python3 -I -B scripts/ple/tests/test_bench.py
 

@@ -1,0 +1,67 @@
+HyperCore rows attribution, 2026-12-31
+Provenance: written in this repository. The two raw profiles here come from
+the MLX 0.32.5 CPU executor on Linux and a small generated test checkpoint.
+
+The diagnostics are opt-in through the existing --step-profile switch.
+For multi-row passes plan identifies the consumer and producer identifies
+the plan that constructed the graph. The generation advances on each fresh
+multi-row build in one executor. The held generation travels with the whole
+pass under the same mutex. A generation that is invalidated before a claim
+is retired. An ordinary miss gets a fresh generation even if the shape is
+unchanged. Multiple passes of one plan can therefore be distinguished.
+
+next_build_ms and next_enqueue_ms are host intervals INSIDE encode_ms. The
+latter includes the bookkeeping to hold the work. A hit need not have much
+build_ms, since its graph was built by an earlier plan. wait_ms is the time
+the host waited after enqueue. None of these clocks measures GPU execution,
+bandwidth, or chip saturation. Individual products are counted where their
+MLX expressions are built. A count is neither a GPU dispatch count nor a
+measurement of kernel time. Profiling adds work, including graph traversal.
+
+Reproduction from the repository root with OM_MLX_ROOT set to the directory
+containing include/mlx/mlx.h and lib/libmlx.so in the mlx-cpu 0.32.5 wheel
+
+  bash native/rt/tests/run_tests.sh test_qmv_rows_check test_mlx_step_program test_qmv_rows_emulated test_mlx_model_executor >native.log 2>&1
+  grep '^RT_PROFILE rows_in_one_pass=' native.log | sed -n '13,24p' >freed.txt
+  grep '^RT_PROFILE rows_in_one_pass=' native.log | sed -n '25,29p' >reordered.txt
+  python3 -IB scripts/bench/hypercore_routes.py reordered.txt
+  python3 -IB scripts/bench/test_hypercore.py
+
+Use a single complete executor profile per input file. The example ranges
+select the two overlap-enabled fixtures from this revision's suite. The
+reader requires a contiguous generation history and rejects malformed
+transitions. Unclaimed includes the final queued generation when the
+capture ends. It cannot distinguish shutdown from missing future records.
+
+In freed.txt the test driver frees a previous snapshot at every advance.
+That operation invalidates the held graph. All 12 attempts missed.
+This is a fixture behavior. om-drive preallocates its snapshot pool.
+In reordered.txt the fixture retains snapshots, swaps the two input rows
+before plan 106 and frees previous snapshots only after plan 109.
+
+  consumer   producer   generation   ahead hit   queued generation
+       103        103            1          no                   2
+       106        103            2         yes                   3
+       109        106            3         yes                   4
+       112        112            5          no                   6
+       115        112            6         yes                   7
+
+The native overlap counters independently require six rows reused, two
+dropped and two still held. The tests compare emitted tokens and recurrent
+state bytes with the unprofiled reference. The CPU trace has 16 library
+products per pass. Metal-specific counters remain zero.
+
+Offline comparison
+
+  python3 -IB scripts/bench/hypercore_twins.py twins.csv
+  python3 -IB scripts/bench/hypercore_routes.py metal-profile.txt twins.csv
+
+For a Metal run use an unmodified executor with --step-profile or the
+step_stream test with OM_STEP_PROFILE=1 and one OM_STEP_STREAMS value.
+The shape list records bits:columns:outputs:implementation:product_count.
+The optional second input must be a complete crossover file. Only products
+on the few implementation with the same precision, width and matrix shape
+can contribute to probe_generic_products. This nominates follow-up work.
+There is no proof of device equivalence between two input files. Confirm
+on the same hardware and checkpoint before making any routing decision.
+No serving switches, ABI fields or replay receipt formats were changed.

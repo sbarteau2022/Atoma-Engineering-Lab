@@ -1,0 +1,14 @@
+Provenance: written here before the first hosted run, 2026-12-31.
+Question: do all five eligible (precision, width) pairs prefer the same
+implementation across three matrix shapes? Incumbent = few. Compare the
+generic rows implementation using 12 alternating ABBA / BAAB blocks per
+cell, 16 warm products per position. Use elapsed ns including graph setup
+and synchronization. Check every output bit against the single-row MLX
+reference. Require the native adversarial kernel suite before timing.
+No removal of slow blocks. Void the run on mismatch or missing cells.
+A candidate for further integrated testing needs a median block ratio
+(generic time / few time) <= 0.95, at least 10 of 12 faster blocks and no
+increase in empirical p99 of 24 position times (lower order statistic).
+This small warm microbenchmark cannot qualify a serving change. Require
+whole-model parity, state and receipt checks, cold and mixed workloads,
+and end-to-end tails before dispatch changes. No GPU timer is inferred.
