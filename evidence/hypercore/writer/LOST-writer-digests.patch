@@ -1,0 +1,151 @@
+diff --git a/crates/om-drive/src/writer.rs b/crates/om-drive/src/writer.rs
+index 008925ab..4ac38b31 100644
+--- a/crates/om-drive/src/writer.rs
++++ b/crates/om-drive/src/writer.rs
+@@ -46,7 +46,7 @@ use om_core::{
+ };
+ use om_engine_sys::engine::StateLease;
+ use om_ir::OmError;
+-use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
++use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TryRecvError};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use std::thread::JoinHandle;
+ 
+@@ -128,34 +128,65 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+     loop {
+         // The lock is held while waiting for a job and not while digesting.
+         // It cannot be poisoned by a digest, only by a panic in `recv`.
+-        let Ok(Ok(Job { prove, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
++        let Ok(Ok(job)) = jobs.lock().map(|j| j.recv()) else {
+             return;
+         };
+-        // The state goes back before its digest is out, so a driver that has
+-        // seen the step in the log finds the buffer.
+-        let digest = match prove {
+-            Prove::Added(State::Copied(bytes)) => {
+-                Ok(StateProof::Added(identity.tag_state_update(&[&bytes])))
++        one(identity, job, spare);
++    }
++}
++
++fn one(identity: &Identity, Job { prove, scheme, to }: Job, spare: &SyncSender<Vec<u8>>) {
++    // The state goes back before its digest is out, so a driver that has
++    // seen the step in the log finds the buffer.
++    let digest = match prove {
++        Prove::Added(State::Copied(bytes)) => {
++            Ok(StateProof::Added(identity.tag_state_update(&[&bytes])))
++        }
++        Prove::Added(State::Leased(mut lease)) => lease
++            .parts()
++            .map(|parts| StateProof::Added(identity.tag_state_update(&parts))),
++        Prove::Whole(State::Copied(bytes)) => {
++            let digest = identity.tag_state_parts(scheme, &[&bytes]);
++            // Freed when the spares are full or the driver has gone.
++            let _ = spare.try_send(bytes);
++            Ok(StateProof::Whole(digest))
++        }
++        Prove::Whole(State::Leased(mut lease)) => lease
++            .parts()
++            .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
++    };
++    // The writer has gone, or dropped the step after a refusal.
++    let _ = to.send(digest);
++}
++
++/// What the writer needs to digest a job itself.
++struct Help {
++    identity: Identity,
++    jobs: Arc<Mutex<Receiver<Job>>>,
++    spare: SyncSender<Vec<u8>>,
++}
++
++impl Help {
++    /// The proof `from` brings. While it is not there the writer digests jobs
++    /// nobody has taken; a digester waiting for one holds the lock, and then
++    /// there are none.
++    fn proof(&self, from: &Receiver<Result<StateProof, OmError>>) -> Result<StateProof, OmError> {
++        loop {
++            match from.try_recv() {
++                Ok(proof) => return proof,
++                Err(TryRecvError::Disconnected) => return Err(gone()),
++                Err(TryRecvError::Empty) => {}
+             }
+-            Prove::Added(State::Leased(mut lease)) => lease
+-                .parts()
+-                .map(|parts| StateProof::Added(identity.tag_state_update(&parts))),
+-            Prove::Whole(State::Copied(bytes)) => {
+-                let digest = identity.tag_state_parts(scheme, &[&bytes]);
+-                // Freed when the spares are full or the driver has gone.
+-                let _ = spare.try_send(bytes);
+-                Ok(StateProof::Whole(digest))
++            let job = self.jobs.try_lock().ok().and_then(|j| j.try_recv().ok());
++            match job {
++                Some(job) => one(&self.identity, job, &self.spare),
++                None => return from.recv().map_err(|_| gone())?,
+             }
+-            Prove::Whole(State::Leased(mut lease)) => lease
+-                .parts()
+-                .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
+-        };
+-        // The writer has gone, or dropped the step after a refusal.
+-        let _ = to.send(digest);
++        }
+     }
+ }
+ 
+-fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
++fn apply(log: &mut CoreLog, op: Op, help: &Help) -> Result<(), OmError> {
+     match op {
+         Op::Begin(open) => log.begin(open).map(drop),
+         Op::Step {
+@@ -165,7 +196,7 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+             measured,
+         } => {
+             if let Some(proof) = state {
+-                let proof = proof.recv().map_err(|_| gone())??;
++                let proof = help.proof(&proof)?;
+                 draft.state_after = Reported::Value(Some(proof));
+             }
+             log.record_step(request, *draft, measured).map(drop)
+@@ -177,7 +208,7 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+             measured,
+         } => {
+             if let Some(proof) = end {
+-                close.state_at_end = match proof.recv().map_err(|_| gone())?? {
++                close.state_at_end = match help.proof(&proof)? {
+                     StateProof::Whole(digest) => Some(digest),
+                     StateProof::Added(_) => {
+                         return Err(refuse(
+@@ -252,6 +283,7 @@ fn write(
+     kernels: Option<KernelBinding>,
+     states: StateScheme,
+     ops: Receiver<Op>,
++    help: Help,
+     refused: Arc<OnceLock<OmError>>,
+ ) -> CoreLog {
+     let mut log = CoreLog::with_states(&identity, states);
+@@ -266,7 +298,7 @@ fn write(
+     // room gets it and reads the refusal at its next call.
+     for op in ops {
+         if refused.get().is_none() {
+-            if let Err(e) = apply(&mut log, op) {
++            if let Err(e) = apply(&mut log, op, &help) {
+                 let _ = refused.set(e);
+             }
+         }
+@@ -311,9 +343,14 @@ impl LogWriter {
+             })
+             .collect::<Result<Vec<_>, _>>()
+             .map_err(failed)?;
++        let help = Help {
++            identity: identity.clone(),
++            jobs: taken,
++            spare: give_back,
++        };
+         let thread = std::thread::Builder::new()
+             .name("om-drive-log".to_string())
+-            .spawn(move || write(identity, kernels, states, rx, theirs))
++            .spawn(move || write(identity, kernels, states, rx, help, theirs))
+             .map_err(failed)?;
+         Ok(LogWriter {
+             ops: Some(ops),

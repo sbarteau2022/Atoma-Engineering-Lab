@@ -1,0 +1,104 @@
+diff --git a/crates/om-drive/src/writer.rs b/crates/om-drive/src/writer.rs
+index 008925ab..800fc42d 100644
+--- a/crates/om-drive/src/writer.rs
++++ b/crates/om-drive/src/writer.rs
+@@ -46,6 +46,7 @@ use om_core::{
+ };
+ use om_engine_sys::engine::StateLease;
+ use om_ir::OmError;
++use std::cell::RefCell;
+ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use std::thread::JoinHandle;
+@@ -79,6 +80,8 @@ struct Job {
+ }
+ 
+ enum Op {
++    /// A plan's steps that prove updates, sent as one.
++    Plan(Vec<Op>),
+     Begin(RequestOpen),
+     Step {
+         request: u64,
+@@ -117,6 +120,8 @@ pub(crate) struct LogWriter {
+     thread: Option<JoinHandle<CoreLog>>,
+     digesters: Vec<JoinHandle<()>>,
+     states: StateScheme,
++    /// Steps of the plan being sent. Their digests have begun.
++    plan: RefCell<(u64, Vec<Op>)>,
+     /// The first refusal of the log.
+     refused: Arc<OnceLock<OmError>>,
+     /// State buffers that have been digested and handed back.
+@@ -157,6 +162,7 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+ 
+ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+     match op {
++        Op::Plan(ops) => ops.into_iter().try_for_each(|op| apply(log, op)),
+         Op::Begin(open) => log.begin(open).map(drop),
+         Op::Step {
+             request,
+@@ -321,6 +327,7 @@ impl LogWriter {
+             thread: Some(thread),
+             digesters,
+             states,
++            plan: RefCell::default(),
+             refused,
+             spare,
+         })
+@@ -338,6 +345,10 @@ impl LogWriter {
+     fn send(&self, op: Op) -> Result<(), OmError> {
+         self.ok()?;
+         let ops = self.ops.as_ref().ok_or_else(gone)?;
++        let steps = std::mem::take(&mut self.plan.borrow_mut().1);
++        if !steps.is_empty() {
++            ops.send(Op::Plan(steps)).map_err(|_| gone())?;
++        }
+         ops.send(op).map_err(|_| gone())
+     }
+ 
+@@ -367,13 +378,31 @@ impl LogWriter {
+         measured: StepMeasured,
+     ) -> Result<(), OmError> {
+         self.ok()?;
++        let update = matches!(prove, Some(Prove::Added(_)));
+         let state = prove.map(|p| self.digest(p)).transpose()?;
+-        self.send(Op::Step {
++        let id = draft.plan_id;
++        let op = Op::Step {
+             request,
+             draft: Box::new(draft),
+             state,
+             measured,
+-        })
++        };
++        if !update {
++            return self.send(op);
++        }
++        let mut plan = self.plan.borrow_mut();
++        let before = if plan.0 == id {
++            Vec::new()
++        } else {
++            std::mem::take(&mut plan.1)
++        };
++        plan.0 = id;
++        plan.1.push(op);
++        if !before.is_empty() {
++            let ops = self.ops.as_ref().ok_or_else(gone)?;
++            ops.send(Op::Plan(before)).map_err(|_| gone())?;
++        }
++        Ok(())
+     }
+ 
+     /// `end`: the state after the request's last step, when that step's receipt
+@@ -428,7 +457,11 @@ impl LogWriter {
+     /// Ends the writer and hands over the log, or the first refusal.
+     pub fn into_log(mut self) -> Result<CoreLog, OmError> {
+         // The writer first: it waits for the digests of the steps queued.
+-        drop(self.ops.take());
++        let steps = std::mem::take(&mut self.plan.get_mut().1);
++        if let Some(ops) = self.ops.take() {
++            // The writer is gone only after a panic, which `join` reports.
++            let _ = ops.send(Op::Plan(steps));
++        }
+         let thread = self.thread.take().ok_or_else(gone)?;
+         let log = thread.join().map_err(|_| gone())?;
+         self.ok()?;
