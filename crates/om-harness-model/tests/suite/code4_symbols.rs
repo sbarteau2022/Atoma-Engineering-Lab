@@ -764,3 +764,32 @@ fn the_reported_sizes_count_each_byte_once() {
     let said = String::from_utf8_lossy(&refused.stderr).into_owned();
     assert!(said.contains("code digest takes no symbol"), "{said}");
 }
+
+/// A C macro's span ends with its line break, and its lines are still the
+/// lines it is written on.
+#[cfg(feature = "c-family")]
+#[test]
+fn a_definition_that_ends_in_a_line_break_takes_its_own_lines_only() {
+    let dir = TempDir::new("slice-macro");
+    let root = dir.path().join("tree");
+    let source = "#define A 1\n#define B 2\n#define C 3\n";
+    write(&root, "src/a.c", source);
+    let cargo = "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    write(&root, "Cargo.toml", cargo);
+    write(&root, "src/lib.rs", "");
+    let out = dir.path().join("d");
+    let said = ok_stdout(&om_loop(&[
+        "slice",
+        "plan",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--area",
+        "src/a.c",
+        "--max-lines",
+        "1",
+        s(&out),
+    ]));
+    assert!(said.contains("allocations=3 allocated_lines=3 "), "{said}");
+}

@@ -18,8 +18,6 @@ use om_harness_model::campaign::utc;
 use om_harness_model::coord_run::parse_dispatch_coord;
 use om_harness_model::journal::{recover_bytes, stopped, FileJournal};
 use om_harness_model::kit_trial::{parse_receipt, verdict, Totals};
-#[cfg(not(feature = "edge"))]
-use om_harness_model::memory::ShardMemory;
 use om_harness_model::meter::{read_model_name, write_model_name, FILE_MODEL_NAME, MAX_NAME};
 use om_harness_model::record_lines::Reach;
 use om_harness_model::steps::decode;
@@ -369,18 +367,6 @@ fn a_log_of_only_its_opening_stopped_at_open() {
     torn.resize(torn.len().next_multiple_of(512), 0);
     torn.extend([0xff; 40]);
     assert!(recover_bytes(&torn).is_ok());
-}
-
-/// Without the edge memory a run that asks for it is refused by name.
-#[cfg(not(feature = "edge"))]
-#[test]
-fn a_build_without_the_edge_memory_refuses_it() {
-    let dir = TempDir::new("no-edge");
-    let e = ShardMemory::open(dir.path(), b"m")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(e.contains("this build has no memory store"), "{e}");
 }
 
 /// Enrolment reads an attempt's shell exit code as a pipeline's only when the

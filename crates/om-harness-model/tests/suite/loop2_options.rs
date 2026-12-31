@@ -14,6 +14,8 @@ use om_harness::ir::harness_loop::{
 };
 #[cfg(feature = "edge")]
 use om_harness::DirStore;
+#[cfg(not(feature = "edge"))]
+use om_harness_model::memory::ShardMemory;
 
 /// Packet SEAL: `--seal` makes a version 21 plan whose every model attempt
 /// records the request id and, when the answer names both, om-server's
@@ -310,6 +312,18 @@ fn without_the_edge_feature_a_memory_run_is_refused_at_start_naming_the_feature(
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("--features edge"), "{stderr}");
     assert!(!out.exists() && !shard.exists(), "nothing is written");
+}
+
+/// Without the edge memory a run that asks for it is refused by name.
+#[cfg(not(feature = "edge"))]
+#[test]
+fn a_build_without_the_edge_memory_refuses_it() {
+    let dir = TempDir::new("no-edge");
+    let e = ShardMemory::open(dir.path(), b"m")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("this build has no memory store"), "{e}");
 }
 
 /// H-LOOP-6 against the real shard: the answers are kept by digest and the
