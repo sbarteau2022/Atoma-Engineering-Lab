@@ -1,4 +1,4 @@
-"""Reset clock boundary tests for the PLE observer."""
+"""Reset clock boundary tests for the PLE observer. Provenance: written here for om-ple, 2026-12-30."""
 from pathlib import Path
 import sys
 import unittest

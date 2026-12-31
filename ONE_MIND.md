@@ -513,7 +513,7 @@ Atoma-Engineering-Lab/
   preregistrations.freeze  frozen §6 blocks: id, SHA-256, commit, date
   .github/workflows/     the CI gate (packet H-5): `gate.yml` runs format, clippy, the tests of the crates in scope (`scripts/ci/scope.py`; all of them nightly and by hand) and the om-freeze checks; `fold-log.yml` folds `adjustment-log/` into §11 on main
   adjustment-log/        §11 rows of pull requests, one `<date>-<topic>.row` file each; on main only from a merge until `fold-log.yml` folds it (and until a fold by hand if that workflow fails)
-  crates/                43 crates in four parts (scripts/checks/crate_domains.toml, §3.3.1)
+  crates/                44 crates in four parts (scripts/checks/crate_domains.toml, §3.3.1)
     om-edge              base: what every HTTP listener does before a route is asked: the checked record of transport limits, the accept loop, response framing, the host and origin rule and the gate for one request; used by om-server and om-ares
     om-gate              base: the sign-in gate: bearer principals with roles, per-edge route classes, the chained decision log and its checker, the host and origin rule; no HTTP, no async, no JSON
     om-ir                base: what every crate shares: errors and hole ids, the 32-byte digest, the raw Q32.31 word, retired surprise, request lanes, tokenizer, chat and template types
@@ -551,6 +551,7 @@ Atoma-Engineering-Lab/
     om-prereg            harness: the format of a frozen preregistration (the marked block and the lines of `preregistrations.freeze`); no files, no git, no dependencies; read by om-freeze and `om-loop govern`
     om-task              harness: a finished task as its report says it: a log for each agent, the task, a page and their digests, as a function of closed records; no server and no edge; read by om-report, om-seal and om-ple
     om-telemetry         harness: verifies the loop-log chains of run folders and projects them into a versioned SQLite file: `index`, `verify`, typed read-only queries, `om-loop index`
+    om-tile              harness: the tile address of the TIT experiments (§8.4.52): a face walk and the local coordinates in the middle of a tile or in one of its six wells, with its stored bytes; read by om-ple (`recall`) and by om-reuse (the offline well probe)
     om-bench             tools: hand-run graph geometry measurements: PR-MEM-3 four-point hyperbolicity, PR-SIG-1 curvature fits (`sig`), PR-DIM-1 address-width fits (`dim`); also a library om-reuse reads
     om-ffread            tools: captures held-out feed-forward rows of a real checkpoint and scores reads of its blocks against them (packet T-6, PR-DECOUPLE-1 stage (a))
     om-freeze            tools: freezes and verifies preregistration blocks, runs the document and code gates (holes, boundary, doc, provenance, intake and parity, claims, wiring) and writes the facts sheet

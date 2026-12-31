@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=58 prereg=27 crates=43 -->
+<!-- readme-facts: ledger=58 prereg=27 crates=44 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -100,7 +100,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 43 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 44 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -148,6 +148,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-prereg` | harness | the frozen preregistration format |
 | `om-task` | harness | a finished task's logs, page and digests, from its closed record |
 | `om-telemetry` | harness | SQLite projection of run folders' receipt chains |
+| `om-tile` | harness | the tile address of the TIT experiments: a face walk and well coordinates, with its stored bytes |
 | `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
 | `om-ffread` | tools | captured feed-forward rows of a real checkpoint and the reads scored on them (T-6) |
 | `om-freeze` | tools | preregistration freezer and the document and code gates |
