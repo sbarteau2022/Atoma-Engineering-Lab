@@ -311,9 +311,18 @@ pub fn per_sequence_bytes(
     snapshot_bytes: u64,
     snapshots: u64,
 ) -> u64 {
+    checked_cost(context_tokens, page_bytes, snapshot_bytes, snapshots).unwrap_or(u64::MAX)
+}
+
+fn checked_cost(
+    context_tokens: u32,
+    page_bytes: u64,
+    snapshot_bytes: u64,
+    snapshots: u64,
+) -> Option<u64> {
     pages_for(context_tokens)
-        .saturating_mul(page_bytes)
-        .saturating_add(snapshots.saturating_mul(snapshot_bytes))
+        .checked_mul(page_bytes)?
+        .checked_add(snapshots.checked_mul(snapshot_bytes)?)
 }
 
 /// Rule AI-M4, how many sequences fit. `per_sequence` must not be zero.
@@ -526,6 +535,18 @@ pub fn size_memory(
         page_bytes,
         snapshot_bytes,
     } = layout.into().units(model)?;
+    // Explicit executor units must pay for every pool the model uses.
+    // Otherwise even a nonzero cost can silently omit half a hybrid model.
+    if page_bytes == 0 && model.kv_elems_per_token() != 0 {
+        return Err(refuse(
+            "intel.memory: K/V pages require nonzero page_bytes".into(),
+        ));
+    }
+    if snapshot_bytes == 0 && model.has_recurrent() {
+        return Err(refuse(
+            "intel.memory: recurrent state requires nonzero snapshot_bytes".into(),
+        ));
+    }
     // Packet SV-2, ONE_MIND.md §8.4.9. After the holes, so a missing budget
     // is still that hole. A recurrent model with no stride refuses by name.
     if let (false, Some(s)) = (op.prefix_reuse, op.checkpoint_stride) {
@@ -552,13 +573,14 @@ pub fn size_memory(
     };
     let snapshots_per_running = in_flight + reuse;
     let outside = u64::from(op.states_outside_pool);
-    let per_sequence = per_sequence_bytes(
+    let per_sequence = checked_cost(
         op.context_tokens,
         page_bytes,
         snapshot_bytes,
-        snapshots_per_running.saturating_add(outside),
-    );
-    // Not zero: a valid model has a layer that owns K/V pages or holds state.
+        snapshots_per_running + outside,
+    ).ok_or_else(|| refuse(format!(
+        "intel.memory: sequence cost overflows u64 (page_bytes={page_bytes}, snapshot_bytes={snapshot_bytes}, context_tokens={})", op.context_tokens
+    )))?;
     let fits = fit(usable, per_sequence);
     if fits == 0 {
         return Err(refuse(format!(

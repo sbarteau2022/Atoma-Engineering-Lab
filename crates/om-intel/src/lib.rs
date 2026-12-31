@@ -41,6 +41,7 @@
 //! (§6) is the test of that claim.
 
 pub mod calibration;
+pub mod capacity;
 pub mod kernels;
 pub mod registry;
 pub mod resolve;

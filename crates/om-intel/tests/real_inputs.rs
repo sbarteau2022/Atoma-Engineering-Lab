@@ -780,3 +780,69 @@ fn the_plan_counts_one_engine_thread_for_the_engines_default_mode() {
     let header = include_str!("../../../native/rt/rt_abi.h");
     assert!(header.contains("#define RT_COMPLETION_INLINE 0u"));
 }
+
+#[test]
+fn explicit_units_cannot_make_pages_or_state_free() {
+    let mut op = verify(4096, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    let oversized = om_intel::PoolUnits {
+        page_bytes: u64::MAX,
+        snapshot_bytes: 1,
+    };
+    assert!(refused(size_memory(&qwen36(), oversized, &op)).contains("overflows u64"));
+    for (page_bytes, snapshot_bytes, field) in [
+        (0, 0, "page_bytes"),
+        (0, 128, "page_bytes"),
+        (128, 0, "snapshot_bytes"),
+    ] {
+        let units = om_intel::PoolUnits {
+            page_bytes,
+            snapshot_bytes,
+        };
+        assert!(refused(size_memory(&qwen36(), units, &op)).contains(field));
+    }
+}
+
+#[test]
+fn every_capacity_witness_replays_against_real_models() {
+    use om_intel::capacity::{compare, Request};
+    for model in [
+        qwen36(),
+        nemotron_h(),
+        muse_glimmer(),
+        gemma4_e4b(),
+        qwq_32b(),
+    ] {
+        for context in [4095, 4096, 4097, 32768] {
+            let mut op = verify(context, 8 * GIB, GIB);
+            op.checkpoint_stride = Some(256);
+            let plan = |trial: Request| {
+                let test = Operator {
+                    context_tokens: trial.context,
+                    max_running: trial.width,
+                    ..op
+                };
+                resolve(&m1(), &model, &test)
+                    .ok()
+                    .map(|a| a.memory.max_running)
+            };
+            for width in [None, Some(1), Some(1024)] {
+                let request = Request { context, width };
+                let rows = compare(request, plan(request), Some(1), plan);
+                assert!(!rows.is_empty());
+                for row in rows {
+                    assert_eq!(plan(row.accepted), Some(row.running));
+                    if let Some(next) = row.refused {
+                        assert_eq!(plan(next), None);
+                        let here = row.accepted;
+                        assert!(
+                            (next.context == here.context + 1 && next.width == here.width)
+                                || (next.context == here.context
+                                    && next.width == here.width.map(|n| n + 1))
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

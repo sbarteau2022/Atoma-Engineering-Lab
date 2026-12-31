@@ -520,7 +520,9 @@ const USAGE: &str =
                   is assumed: without --purpose and --context the activation
                   is not resolved, and verifying needs the two byte figures. A
                   serving plan takes the server's own values for the flags
-                  not given
+                  not given. Capacity probes rerun the planner at nearby
+                  context lengths and widths. Each line gives flags to try.
+                  They never change the activation or measure throughput.
                   BYTES is a whole number, or one followed by MiB or GiB";
 
 /// Who may ask, and how it travels: the same flags on serve and on relay

@@ -4764,6 +4764,7 @@ mod tests {
             let line = format!("  {}={} [{}]\n", f.name, f.value, f.source);
             assert!(text.contains(&line), "missing {line}in\n{text}");
         }
+        assert!(text.contains("Capacity probes"), "{text}");
         assert_eq!(text.matches("max_running=").count(), 1, "{text}");
         assert!(!text.contains("usable_bytes=4"), "{text}");
         assert!(!text.contains("page_tokens=16"), "{text}");
@@ -4773,6 +4774,7 @@ mod tests {
             ..cfg
         };
         let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &high);
+        assert!(!text.contains("Capacity probes"), "{text}");
         assert!(
             text.starts_with("  not resolved: intel.budget: the stated device budget is above"),
             "{text}"

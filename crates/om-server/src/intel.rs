@@ -18,6 +18,7 @@ use om_engine_ir::model::{
     FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position,
 };
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, Backend, Substrate};
+use om_intel::capacity::{compare, Comparison, Request};
 use om_intel::kernels::{
     bands_within, coverage, needs, Covered, Machine, Need, Registry, VARIANTS,
 };
@@ -680,7 +681,10 @@ fn write_activation(
     facts: &ModelFacts,
     operator: &Operator,
 ) {
-    match resolve(machine.substrate, facts, operator) {
+    let result = resolve(machine.substrate, facts, operator);
+    let width = result.as_ref().ok().map(|a| a.memory.max_running);
+    let missing = matches!(&result, Err(OmError::Hole { .. }));
+    match result {
         Ok(activation) => {
             write_choices(out, &activation.values(), &activation.kernels.bindings);
             let _ = writeln!(
@@ -699,6 +703,51 @@ fn write_activation(
             operator.working_reserve_bytes,
         ),
     }
+    if !missing {
+        let request = Request {
+            context: operator.context_tokens,
+            width: operator.max_running,
+        };
+        write_comparisons(
+            out,
+            compare(request, width, Some(1), |trial| {
+                let op = Operator {
+                    context_tokens: trial.context,
+                    max_running: trial.width,
+                    ..*operator
+                };
+                resolve(machine.substrate, facts, &op)
+                    .ok()
+                    .map(|a| a.memory.max_running)
+            }),
+        );
+    }
+}
+
+fn write_comparisons(out: &mut String, rows: Vec<Comparison>) {
+    if rows.is_empty() {
+        return;
+    }
+    let flags = |r: Request| {
+        let width = r
+            .width
+            .map(|n| format!(" --max-running {n}"))
+            .unwrap_or_default();
+        format!("--context {}{width}", r.context)
+    };
+    let _ = writeln!(out, "  Capacity probes (planner only, other settings unchanged). No model limit or throughput inferred.");
+    for row in rows {
+        let _ = write!(
+            out,
+            "    fits: {} (running {})",
+            flags(row.accepted),
+            row.running
+        );
+        if let Some(next) = row.refused {
+            let _ = write!(out, " | refused: {}", flags(next));
+        }
+        out.push('\n');
+    }
 }
 
 /// The activation section for serving: what `serve --engine mlx` would attach
@@ -713,6 +762,7 @@ pub(crate) fn write_served(
     checkpoint: impl FnOnce() -> Result<(&'static Proven, MlxFacts, u64), OmError>,
     cfg: &MlxConfig,
 ) {
+    let mut comparisons = Vec::new();
     let served = facts
         .validate()
         .and_then(|()| select_kernels(machine, arch, facts, Purpose::Serve))
@@ -731,7 +781,31 @@ pub(crate) fn write_served(
                 mlx::served_rows(mlx_facts.page_tokens.value),
             )?
             .with_recurrence(recurrence);
-            let planned = mlx::plan_sourced(facts, &mlx_facts, weights_bytes, Some(device), cfg)?;
+            let plan = |config: &MlxConfig| {
+                mlx::plan_sourced(facts, &mlx_facts, weights_bytes, Some(device), config)
+            };
+            let result = plan(cfg);
+            if !matches!(&result, Err(OmError::Hole { .. })) {
+                let request = Request {
+                    context: cfg.context_tokens,
+                    width: cfg.max_running,
+                };
+                let width = result.as_ref().ok().map(|p| p.sched.max_running);
+                comparisons = compare(
+                    request,
+                    width,
+                    (!cfg.gpu_throughput).then_some(mlx::MIN_RUNNING),
+                    |trial| {
+                        let candidate = MlxConfig {
+                            context_tokens: trial.context,
+                            max_running: trial.width,
+                            ..cfg.clone()
+                        };
+                        plan(&candidate).ok().map(|p| p.sched.max_running)
+                    },
+                );
+            }
+            let planned = result?;
             Ok((
                 kernels,
                 mlx::attach_lines(&mlx_facts, &planned, &bound),
@@ -762,6 +836,7 @@ pub(crate) fn write_served(
             Some(cfg.working_reserve_bytes),
         ),
     }
+    write_comparisons(out, comparisons);
 }
 
 /// The values of an activation and the set of each layer kind.
@@ -1717,6 +1792,7 @@ mod tests {
         let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &verify).unwrap();
         assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Accel01))));
         assert!(text.contains("state --device-budget BYTES."), "{text}");
+        assert!(!text.contains("Capacity probes"));
         // A budget and no reserve: the next missing input.
         let budgeted = ModelRequest {
             device_budget_bytes: Some(5 << 30),
@@ -1749,6 +1825,18 @@ mod tests {
         for r in [RuleId::K1, RuleId::M1, RuleId::T1] {
             assert!(text.contains(r.code()), "{r} is missing\n{text}");
         }
+        assert!(text.contains("Capacity probes"), "{text}");
+        let crowded = ModelRequest {
+            max_running: Some(4096),
+            ..stated.clone()
+        };
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &crowded).unwrap();
+        assert!(text.contains("not resolved: intel.memory: max_running does not fit"));
+        assert!(
+            text.contains("fits: --context 8192 --max-running ")
+                && text.contains("| refused: --context 8192"),
+            "{text}"
+        );
         // Serving: no throughput kernel set exists, and the report says so.
         let serve = ModelRequest {
             purpose: Some(Purpose::Serve),
