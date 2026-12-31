@@ -551,9 +551,9 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Graph => (
             "graph",
-            "Show how the work hangs together. context: the objective, givens, requirements, packages, files, calculated lines and findings, each with an id and what it rests on. code: the functions and classes of the program files, what each calls and is called by (proven, or only by name), and the files they read and write.",
+            "Show how the work hangs together. context: the objective, givens, requirements, packages, files, calculated lines and findings, each with an id and what it rests on. code: the functions and classes of the program files, what each calls and is called by (static links or unresolved names, never proof of execution), and the files they read and write.",
             vec![
-                param("about", text(256), false, "Code name, or context %id, @structural tile, name or words. Text matches are leads only. Follow dependencies up to four hops."),
+                param("about", text(256), false, "Code name or impact:NAME, impact:PATH:NAME or impact:file:INPUT for callers and literal file dependencies to recheck (64 symbols). For context use %id, @structural tile, name or words. Text matches are leads only. Context follows dependencies up to four hops."),
                 param("of", one_of(&["code", "context"]), true, "Which graph."),
             ],
         ),

@@ -257,6 +257,8 @@ struct Shared {
 /// A handle on one task's connection. Clones share it.
 #[derive(Clone)]
 pub struct Session {
+    pub(crate) graph_wire_limit: u64,
+    pub(crate) code_index: crate::code::Cache,
     pub(crate) deadline: Option<Instant>,
     out: Sender<Outgoing>,
     shared: Arc<Shared>,
@@ -391,6 +393,8 @@ impl Session {
         };
         let thread = std::thread::spawn(move || owner.run());
         let session = Session {
+            graph_wire_limit: task.limits.max_output_bytes.min(8 << 20),
+            code_index: Default::default(),
             deadline: None,
             out,
             shared,
@@ -404,6 +408,7 @@ impl Session {
     /// says is never the task's last words.
     pub fn for_child(&self, name: &str) -> Session {
         Session {
+            code_index: Default::default(),
             child: Some(name.into()),
             ..self.clone()
         }

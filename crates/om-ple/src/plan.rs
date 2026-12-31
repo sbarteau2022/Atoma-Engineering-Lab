@@ -1015,6 +1015,54 @@ mod tests {
     }
 
     #[test]
+    fn scripted_impact_relinks_file_consumers_after_a_live_edit() {
+        let mut lab = stand::desk("Trace the load calculation.");
+        lab.file(
+            "load.py",
+            br#"def solve():
+    data = open("loads.csv").read()
+    open("result.csv", "w").write(data)
+"#,
+        );
+        lab.file(
+            "check.py",
+            br#"from pathlib import Path
+def inspect_load():
+    Path("report.txt").write_text(Path("result.csv").read_text())
+"#,
+        );
+        lab.change().opening =
+            crate::workspace::Opening::read(&lab.desk.session, &lab.app()).unwrap();
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let calls = stand::model(&mut lab, |n, _| match n {
+            0 | 2 => (
+                "graph",
+                r#"{"of":"code","about":"impact:file:loads.csv"}"#.into(),
+            ),
+            1 => (
+                "bash",
+                r#"{"command":"sed -i 's/result.csv/unused.csv/g' check.py"}"#.into(),
+            ),
+            _ => ("finish", r#"{"summary":"Traced load."}"#.into()),
+        });
+        run_agent(&lab.desk, None, Duration::from_secs(180), None).unwrap();
+        let calls = calls.lock().unwrap();
+        for n in [1, 3] {
+            let data: serde_json::Value = serde_json::from_str(&calls[n]).unwrap();
+            let last = data["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .to_string();
+            assert!(last.contains("load.py:solve"), "{last}");
+            assert_eq!(last.contains("check.py:inspect_load"), n == 1, "{last}");
+            assert_eq!(last.contains("report.txt"), n == 1, "{last}");
+        }
+    }
+
+    #[test]
     fn solo_offers_reader_after_named_limit_and_can_close_partial() {
         let mut lab = stand::desk("Limit 3 kg. Write shipment.json.");
         let path = lab.file(

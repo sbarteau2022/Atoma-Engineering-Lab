@@ -1,20 +1,17 @@
 """The code graph of a few files: what each defines, calls, imports, reads and
-writes, and which of those links are proven.
+writes, and where literal paths occur.
 
 Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-28); standard library
-only. Run by `crate::code` in the task container as
-    python3 -I -c THIS FOLDER ASKED PATH...
-FOLDER stands before every path and is left out of what is shown. ASKED is
-empty for the whole graph, or a word: then only what has it in its name, with
-what calls it and what it calls. Nothing it reads is run.
-
-A call is `proven` when the name it uses is bound, in that file, to one
-definition that was read (its own, or one it imports from a file that was
-read), and nothing in the file binds the name again; `self.name` is taken to
-be the class's own method. Every other call is shown by the name that is
-written, as `by name`.
+only. Called by crate::code with the workspace root, known revisions and paths.
+The Rust side owns cross-file resolution, reverse edges and presentation.
+Read Python as data only. A digest covers exactly the bytes passed to ast.parse.
 """
 
+import base64
+import hashlib
+import json
+import stat
+import zlib
 import ast
 import os
 import sys
@@ -22,7 +19,7 @@ import sys
 MOST_FILES = 200
 MOST_BYTES = 1_000_000
 OPENERS = {"open", "read_csv", "read_excel", "load_workbook", "loadtxt", "genfromtxt", "Path"}
-WRITERS = {"savefig", "to_csv", "to_excel", "save", "savetxt", "write_text", "write_bytes"}
+WRITERS = {"savefig", "to_csv", "to_excel", "save", "savetxt"}
 
 
 def files(folder, paths):
@@ -58,10 +55,11 @@ class File:
         self.path = path
         self.defs = {}  # qualified name -> (kind, node)
         self.imports = {}  # local name -> (module, name or None, lexical owner)
-        self.bound = {}  # top-level name -> how often it is bound
+        self.bound = {}  # conservative binding counts across all scopes
         self.calls = []  # (caller, name as written, line)
         self.touches = []  # (caller, "reads"/"writes", literal path, line)
-        self.walk(tree.body, "", True)
+        for node in tree.body:
+            self.visit(node, "")
         for node in ast.walk(tree):
             names = []
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -75,10 +73,6 @@ class File:
             for name in names:
                 self.bound[name] = self.bound.get(name, 0) + 1
 
-    def walk(self, body, within, top):
-        for node in body:
-            self.visit(node, within)
-
     def visit(self, node, within):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             name = f"{within}.{node.name}" if within else node.name
@@ -91,10 +85,10 @@ class File:
             return
         if isinstance(node, ast.Import):
             for a in node.names:
-                self.imports[a.asname or a.name.split(".")[0]] = (a.name if a.asname else a.name.split(".")[0], None, within)
+                self.imports[a.asname or a.name.split(".")[0]] = (a.name if a.asname else a.name.split(".")[0], None, within, node.lineno)
         elif isinstance(node, ast.ImportFrom):
             for a in node.names:
-                self.imports[a.asname or a.name] = ("." * node.level + (node.module or ""), a.name, within)
+                self.imports[a.asname or a.name] = ("." * node.level + (node.module or ""), a.name, within, node.lineno)
         elif isinstance(node, ast.Call):
             name = dotted(node.func)
             if name is None and isinstance(node.func, ast.Attribute):
@@ -106,17 +100,28 @@ class File:
             self.visit(inner, within)
 
     def touch(self, node, last, within):
-        words = [a for a in list(node.args) + [k.value for k in node.keywords]]
-        texts = [a.value for a in words if isinstance(a, ast.Constant) and isinstance(a.value, str)]
-        if not texts:
-            return
-        if last in WRITERS:
-            self.touches.append((within, "writes", texts[0], node.lineno))
+        if last in ("read_text", "read_bytes", "write_text", "write_bytes"):
+            obj = node.func.value if isinstance(node.func, ast.Attribute) else None
+            if isinstance(obj, ast.Call) and dotted(obj.func) in ("Path", "pathlib.Path") and len(obj.args) == 1:
+                path = obj.args[0]
+                if isinstance(path, ast.Constant) and isinstance(path.value, str):
+                    self.touches.append((within, "reads" if last.startswith("read") else "writes", path.value, node.lineno))
+        elif last in WRITERS:
+            path = node.args[0] if node.args else next((k.value for k in node.keywords
+                    if k.arg in ("path_or_buf", "excel_writer", "fname", "fp")), None)
+            if isinstance(path, ast.Constant) and isinstance(path.value, str):
+                self.touches.append((within, "writes", path.value, node.lineno))
         elif last in OPENERS:
+            if last == "open" and isinstance(node.func, ast.Attribute) and dotted(node.func) not in ("io.open", "builtins.open"):
+                # A bound Path.open takes a mode, not a filename.
+                return
             first = node.args[0] if node.args else None
             if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
                 return
-            mode = next((t for t in texts[1:] if set(t) <= set("rwaxbt+")), "r")
+            mode_arg = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "mode"), None)
+            mode = mode_arg.value if last == "open" and isinstance(mode_arg, ast.Constant) and isinstance(mode_arg.value, str) else "r"
+            if "+" in mode:
+                self.touches.append((within, "reads", first.value, node.lineno))
             how = "writes" if set(mode) & set("wax+") else "reads"
             self.touches.append((within, "names" if last == "Path" else how, first.value, node.lineno))
 
@@ -131,114 +136,77 @@ def signature(node):
     return "(" + ", ".join(names) + ")"
 
 
-def module_file(read, here, module):
-    """The read file that `module` names when imported from `here`."""
-    level = len(module) - len(module.lstrip("."))
-    parts = [p for p in module.lstrip(".").split(".") if p]
-    folder = os.path.dirname(here)
-    for _ in range(level - 1):
-        folder = os.path.dirname(folder)
-    base = os.path.join(folder, *parts)
-    for at in (base + ".py", os.path.join(base, "__init__.py")):
-        if at in read:
-            return at
-    return None
+def lower(path, data):
+    file = File(path, ast.parse(data))
+    return dict(defs={name: [kind, signature(node), node.lineno, node.end_lineno]
+                      for name, (kind, node) in file.defs.items()},
+                imports=file.imports, calls=file.calls, touches=file.touches,
+                ambiguous=sorted(name for name, count in file.bound.items() if count > 1))
 
 
-def resolve(read, file, within, name):
-    """The definition a call reaches, as (path, qualified name), if proven."""
-    head, _, rest = name.partition(".")
-    if head == "self" and rest and "." not in rest and "." in within:
-        target = within.rsplit(".", 1)[0] + "." + rest
-        return (file.path, target) if target in file.defs else None
-    if file.bound.get(head, 0) != 1:
-        return None
-    if head in file.defs:
-        target = name if name in file.defs else (head if not rest else None)
-        return (file.path, target) if target else None
-    if head in file.imports:
-        module, what, owner = file.imports[head]
-        # A function-local import is not a module binding. Keep possible
-        # closure and class lookups by name until scope resolution proves them.
-        if owner and owner != within:
-            return None
-        if what is None:
-            at, target = module_file(read, file.path, module), rest
-        else:
-            at, target = module_file(read, file.path, module), ".".join(filter(None, [what, rest]))
-            inner = module_file(read, file.path, module + ("" if module.endswith(".") else ".") + what)
-            if inner and rest:
-                at, target = inner, rest
-        if at and target in read[at].defs and read[at].bound.get(target.split(".")[0], 0) == 1:
-            return at, target
-    return None
+def snapshot(path, known):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        data = source.read(MOST_BYTES + 1)
+    if len(data) > MOST_BYTES:
+        raise ValueError(f"over {MOST_BYTES} bytes")
+    revision = hashlib.sha256(os.fsencode(path) + b"\0" + data).hexdigest()
+    if revision in known:
+        return revision, None, known[revision]
+    facts = json.dumps(lower(path, data), separators=(",", ":"))
+    return revision, facts, len(facts)
 
 
 def main():
-    folder, asked, paths = sys.argv[1], sys.argv[2], sys.argv[3:]
+    folder, known, paths = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3:]
+    budget = int(paths.pop(0)) - 1  # final newline
     found, notes = files(folder, paths)
-    read, other = {}, {}
+    other, rows = {}, []
+    remaining = 4 * 1024 * 1024
     for path in found:
         shown = path[len(folder):]
         if not path.endswith(".py"):
             kind = os.path.splitext(path)[1] or "no ending"
             if kind in (".c", ".h", ".cpp", ".f90", ".f", ".m", ".js", ".ts", ".rs", ".go", ".java", ".jl", ".r", ".R", ".sh", ".ipynb", ".lsp"):
-                other[kind] = other.get(kind, []) + [shown]
+                other.setdefault(kind, []).append(shown)
             continue
         try:
-            if os.path.getsize(path) > MOST_BYTES:
-                raise ValueError(f"over {MOST_BYTES} bytes")
-            with open(path, "rb") as f:
-                read[path] = File(path, ast.parse(f.read()))
-        except (SyntaxError, ValueError, OSError, RecursionError) as e:
+            revision, facts, size = snapshot(path, known)
+            if size > remaining:
+                raise ValueError("code graph exceeds 4 MiB")
+            remaining -= size
+            header = json.dumps([shown, revision, size])[:-1]
+            rows.append(header + "," + (facts or "null") + "]")
+        except (SyntaxError, ValueError, OSError, RecursionError, OverflowError) as e:
             notes.append(f"{shown} was not read: {e}")
-    reached = {}
-    links = {}
-    for path, file in read.items():
-        for within, name, line in file.calls:
-            to = resolve(read, file, within, name)
-            links.setdefault((path, within), []).append((name, line, to))
-            if to:
-                reached.setdefault(to, set()).add((path, within, line))
+    notices = [f"not graphed, no reader for {kind}: {', '.join(names)}" for kind, names in sorted(other.items())]
+    notices.extend(f"note: {note}" for note in notes)
 
-    def place(path, name, line=None):
-        return f"{path[len(folder):]}{':' + name if name else ''}{'@' + str(line) if line else ''}"
+    def encode(count):
+        warnings = notices
+        if count < len(rows):
+            warnings = [f"note: partial code graph, {len(rows) - count} files omitted by response limit"] + notices
+        payload = "[" + json.dumps(warnings) + ",[" + ",".join(rows[:count]) + "]]"
+        return base64.b64encode(zlib.compress(payload.encode("ascii"), 1))
 
-    for path, file in sorted(read.items()):
-        lines = []
-        for name, (kind, node) in sorted(file.defs.items(), key=lambda d: d[1][1].lineno):
-            if asked and asked not in name:
-                continue
-            lines.append(f"  {kind} {name}{signature(node)} lines {node.lineno}-{node.end_lineno}")
-            calls = links.get((path, name), [])
-            proven = sorted({place(*to) for _, _, to in calls if to})
-            guessed = sorted({n for n, _, to in calls if not to})
-            if proven:
-                lines.append(f"    calls, proven: {', '.join(proven)}")
-            if guessed:
-                lines.append(f"    calls, by name: {', '.join(guessed)}")
-            by = sorted(place(p, w, n) for p, w, n in reached.get((path, name), ()))
-            if by:
-                lines.append(f"    called, proven: {', '.join(by)}")
-        touches = [t for t in file.touches if not asked or asked in t[0] or asked in t[2]]
-        for within, how, what, line in touches:
-            lines.append(f"  {how} {what!r} at line {line}{' in ' + within if within else ''}")
-        if not asked:
-            top = links.get((path, ""), [])
-            called = sorted({place(*to) if to else n for n, _, to in top})
-            if called:
-                lines.append(f"  when run, calls: {', '.join(called)}")
-            local = {m for m, _, _ in file.imports.values()}
-            if local:
-                named = [f"{m} (={module_file(read, path, m)[len(folder):]})" if module_file(read, path, m) else m for m in sorted(local)]
-                lines.append(f"  imports: {', '.join(named)}")
-        if lines or not asked:
-            print("\n".join([f"file {path[len(folder):]}"] + lines))
-    if not asked:
-        for kind, names in sorted(other.items()):
-            print(f"not graphed, no reader for {kind}: {', '.join(names)}")
-        for note in notes:
-            print(f"note: {note}")
+    # Send complete rows only. On refresh, known rows shrink to revision
+    # references so more files can fit without caching a partial source.
+    wire = encode(len(rows))
+    if len(wire) > budget:
+        # Keep cached rows and small files ahead of a single huge module.
+        rows.sort(key=len)
+        low, high = 0, len(rows)
+        wire = encode(0)
+        while low + 1 < high:
+            mid = (low + high) // 2
+            candidate = encode(mid)
+            if len(candidate) <= budget:
+                low, wire = mid, candidate
+            else:
+                high = mid
+    print(wire.decode("ascii"))
 
 
 main()

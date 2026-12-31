@@ -25,6 +25,28 @@ arguments and 1 MB per file. A missing inventory or an empty snapshot cannot
 establish that the project contains no code. Use `graph(of="code")` for a
 fresh view after edits. Other languages receive no automatic call analysis.
 
+The container reads Python as data. The Rust index links typed definitions,
+imports, calls and literal paths. Each refresh checks path and content hashes,
+reuses unchanged facts and relinks the current inventory when it changes.
+A child starts with its own cache. The index accepts up to 4 MiB of facts.
+When the compressed reply exceeds the task output limit, the reader sends
+whole file records with a partial coverage warning. Another query may fit
+more records as cached files shrink to references. A file too large for one
+reply can remain missing. Check the source before relying on any absence.
+
+Use `graph(of="code", about="impact:limit")` for static callers or qualify
+the symbol with the displayed path using `impact:PATH:limit`. Start at a
+literal input with `impact:file:loads.csv`. The walk follows callers and
+matches literal writes to readers across up to 64 symbols. Equal paths
+assume a shared working directory. Dynamic dispatch, aliases, computed
+paths and execution order can all change the result. These are candidates
+for review. They cannot certify an output or replace rerunning a check.
+
+To time seven local round trips per variant with the baseline commit in
+Git history, run `cargo test --locked -p om-ple --lib code_index_round_trip -- --ignored --nocapture`.
+This compares the previous reader, a cold index and a repeat lookup on
+the CAD audit and scenario sources. It requires no model or credentials.
+
 Use `graph(of="context", about="brief-L2")` for the second line if indexed.
 A `%id` selects a content revision and an `@tile` groups nodes by kind and
 outgoing relation types using the shared three-bit face codec. These groups

@@ -1,0 +1,1 @@
+| 2026-12-31 | PLE links Python AST facts in a session-local typed Rust index and traces callers and literal file consumers. | Recheck changed inputs and downstream reports without reparsing unchanged files. Partial coverage is visible and graph results cannot certify delivery. |

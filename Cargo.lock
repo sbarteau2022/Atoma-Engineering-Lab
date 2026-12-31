@@ -3856,6 +3856,7 @@ name = "om-ple"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "miniz_oxide",
  "om-calc",
  "om-coord",
  "om-harness",
@@ -3870,6 +3871,7 @@ dependencies = [
  "om-times",
  "rustls",
  "rustls-native-certs",
+ "serde",
  "serde_json",
  "tungstenite",
 ]
