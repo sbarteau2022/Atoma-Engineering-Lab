@@ -1662,3 +1662,84 @@ async fn the_started_backend_names_its_flags_holds_its_share_and_is_seen_to_end(
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hypercore_observes_decode_without_changing_tokens_or_replay() {
+    let srv = start("hypercore", Options::default()).await;
+    let v = Version::HTTP_11;
+    let before = send(v, get(srv.addr, "/v1/engine")).await.json();
+    assert!(before["engine"].get("hypercore").is_none());
+    let p = prompt(3, 40);
+    let want = expected(&srv, &ReferenceConfig::default(), &p, 20, &[]);
+    let response = post_json(v, srv.addr, "/v1/generate", &generate_body(&p, 20, false))
+        .await
+        .json();
+    assert_eq!(tokens_of(&response), want);
+    let after = send(v, get(srv.addr, "/v1/engine")).await.json();
+    let observed = &after["engine"]["hypercore"];
+    assert_eq!(observed["mode"], "observe", "{after}");
+    assert_eq!(observed["width"], 1);
+    assert_eq!(observed["advice"], "collect");
+    assert_eq!(observed["probe_qmv_twins"], false);
+    assert!(observed["p99_gap_ns"].is_null());
+    assert_eq!(
+        before["engine"]["activation_digest"],
+        after["engine"]["activation_digest"]
+    );
+    let (end, dir, spec) = srv.shutdown().await;
+    verify(&dir.0, end.record.unwrap().digest, &spec).unwrap();
+}
+
+/// Loopback HTTP, including connection setup and JSON. Keep oracle and replay outside timing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "manual CPU reference baseline"]
+async fn hypercore_http_baseline() {
+    for live in [1, 4, 8] {
+        let srv = start("graph-bench", Options::default()).await;
+        let mut cases = Vec::new();
+        for k in 1..=8 {
+            let p = prompt(k, 4 + k * 4);
+            let want = expected(&srv, &ReferenceConfig::default(), &p, 8, &[]);
+            cases.push((generate_body(&p, 8, false), want));
+        }
+        let mut times = Vec::new();
+        let mut total = std::time::Duration::ZERO;
+        for wave in 0..=(128 / live) {
+            let mut jobs = Vec::new();
+            let addr = srv.addr;
+            let begin = std::time::Instant::now();
+            for i in 0..live {
+                let (body, want) = cases[(wave * live + i) % cases.len()].clone();
+                jobs.push(tokio::spawn(async move {
+                    let response = post_json(Version::HTTP_11, addr, "/v1/generate", &body)
+                        .await
+                        .json();
+                    let elapsed = begin.elapsed();
+                    assert_eq!(tokens_of(&response), want);
+                    elapsed.as_micros()
+                }));
+            }
+            for job in jobs {
+                let us = job.await.unwrap();
+                if wave > 0 {
+                    times.push(us);
+                }
+            }
+            if wave > 0 {
+                total += begin.elapsed();
+            }
+        }
+        let (end, dir, spec) = srv.shutdown().await;
+        verify(&dir.0, end.record.unwrap().digest, &spec).unwrap();
+        times.sort_unstable();
+        assert_eq!(times.len(), 128);
+        println!(
+            "HTTP_BASELINE live={live} seconds={:.4} tokens_s={:.2} p50_us={} p99_us={} max_us={}",
+            total.as_secs_f64(),
+            1024.0 / total.as_secs_f64(),
+            times[63],
+            times[125],
+            times[127]
+        );
+    }
+}

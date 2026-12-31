@@ -129,6 +129,7 @@ fn qmv_rows_max() -> Result<u32, OmError> {
 }
 
 /// The kernels a run binds and how its steps fall into passes.
+#[derive(Clone)]
 pub(crate) struct StepKernels {
     pub binding: KernelBinding,
     pub rule: PassRule,
@@ -318,6 +319,7 @@ pub(crate) struct PreRead {
 }
 
 pub(crate) struct Recorder {
+    pub(crate) handoff_ns: u64,
     log: LogWriter,
     /// How steps fall into passes, for a run that binds kernels.
     rule: Option<PassRule>,
@@ -372,6 +374,7 @@ impl Recorder {
             None => (None, None),
         };
         Ok(Recorder {
+            handoff_ns: 0,
             log: LogWriter::open(identity.clone(), binding, StateScheme::default())?,
             rule,
             identity,
@@ -785,6 +788,7 @@ impl Recorder {
         dropped: &BTreeSet<u64>,
     ) -> Result<Vec<(u64, u32)>, OmError> {
         let pt = u64::from(self.page_tokens);
+        self.handoff_ns = 0;
         let mut produced = Vec::new();
         // Packet ASYNC-1: with a capture, every page the step wrote is
         // digested from the copy the engine took as the step finished, by its
@@ -1044,7 +1048,11 @@ impl Recorder {
                 gpu_ns: Reported::NotReported(NotReportedReason::NoGpuTimer),
                 launch_times: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
             };
+            let sent = std::time::Instant::now();
             self.log.step(core_id, draft, state, measured)?;
+            self.handoff_ns = self
+                .handoff_ns
+                .saturating_add(u64::try_from(sent.elapsed().as_nanos()).unwrap_or(u64::MAX));
             if produces {
                 let l = self.live.get_mut(&id).ok_or_else(|| {
                     refuse(

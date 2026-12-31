@@ -378,6 +378,8 @@ pub struct SeqView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Take {
     /// Take this many query tokens, at least 1 and at most `pending`.
+    /// The first query must fit the step budget. Later queries that
+    /// exceed the remaining budget are skipped.
     Query(u32),
     /// Leave the sequence out of this step.
     Skip,

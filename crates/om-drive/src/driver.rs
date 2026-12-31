@@ -173,6 +173,11 @@ pub enum ShutdownMode {
 }
 
 pub struct Driver {
+    hypercore: crate::hypercore::HyperCore,
+    shape: Option<crate::hypercore::Shape>,
+    last_record: Option<Instant>,
+    previous_checkpoint: u64,
+    executor_ns: Option<u64>,
     pipe: Pipeline,
     cfg: DriveConfig,
     live: BTreeSet<u64>,
@@ -224,14 +229,31 @@ impl Driver {
     ) -> Result<Driver, OmError> {
         let kernels = StepKernels::of(spec)?;
         let engine = build_engine(&cfg, spec, &identity)?;
-        Driver::open_on(
+        let mut driver = Driver::open_on(
             cfg,
             engine,
             identity,
             spec.executor.backend(),
             kernels,
             spec.draft.clone(),
-        )
+        )?;
+        // Only suggest the pair for uniform Metal quantization. The bound
+        // variant alone cannot distinguish CUDA, exact math or overrides.
+        if let crate::config::Executor::Mlx(src) = &spec.executor {
+            use om_engine_sys::engine::{Math, PAGED_DECODE_BUILT};
+            let w = &src.weights;
+            if cfg!(target_os = "macos")
+                && PAGED_DECODE_BUILT
+                && matches!(src.math, Math::Pinned | Math::Library)
+                && w.quant_group_size == 64
+                && w.quant_rules
+                    .iter()
+                    .all(|r| r.bits == w.quant_bits && r.group_size == 64)
+            {
+                driver.hypercore.metal_bits = Some(w.quant_bits);
+            }
+        }
+        Ok(driver)
     }
 
     /// As [`Driver::open`] with an engine the caller built (it must have
@@ -270,8 +292,14 @@ impl Driver {
         lane: Option<crate::lane::DraftLane>,
     ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels, lane)?;
+        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels.clone(), lane)?;
+        let hypercore = crate::hypercore::HyperCore::new(pipe.identity_digest(), kernels);
         Ok(Driver {
+            hypercore,
+            shape: None,
+            last_record: None,
+            previous_checkpoint: 0,
+            executor_ns: None,
             pipe,
             cfg,
             live: BTreeSet::new(),
@@ -558,6 +586,11 @@ impl Driver {
         }
     }
 
+    /// Read-only execution graph for this attachment. Never consulted by the scheduler.
+    pub fn hypercore(&self) -> &crate::hypercore::HyperCore {
+        &self.hypercore
+    }
+
     /// One turn of the loop: applies the result (or the failure) of one
     /// step. With no step in flight it first asks the scheduler for a plan
     /// and hands it to the engine. At pipeline depth 2 (packet ASYNC-1) it
@@ -565,6 +598,8 @@ impl Driver {
     /// one running, before it waits for the oldest step's result: the
     /// scheduler plans while the engine runs.
     pub fn step(&mut self) -> Result<StepReport, DriveError> {
+        self.shape = None;
+        let prior = self.last_record.take();
         let report = self.step_once()?;
         let t = self.stages.is_some().then(Instant::now);
         if report.plan_id.is_some() && self.journal_every > 0 {
@@ -576,6 +611,23 @@ impl Driver {
         if let Some((plan, mut stages)) = self.stages.take() {
             stages.journal = since(t);
             self.time_stages(plan, stages)?;
+            let sample = crate::hypercore::Sample {
+                gap: between(prior, self.last_record),
+                wait: stages.wait,
+                record: stages.record,
+                handoff: self.pipe.handoff_ns(),
+                checkpoint: self.previous_checkpoint,
+                executor: self.executor_ns,
+            };
+            self.previous_checkpoint = if self.journal_every > 0 && self.since_checkpoint == 0 {
+                stages.journal
+            } else {
+                0
+            };
+            self.hypercore.observe(self.shape, sample);
+            if self.pipe.core.is_idle() {
+                self.last_record = None;
+            }
         }
         Ok(report)
     }
@@ -602,14 +654,13 @@ impl Driver {
     fn step_once(&mut self) -> Result<StepReport, DriveError> {
         self.alive()?;
         let ended_before = self.stats.ended;
-        // Packet STEP-LEDGER. The clock is read only when a times log is kept.
-        let clock = self.times.is_some();
+        // HyperCore also reads the step clocks without a journal.
         if self.pipe.in_flight() == 0 {
-            let t0 = clock.then(Instant::now);
+            let t0 = Some(Instant::now());
             let out = self.apply(InputEvent::RequestStep)?;
             match out {
                 Output::Plan { plan, .. } => {
-                    let t1 = clock.then(Instant::now);
+                    let t1 = Some(Instant::now());
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
@@ -643,10 +694,10 @@ impl Driver {
             }
         }
         if self.pipe.served().depth > 1 && self.pipe.in_flight() == 1 {
-            let t0 = clock.then(Instant::now);
+            let t0 = Some(Instant::now());
             match self.apply(InputEvent::RequestStepAhead)? {
                 Output::Plan { plan, .. } => {
-                    let t1 = clock.then(Instant::now);
+                    let t1 = Some(Instant::now());
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
@@ -679,13 +730,16 @@ impl Driver {
         let sequences = plan.seqs().len() as u32;
         let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
         let (planned, submit) = self.staged.pop_front().unwrap_or_default();
-        let t_wait = clock.then(Instant::now);
+        let t_wait = Some(Instant::now());
         let (ran_plan, executed) = match self.pipe.finish(plan_id) {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
-        let t_record = clock.then(Instant::now);
-        let stamps = self.times.is_some().then(|| executed.stamps());
+        let t_record = Some(Instant::now());
+        let engine = executed.stamps();
+        self.executor_ns = engine.and_then(|e| e.exec_end.checked_sub(e.start));
+        let stamps = self.times.is_some().then_some(engine);
+        let shape = self.pipe.decode_shape(&ran_plan);
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
@@ -706,7 +760,8 @@ impl Driver {
             }
         }
         self.stats.steps += 1;
-        let t_apply = clock.then(Instant::now);
+        let t_apply = Some(Instant::now());
+        self.last_record = t_apply;
         let mut stages = om_times::Stages {
             planned,
             submit,
@@ -718,11 +773,14 @@ impl Driver {
         match ran {
             Ran::Result { result, produced } => {
                 let tokens_out = produced.len() as u32;
+                if tokens_out == sequences {
+                    self.shape = shape;
+                }
                 self.produced.extend(produced);
                 match self.apply(InputEvent::StepResult(result))? {
                     Output::Stepped { .. } => {
                         stages.apply = since(t_apply);
-                        self.stages = clock.then_some((plan_id, stages));
+                        self.stages = Some((plan_id, stages));
                     }
                     other => {
                         return Err(self.die(&refuse(
@@ -747,7 +805,7 @@ impl Driver {
                 match self.apply(InputEvent::StepFailed { plan_id, status })? {
                     Output::StepFailed { .. } => {
                         stages.apply = since(t_apply);
-                        self.stages = clock.then_some((plan_id, stages));
+                        self.stages = Some((plan_id, stages));
                     }
                     other => {
                         return Err(self.die(&refuse(

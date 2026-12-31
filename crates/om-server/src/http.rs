@@ -593,6 +593,27 @@ fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
         info["engine"]["working_memory"] = memory_json(state.engine.memory(), may_read_memory);
+        // Same visibility as working memory: no load history for other principals.
+        if may_read_memory {
+            if let Some(s) = b.liveness.hypercore.as_ref().and_then(|watch| watch.read()) {
+                use om_drive::hypercore::Advice;
+                let (reason, width) = match s.advice {
+                    Advice::Collect => ("collect", None),
+                    Advice::CompareWidth(n) => ("compare_width", Some(n)),
+                    Advice::InspectRecord => ("inspect_record", None),
+                    Advice::InspectWriter => ("inspect_writer", None),
+                    Advice::InspectWait => ("inspect_wait", None),
+                    Advice::InspectCheckpoint => ("inspect_checkpoint", None),
+                };
+                info["engine"]["hypercore"] = serde_json::json!({
+                    "mode":"observe","slowdown":s.slowdown,"probe_qmv_twins":s.probe_qmv_twins, "width":s.width, "band":s.band.id().0, "operations":s.bound_operations,
+                    "samples":s.samples, "observations":s.observations,"mean_ns_per_token":s.mean_token_ns,
+                    "p99_gap_ns":(s.p99_gap_ns>0).then_some(s.p99_gap_ns),
+                    "executor_ns":s.executor_ns,"wait_ns":s.wait_ns,"record_ns":s.record_ns,"writer_handoff_ns":s.handoff_ns,
+                    "previous_checkpoint_ns":s.checkpoint_ns, "advice":reason, "compare_width":width
+                });
+            }
+        }
     }
     if let Some(why) = record_closed(state) {
         info["record_closed"] = why.into();

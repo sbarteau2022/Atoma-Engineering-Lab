@@ -523,3 +523,35 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
         "accepted={accepted} rejected={rejected}"
     );
 }
+
+#[test]
+fn hypercore_reuses_the_attached_bindings_across_requests_and_replays() {
+    let mut f = Fixture::new(false);
+    let s = Shape::small();
+    let binding = reference_binding(&f, s);
+    f.spec.kernels = Some(binding.clone());
+    let mut d = Driver::open(
+        drive_config(&f, s, Mode::Shadow),
+        &f.spec,
+        f.identity.clone(),
+    )
+    .unwrap();
+    let watch = d.hypercore().watch();
+    let mut previous = 0;
+    for id in 1..=2 {
+        d.submit(request(id, prompt(id as u32, 9), 24)).unwrap();
+        run_checked(&mut d).unwrap();
+        let snapshot = watch.read().unwrap();
+        assert_eq!(snapshot.bound_operations, 2);
+        assert_eq!(
+            d.hypercore().bindings(snapshot.band),
+            binding.get(snapshot.band.id())
+        );
+        let seen = d.hypercore().routes().map(|s| s.observations).sum::<u64>();
+        assert!(seen > previous);
+        previous = seen;
+    }
+    let dir = Dir::new("hypercore");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}

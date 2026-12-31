@@ -156,22 +156,29 @@ fn plan_of(
     }
     let mut seqs = Vec::with_capacity(plan.seqs().len());
     for (i, s) in plan.seqs().iter().enumerate() {
-        let at = format!("plan_id={}, seq_id={}, index={i}", plan.plan_id(), s.seq_id);
+        let at = || format!("plan_id={}, seq_id={}, index={i}", plan.plan_id(), s.seq_id);
         let tokens = plan
             .query_tokens(i)
-            .ok_or_else(|| refuse("the plan's cu_seqlens do not cover a sequence", &at))?;
+            .ok_or_else(|| refuse("the plan's cu_seqlens do not cover a sequence", at()))?;
         if s.query_len as usize != tokens.len() {
             return Err(refuse(
                 "query_len is not the length of the sequence's tokens",
-                format!("{at}, query_len={}, tokens={}", s.query_len, tokens.len()),
+                format!(
+                    "{}, query_len={}, tokens={}",
+                    at(),
+                    s.query_len,
+                    tokens.len()
+                ),
             ));
         }
         if s.first_position != s.context_len {
             return Err(refuse(
                 "first_position is not context_len, and the binding has no field for it",
                 format!(
-                    "{at}, first_position={}, context_len={}",
-                    s.first_position, s.context_len
+                    "{}, first_position={}, context_len={}",
+                    at(),
+                    s.first_position,
+                    s.context_len
                 ),
             ));
         }
@@ -182,20 +189,23 @@ fn plan_of(
             return Err(refuse(
                 "a flag or reserved field the binding has no field for is set",
                 format!(
-                    "{at}, flags={}, draft_count={}, reserved={}",
-                    s.flags, s.draft_count, s.reserved
+                    "{}, flags={}, draft_count={}, reserved={}",
+                    at(),
+                    s.flags,
+                    s.draft_count,
+                    s.reserved
                 ),
             ));
         }
         if s.emit_logits > 1 {
             return Err(refuse(
                 "emit_logits is neither 0 nor 1",
-                format!("{at}, emit_logits={}", s.emit_logits),
+                format!("{}, emit_logits={}", at(), s.emit_logits),
             ));
         }
         let pages = plan
             .pages_of(i)
-            .ok_or_else(|| refuse("the plan's block table does not cover a sequence", &at))?
+            .ok_or_else(|| refuse("the plan's block table does not cover a sequence", at()))?
             .iter()
             .map(|p| PageId {
                 index: p.index,
@@ -219,7 +229,7 @@ fn plan_of(
             other => {
                 return Err(refuse(
                     "the sample kind is neither greedy nor seeded",
-                    format!("{at}, kind={other}"),
+                    format!("{}, kind={other}", at()),
                 ))
             }
         };
@@ -267,9 +277,31 @@ pub fn step_result(plan: &StepPlan, report: &StepReport) -> Result<StepResult, O
     }
     let mut first_failing = RT_OK;
     let mut rows = Vec::with_capacity(report.seqs.len());
-    let mut tokens: Vec<u32> = Vec::new();
-    for (planned, got) in plan.seqs().iter().zip(&report.seqs) {
+    let mut tokens = Vec::with_capacity(report.seqs.len());
+    for (i, (planned, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
         row(plan.plan_id(), planned.seq_id, got)?;
+        let n = got.accepted_drafts as usize;
+        if got.status == RT_OK {
+            let drafts = plan.drafts_of(i).and_then(|d| d.get(..n));
+            let snapshot = got.snapshot_out.map(|s| (s.index, s.generation));
+            let out = planned.snapshot_out;
+            if got.tokens.len().checked_sub(1) != Some(n)
+                || drafts.is_none()
+                || got.tokens.get(..n) != drafts
+                || snapshot != (out.generation != 0).then_some((out.index, out.generation))
+            {
+                return Err(refuse(
+                    "unexpected token count, draft prefix or snapshot",
+                    format!(
+                        "plan_id={}, seq_id={}, accepted={n}",
+                        plan.plan_id(),
+                        got.seq_id
+                    ),
+                ));
+            }
+        } else if n != 0 {
+            return Err(refuse("a failing sequence accepted drafts", got.seq_id));
+        }
         if first_failing == RT_OK && got.status != RT_OK {
             first_failing = got.status;
         }

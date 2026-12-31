@@ -161,8 +161,11 @@ impl SchedulerCore {
         // first `seq_cap` sequences of the take order, whichever phase they
         // are in (decode before prefill among them); otherwise every decode
         // would take a row before an interactive request's prefill.
+        // Keep the phase order while the population is unchanged. Only
+        // removals (preemption or completion) can change it within a step.
+        let mut order = self.take_order()?;
         let rows_for: Option<BTreeSet<u64>> = if (self.width as usize) < self.running.len() {
-            Some(self.take_order()?.into_iter().take(seq_cap).collect())
+            Some(order.iter().copied().take(seq_cap).collect())
         } else {
             None
         };
@@ -171,8 +174,10 @@ impl SchedulerCore {
             .iter()
             .any(|s| Some(s.req.id) == self.kept && s.pending() != 1);
         for phase_decode in [!kept_prefills, kept_prefills] {
-            let order = self.take_order()?;
-            for seq_id in order {
+            if order.len() != self.running.len() {
+                order = self.take_order()?;
+            }
+            for &seq_id in &order {
                 if chosen.len() >= seq_cap || budget == 0 {
                     break;
                 }
@@ -219,6 +224,15 @@ impl SchedulerCore {
                     }
                     Take::Query(q) => q,
                 };
+                // No earlier row can give the first one more than the
+                // configured budget. A later row can wait for a new step.
+                if chosen.is_empty() && u64::from(q) > cap {
+                    return Err(Refusal::new(
+                        RefusalKind::PolicyAnswer,
+                        seq_id,
+                        [POINT_TAKE, u64::from(q), cap],
+                    ));
+                }
                 if q == 0
                     || q > pending
                     || (phase_decode && q != 1)
@@ -231,7 +245,7 @@ impl SchedulerCore {
                     ));
                 }
                 let mut cost = u64::from(q);
-                if !chosen.is_empty() && cost > budget {
+                if cost > budget {
                     self.pending.push(Decision::Skipped {
                         seq: seq_id,
                         reason: SkipReason::OverBudget,

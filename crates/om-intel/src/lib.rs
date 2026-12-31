@@ -43,6 +43,7 @@
 pub mod calibration;
 pub mod capacity;
 pub mod kernels;
+pub mod pressure;
 pub mod registry;
 pub mod resolve;
 pub mod rule;

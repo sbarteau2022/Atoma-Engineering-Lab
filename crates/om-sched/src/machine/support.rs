@@ -257,6 +257,7 @@ pub(super) enum Bad {
     EvictDuplicate,
     TakeZero,
     TakeMoreThanPending,
+    TakeOverBudget,
     PreemptOutOfRange,
     HoldAlways,
     AdmitAlways,
@@ -309,6 +310,7 @@ impl crate::policy::Policy for Double {
     fn take(&self, v: &crate::policy::SeqView) -> crate::policy::Take {
         match self.0 {
             Bad::TakeZero => crate::policy::Take::Query(0),
+            Bad::TakeOverBudget => crate::policy::Take::Query(v.pending),
             Bad::TakeMoreThanPending => crate::policy::Take::Query(v.pending + 1),
             _ => crate::policy::FcfsLazyLru.take(v),
         }

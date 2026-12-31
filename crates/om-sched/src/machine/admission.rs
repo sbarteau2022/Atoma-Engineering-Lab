@@ -140,7 +140,11 @@ impl SchedulerCore {
         let mut order = self.policy_take_order()?;
         // The kept request goes first (a stable sort), so no other one's
         // tokens or rows hold it back.
-        order.sort_by_key(|&id| Some(id) != self.kept);
+        if let Some(kept) = self.kept {
+            if let Some(pos) = order.iter().position(|&id| id == kept) {
+                order[..=pos].rotate_right(1);
+            }
+        }
         Ok(order)
     }
 

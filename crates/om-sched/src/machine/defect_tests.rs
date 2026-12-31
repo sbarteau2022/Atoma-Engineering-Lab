@@ -751,7 +751,7 @@ fn evicting(c: &mut Session) {
 
 #[test]
 fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
-    let cases: [(Bad, Workload, u64); 7] = [
+    let cases: [(Bad, Workload, u64); 8] = [
         (Bad::EvictOutOfRange, evicting, POINT_EVICT),
         (Bad::EvictTooMany, evicting, POINT_EVICT),
         (
@@ -762,6 +762,11 @@ fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
         (
             Bad::TakeMoreThanPending,
             |c| c.submit(req(1, vec![1, 2], 2)).unwrap(),
+            POINT_TAKE,
+        ),
+        (
+            Bad::TakeOverBudget,
+            |c| c.submit(req(1, (1..=17).collect(), 1)).unwrap(),
             POINT_TAKE,
         ),
         (Bad::PreemptOutOfRange, pressure, POINT_PREEMPT),
@@ -1195,4 +1200,17 @@ fn a_pool_that_lists_a_slot_twice_is_refused_at_open() {
         generation: two[0].generation + 1,
     };
     assert_eq!(open(&pages, &two), Some(RefusalKind::ConfigPool));
+}
+
+#[test]
+fn shuffled_rows_are_matched_by_identity_and_give_the_same_state() {
+    let mut a = two_requests(cfg(false, false));
+    let mut b = two_requests(cfg(false, false));
+    let pa = a.next_step().unwrap().unwrap();
+    let pb = b.next_step().unwrap().unwrap();
+    let ra = result_of(&pa, &scripted_answers(&pa));
+    let mut rb = result_of(&pb, &scripted_answers(&pb));
+    rb.seqs.swap(0, 1);
+    assert_eq!(a.complete_step(ra).unwrap(), b.complete_step(rb).unwrap());
+    assert_eq!(fingerprint(&a.core), fingerprint(&b.core));
 }

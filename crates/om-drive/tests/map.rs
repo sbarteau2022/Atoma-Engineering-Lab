@@ -103,6 +103,20 @@ fn a_step_s_status_is_its_first_failing_sequence_s() {
             },
         };
         assert_eq!(step_result(&plan(3, &[]), &report).unwrap().status, want);
+        let mut broken = report.clone();
+        broken.seqs[1].accepted_drafts = 1;
+        assert!(step_result(&plan(3, &[]), &broken).is_err());
+        if want == RT_OK {
+            broken.seqs.truncate(1);
+            let p = plan(1, &[5, 6]);
+            broken.seqs[0].accepted_drafts = 1;
+            broken.seqs[0].tokens = vec![5, 7];
+            step_result(&p, &broken).unwrap();
+            broken.seqs[0].tokens[0] = 6;
+            assert!(step_result(&p, &broken).is_err());
+            broken.seqs[0].tokens.clear();
+            assert!(step_result(&p, &broken).is_err());
+        }
     }
 }
 

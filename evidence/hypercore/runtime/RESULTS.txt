@@ -1,0 +1,153 @@
+HyperCore runtime and step costs, 2026-12-31
+Provenance: written in this repository. Historical M1 data from evidence/times/step-ledger.
+The Linux HTTP runs below are separate from the historical M1 runs.
+
+WHAT SHIPPED
+
+Driver::hypercore() keeps shape, pass band and operation bindings alive for the
+model attachment. The timing windows live in memory. The driver publishes a
+best-effort view to GET /v1/engine (engine.hypercore, owner or unconfigured
+principals). A missing view means no current reading. One graph belongs to
+one driver. Reopening discards history. No raw pointers or prompts are stored.
+
+Observe completed homogeneous decode only, widths 1 to 8. Exclude the first
+two boundary steps. Track 128 intervals per width and context octave, refresh
+every 16 measurements and retire stale comparisons after 1024 steps. Require
+two blocks with at least 25% median excess for pressure. Release below 10%.
+A width recommendation requires two readings with at least 5% lower time per
+token and no p99 regression. This is an experimental threshold. Shape buckets
+do not control for contention or prompt history. Advice never changes dispatch,
+weights, policy or replay. The QMV flag nominates a hardware experiment.
+The graph does not yet persist across restart or replace MLX graph construction.
+
+The scheduler rejects a first query beyond the configured budget with a
+replayable policy fault. Later queries that exceed remaining capacity still
+wait. The planning phases share one validated order while the running set
+is unchanged. A population change forces re-evaluation. In-order results
+avoid both index builds. Reordered input uses one validated index. The native
+binding checks packed spans, token counts, accepted counts and successful
+snapshot identity. The driver checks accepted tokens against admitted drafts.
+No ABI layout change. Width control still follows its existing logged inputs.
+
+M1 STEP INTERVALS
+
+Recreate tail.csv with the two commands in scripts/bench/hypercore_tail.py.
+Each row retains the components of the actual p99 interval, rank 155 of
+157 full-width steps, using floor(.99*(n-1)) as a zero-based index. A record
+frame precedes apply and checkpoint. Charge the previous checkpoint to the
+current interval. Other is the residual after all listed stages. Do not add the
+overlapping executor clock. A component at p99 is not its own percentile.
+
+                                    width 4    width 8   (milliseconds)
+Mean interval                        33.013     69.863
+  current wait                       25.333     36.362
+  current record                      6.480     28.211
+  previous checkpoint                 0.984      4.985
+Median of cell p99 intervals         44.12      95.00
+Mean of the 12 actual p99 intervals  50.833    106.279
+  current wait                       35.038     52.910
+  current record                     13.680     44.097
+  previous checkpoint                 2.107      8.495
+
+Within each of 12 matched machine/precision/repetition pairs the p99 step
+interval rose, median ratio 2.173. Mean time per delivered full-width token
+rose in 10 pairs, median change +7.35%. Dropping 16 initial observations
+still gives 10 regressions and approximately +7%. The two longest intervals
+in each eight-wide cell are steps 18 and 19. Those are outside this quantile.
+
+Per delivered token, the average wait fell by 1.788 ms. Recording rose by
+1.906 ms and prior checkpoints rose by 0.377 ms. Other stages together
+fell by 0.016 ms. The net cost rose by 0.480 ms per token. The two machines
+got there differently. Hosted M1 paid 0.919 ms more per token in prior
+checkpoints. Local M1 saved 0.164 ms there but paid 2.488 ms more in record.
+
+Recording accounts for the largest increase. evidence/metal4/record-m1/RESULTS.txt
+isolates 78 to 82% of recording at width eight in bounded writer handoff
+on hosted M1. Digest work backs up. Omitting state reads shifts time into
+waiting because the next step is already queued. Removing receipts would
+invalidate the contract and cannot save all apparent recording time.
+See also metal4/pass-m1 and parts-m1 for device cost and matrix ablations.
+The local machine had swap pressure. There are no bus saturation counters
+here. The matched eight-prompt test in metal4/width-abba favored width eight
+for overall throughput and queueing. Keep width four as a comparator.
+
+LIVE SCHEDULER STRESS CHECK
+
+cargo test --locked -p om-drive --test r22_sched_concurrency_probe -- --ignored --nocapture --test-threads 1
+
+All three deterministic CPU probes passed. The default fcfs-lazy-lru small
+pool test exposes a throughput loss under pressure. With a long request first,
+shrinking 32 pages to 24 changed 39 steps and zero preemptions to 74 steps
+and 24 preemptions. Putting the long request last at 24 pages took 53 steps
+and two preemptions but delayed its first token from step 8 to step 22.
+This is a workload-dependent fairness tradeoff. For eight uniform prompts,
+widths 1/2/4/8 needed 136/68/34/17 steps. Depth two planned ahead on 19 of
+21 dense steps. Recurrent layers correctly forced depth one.
+
+LINUX CLOUD REFERENCE SERVER
+
+AMD EPYC 9V74, x86_64, two-CPU quota, Rust 1.101.0, debug test profile
+with debug symbols disabled. Run from the workspace with
+
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p om-server --test reference hypercore_http_baseline -- --ignored --nocapture
+
+The pre binary includes the HyperCore observer and benchmark on e437ed68
+before the scheduler and ABI edits. The post binary includes both edits.
+Each process tested 1, 4 and 8 simultaneous loopback HTTP/1.1 requests
+in that order. One warmup wave per cell. Each timed cell completed 128
+requests in closed waves across eight repeating prompts, eight generated
+tokens each. Includes connection and JSON work. Output matched the solo
+oracle and every run replayed. See cloud.csv for process order and raw
+numbers. These are synthetic CPU reference requests, with no model weights.
+Request p99 here is the 126th of 128 ordered samples, not an M1 step gap.
+
+Medians of 16 runs per arm
+clients  arm     tokens/s   p50 ms   p99 ms    p99 range ms
+      1  pre      1476.99     4.88     9.08    5.94 to 35.09
+      1  post     1429.13     4.93    11.10    4.46 to 29.48
+      4  pre      2833.44     9.51    15.81    10.04 to 42.83
+      4  post     2785.33     9.68    20.89    11.29 to 65.53
+      8  pre      2599.42    18.52    34.56    19.64 to 73.93
+      8  post     2688.31    18.51    30.02    22.50 to 114.57
+
+Paired change, post relative to pre, per adjacent two-process block.
+Median of ratios and 95% percentile bootstrap interval over 16 blocks
+(10000 resamples with replacement, seed 411, exploratory). The first
+four blocks prompted a longer run after noisy adverse tail readings.
+Intervals are descriptive and do not correct for early inspection.
+clients     metric       median      interval             post higher
+      1     tokens_s     -0.21%  [ -15.07%,   13.98%]    7/16
+      1     p50_us        0.94%  [  -5.70%,    5.05%]    9/16
+      1     p99_us        7.85%  [ -19.02%,   87.04%]    9/16
+      4     tokens_s      0.68%  [ -11.92%,    7.65%]    8/16
+      4     p50_us       -2.19%  [  -7.17%,    2.92%]    6/16
+      4     p99_us       47.57%  [ -14.81%,   95.93%]    11/16
+      8     tokens_s      1.73%  [ -10.59%,   18.11%]    8/16
+      8     p50_us       -0.33%  [  -9.52%,    9.47%]    7/16
+      8     p99_us      -12.40%  [ -39.44%,   40.92%]    7/16
+
+CPU counters for runs 9 through 32 span each entire test process, including
+oracle and replay. Cgroup throttling includes other work in the same group.
+It cannot assign a particular delay to a request. See cpu.csv.
+pre median process CPU seconds 4.0845 throttled runs 0 of 12
+post median process CPU seconds 3.9083 throttled runs 0 of 12
+
+No demonstrated speedup. Every interval crosses zero. Four-client p99
+worsened in 11 of 16 pairs and merits a targeted follow-up. CPU quota
+throttling did not occur during the monitored runs. The aggregate timings
+cannot isolate admission, connection setup, worker scheduling or recording.
+Measure these under longer steady open-loop load before enabling any change
+to automatic routing. Both binaries include HyperCore, so this experiment
+does not isolate its overhead.
+
+VERIFICATION
+
+cargo test --locked -p om-sched --lib --test abi_header --test abi_hardening --test recorded
+cargo test --locked -p om-drive --lib --test map --test async_depth2 --test batch_solo --test journal --test kernels --test lane_faults --test request_lane --test sc2_admission --test sc4_width
+cargo test --locked -p om-server --test reference
+cargo test --locked -p om-engine-sys -p om-intel -p om-server --lib
+cargo clippy --locked -p om-engine-sys -p om-sched -p om-intel -p om-drive -p om-server --all-targets --no-deps -- -D warnings
+
+Selected tests passed, including scheduler fuzz, ABI fault injection, the
+three explicitly run R22 probes and the manual HTTP baseline above. The
+unrelated live pump stress benchmark was excluded. No hosted model calls.

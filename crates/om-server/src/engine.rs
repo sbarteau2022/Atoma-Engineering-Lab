@@ -188,6 +188,7 @@ pub struct BackendInfo {
 /// driver thread watches it.
 #[derive(Clone, Default)]
 pub struct Liveness {
+    pub(crate) hypercore: Option<om_drive::hypercore::Watch>,
     engine: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     record: RecordClosed,
 }
@@ -200,7 +201,11 @@ pub(crate) type RecordClosed = Arc<std::sync::OnceLock<&'static str>>;
 impl Liveness {
     /// Watches the driver thread behind `handle`.
     pub fn watching(handle: om_drive::ServiceHandle) -> Self {
-        Self::from_fn(move || handle.stopped_why())
+        let hypercore = handle.hypercore();
+        Self {
+            hypercore: Some(hypercore),
+            ..Self::from_fn(move || handle.stopped_why())
+        }
     }
 
     /// Reads the engine's state from `read`: for an edge test that needs an
@@ -208,6 +213,7 @@ impl Liveness {
     pub fn from_fn(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
         Self {
             engine: Some(Arc::new(read)),
+            hypercore: None,
             record: RecordClosed::default(),
         }
     }

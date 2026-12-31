@@ -50,7 +50,8 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 6500 -> 6700 for reading what a step added to a state and a page's
 # row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
-src_lines = 6700
+# 2026-12-31, 6700 -> 6750 for packed native results and adversarial collection tests.
+src_lines = 6750
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -222,7 +223,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # Packet STATE-ADD (ONE_MIND.md §8.4.25), 2026-12-29: 20000 -> 20500 for the recorder and the writer proving a step by
 # what it added and a request by the whole. The count is 20,214.
 # 20500 -> 20600 for the verified lane R deletion audit and tests (§8.4.52). Measured 20521.
-src_lines = 20600
+# 2026-12-31, 20600 -> 21100 for resident HyperCore routes, interval attribution, tests and draft checks.
+src_lines = 21100
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -239,7 +241,8 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # 21500 -> 22000 on 2026-12-28 with the crate's audit (§3.3.2 item 10): its code is about 600 lines shorter, its tests longer (one
 # for each fault that 1,269 planted ones showed nobody notices), and packet MEM-8 needs about 200.
 # 22000 -> 22500 at the merge of that audit into MEM-8's branch: the two together count 22,438 (MEM-8's tests are 440 of it).
-src_lines = 22500
+# 2026-12-31, 22500 -> 22550 for first-query budget enforcement and ordered result validation with tests.
+src_lines = 22550
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 # + om-harness-model as a dev-dependency (B17, 2026-12-25): the seal test of a typed-DAG run reads the server's input
 # log and chains it again with a span changed.
@@ -284,7 +287,8 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 [om-server]
 # 27300 -> 27500 with packet SSD-ON (ONE_MIND.md §3.4.5.6), 2026-12-29: the default folder of restore points, how it is turned
 # off and its end with the run, half of it a test. The count is 27,385.
-src_lines = 27500
+# 2026-12-31, 27500 -> 27550 for owner-visible HyperCore snapshot.
+src_lines = 27550
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

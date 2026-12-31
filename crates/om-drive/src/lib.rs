@@ -89,6 +89,7 @@ pub mod activation;
 pub mod config;
 pub mod driver;
 pub mod front;
+pub mod hypercore;
 pub mod journal;
 pub mod lane;
 pub mod ledger;

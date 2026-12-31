@@ -497,6 +497,7 @@ impl Drop for TokenStream {
 /// A cloneable way to talk to the service.
 #[derive(Clone)]
 pub struct ServiceHandle {
+    hypercore: crate::hypercore::Watch,
     tx: SyncSender<Msg>,
     left: Left,
     next: Arc<AtomicU64>,
@@ -540,6 +541,10 @@ impl Drop for EndGuard {
 }
 
 impl ServiceHandle {
+    pub fn hypercore(&self) -> crate::hypercore::Watch {
+        self.hypercore.clone()
+    }
+
     /// `None` while the driver thread runs; once it has ended, why: the
     /// fault that stopped it, `shut down`, or a panic.
     pub fn stopped_why(&self) -> Option<String> {
@@ -1039,7 +1044,8 @@ impl Service {
             ));
         }
         let (tx, rx) = sync_channel::<Msg>(ingress);
-        let (ready_tx, ready_rx) = sync_channel::<Result<Opened, OmError>>(1);
+        let (ready_tx, ready_rx) =
+            sync_channel::<Result<(crate::hypercore::Watch, Opened), OmError>>(1);
         let left = Left::default();
         let thread_left = left.clone();
         let stopped = Stopped::default();
@@ -1063,10 +1069,13 @@ impl Service {
                 });
                 let driver = match opened {
                     Ok(d) => {
-                        let _ = ready_tx.send(Ok(Opened {
-                            served: d.served_depth(),
-                            activation: d.activation().cloned(),
-                        }));
+                        let _ = ready_tx.send(Ok((
+                            d.hypercore().watch(),
+                            Opened {
+                                served: d.served_depth(),
+                                activation: d.activation().cloned(),
+                            },
+                        )));
                         d
                     }
                     Err(e) => {
@@ -1089,9 +1098,10 @@ impl Service {
                 )
             })?;
         match ready_rx.recv() {
-            Ok(Ok(opened)) => Ok(Service {
+            Ok(Ok((hypercore, opened))) => Ok(Service {
                 opened,
                 handle: ServiceHandle {
+                    hypercore,
                     tx,
                     left,
                     next: Arc::new(AtomicU64::new(1)),
@@ -1203,6 +1213,7 @@ mod tests {
         let (tx, rx) = sync_channel::<Msg>(room);
         (
             ServiceHandle {
+                hypercore: Default::default(),
                 tx,
                 left: Left::default(),
                 next: Arc::new(AtomicU64::new(1)),

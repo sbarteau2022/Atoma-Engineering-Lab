@@ -227,32 +227,52 @@ impl SchedulerCore {
     /// changing anything (finding F4). Source `complete_step`, 1484-1500, and
     /// the checks that the source made while applying (1555-1560), moved in
     /// front of the first change.
-    pub(super) fn validate_result(&self, result: &StepResult) -> Result<(), Refusal> {
+    fn validate_result<'a>(
+        &self,
+        result: &'a StepResult,
+    ) -> Result<Option<BTreeMap<u64, &'a SeqResult>>, Refusal> {
         let flight = self.check_in_flight(result.plan_id)?;
-        let mut by_id: BTreeMap<u64, &SeqResult> = BTreeMap::new();
-        for row in &result.seqs {
-            if by_id.insert(row.seq_id, row).is_some() {
+        // Native results arrive in flight order. Only an unordered caller
+        // needs a lookup table. Preserve the duplicate/missing diagnostics.
+        let ordered = result.seqs.len() == flight.entries.len()
+            && flight
+                .entries
+                .iter()
+                .zip(&result.seqs)
+                .all(|(e, r)| e.seq_id == r.seq_id);
+        let index = if ordered {
+            None
+        } else {
+            let mut by_id = BTreeMap::new();
+            for row in &result.seqs {
+                if by_id.insert(row.seq_id, row).is_some() {
+                    return Err(Refusal::new(
+                        RefusalKind::ResultSetMismatch,
+                        0,
+                        [
+                            result.seqs.len() as u64,
+                            flight.entries.len() as u64,
+                            row.seq_id,
+                        ],
+                    ));
+                }
+            }
+            if by_id.len() != flight.entries.len() {
                 return Err(Refusal::new(
                     RefusalKind::ResultSetMismatch,
                     0,
-                    [
-                        result.seqs.len() as u64,
-                        flight.entries.len() as u64,
-                        row.seq_id,
-                    ],
+                    [result.seqs.len() as u64, flight.entries.len() as u64, 0],
                 ));
             }
-        }
-        if by_id.len() != flight.entries.len() {
-            return Err(Refusal::new(
-                RefusalKind::ResultSetMismatch,
-                0,
-                [result.seqs.len() as u64, flight.entries.len() as u64, 0],
-            ));
-        }
+            Some(by_id)
+        };
         let mut expected_status = RT_OK;
-        for e in &flight.entries {
-            let Some(row) = by_id.get(&e.seq_id) else {
+        for (e, direct) in flight.entries.iter().zip(&result.seqs) {
+            let row = match &index {
+                None => Some(direct),
+                Some(map) => map.get(&e.seq_id).copied(),
+            };
+            let Some(row) = row else {
                 return Err(Refusal::new(
                     RefusalKind::ResultSetMismatch,
                     0,
@@ -281,7 +301,7 @@ impl SchedulerCore {
                 ));
             };
             let accepted = row.accepted_drafts as usize;
-            if tokens.len() != accepted + 1 {
+            if tokens.len().checked_sub(1) != Some(accepted) {
                 return Err(Refusal::new(
                     RefusalKind::ResultTokens,
                     e.seq_id,
@@ -328,28 +348,29 @@ impl SchedulerCore {
                 ],
             ));
         }
-        Ok(())
+        Ok(index)
     }
 
     pub(super) fn handle_step_result(&mut self, result: StepResult) -> Result<Output, Refusal> {
-        self.validate_result(&result)?;
+        let index = self.validate_result(&result)?;
         let Some(flight) = self.in_flight.pop_front() else {
             return Err(inv(InvariantSite::RunningLookup, result.plan_id, 7));
         };
         self.observe_width(&flight, &result);
-        let by_id: BTreeMap<u64, &SeqResult> = result.seqs.iter().map(|r| (r.seq_id, r)).collect();
         let mut done = Vec::new();
         let mut abnormal = false;
         let (mut tokens_out, mut blocks_cached, mut snapshots_cached) = (0u32, 0u32, 0u32);
-        for e in &flight.entries {
+        for (e, direct) in flight.entries.iter().zip(&result.seqs) {
             let idx = self
                 .running
                 .iter()
                 .position(|s| s.req.id == e.seq_id)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 8))?;
-            let row = by_id
-                .get(&e.seq_id)
-                .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 9))?;
+            let row = match &index {
+                None => Some(direct),
+                Some(map) => map.get(&e.seq_id).copied(),
+            }
+            .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 9))?;
             let later = self.is_in_flight(e.seq_id);
             if let Some(reason) = self.running[idx].doomed {
                 if !later {

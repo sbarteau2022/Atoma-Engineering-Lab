@@ -2869,7 +2869,22 @@ impl Engine {
     ) -> Result<Vec<SeqReport>, RunFailure> {
         let r = &result.result;
         let mut seqs = Vec::with_capacity(pending.seq_ids.len());
-        for (planned, got) in pending.seq_ids.iter().zip(&result.seqs) {
+        // rt_collect packs rows in plan order. Check before flattening loses
+        // the evidence of overlapping, omitted or unclaimed token spans.
+        let mut cursor = 0usize;
+        for (i, (planned, got)) in pending.seq_ids.iter().zip(&result.seqs).enumerate() {
+            let count = got.token_count as usize;
+            let accepted = got.accepted_drafts as usize;
+            let valid = if got.status == abi::RT_OK {
+                count.checked_sub(1) == Some(accepted)
+                    && accepted <= pending.drafts
+                    && SnapshotId::from_raw(got.snapshot_out) == pending.writes[i].1
+            } else {
+                count == 0 && accepted == 0
+            };
+            if !valid || (count != 0 && got.token_offset as usize != cursor) {
+                return Err(RunFailure::Binding(refuse("run", "inconsistent token span, draft count or output snapshot",format!("plan_id={}, seq_id={}, offset={}, expected={}, count={count}, accepted={accepted}", pending.plan_id, planned, got.token_offset, cursor))));
+            }
             if got.seq_id != *planned {
                 return Err(RunFailure::Binding(refuse(
                     "run",
@@ -2899,6 +2914,7 @@ impl Engine {
                             ),
                         ))
                     })?;
+                cursor = end;
                 result.tokens[start..end].to_vec()
             } else {
                 Vec::new()
@@ -2910,6 +2926,16 @@ impl Engine {
                 accepted_drafts: got.accepted_drafts,
                 snapshot_out: SnapshotId::from_raw(got.snapshot_out),
             });
+        }
+        if cursor != r.token_count as usize {
+            return Err(RunFailure::Binding(refuse(
+                "run",
+                "unclaimed result tokens",
+                format!(
+                    "plan_id={}, claimed={cursor}, reported={}",
+                    pending.plan_id, r.token_count
+                ),
+            )));
         }
         Ok(seqs)
     }
@@ -3094,6 +3120,24 @@ mod wait_tests {
         e.check_result_identity(&pending, &got).unwrap();
         e.check_logits_count(&pending, &got, 0).unwrap();
         e.check_logits_count(&pending, &got, 1).unwrap_err();
+        e.build_seqs(&pending, &got).unwrap();
+        let original = got.seqs[0];
+        got.seqs[0].snapshot_out.generation += 1;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0] = original;
+        got.seqs[0].accepted_drafts = u32::MAX;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0] = original;
+        got.seqs[0].status = abi::RT_INVALID_ARGUMENT;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0] = original;
+        got.result.token_count = 2;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.tokens.push(0);
+        got.seqs[0].token_offset = 1;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0] = original;
+        got.result.token_count = 1;
         got.result.seq_count = 2;
         e.check_result_identity(&pending, &got).unwrap_err();
         got.result.seq_count = 1;
