@@ -1215,6 +1215,7 @@ private:
     // have; the others are its launches of up to kCudaRowsMost rows.
     mx::array library_rows(const mx::array& x, const QLinear& q) const {
         const bool ours = cuda_rows(q);
+        if (tracing_rows_) ++(ours ? building_.cuda : building_.library);
         const int most = ours ? rt::kCudaRowsMost : 7;
         const auto call = [&](const mx::array& rows) { return ours ? cuda_product(rows, q) : linear(rows, q); };
         const int N = x.shape(0), H = x.shape(-1);
@@ -1234,10 +1235,7 @@ private:
             if (tracing_rows_) ++building_.exact;
             return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
         }
-        if (!rt::kMlxMetal) {
-            if (tracing_rows_) ++(cuda_rows(q) ? building_.cuda : building_.library);
-            return library_rows(x, q);
-        }
+        if (!rt::kMlxMetal) return library_rows(x, q);
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
