@@ -1,0 +1,30 @@
+Nightly full suite, 2026-12-31 (step g)
+
+gate.yml has a scheduled full run (cron 07:00 UTC). It did not fire tonight: the last scheduled runs
+on main are 2026-12-30 14:45Z and 2026-12-29 15:29Z (both green), so GitHub starts it about 14:45Z.
+
+Before merging (main 7434af9fb87144279d83b2465ca73048cd6ef6b45f87dd68720556133a6cfecb):
+- dispatched by hand: run 52930627858, 12/12 jobs green;
+  workspace job 5,995 Rust tests passed, 0 failed (summed from its "test result" lines).
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52930627858
+
+Merged tonight: PR 345 (main 9b26f71b3a42340ff1f2d8b5470cb2f9543283fdb3ef8addbdd4b33f08135f78).
+
+After the merge (main 9b26f71b):
+- dispatched by hand: run 52934620373, 12/12 jobs green;
+  workspace job 6,003 Rust tests passed, 0 failed (the 8 new om-discover affine tests).
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52934620373
+
+Not run by the workflow, run in session at 7434af9f (Linux x86-64, 4 cores):
+- the workflow's MLX CPU half lists 9 suites; test_paged_decode, test_qmv_rows, test_mlx_gdn_one and
+  test_mlx_cuda_rows are not among them. Ran the whole of native/rt/tests/run_tests.sh twice:
+  plain: 25 suites passed, 0 failed, 309 tests, 0 failures;
+  OM_MLX_ROOT = mlx-cpu 0.32.5 (scripts/verify/mlx_cpu_root.sh), OM_MLX_DEVICE=cpu:
+  34 suites passed, 0 failed, 367 tests, 0 failures.
+  PR 345 changed only test_plan_validator under native/; that suite ran again at the fix (53 tests,
+  0 failures) and in both GitHub runs.
+- Not measured on Metal.
+
+Main before tonight: push runs on main were red from 2026-12-31 00:21Z to 06:54Z (runs 52869605930
+to 52919338198; the 06:54Z run's red job is "scripts and readers"). Main's own push run at 7434af9f
+(07:00Z) is green, so it was fixed by day before this run; nothing left to bisect.

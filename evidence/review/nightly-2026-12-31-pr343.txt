@@ -15,4 +15,4 @@ Check: is it the removal its body states? PR 340's merge (accb4373) changed 33 f
 
 Findings: none. No mutants: the change removes code and adds two paragraphs.
 
-CERTIFIED: PR 343 at 0272befb40
+CERTIFIED: PR 343 at 0a6a570b34815637f97d062715d45f7f0c2b7b668671cb7389140bfa6f433aae (head; merged as 0272befb40)
