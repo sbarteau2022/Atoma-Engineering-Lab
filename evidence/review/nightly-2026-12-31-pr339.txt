@@ -1,0 +1,53 @@
+Nightly review 2026-12-31, PR 339 (TC-1: tap each layer's feed-forward block), merged by day at
+e6e8821a5b (2026-12-29 23:22Z) without a night review. Reviewed at main 7434af9f, on branch
+submit/night-fixes-2026-12-31.
+
+Read: the PR body, ONE_MIND §3.7.15 (TC-1), the §8.7 row for om-discover::affine, the §8.8 row for
+om_torus::ff_read; native/rt rt_plan_validator.cpp, rt_reference_executor.cpp, rt_abi.h and
+tests/test_plan_validator.cpp; crates/om-discover/src/affine.rs.
+
+Findings and fixes
+1. crates/om-discover/src/affine.rs:1-227 had one unit test (bf16 values). The unpacking (bit order,
+   word index), the group index, the 1/2/4/8 width rule, the non-finite refusal and the exactness rule
+   (exponent gap over 37 refused) were tested only through the real-model test (mlx_real_model ff_tap),
+   which needs the checkpoint and MLX. Added crates/om-discover/tests/affine.rs, 8 tests on small
+   weight files written in the reader's documented layout: 4-bit (2 rows, 2 groups), 8-bit and 2-bit
+   rows element by element against scale*code+bias, 3-bit refused by name, wrong rows and no whole
+   group refused, inf scale and -inf bias refused, the gap read at 37 and refused at 38, a zero term
+   exact, a missing tensor and a wrong dtype refused, and bf16_vector exact with its length checked.
+   Discovery itself refuses scales without biases, so that case is tested at discover().
+2. native/rt/rt_plan_validator.cpp:315 refuses emit_logits >= 2 with drafts OR a relayed token. The
+   relay half had no test: the mutant that drops it passed test_plan_validator (53 tests, run on the
+   PR's own test file). Added to rejects_emit_logits_past_the_hidden_state_value: a relayed sequence
+   validates with emit_logits 1 and is refused with 2 and with 3.
+3. crates/om-discover/src/affine.rs:5 named its caller crates/om-core/tests/mlx_ff_tap.rs, which does
+   not exist; it is crates/om-core/tests/mlx_real_model/ff_tap.rs. Fixed.
+4. ONE_MIND §8.8, row "Gated feed-forward reference and byte meter (TC-0)": its next step still read
+   "TC-1 (block tap), then PR-FFREAD-1". TC-1 is built; the row now says so and that the stage (a)
+   tool is off main since PR 343. The §8.7 om-discover::affine row now also names tests/affine.rs.
+
+Mutants (one at a time, each against cargo test -p om-discover --test affine unless named)
+- M1 codes read highest bits first                               caught (2 tests fail)
+- M2 group index dropped (one scale a row)                       caught
+- M3 gap bound 37 -> 38                                          caught
+- M3b gap bound 37 -> 36                                          caught
+- M4 bias finiteness not checked                                 caught
+- M5 3-bit width accepted                                        caught
+- M6 exactness check also on zero terms                          caught (3 tests fail)
+- M7 weight-row check dropped (scale rows kept)                  survives: equivalent, the weight's
+  shape is checked again in tensor_data ([out, words]) before a byte is read
+- V1 relay half of the emit_logits >= 2 refusal dropped           survived the PR's test file;
+  caught by the new lines (test_plan_validator run fails)
+
+Checks at the fix head (scoped: om-discover changed in tests and a doc line; native/rt changed in a
+test only; no public API changed, so no dependent crate is in scope)
+- cargo +1.100.1 fmt -p om-discover -- --check                   clean
+- cargo +1.100.1 clippy -p om-discover --all-targets -D warnings  clean
+- cargo +1.100.1 test -p om-discover                             161 passed, 0 failed
+- native/rt/tests/run_tests.sh test_plan_validator               53 tests, 0 failures
+- om-freeze verify; check holes, boundary, doc, prov syn, claims, wiring, intake parity   ok
+- scripts/docs/check_readme.py ok; scripts/docs/fold_log.py --check-pr origin/main ok
+- Not run: mlx_real_model ff_tap (the PR's own real-model run; nothing it reads changed).
+  Not measured on Metal.
+
+CERTIFIED: PR 339 at e6e8821a5b MLX-unverified (not measured on Metal)

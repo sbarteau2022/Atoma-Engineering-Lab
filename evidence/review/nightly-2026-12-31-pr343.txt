@@ -1,0 +1,18 @@
+Nightly review 2026-12-31, PR 343 (Undo the merge of PR 340, T-6 stage (a)), merged by day at
+0272befb40 (2026-12-31 06:54Z). Reviewed at main 7434af9f.
+
+Check: is it the removal its body states? PR 340's merge (accb4373) changed 33 files. Diffed those
+33 paths between 340's first parent and 343's merge commit: 7 still differ.
+- Cargo.toml, Cargo.lock: only crates/om-tile, which PR 332 added (merged at the same minute); no
+  om-ffread member or package is left. ONE_MIND.md and README.md: PR 332's text and 343's own
+  paragraph and §11 row. evidence/review/nightly-2026-12-30-pr340.txt,
+  evidence/review/pr-decouple-1-freeze.txt, preregistrations.freeze: kept on purpose (a frozen entry
+  cannot be removed; the body says so).
+- grep over crates, scripts and the toml/rs/md files: om-ffread is named only inside the frozen
+  PR-DECOUPLE-1 block, its new "run once" paragraph and the §11 rows.
+- om-freeze verify and check holes, boundary, doc, prov syn, claims, wiring, intake parity: ok at
+  7434af9f.
+
+Findings: none. No mutants: the change removes code and adds two paragraphs.
+
+CERTIFIED: PR 343 at 0272befb40
