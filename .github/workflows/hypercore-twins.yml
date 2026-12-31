@@ -1,0 +1,39 @@
+# Provenance: written here for the HyperCore warm crossover experiment.
+name: hypercore-twins
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  twins:
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Measure eligible Metal products after parity checks
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/results"
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          py="$RUNNER_TEMP/mlx/bin/python"
+          "$py" -m pip install --quiet mlx==0.32.5
+          export OM_MLX_ROOT=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          { git rev-parse HEAD; sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize
+            "$py" -I -c 'import mlx.core as mx; print(mx.__version__, mx.device_info())'
+          } | tee "$RUNNER_TEMP/results/machine.txt"
+          bash native/rt/tests/run_tests.sh test_qmv_rows
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Inative/rt -isystem "$OM_MLX_ROOT/include" \
+            scripts/bench/hypercore_twins.cpp -L"$OM_MLX_ROOT/lib" -lmlx -lobjc -framework Accelerate \
+            -Wl,-rpath,"$OM_MLX_ROOT/lib" -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" > "$RUNNER_TEMP/results/twins.csv"
+          test "$(wc -l < "$RUNNER_TEMP/results/twins.csv" | tr -d ' ')" = 721
+      - uses: actions/upload-artifact@v7
+        with:
+          name: twins
+          path: ${{ runner.temp }}/results
+          retention-days: 14
