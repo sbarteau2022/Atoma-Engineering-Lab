@@ -4,6 +4,7 @@
 // and the other rules of a row kernel of the qmv_fast family, each refused by its name; calls that keep every rule
 // are taken at both widths, at both caps the sweep uses (8 for the shipped kernel, 32 for RU).
 #include "../rt_qmv_rows_check.h"
+#include "../rt_row_route.h"
 #include "rt_test.h"
 
 #include <string>
@@ -116,3 +117,17 @@ RT_TEST(the_kernel_of_few_rows_takes_the_counts_it_was_measured_faster_at) {
 }
 
 int main() { return rt_test::run_all(); }
+
+RT_TEST(the_held_route_preserves_mixed_precision_shapes_across_reuse) {
+    rt::RowRoute r;
+    CHECK(r.signature() == "-");
+    r.metal(8, 4096, 1536, false);
+    r.metal(4, 1536, 4096, true);
+    r.metal(4, 1536, 4096, true);
+    r.metal(4, 1024, 1024, true);
+    auto held = std::move(r);
+    r = {};
+    CHECK(held.few4 == 3 && held.generic8 == 1 && held.generic4 == 0 && held.few8 == 0);
+    CHECK(held.signature() == "4:1024:1024:few:1,4:1536:4096:few:2,8:4096:1536:generic:1");
+    CHECK(r.signature() == "-");
+}

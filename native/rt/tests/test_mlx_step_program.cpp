@@ -499,7 +499,7 @@ RT_TEST(exact_math_makes_lazy_compiled_and_fused_bit_equal) {
 // it, with the overlapped step on and off.
 RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
     const std::string shard = write_checkpoint(13);
-    const std::vector<std::vector<uint64_t>> groups = {{1}, {2}};
+    const std::vector<std::vector<uint64_t>> groups = {{1}, {2}, {3, 4}, {5, 6}};
     auto go = [&](uint32_t profile, uint32_t overlap) {
         Open o(shard);
         o.st.profile = profile;
@@ -512,6 +512,47 @@ RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
         const Outcome plain = go(0, overlap), timed = go(1, overlap);
         CHECK(plain.emitted == timed.emitted);
         CHECK(plain.state == timed.state);
+    }
+}
+
+// This tiny checkpoint uses gather attention. Its multi-row arm runs off Metal.
+// Keep prior snapshots allocated as om-drive does. Freeing them on each advance
+// invalidates every held pass and would never test a successful handoff.
+RT_TEST(profiled_rows_follow_a_reordered_pass_then_abandon_it_on_pool_change) {
+    if (rt::kMlxMetal) return;
+    const std::string shard = write_checkpoint(21);
+    Open o(shard);
+    Driver plain(o.model, kPageTokens, o.factory());
+    const Outcome want = run(o, plain, {{1, 2}}, 5, 5);
+    o.st.profile = 1;
+    Driver d(o.model, kPageTokens, o.factory());
+    rt_error err{};
+    CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> seqs(2);
+    for (size_t i = 0; i < 2; ++i) {
+        seqs[i].id = i + 1;
+        seqs[i].next = prompt((i + 1) * 7919, 5, kVocab);
+        seqs[i].sample.kind = RT_SAMPLE_GREEDY;
+    }
+    StepBuf b;
+    // Nonconsecutive IDs make a guessed producer (plan - 1) visibly wrong.
+    for (uint64_t step = 0; step <= 5; ++step) {
+        if (step == 2) std::swap(seqs[0], seqs[1]);
+        d.build(b, seqs, 100 + 3 * step, 0);
+        d.run(b, rt_collect);
+        // Step 3 frees the previous snapshots, invalidating its queued successor.
+        if (step != 3)
+            for (Seq& s : seqs) s.snap = {};
+        d.advance(b, seqs);
+    }
+    rt_overlap_stats stats{};
+    CHECK(rt_engine_overlap_get(d.engine(), &stats, &err) == RT_OK);
+    CHECK(stats.used == 6 && stats.dropped == 2 && stats.held == 2);
+    for (const Seq& s : seqs) {
+        CHECK(s.emitted == want.emitted[s.id - 1]);
+        std::vector<uint8_t> bytes(kStateBytes);
+        CHECK(rt_snapshot_read_raw(d.engine(), s.snap, bytes.data(), bytes.size(), &err) == RT_OK);
+        CHECK(bytes == want.state[s.id - 1]);
     }
 }
 

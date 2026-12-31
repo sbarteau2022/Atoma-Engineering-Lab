@@ -6,7 +6,7 @@ name: no-machine
 
 on:
   workflow_run:
-    workflows: [ahead-drop, crate-heavy, draft-m1, energy-m1, gate, gdn-one, metal-out, metal-piece-wait, metal-rows,
+    workflows: [ahead-drop, crate-heavy, draft-m1, energy-m1, gate, gdn-one, hypercore-twins, metal-out, metal-piece-wait, metal-rows,
       metal-share, metal-splitkv, metal-tile, paged-suite, piece-edges, piece-parity-256, piece-parity, piece-serve,
       pool-elastic, step-floor, step-gdn, step-ledger, step-parts, step-pass, step-record]
     types: [completed]

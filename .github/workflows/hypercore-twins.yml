@@ -32,6 +32,7 @@ jobs:
             -Wl,-rpath,"$OM_MLX_ROOT/lib" -o "$RUNNER_TEMP/probe"
           "$RUNNER_TEMP/probe" > "$RUNNER_TEMP/results/twins.csv"
           test "$(wc -l < "$RUNNER_TEMP/results/twins.csv" | tr -d ' ')" = 721
+          "$py" -IB scripts/bench/hypercore_twins.py "$RUNNER_TEMP/results/twins.csv" | tee "$RUNNER_TEMP/results/summary.csv"
       - uses: actions/upload-artifact@v7
         with:
           name: twins

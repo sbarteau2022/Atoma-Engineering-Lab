@@ -1,0 +1,1 @@
+| 2026-12-31 | Trace HyperCore multi-row graph producers and Metal matrix shapes, and audit the crossover against the profile. | Separate queued work from consumed work and distinguish invalidation from reuse without changing dispatch. |
