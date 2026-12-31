@@ -1,4 +1,4 @@
-//! Compare a scalar JSON delivery with the current requirement and workbook.
+//! Compare scalar JSON deliveries with the current requirement and workbook.
 //! Provenance: written here after the paired PLE clearance trial, 2026-12-30.
 use crate::certify::Sources;
 use crate::{board::Sitrep, givens::Standing, plan::Desk, session::Session};
@@ -6,42 +6,120 @@ use om_calc::{Book, Rat};
 use om_json::{Node, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+enum Rule<'a> {
+    Compare(&'a str, &'a str),
+    Band(&'a str, &'a str),
+    Range(&'a str, &'a str),
+}
+
 struct Check<'a> {
+    path: Option<&'a str>,
     field: &'a str,
     line: Option<&'a str>,
-    op: &'a str,
-    limit: Rat,
+    rule: Rule<'a>,
     unit: &'a str,
 }
 
 impl<'a> Check<'a> {
     fn parse(text: &'a str) -> Option<Self> {
         let parts: Vec<_> = text.split_whitespace().collect();
-        let (field, line, op, limit, unit) = match parts.as_slice() {
-            [f, op, v, u] => (*f, None, *op, *v, *u),
-            [f, "<-", name, op, v, u] => (*f, Some(*name), *op, *v, *u),
+        let (target, line, rest) = match parts.as_slice() {
+            [f, "<-", line, rest @ ..] => (*f, Some(*line), rest),
+            [f, rest @ ..] => (*f, None, rest),
             _ => return None,
         };
-        if !matches!(op, ">=" | "<=" | ">" | "<" | "==" | "≥" | "≤") {
-            return None;
-        }
-        Some(Self {
+        let (path, field) = match target.split_once("::") {
+            Some((path, field)) if line.is_some() && !path.is_empty() && !field.is_empty() => {
+                (Some(path), field)
+            }
+            Some(_) => return None,
+            None => (None, target),
+        };
+        let (rule, unit) = match rest {
+            [op, v, u] if matches!(*op, ">=" | "<=" | ">" | "<" | "==" | "≥" | "≤") => {
+                (Rule::Compare(op, v), *u)
+            }
+            ["==", v, "±" | "+/-", tol, u] => (Rule::Band(v, tol), *u),
+            ["between", lo, hi, u] => (Rule::Range(lo, hi), *u),
+            _ => return None,
+        };
+        let check = Self {
+            path,
             field,
             line,
-            op,
-            limit: Rat::parse(limit).ok()?,
+            rule,
             unit,
-        })
+        };
+        check
+            .operands()
+            .all(|s| {
+                s.strip_prefix('$').is_some_and(|name| !name.is_empty()) || Rat::parse(s).is_ok()
+            })
+            .then_some(check)
     }
 
-    fn accepts(&self, value: &Rat) -> bool {
-        match self.op {
-            ">=" | "≥" => value >= &self.limit,
-            "<=" | "≤" => value <= &self.limit,
-            ">" => value > &self.limit,
-            "<" => value < &self.limit,
-            _ => value == &self.limit,
-        }
+    fn operands(&self) -> impl Iterator<Item = &'a str> {
+        let (first, second) = match self.rule {
+            Rule::Compare(_, v) => (v, None),
+            Rule::Band(v, t) | Rule::Range(v, t) => (v, Some(t)),
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    fn accepts(
+        &self,
+        value: &Rat,
+        report: &Sitrep,
+        documents: &mut Sources,
+    ) -> Result<bool, String> {
+        let mut resolve = |operand: &str| -> Result<Rat, String> {
+            let number = match operand.strip_prefix('$') {
+                Some(name) => {
+                    let g = report
+                        .givens
+                        .iter()
+                        .find(|g| g.name == name)
+                        .ok_or_else(|| format!("Unknown limit {operand}"))?;
+                    if !g.standing.certified() || g.unit != self.unit {
+                        return Err(format!(
+                            "Certify {operand} in {} before using it",
+                            self.unit
+                        ));
+                    }
+                    documents.verify_limit(g)?;
+                    &g.value
+                }
+                None => operand,
+            };
+            Rat::parse(number).map_err(|e| e.to_string())
+        };
+        Ok(match self.rule {
+            Rule::Compare(op, v) => {
+                let limit = resolve(v)?;
+                match op {
+                    ">=" | "≥" => value >= &limit,
+                    "<=" | "≤" => value <= &limit,
+                    ">" => value > &limit,
+                    "<" => value < &limit,
+                    _ => value == &limit,
+                }
+            }
+            Rule::Band(center, width) => {
+                let center = resolve(center)?;
+                let width = resolve(width)?;
+                if width < Rat::int(0) {
+                    return Err("Negative tolerance".into());
+                }
+                value.sub(&center).map_err(|e| e.to_string())?.abs() <= width
+            }
+            Rule::Range(lo, hi) => {
+                let (lo, hi) = (resolve(lo)?, resolve(hi)?);
+                if lo > hi {
+                    return Err("Reversed limits".into());
+                }
+                &lo <= value && value <= &hi
+            }
+        })
     }
 
     fn resolve<'b>(&self, books: &'b [(String, Book)]) -> Result<(&'b Book, &'b str), String> {
@@ -76,7 +154,7 @@ impl<'a> Check<'a> {
         json: &Node,
         bytes: &[u8],
         documents: &mut Sources,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let member = |key: &str| {
             json.get(key)
                 .map(|m| &m.value)
@@ -106,16 +184,7 @@ impl<'a> Check<'a> {
         if member("source")?.as_str() != Some(source) {
             return Err(format!("Cite current source {source} for {name}"));
         }
-        if member("accepted")?.as_bool() != Some(self.accepts(&expected)) {
-            return Err(format!(
-                "Recompute accepted using {} {} {} {}",
-                self.field,
-                self.op,
-                om_calc::num::written(&self.limit, 12),
-                self.unit
-            ));
-        }
-        Ok(())
+        self.accepts(&expected, report, documents)
     }
 }
 
@@ -172,27 +241,74 @@ fn origin<'a>(
     Ok(document)
 }
 
+/// The same named thresholds drive the graph and the packet's dependencies.
+pub(crate) fn dependencies(check: &str) -> Vec<String> {
+    let Some(parsed) = Check::parse(check) else {
+        return Vec::new();
+    };
+    parsed
+        .operands()
+        .filter_map(|v| v.strip_prefix('$').map(str::to_owned))
+        .collect()
+}
+
+fn explicit(text: &str) -> bool {
+    // Preserve ordinary prose such as "temperature <-10 C".
+    text.split_whitespace().any(|word| {
+        word.split_once("<-")
+            .is_some_and(|(_, after)| !after.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
+    }) || text.contains(".json::")
+}
+
+pub(crate) fn validate(report: &Sitrep) -> Result<(), String> {
+    for r in &report.requirements {
+        if !explicit(&r.check) {
+            continue;
+        }
+        let Some(check) = Check::parse(&r.check).filter(|c| c.line.is_some()) else {
+            return Err(format!(
+                "Malformed delivery check {}. Use [FILE.json::]FIELD <- LINE OP LIMIT UNIT.",
+                r.id
+            ));
+        };
+        if check
+            .path
+            .is_some_and(|path| !path.to_ascii_lowercase().ends_with(".json"))
+        {
+            return Err(format!("{} must target a JSON deliverable", r.id));
+        }
+        let literal = |text: &str| Rat::parse(text).ok();
+        match check.rule {
+            Rule::Band(_, width) if literal(width).is_some_and(|n| n < Rat::int(0)) => {
+                return Err(format!("{} has a negative tolerance", r.id))
+            }
+            Rule::Range(lo, hi) if literal(lo).zip(literal(hi)).is_some_and(|(a, b)| a > b) => {
+                return Err(format!("{} has reversed limits", r.id))
+            }
+            _ => {}
+        }
+        for name in dependencies(&r.check) {
+            if !report
+                .givens
+                .iter()
+                .any(|g| g.name == name && g.unit == check.unit)
+            {
+                return Err(format!("{} needs a given {name} in {}", r.id, check.unit));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn issue(desk: &Desk, session: &Session, files: &[String]) -> Option<String> {
     let report = desk.board.sitrep()?;
-    let explicit = report
-        .requirements
-        .iter()
-        .any(|r| r.check.split_whitespace().nth(1) == Some("<-"));
-    let mut paths = files
-        .iter()
-        .filter(|p| p.to_ascii_lowercase().ends_with(".json"));
-    let path = match (paths.next(), paths.next()) {
-        (Some(path), None) => path,
-        _ => {
-            return explicit
-                .then(|| "A scalar delivery check needs exactly one JSON deliverable.".into())
-        }
-    };
-    if report.requirements.iter().any(|r| {
-        r.check.split_whitespace().nth(1) == Some("<-") && Check::parse(&r.check).is_none()
-    }) {
-        return Some("Malformed delivery check. Use FIELD <- LINE OP LIMIT UNIT.".into());
+    if let Err(e) = validate(&report) {
+        return Some(e);
     }
+    let paths: BTreeSet<_> = files
+        .iter()
+        .filter(|p| p.to_ascii_lowercase().ends_with(".json"))
+        .collect();
     let words: BTreeSet<_> = desk
         .task
         .instruction
@@ -201,37 +317,127 @@ pub(crate) fn issue(desk: &Desk, session: &Session, files: &[String]) -> Option<
     let schema = ["source", "unit", "accepted"]
         .iter()
         .all(|key| words.contains(key));
-    let checks: Vec<_> = report
-        .requirements
-        .iter()
-        .filter_map(|r| Check::parse(&r.check))
-        .filter(|c| c.line.is_some() || (schema && words.contains(c.field)))
-        .collect();
-    if checks.is_empty() {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for r in &report.requirements {
+        let Some(check) = Check::parse(&r.check) else {
+            continue;
+        };
+        if check.line.is_none() && !(schema && words.contains(check.field) && paths.len() == 1) {
+            continue;
+        }
+        // Only select files already in the delivery inventory. A requirement
+        // must never grant permission to open another path.
+        let matches: Vec<_> = paths
+            .iter()
+            .copied()
+            .filter(|path| {
+                check.path.is_none_or(|target| {
+                    if target.contains('/') {
+                        crate::packet::absolute(&desk.task.workdir, target) == **path
+                    } else {
+                        path.rsplit('/').next() == Some(target)
+                    }
+                })
+            })
+            .collect();
+        let [path] = matches.as_slice() else {
+            return Some(format!("{} needs exactly one matching JSON deliverable. Use FILE.json::FIELD <- LINE OP LIMIT UNIT.",r.id));
+        };
+        groups.entry(*path).or_default().push((r, check));
+    }
+    if groups.is_empty() {
         return None;
     }
-    let verify = || -> Result<(), String> {
-        let file = session.read_whole(path).map_err(|e| e.to_string())?;
-        if file.truncated {
-            return Err("Incomplete JSON read".into());
-        }
-        let json = om_json::parse(&file.bytes).map_err(|e| e.to_string())?;
-        let books = crate::delegate::books_of(desk, crate::board::LEAD)?;
-        let mut documents = Sources::new(desk);
-        for check in checks {
-            check.verify(&report, &books, &json, &file.bytes, &mut documents)?;
-        }
-        Ok(())
+    let books = match crate::delegate::books_of(desk, crate::board::LEAD) {
+        Ok(books) => books,
+        Err(e) => return Some(e),
     };
-    verify()
-        .err()
-        .map(|why| format!("Delivery check failed for {path}: {why}"))
+    let mut documents = Sources::new(desk);
+    let mut problems = Vec::new();
+    for (path, checks) in groups {
+        let verify = || -> Result<(), String> {
+            let file = session.read_whole(path).map_err(|e| e.to_string())?;
+            if file.truncated {
+                return Err("Incomplete JSON read".into());
+            }
+            let json = om_json::parse(&file.bytes).map_err(|e| e.to_string())?;
+            let mut failed = Vec::new();
+            for (r, check) in checks {
+                if !check
+                    .verify(&report, &books, &json, &file.bytes, &mut documents)
+                    .map_err(|e| format!("{}: {e}", r.id))?
+                {
+                    failed.push(r.id.as_str());
+                }
+            }
+            if json.get("accepted").and_then(|m| m.value.as_bool()) != Some(failed.is_empty()) {
+                return Err(format!(
+                    "Set accepted to {}. Failed limits: {failed:?}",
+                    failed.is_empty()
+                ));
+            }
+            Ok(())
+        };
+        if let Err(why) = verify() {
+            problems.push(format!("Delivery check failed for {path}: {why}"));
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::stand;
     use serde_json::json;
+
+    #[test]
+    fn broken_declarations_cannot_fall_back_to_prose() {
+        let mut report = super::Sitrep::default();
+        report.requirements.push(crate::board::Requirement {
+            id: "R".into(),
+            text: "test".into(),
+            check: "temperature <-10 C".into(),
+        });
+        assert!(super::validate(&report).is_ok());
+        for bad in [
+            "mass<-load == 3 kg",
+            "mass <- load between 3 2 kg",
+            "mass <- load == 3 +/- -1 kg",
+            "a.csv::mass <- load <= 5 kg",
+            "mass <- load == 3 kg extra",
+            "mass <- load >= $missing kg",
+        ] {
+            report.requirements[0].check = bad.into();
+            assert!(super::validate(&report).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn exact_intervals_do_not_round_or_silently_widen() {
+        let lab = stand::desk("test");
+        let mut docs = super::Sources::new(&lab.desk);
+        let report = super::Sitrep::default();
+        for (rule, value, expected) in [
+            ("== 0.3 +/- 0.1", "0.2", Some(true)),
+            ("== 0.3 ± 0.1", "0.40000000000000001", Some(false)),
+            ("== 0.3 ± 0", "0.30", Some(true)),
+            ("== 0.3 ± -0.1", "0.3", None),
+            ("between -1 2", "-1", Some(true)),
+            ("between -1 2", "2", Some(true)),
+            ("between 2 1", "1", None),
+            ("between 1 2", "0.99999999999999999", Some(false)),
+        ] {
+            let check = format!("gap <- line {rule} mm");
+            let check = super::Check::parse(&check).unwrap();
+            assert_eq!(
+                check
+                    .accepts(&super::Rat::parse(value).unwrap(), &report, &mut docs)
+                    .ok(),
+                expected,
+                "{rule} {value}"
+            );
+        }
+    }
 
     // A different dimension, an upper bound and two candidate results.
     #[test]
@@ -272,6 +478,60 @@ mod tests {
         assert_eq!(issue(), None);
         report("mass <- load < 3.5 kg", "scale.csv");
         assert!(issue().unwrap().contains("accepted"));
+        // Each requested file owns its decision. Within one file the
+        // decision must include every applicable bound.
+        let other = lab.file(
+            "other.json",
+            br#"{"mass":3.5,"unit":"kg","source":"scale.csv","accepted":false}"#,
+        );
+        let both = || super::issue(desk, &desk.session, &[path.clone(), other.clone()]);
+        assert!(both().unwrap().contains("exactly one"));
+        let mut multi = desk.board.sitrep().unwrap();
+        multi.requirements[0].check = "shipment.json::mass <- load == 3.4 ± 0.1 kg".into();
+        let mut add = |id: &str, check: &str| {
+            multi.requirements.push(crate::board::Requirement {
+                id: id.into(),
+                text: "mass".into(),
+                check: check.into(),
+            })
+        };
+        add("max", "other.json::mass <- load <= $cap kg");
+        add("min", "other.json::mass <- load >= 3 kg");
+        assert!(super::validate(&multi).unwrap_err().contains("cap"));
+        let mut cap = multi.givens[0].clone();
+        cap.name = "cap".into();
+        cap.document = "revision.csv".into();
+        cap.quote = "Rev B,3.49 kg".into();
+        cap.value = "3.49".into();
+        multi.givens.push(cap);
+        assert!(super::validate(&multi).unwrap_err().contains("kg"));
+        multi.givens[1].unit = "kg".into();
+        lab.file("revision.csv", b"Rev B,3.49 kg");
+        desk.board.report(multi.clone()).unwrap();
+        assert!(both().unwrap().contains("Certify"));
+        desk.board.stand("cap", super::Standing::Confirmed).unwrap();
+        assert_eq!(both(), None);
+        lab.file("revision.csv", b"Rev C,3.51 kg");
+        assert!(both().unwrap().contains("not in revision.csv"));
+        multi.givens[1].quote = "Rev C,3.51 kg".into();
+        multi.givens[1].value = "3.51".into();
+        desk.board.report(multi).unwrap();
+        assert!(both().unwrap().contains("Certify"));
+        desk.board.stand("cap", super::Standing::Confirmed).unwrap();
+        assert!(both().unwrap().contains("accepted"));
+        lab.file(
+            "other.json",
+            br#"{"mass":3.5,"unit":"kg","source":"scale.csv","accepted":true}"#,
+        );
+        assert_eq!(both(), None);
+        let duplicate = lab.file("second/other.json", b"{}");
+        assert!(
+            super::issue(desk, &desk.session, &[duplicate, other, path.clone()])
+                .unwrap()
+                .contains("exactly one")
+        );
+        report("outside.json::mass <- load <= 3.5 kg", "scale.csv");
+        assert!(issue().unwrap().contains("exactly one"));
         report("mass <- load <= 3.5 kg", "latest.csv");
         lab.file("latest.csv", b"4000,500,3500\n");
         assert!(issue().unwrap().contains("Reconcile"));

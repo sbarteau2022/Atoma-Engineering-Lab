@@ -453,7 +453,18 @@ pub fn read(
         let orders: Vec<&str> = of
             .flat_map(|r| [r.text.as_str(), r.check.as_str()])
             .collect();
-        let givens = texts(packet, "givens");
+        let mut givens = texts(packet, "givens");
+        for r in report
+            .requirements
+            .iter()
+            .filter(|r| requirements.contains(&r.id))
+        {
+            for limit in crate::quantity::dependencies(&r.check) {
+                if !givens.contains(&limit) {
+                    givens.push(limit);
+                }
+            }
+        }
         may_rest(&givens, &said, &orders, &report.givens, &claims)
             .map_err(|why| format!("the packet {name:?} {why}"))?;
         let needs = texts(packet, "needs");
@@ -773,6 +784,30 @@ mod tests {
             let why = list(&board, &[bad]).unwrap_err();
             assert!(why.contains(says), "{why}");
         }
+    }
+
+    #[test]
+    fn referenced_threshold_is_a_real_package_dependency() {
+        let board = board("limit");
+        let mut report = board.sitrep().unwrap();
+        report.requirements[0].check = "pressure <- result <= $q kPa".into();
+        board.report(report.clone()).unwrap();
+        let request = packet("a", "[]", "");
+        let mut package = list(&board, std::slice::from_ref(&request))
+            .unwrap()
+            .remove(0);
+        assert_eq!(package.givens, ["q"]);
+        package.state = State::Integrated("a".into());
+        board.put("a", package).unwrap();
+        report.givens[0].place = "revision B".into();
+        board.report(report).unwrap();
+        assert!(matches!(
+            board.package("a").unwrap().state,
+            State::Returned(_)
+        ));
+        assert!(list(&board, &[packet("b", "[]", "")])
+            .unwrap_err()
+            .contains("not certified"));
     }
 
     #[test]

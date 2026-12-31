@@ -201,6 +201,26 @@ impl<'d> Sources<'d> {
         Ok(source)
     }
 
+    /// A machine-evaluated threshold needs an observable quotation even
+    /// when the document reader could extract only part of a drawing.
+    pub(crate) fn verify_limit(&mut self, g: &Given) -> Result<(), String> {
+        self.show(&g.document, &g.quote, &g.value)?;
+        if g.document == BRIEF {
+            return Ok(());
+        }
+        let path = absolute(&self.desk.task.workdir, &g.document);
+        if g.file()
+            && matches!(self.read.get(&path),Some(Ok(source)) if quoted_in(&source.text,&g.quote))
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "Cannot verify the quotation for {} in {}",
+                g.name, g.document
+            ))
+        }
+    }
+
     /// Why `quote` does not show `value` in `document`, if it does not. What
     /// the harness cannot look into (a picture, an application, a standard
     /// that is not there) is left to the two who read it.

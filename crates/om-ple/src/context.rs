@@ -330,7 +330,13 @@ impl Graph {
         }
         for r in &report.requirements {
             let text = format!("{} (checked by: {})", r.text, r.check);
-            self.add(Kind::Requirement, &r.id, &text, serves.clone());
+            let mut edges = serves.clone();
+            edges.extend(self.all(
+                Edge::RestsOn,
+                Kind::Given,
+                &crate::quantity::dependencies(&r.check),
+            ));
+            self.add(Kind::Requirement, &r.id, &text, edges);
         }
     }
 

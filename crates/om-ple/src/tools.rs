@@ -495,7 +495,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("objective", text(8192), false, "The full scope: what is to be delivered and for what."),
                 param("open", list(text(2048), "One question.", 64), false, "What is not settled."),
                 param("requirements", list(ParamType::Object { props: vec![
-                    param("check", text(1024), true, "How it is checked. For a single JSON result with numeric FIELD, unit, source and Boolean accepted, use FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==). LINE must be a rechecked calc formula. Use one document path as the source for all formula inputs. Match governing input names and paths in calc and SITREP."),
+                    param("check", text(1024), true, "How it is checked. For JSON with numeric FIELD, unit, source and Boolean accepted, use FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==). Prefix FIELD with FILE.json:: for multiple files. Inclusive intervals use between LOW HIGH or == CENTER +/- WIDTH. Use $given for a certified limit in the same unit. All checks on a file must hold for accepted=true. LINE must be a rechecked calc formula. Use one document path as the source for all formula inputs. Match governing input names and paths in calc and SITREP."),
                     param("id", text(64), true, "A short id, for example R1."),
                     param("text", text(2048), true, "What the result must meet."),
                 ]}, "One requirement.", 200), false, "Every requirement of the task: each result asked for with its unit and tolerance, deliverables, formats, limits, criteria."),
@@ -1575,6 +1575,7 @@ impl PleTools {
             Call::Sitrep(report) => {
                 let mut said = match report {
                     Some(report) => {
+                        crate::quantity::validate(&report)?;
                         let mut said = self.desk.board.report(*report)?;
                         said.extend(certify::owed(&self.desk));
                         said.join("\n")

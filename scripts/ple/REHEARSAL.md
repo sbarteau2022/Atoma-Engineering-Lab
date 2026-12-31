@@ -154,6 +154,40 @@ The observer now counts untimed readback events separately. It checks the
 turn, call index, disposition and zero placeholder against the report.
 The challenged runs still require review for the two intentional refusals.
 
+## Executable acceptance checks
+
+Declare one expression per SITREP requirement in its `check` field. Keep
+the spaces between tokens. The examples below are independent requirements.
+
+```text
+fit.json::gap <- clearance == 0.30 +/- 0.05 mm
+fit.json::gap <- clearance >= $minimum mm
+shipping.json::mass <- load between 3.1 3.5 kg
+```
+
+The first rule includes both 0.25 and 0.35 mm. The second adds a lower
+bound from the certified SITREP given named `minimum`. Its unit must be mm.
+The gate rereads its quoted file or brief. Assigning either rule to a
+package carries the referenced givens of that rule into the package.
+Revising their evidence returns dependent work. Literal bounds are the
+lead's declarations and receive no automatic source certification.
+
+The lead names a rechecked calc formula after the arrow. Use `<`, `<=`,
+`>`, `>=`, `==`, inclusive `between`, or equality with absolute tolerance
+(`±` and `+/-`). Arithmetic uses exact rationals. A tolerance controls the
+decision only. The JSON number must still equal the workbook result in
+the declared unit. Each flat JSON file shares one `unit`, one governing
+`source` for formula inputs and one Boolean `accepted` across its fields.
+Set it true exactly when all applicable limits pass. A correctly reported
+out-of-range measurement can therefore have a valid delivery with
+`accepted` false. Use this schema only when the requested output allows it.
+
+A single JSON deliverable may omit the filename prefix. For ambiguous
+basenames use the requested relative path. The checker reads only paths
+already in the delivery inventory. Free-form checks still require review.
+Run `cargo test --locked --offline -p om-ple --lib -- quantity:: referenced_threshold`
+for boundary, provenance, multi-file and package invalidation tests.
+
 ## Claude handoff — independent CAD acceptance tests
 
 Work on branch `claude/ple-cad-audit` in a separate worktree from main.
