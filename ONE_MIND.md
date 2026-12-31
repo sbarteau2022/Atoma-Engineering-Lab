@@ -12120,6 +12120,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | PLE links Python AST facts in a session-local typed Rust index and traces callers and literal file consumers. | Recheck changed inputs and downstream reports without reparsing unchanged files. Partial coverage is visible and graph results cannot certify delivery. |
 | 2026-12-31 | HyperCore continuous execution graph design in §3.4.5 and a paired audit of PR-STEP-LEDGER-M1. | Distinguish numerical parity, graph reuse and speed. Engine time and delivered cost disagree on ten of twelve width comparisons. |
 | 2026-12-31 | AtomaIntelligence probes nearby context lengths and widths with the existing verification and serving planners. Explicit pool units must account for all required storage without overflow. | Show reproducible alternatives and adjacent refusals under the same budget without changing the requested activation or claiming measured throughput. |
+| 2026-12-31 | HyperCore tracks bound decode routes across requests. The scheduler enforces the first query budget and reuses validated order. The ABI checks packed tokens, snapshots and accepted drafts. | Measure delivered cost and tails without altering dispatch. Reject impossible policy and engine answers before committing them. See evidence/hypercore/runtime. |
 
 ---
 

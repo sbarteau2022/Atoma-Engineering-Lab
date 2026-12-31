@@ -1,1 +1,0 @@
-| 2026-12-31 | HyperCore tracks bound decode routes across requests. The scheduler enforces the first query budget and reuses validated order. The ABI checks packed tokens, snapshots and accepted drafts. | Measure delivered cost and tails without altering dispatch. Reject impossible policy and engine answers before committing them. See evidence/hypercore/runtime. |
