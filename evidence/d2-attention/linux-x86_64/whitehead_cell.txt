@@ -1,0 +1,9 @@
+python 3.13.18, numpy 2.5.3, snappy 3.3.2
+neighbours found at word depth 4
+well of each corner {'inf': 0, '(1+i)/2': 0, '1+i': 1, '0': 1, 'i': 1, '1': 1} classes [['inf', '(1+i)/2'], ['1+i', '0', 'i', '1']]
+face pairs [(0, 3), (1, 7), (2, 4), (5, 6)] faces [['inf', '1+i', 'i'], ['inf', '1+i', '1'], ['inf', '0', 'i'], ['inf', '0', '1'], ['(1+i)/2', '1+i', 'i'], ['(1+i)/2', '1+i', '1'], ['(1+i)/2', '0', 'i'], ['(1+i)/2', '0', '1']]
+copies by generation [1, 8, 44, 224, 1124, 5624] total 7025
+well at inf {'area': 2, 'short': [0, 1], 'long': [2, 0], 'n_short': 1, 'n_long': 4, 'dot': 0, 'found': 30}
+well at 0 {'area': 4, 'short': [-1, -1], 'long': [-2, 2], 'n_short': 2, 'n_long': 8, 'dot': 0, 'found': 14}
+link checks [{'tilt': [0.0, 0.0], 'crossings': 5, 'components': 2, 'cusps': 2, 'volume': 3.663862, 'is_whitehead': True, 'is_m125': False}, {'tilt': [0.11, 0.07], 'crossings': 5, 'components': 2, 'cusps': 2, 'volume': 3.663862, 'is_whitehead': True, 'is_m125': False}, {'tilt': [0.9, 0.4], 'crossings': 8, 'components': 2, 'cusps': 2, 'volume': 3.663862, 'is_whitehead': True, 'is_m125': False}]
+facts {'volume': 3.663862, 'cusps': 2, 'homology': 'Z + Z', 'cusp_shapes': ['-1.110223025 E-16 + 2.0000000000*I', '1.110223025 E-16 + 2.0000000000*I'], 'capacity': [[1.0, 6], [0.5, 55], [0.25, 446]]}

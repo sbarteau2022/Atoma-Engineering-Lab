@@ -3552,6 +3552,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-cite"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "om-json",
+]
+
+[[package]]
 name = "om-code"
 version = "0.1.0"
 dependencies = [
@@ -3739,6 +3748,7 @@ name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
  "om-ares",
+ "om-cite",
  "om-code",
  "om-contract",
  "om-coord",
@@ -3835,6 +3845,7 @@ dependencies = [
  "om-ir",
  "om-mind",
  "om-private",
+ "om-tile",
  "sha2 0.10.9",
  "surrealdb",
  "tokio",
@@ -3910,6 +3921,7 @@ dependencies = [
  "om-dag",
  "om-discover",
  "om-ir",
+ "om-mind",
  "om-sched",
  "om-server",
  "om-telemetry",

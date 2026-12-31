@@ -50,36 +50,81 @@ pub(super) struct Editor {
     stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<Value>,
     seen: Vec<Value>,
+    /// How long a line from the agent is waited for.
+    patience: Duration,
+}
+
+/// The options that name a peer as the model, and the wait for its lines.
+pub(super) fn of_peer(peer: &Peer) -> ([String; 7], Duration) {
+    let options = [
+        "--endpoint",
+        &peer.base(),
+        "--model",
+        "peer-model",
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+    ]
+    .map(String::from);
+    (options, Duration::from_secs(60))
 }
 
 impl Editor {
     pub(super) fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+        let (model, patience) = of_peer(peer);
         Editor::spawn(
             names_no_proxy(&mut Command::new(recorder_path())),
-            peer,
+            &model,
             sessions,
             extra,
+            patience,
+        )
+    }
+
+    /// An editor of an agent that asks a served model (packet CITE-1, the
+    /// live chat of `cite_judge`). `model` is the options that name it and
+    /// bound it; a line is waited for as long as `patience`, since a served
+    /// model's call can take minutes.
+    pub(super) fn start_served(
+        model: &[String],
+        sessions: &Path,
+        extra: &[&str],
+        patience: Duration,
+    ) -> Editor {
+        Editor::spawn(
+            names_no_proxy(&mut Command::new(recorder_path())),
+            model,
+            sessions,
+            extra,
+            patience,
         )
     }
 
     fn start_with_home(peer: &Peer, sessions: &Path, home: &Path) -> Editor {
         let mut command = Command::new(recorder_path());
         command.env("HOME", home);
-        Editor::spawn(names_no_proxy(&mut command), peer, sessions, &[])
+        let (model, patience) = of_peer(peer);
+        Editor::spawn(
+            names_no_proxy(&mut command),
+            &model,
+            sessions,
+            &[],
+            patience,
+        )
     }
 
     pub(super) fn spawn(
         command: &mut Command,
-        peer: &Peer,
+        model: &[String],
         sessions: &Path,
         extra: &[&str],
+        patience: Duration,
     ) -> Editor {
         let mut child = command
             .arg("acp")
             .arg("--sessions")
             .arg(sessions)
-            .args(["--endpoint", &peer.base(), "--model", "peer-model"])
-            .args(["--context-window", "8192", "--tokens-unlimited"])
+            .args(model)
             .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -104,6 +149,7 @@ impl Editor {
             child,
             lines: rx,
             seen: Vec::new(),
+            patience,
         }
     }
 
@@ -116,7 +162,7 @@ impl Editor {
     pub(super) fn next(&mut self) -> Value {
         let v = self
             .lines
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(self.patience)
             .unwrap_or_else(|_| panic!("no line from the agent; seen so far: {:#?}", self.seen));
         self.seen.push(v.clone());
         v
@@ -768,6 +814,7 @@ fn live_session_against_a_served_model() {
         child,
         lines: rx,
         seen: Vec::new(),
+        patience: Duration::from_secs(60),
     };
     let mut transcript = std::fs::File::create(root.join("acp-transcript.jsonl")).unwrap();
     let session = open_session(&mut editor, &project);
@@ -1122,7 +1169,14 @@ fn without_home_no_project_is_taken() {
     let peer = Peer::start(&[]);
     let mut command = Command::new(recorder_path());
     command.env_remove("HOME");
-    let mut editor = Editor::spawn(names_no_proxy(&mut command), &peer, &sessions, &[]);
+    let (model, patience) = of_peer(&peer);
+    let mut editor = Editor::spawn(
+        names_no_proxy(&mut command),
+        &model,
+        &sessions,
+        &[],
+        patience,
+    );
     editor
         .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
     editor.until(0, None);

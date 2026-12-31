@@ -368,6 +368,10 @@ fn recall(bank: &[Point], queries: &[Point]) -> Result<Vec<Neighbors>, OmError> 
     Ok(result)
 }
 
+/// Packet CITE-1 (2026-12-30): atoms the store places are found by this lookup.
+#[cfg(test)]
+mod placed;
+
 #[cfg(test)]
 mod tests {
     use super::*;

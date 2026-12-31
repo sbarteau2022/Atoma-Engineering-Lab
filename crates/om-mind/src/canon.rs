@@ -5,8 +5,9 @@
 //!
 //! A record is: a 4-byte magic, a 1-byte version, then fixed-width fields,
 //! little-endian, and nothing after the last field. [`Reader`] refuses a wrong
-//! magic, a wrong version, a short read and any trailing byte, each by name, so
-//! a record that decodes has exactly one encoding and its SHA-256 names it.
+//! magic, a version the record is not read in, a short read and any trailing
+//! byte, each by name, so a record that decodes has exactly one encoding and
+//! its SHA-256 names it.
 
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
@@ -70,6 +71,17 @@ impl<'a> Reader<'a> {
         magic: &[u8; 4],
         version: u8,
     ) -> Result<Self, OmError> {
+        Self::open_one_of(what, bytes, magic, &[version]).map(|(r, _)| r)
+    }
+
+    /// As [`Reader::open`] for a record this build reads in more than one
+    /// version; says which version the bytes are.
+    pub(crate) fn open_one_of(
+        what: &'static str,
+        bytes: &'a [u8],
+        magic: &[u8; 4],
+        versions: &[u8],
+    ) -> Result<(Self, u8), OmError> {
         if bytes.len() < 5 {
             return Err(OmError::Refused(format!(
                 "om-mind decode: {what} is {} bytes, shorter than its header (need=5)",
@@ -83,15 +95,15 @@ impl<'a> Reader<'a> {
                 magic
             )));
         }
-        if bytes[4] != version {
+        if !versions.contains(&bytes[4]) {
             return Err(OmError::Refused(format!(
-                "om-mind decode: {what} has version {} and this build reads only {version} \
-                 (found={}, want={version})",
+                "om-mind decode: {what} has version {} and this build reads only {versions:?} \
+                 (found={}, want={versions:?})",
                 bytes[4], bytes[4]
             )));
         }
         let fields = om_ir::reader::Reader::new(&bytes[5..], 5, "om-mind decode");
-        Ok(Self { what, fields })
+        Ok((Self { what, fields }, bytes[4]))
     }
 
     pub(crate) fn u8(&mut self) -> Result<u8, OmError> {

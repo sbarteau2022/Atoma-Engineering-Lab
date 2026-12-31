@@ -1,0 +1,166 @@
+mint-api-roster v1
+Teacher and judge models for minting through the harness from a model behind
+an API (ONE_MIND row T-8, packet CITE-1), and the terms each was read under.
+A model is used for minting only after its entry here exists. Nothing in this
+file is legal advice: the "reading" lines are this project's own reading of the
+quoted text, and the owner decides what follows from them.
+
+read 2026-12-29 by the session that wrote packet CITE-1; no generation request
+had been sent for this work when this file was written.
+
+== host ==
+host        integrate.api.nvidia.com (NVIDIA API Catalog, trial access)
+listing     GET /v1/models, 33 models listed, body sha256
+            bf8c492e809d18302d83e4167ef623ddfd3a77a9d4b7bbb3a1212c012109ac2b
+revision    the listing gives each model an id, `created` and `owned_by`, and
+            no revision field. The receipt of each run therefore records the
+            model name the response carries and the digest of the response;
+            there is no host revision to record.
+
+terms       NVIDIA API Trial Terms of Service, "v. September 19, 2025", 9 pages
+url         https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf
+sha256      afd5df0322615ff95736f2f8b59fa952f5f4582dfe05f97213c0ae860f628b30
+            (the file is NVIDIA's and is not copied here)
+also read   Trustworthy AI terms, "Last Modified: June 27, 2024"
+            https://www.nvidia.com/en-us/agreements/trustworthy-ai/terms/
+            (ethical use encouraged; unlawful uses prohibited; nothing in it
+            bears on this work beyond that)
+
+clauses that bear on this work, quoted
+  1.2   "NVIDIA will provide you access to the API Service for limited trial
+        purposes only and without use of the API Service or Generated Content
+        in production."
+  1.4   "Unless you purchase a Subscription from NVIDIA or a Service Provider
+        (as applicable), you may only use the API Service for internal testing
+        and evaluation purposes, not in production."
+  2.2   "You must either own or have the appropriate rights, licenses and
+        consents necessary to submit User Content to an API Service."
+  2.3   "Except as stated below in Section 2.4 or unless expressly disclosed to
+        you for an API Service, NVIDIA will not store or use User Content or
+        Generated Content at the end of each API Service session."
+  2.6   "you agree you will not: (a) include any confidential information,
+        controlled or sensitive data, including protected health information,
+        personal data (unless expressly permitted by an API Service) ..."
+        "(h) use any robot, spider, data scrapping or extraction tool or other
+        similar mechanism;"
+  3.3   "NVIDIA will collect the following data, without identifying specific
+        users, to operate and improve the API Services and other products and
+        services: ... (iv) User Content and Generated Content to improve NVIDIA
+        products and services, including AI models."
+  4.2   "Except as indicated in the Section 1.2 ("Trial Access Rights") above,
+        you may not copy, sell, rent, sublicense, transfer or distribute or
+        make available to others any portion of the API Service or Generated
+        Content."
+  4.12  "You will not use (or allow others to use) the API Service including
+        Generated Content to develop or improve products or services that
+        compete with the API Service."
+  6.3   "Unless otherwise stated in an accompanying license, as permitted by
+        law and subject to NVIDIA's or the relevant Service Provider's (as
+        applicable) ownership in any underlying intellectual property, as
+        between you and NVIDIA or the relevant Service Provider (as
+        applicable), you own all Generated Content that may result from your
+        use of an API Service."
+  15.7  NVIDIA may update the agreement; the version read is the one named
+        above.
+
+reading, and the rule this project takes from each
+  R1 (1.2, 1.4)  Scope allowed: internal testing and evaluation. No atom minted
+     through this host enters a release, a shipped mind or any served path.
+     The pilot's atoms are evaluation only.
+  R2 (4.2)  Generated text is not made available to others. This repository is
+     public, so no response body, run transcript, minted payload or judge
+     verdict text from this host is committed here. The repository receives
+     digests, counts and tallies; the bodies stay in the owner's private
+     project storage.
+  R3 (4.12)  A fill of the mind this project ships cannot come from this host.
+     Whether an evaluation-only pilot of the minting path is itself inside
+     this clause is the owner's decision, taken before the first generation
+     request; this file does not decide it.
+  R4 (2.2, 2.6a, 3.3)  Prompts hold only text this project may submit and that
+     is already public: arXiv abstracts (CC0 metadata) and full texts under
+     CC BY or CC0, the harness's own tool descriptions, and scripted chat turns
+     written for the pilot. No private paper, no owner message and no personal
+     data goes into a prompt. The host may keep prompts and outputs to improve
+     its models.
+  R5 (2.6h)  The pilot calls the documented API through one client at the
+     host's rate limits. Whether collecting a model's statements at volume is
+     an "extraction tool" in the clause's sense is an open reading, named here
+     and not decided; it is one more reason the fill does not use this host.
+
+== models ==
+teacher  nvidia/nemotron-3.5-super-vl-120b-a12b
+         listing: created 735790403, owned_by nvidia
+         card https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/modelcard
+         (read 2026-12-29, page bytes sha256
+         b86baccf2d3d582d30ce09eb52564ec45ae8546aa41ce25b661700536913e383)
+         card, quoted: "GOVERNING TERMS: The trial service is governed by the
+         NVIDIA API Trial Terms of Service. Use of the model is governed by the
+         OpenMDW License Agreement, version 1.1."
+         model licence OpenMDW-1.1, text sha256
+         2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df
+         (https://github.com/OpenMDW/OpenMDW/blob/main/1.1/LICENSE.OpenMDW-1.1),
+         quoted: "This agreement does not impose any restrictions or
+         obligations with respect to any use, modification, or sharing of any
+         outputs generated by using the Model Materials."
+
+judge    qwen/qwen4-35b-a3b
+         listing: created 735790403, owned_by qwen, context_window 1048576,
+         supports_tools true
+         card https://build.nvidia.com/qwen/qwen4-35b-a3b/modelcard
+         (read 2026-12-29, page bytes sha256
+         0689c8932f4c29309a17cf53e5bc1c56bde7a53e13ea426488a50135f619ba51)
+         card, quoted: "GOVERNING HOSTING TERMS: Use of the API is governed by
+         the NVIDIA API Trial Terms of Service. ADDITIONAL INFORMATION: The
+         publisher identifies the model license as Apache License, Version
+         2.0."
+
+reader   thinkingmachines/inkling-2-small
+         listing: created 735790403, owned_by thinkingmachines (the listing
+         gives this model no context or tool fields)
+         card https://build.nvidia.com/thinkingmachines/inkling-2-small.md
+         (read 2026-12-29, bytes sha256
+         5f83cb1a544005da5577f61c69524d37c851b6c976cce1d0e51c99570286c213)
+         card, quoted: "GOVERNING TERMS: Use of the trial service is governed
+         by the NVIDIA API Trial Terms of Service. Use of the model is governed
+         by the Apache 2.0."
+         card, quoted: "Context Length: 1,048,576 tokens" and "Function
+         Calling: Supported"
+         role: the second reading of every statement the judge was shown. It
+         mints into a second mind that exists only to be counted.
+
+family   teacher: NVIDIA Nemotron. judge: Alibaba Qwen. reader: Thinking
+         Machines Inkling. Three publishers and three model families by their
+         cards. The code refuses a judge whose recorded model name equals the
+         teacher's; that the families differ is this record, not a check in
+         code.
+
+not used, and why (read 2026-12-29)
+  moonshotai/kimi-k3.1-pro  The host lists the model and serves no card for it
+         (https://build.nvidia.com/moonshotai/kimi-k3.1-pro.md answers 404; the
+         publisher's page names kimi-k3 alone). Its terms cannot be read, so it
+         takes no role.
+  minimaxai/minimax-m3.1-flash  Card
+         (https://build.nvidia.com/minimaxai/minimax-m3.1-flash.md, bytes sha256
+         d0c1a4a43c362fa5c390d58be1a4febc523a6c301faf50bcf665c5c304c5cdf8),
+         quoted: "the use of this model is governed by the NVIDIA Software and
+         Model Evaluation License". That licence
+         (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-and-model-evaluation-license/,
+         page bytes sha256
+         9ab76b54a85b19cf1e6821bcb1622cd8e3db4cb06a90a6942dbe4fafb624467c),
+         quoted: "You may not issue any public statements about this Agreement,
+         disclose the Licensed Materials or Derivatives, or any information or
+         results related to your use of the Licensed Materials, without
+         NVIDIA's prior written approval." and, among what is not allowed: "Use
+         an output or artifact of the Licensed Materials or Derivatives to
+         improve or develop any other artificial intelligence model". A count
+         from this model could not be written into this public repository, so
+         it takes no role.
+
+== what this means for a fill ==
+The limits R1 to R3 and R5 come from the hosting terms, not from the three
+models: the three model licences (OpenMDW-1.1, Apache-2.0 twice) leave outputs
+unrestricted. A teacher run from its
+published weights on a machine this project controls is under its model
+licence alone. A fill therefore needs one of: an open-weights teacher served by
+this project's own server, or a hosted plan whose terms allow the use. That
+choice and its cost are the owner's, after the pilot.

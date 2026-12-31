@@ -13,8 +13,12 @@
 //! What it is:
 //! - typed records with one canonical encoding each ([`record`]): atoms (W, H,
 //!   X), typed links with a Beta belief, trajectories, withdrawals;
-//! - an address per atom (Lorentz H³ in Q32.31 × a T² phase), kept out of the
-//!   atom's identity (rule 4: coordinates name, hashes authorize);
+//! - an address per atom (a well coordinate of the root tile of §3.7.25's
+//!   space, in the form the TIT experiments store it, crate `om-tile`; a
+//!   Lorentz point of H³ in Q32.31; a T² phase), kept out of the atom's
+//!   identity (rule 4: coordinates name, hashes authorize), and the rule
+//!   that gives a minted atom its address from the quote or the turn it was
+//!   read from ([`place`]);
 //! - payload bytes in content-addressed files ([`blob`]), never in the
 //!   database, and so never at a home: a home holds rows only;
 //! - a local SurrealKV copy cloned from a canonical home and written behind to
@@ -24,7 +28,8 @@
 //! - withdrawal by provenance (`withdraw`), which erases the payload files no
 //!   other served atom names;
 //! - an in-memory view ([`view`]) that every read goes to, with no store
-//!   handle, so no read reaches the store (rule 1).
+//!   handle, so no read reaches the store (rule 1), and that finds placed
+//!   atoms by their well, octave and cell.
 //!
 //! What it is not. It does not rank: ranking (rule 5, the DAG-4 address
 //! lookup, R-050) is not in this crate, and no code reads the view to rank
@@ -43,6 +48,7 @@ pub mod blob;
 pub mod bucket;
 mod canon;
 pub mod command;
+pub mod place;
 pub mod record;
 pub mod view;
 
@@ -59,6 +65,7 @@ pub mod withdraw;
 mod absent;
 
 pub use canon::sha256;
+pub use om_tile as tile;
 pub use record::{
     Address, Atom, AtomClass, BetaCounts, HyperPoint, Link, LinkKind, Record, Table, Trajectory,
     Withdrawal,

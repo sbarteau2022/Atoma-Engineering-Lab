@@ -24,6 +24,7 @@ mod bounds;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;
+mod cite_judge;
 mod code4_symbols;
 mod code_cost;
 mod coord_rules;
@@ -62,6 +63,7 @@ mod loop2_options;
 mod loop_e2e;
 mod mcp_url;
 mod no_builtin_tools;
+mod papers;
 mod past_runs;
 mod real_endpoint;
 mod recorded_runs;

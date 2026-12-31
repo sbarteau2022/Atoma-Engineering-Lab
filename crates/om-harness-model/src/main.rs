@@ -160,6 +160,10 @@
 //!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
 //!   minted in MIND. Any other run enrols nothing; `run.txt` says which
 //!   (`enrol:`). A run that ends in an error enrols nothing.
+//! - `--papers DIR`, `--cite-judge FILE`, `--cite-items FILE` (packet CITE-1,
+//!   [`om_cite`]): a pinned paper library the run reads and cites, a second
+//!   model that judges what it cited, and that judge's own run. The fields of
+//!   `Args` with those names say what each does.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -663,6 +667,7 @@
 //! process can print it: `credential_lines` says which can, and `run.txt`
 //! names them (`credential-reach:`). Read the files before sharing them.
 
+use om_cite::{judge, papers};
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
 use om_harness::agent::ports::BusPort;
@@ -810,6 +815,18 @@ struct Args {
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
     /// at close, when its own verifier passed.
     enrol_mind: Option<PathBuf>,
+    /// CITE-1 checks each paper against the manifest before the run. The
+    /// executor identity binds its digest. The optional paper and cite calls
+    /// follow the regular offers. Quotes must be exact and include the
+    /// statement's numbers. See [`om_cite::papers`] and the run's papers.txt.
+    papers: Option<PathBuf>,
+    /// Validated template settings for a separate judge of accepted citations.
+    /// Only quotes and statements are shared. OUT/judge contains items.txt,
+    /// task.txt and run/ for enrolment. A failed judge fails the parent run.
+    cite_judge: Option<Vec<String>>,
+    /// A judge grants verdict against the digest of this items file
+    /// ([`om_cite::judge`]). It cannot cite, enrol or name another judge.
+    cite_items: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -1289,7 +1306,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [(--mcp-server PATH --mcp-server-sha256 HEX | --mcp-url URL [--mcp-key-env VAR]) --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--papers DIR [--cite-judge FILE]] [--cite-items FILE] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N] [--turn-start-reset-permille N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1340,7 +1357,7 @@ fn usage(why: &str) -> ExitCode {
          a version 2 run template with no task, or one dispatch of a coordinated plan (EDGE-5)\n\
          om-loop step RUN [TURN [--out DIR]]  a finished run opened at a turn: the request, the files, time and tokens used\n\
          om-loop context RUN [--depth N]   what a finished run hands the contract of the work that goes on from it\n\
-         om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
+         om-loop mind open|mint|withdraw|write-behind|show|find --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
     );
     ExitCode::from(2)
@@ -1394,6 +1411,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut governed = false;
     let mut governor_acts = None;
     let mut enrol_mind: Option<PathBuf> = None;
+    let mut papers: Option<PathBuf> = None;
+    let mut cite_judge: Option<PathBuf> = None;
+    let mut cite_items: Option<PathBuf> = None;
     let mut unjailed_shell = false;
     let (mut offline_shell, mut shell_gpu) = (false, false);
     let mut shell_env: Vec<String> = Vec::new();
@@ -1601,6 +1621,23 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                     .is_some()
                 {
                     return Err("--enrol-mind is given twice".to_string());
+                }
+            }
+            "--papers" => {
+                if papers.replace(PathBuf::from(value("--papers")?)).is_some() {
+                    return Err("--papers is given twice".to_string());
+                }
+            }
+            "--cite-judge" => {
+                let file = PathBuf::from(value("--cite-judge")?);
+                if cite_judge.replace(file).is_some() {
+                    return Err("--cite-judge is given twice".to_string());
+                }
+            }
+            "--cite-items" => {
+                let file = PathBuf::from(value("--cite-items")?);
+                if cite_items.replace(file).is_some() {
+                    return Err("--cite-items is given twice".to_string());
                 }
             }
             "--unjailed-shell" => unjailed_shell = true,
@@ -2145,6 +2182,30 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             build_tools: &build_tools,
         },
     )?;
+    // Packet CITE-1: the judge's options are held to their rules here,
+    // before anything is written.
+    if cite_judge.is_some() && papers.is_none() {
+        return Err(
+            "--cite-judge needs --papers: a judge reads what the run cited from a library"
+                .to_string(),
+        );
+    }
+    if cite_items.is_some() {
+        let with = [
+            ("--papers", papers.is_some()),
+            ("--cite-judge", cite_judge.is_some()),
+            ("--enrol-mind", enrol_mind.is_some()),
+        ];
+        if let Some((option, _)) = with.iter().find(|(_, given)| *given) {
+            return Err(format!(
+                "--cite-items and {option}: a judge's run cites nothing, has no judge and enrols nothing"
+            ));
+        }
+    }
+    let cite_judge = cite_judge
+        .as_deref()
+        .map(|file| judge_options(file, model.as_deref()))
+        .transpose()?;
     // Packet DISPATCH-ID: the label is held to the executor's rule here,
     // before anything is written.
     if let Some(label) = &executor_label {
@@ -2238,6 +2299,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         governor_acts,
         turn_start_reset,
         enrol_mind,
+        papers,
+        cite_judge,
+        cite_items,
         build_tools,
         stall_limit,
         memory,
@@ -2994,7 +3058,10 @@ fn plan_for(
         format!("{}\n{}", work_tool::system().trim_end(), note.trim_start())
     });
     let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
-    for part in told.into_iter().chain(kit) {
+    // Packet CITE-1: the library's two tools, said last. A plan without
+    // `--papers` keeps its bytes.
+    let cited = args.papers.as_ref().map(|_| papers::SYSTEM.to_string());
+    for part in told.into_iter().chain(kit).chain(cited) {
         system.extend_from_slice(b"\n\n");
         system.extend_from_slice(part.as_bytes());
     }
@@ -4094,13 +4161,55 @@ fn run_in(
         Some(grants) => work_tools(&args, &out, grants)?,
         None => None,
     };
-    let (work_decls, work_executor) = match offered {
+    let (mut work_decls, work_executor) = match offered {
         None => (Vec::new(), None),
         Some(offered) => {
             let mut grants = mcp_tools.capabilities.grants().to_vec();
             grants.extend(offered.grants);
             mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
             (offered.decls, Some(offered.executor))
+        }
+    };
+    // Packet CITE-1: the paper library. Every text is read and held to the
+    // manifest before the plan is made; the plan's grants name an executor
+    // whose identity holds the manifest's digest.
+    let (papers_executor, papers_line) = match &args.papers {
+        None => (None, String::new()),
+        Some(dir) => {
+            let lib = papers::Library::open(dir)?;
+            let (texts, bytes) = lib.check_all()?;
+            let offered = papers::offer(lib, args.max_tool_calls)?;
+            papers::write_run_file(&out, dir, offered.manifest)?;
+            let line = format!(
+                "papers: manifest {} texts {texts} bytes {bytes} (--papers: `paper` reads them, `cite` records a statement only with a quote that stands in one of them)\n",
+                offered.manifest
+            );
+            say_part!("{line}");
+            let mut grants = mcp_tools.capabilities.grants().to_vec();
+            grants.extend(offered.grants);
+            mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+            work_decls.extend(offered.decls);
+            (Some(offered.executor), line)
+        }
+    };
+    // Packet CITE-1: a judge's run. The items are read and held to their
+    // form before the plan is made; the plan's grant names an executor whose
+    // identity holds the items file's digest.
+    let (judge_executor, judge_line) = match &args.cite_items {
+        None => (None, String::new()),
+        Some(file) => {
+            let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let offered = judge::offer(&bytes)?;
+            let line = format!(
+                "cite-items: sha256 {} items {} (--cite-items: `verdict` records whether an item's quote supports its statement)\n",
+                offered.items, offered.count
+            );
+            say_part!("{line}");
+            let mut grants = mcp_tools.capabilities.grants().to_vec();
+            grants.extend(offered.grants);
+            mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+            work_decls.extend(offered.decls);
+            (Some(offered.executor), line)
         }
     };
     let plan = plan_for(
@@ -4219,6 +4328,16 @@ fn run_in(
     };
     let engine = match work_executor {
         Some(runner) => engine.attach(runner).map_err(|e| e.to_string())?,
+        None => engine,
+    };
+    // `--no-executor` attaches nothing: the library's calls are refused at
+    // the gate like every other.
+    let engine = match papers_executor.filter(|_| !args.no_executor) {
+        Some(cited) => engine.attach(cited).map_err(|e| e.to_string())?,
+        None => engine,
+    };
+    let engine = match judge_executor.filter(|_| !args.no_executor) {
+        Some(judged) => engine.attach(judged).map_err(|e| e.to_string())?,
         None => engine,
     };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
@@ -4412,6 +4531,8 @@ fn run_in(
             reach.clone(),
             args.kit.as_ref().map(|k| k.line()).unwrap_or_default(),
             work_lines(&args),
+            papers_line.clone(),
+            judge_line.clone(),
             gate.as_ref().map(gate_line).unwrap_or_default(),
             contract_line.clone(),
             coord_lines(&args),
@@ -4628,6 +4749,13 @@ fn run_in(
     if let Some(unkept) = unkept {
         return Err(unkept.error("the run's folder", "run.txt"));
     }
+    // Packet CITE-1: the judge's run, before the enrolment that reads it.
+    if let Some(options) = &args.cite_judge {
+        let line = judge_at_close(&out, options)?;
+        text.push_str(&line);
+        write(&out.join("run.txt"), text.as_bytes())?;
+        say_part!("{line}");
+    }
     // Packet CIRC-1: enrolment at close, from the files just written and
     // replayed, never from the run in memory.
     if let Some(mind) = &args.enrol_mind {
@@ -4642,6 +4770,72 @@ fn run_in(
         say_part!("{more}");
     }
     Ok(())
+}
+
+/// The options of a judge's run (packet CITE-1), from the template `file`
+/// of `--cite-judge`: the template's own, with its wall time when it names
+/// none. They are held to a run's rules here, with stand-ins for what the
+/// close adds, so a template no run could start stops this run before it
+/// begins. A template may give neither `--papers` nor `--cite-judge`
+/// ([`om_harness_model::dispatch::check_template_args`]), so a judge cites
+/// nothing and has no judge. A judge whose model has this run's name
+/// (`model`) is refused: a statement is judged by another model. The
+/// enrolment holds the two recorded names to the same rule.
+fn judge_options(file: &Path, model: Option<&str>) -> Result<Vec<String>, String> {
+    let fault = |why: String| format!("--cite-judge {}: {why}", file.display());
+    let bytes = fs::read(file).map_err(|e| fault(e.to_string()))?;
+    let template = om_harness_model::dispatch::parse_template_settings(&bytes).map_err(fault)?;
+    let mut options = template.args;
+    if !options.iter().any(|a| a == "--wall-seconds") {
+        options.extend([
+            "--wall-seconds".to_string(),
+            template.wall_seconds.to_string(),
+        ]);
+    }
+    let stand_in = ["--cite-items", "ITEMS", "--out", "OUT", "TASK"].map(String::from);
+    let judge = parse_args(options.iter().cloned().chain(stand_in)).map_err(fault)?;
+    if model == Some(judge.model.as_str()) {
+        return Err(fault(format!(
+            "the judge's model has this run's name ({}); a statement is judged by another model",
+            judge.model
+        )));
+    }
+    Ok(options)
+}
+
+/// The judge's run at close (packet CITE-1). The run just closed is read
+/// back from `out` and replayed; when its library let a citation through,
+/// `out/judge/` gets the items, the judge's task and the judge's run, which
+/// is started here. The line says what was done.
+fn judge_at_close(out: &Path, options: &[String]) -> Result<String, String> {
+    let items = om_harness_model::enrol::judge_items(out)
+        .map_err(|why| format!("the judge at close: {why}"))?;
+    if items.is_empty() {
+        return Ok("cite-judge: no run: the library let no citation through\n".to_string());
+    }
+    let dir = out.join(judge::DIR_JUDGE);
+    fs::create_dir(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let bytes = judge::encode(&items)?;
+    let (items_file, task_file) = (dir.join(judge::FILE_ITEMS), dir.join(judge::FILE_TASK));
+    write(&items_file, &bytes)?;
+    write(&task_file, &judge::task(&items))?;
+    let run_dir = dir.join(judge::DIR_RUN);
+    let mut argv = options.to_vec();
+    argv.extend([
+        "--cite-items".to_string(),
+        items_file.display().to_string(),
+        "--out".to_string(),
+        run_dir.display().to_string(),
+        task_file.display().to_string(),
+    ]);
+    run(parse_args(argv.into_iter())?).map_err(|why| format!("the judge's run: {why}"))?;
+    Ok(format!(
+        "cite-judge: items {} asked {} of {} run {}\n",
+        sha256(&bytes),
+        judge::asked(items.len()),
+        items.len(),
+        run_dir.display()
+    ))
 }
 
 /// Run options `om-loop acp` sets itself, or that a session cannot have.
@@ -4991,7 +5185,18 @@ fn main() -> ExitCode {
             if rest.first().is_some_and(|s| s == "enrol") {
                 return om_harness_model::enrol::enrol_command(&rest[1..]);
             }
+            // Packet CITE-1: the sourced statements of an exported mind,
+            // put to the paper library again. It reads the library, so it
+            // lives here too.
+            if rest.first().is_some_and(|s| s == "cite-check") {
+                return om_harness_model::enrol::cite_check_command(&rest[1..]);
+            }
             return om_mind::command::mind(&rest);
+        }
+        // Packet CITE-1: a paper library checked with no run.
+        Some("papers") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return papers::papers_command(&rest);
         }
         // Packet WHY-1: what a finished run hands the contract of the next.
         Some("context") => {

@@ -130,7 +130,8 @@ fn auto_is_refused_when_the_change_cannot_be_recorded() {
             "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\" 2>/dev/null",
         ])
         .arg(recorder_path());
-    let mut editor = Editor::spawn(names_no_proxy(&mut command), &peer, &sessions, &[]);
+    let (model, patience) = super::acp_edge::of_peer(&peer);
+    let mut editor = Editor::spawn(names_no_proxy(&mut command), &model, &sessions, &[], patience);
     let session = open_session(&mut editor, &project);
     let full = (10..400).any(|id| {
         editor.send(json!({"jsonrpc":"2.0","id":id,"method":"session/set_mode","params":{"sessionId": session, "modeId": "ask"}}));

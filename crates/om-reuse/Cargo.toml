@@ -14,7 +14,6 @@ name = "om-reuse"
 path = "src/main.rs"
 
 [dependencies]
-om-tile = { path = "../om-tile" }
 om-ir = { path = "../om-ir" }
 om-dag = { path = "../om-dag" }
 om-transduce = { path = "../om-transduce" }
@@ -23,5 +22,11 @@ om-sched = { path = "../om-sched" }
 om-server = { path = "../om-server" }
 om-telemetry = { path = "../om-telemetry" }
 om-bench = { path = "../om-bench" }
+# The tile address the well probe checks: a crate of its own since packet CITE-1, read by the store too.
+om-tile = { path = "../om-tile" }
 serde_json = "1"
 sha2 = "0.10.9"
+
+[dev-dependencies]
+# The store's placement rule and served view, for the test that the well lookup finds placed atoms (packet CITE-1).
+om-mind = { path = "../om-mind" }

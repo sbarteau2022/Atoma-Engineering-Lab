@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=57 prereg=27 crates=43 -->
+<!-- readme-facts: ledger=57 prereg=28 crates=44 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -99,7 +99,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 43 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 45 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -131,6 +131,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-transduce` | engine | boundary transducer: one tokenizer program per vocabulary, typed hashed spans |
 | `om-ares` | harness | the app edge and its page (`apps/ares`): closed runs, starting and steering runs |
 | `om-calc` | harness | the engineering calculator: exact rationals with units, a rechecked workbook |
+| `om-cite` | harness | sourced statements: a pinned paper library, the calls that read it and cite from it, the second model's verdict call |
 | `om-code` | harness | code facts of Rust and C-family files, the linked code graph, seams, subagent contracts |
 | `om-contract` | harness | contract, handback and bound report between an orchestrator and a subagent |
 | `om-coord` | harness | the brigade coordinator: monitor, nudges, redesign answers, sealed chain, spool bus |

@@ -1,0 +1,78 @@
+python 3.13.18, numpy 2.5.3
+circular gain from i=0: 1.6467602581210654  from i=1 (as pasted): 1.1644353455059144
+hyperbolic gain with repeats: 0.8281593609602157  without: 0.8297816201389014
+N 4 circular 1-K_N/K_inf 0.0006505757948233049 ratio to next 0.2501342405928191 hyp K_N/K_inf-1 0.000651515732432939
+N 6 circular 1-K_N/K_inf 4.06882830037425e-05 ratio to next 0.2500083921913628 hyp K_N/K_inf-1 4.0699376393726894e-05
+N 8 circular 1-K_N/K_inf 2.5431243960705174e-06 ratio to next 0.2500005245143378 hyp K_N/K_inf-1 2.5505892242705386e-06
+N 10 circular 1-K_N/K_inf 1.5894569149743631e-07 ratio to next 0.2500000324798805 hyp K_N/K_inf-1 1.66396328937779e-07
+N 16 circular 1-K_N/K_inf 3.880495924590832e-11 ratio to next 0.2499971389661368 hyp K_N/K_inf-1 3.880495924590832e-11
+hyperbolic range with repeats 1.1181730155265037  without 1.055469373735485
+extension steps i=-0..0: range 2.0911 gain factor of those steps 0.661438
+extension steps i=-1..0: range 3.4452 gain factor of those steps 0.320217
+extension steps i=-2..0: range 5.1621 gain factor of those steps 0.111431
+extension steps i=-3..0: range 7.2337 gain factor of those steps 0.027639
+extension steps i=-4..0: range 9.6558 gain factor of those steps 0.004867
+extension steps i=-5..0: range 12.4264 gain factor of those steps 0.000607
+
+circular rotation, worst error over 400000 angles, in log2
+F=16 4:-3.0 8:-7.0 10:-8.9 16:-12.3 20:-12.3 24:-12.1 28:-11.7 32:-11.5 36:-11.2
+F=22 4:-3.0 8:-7.0 10:-9.0 16:-14.9 20:-17.9 24:-18.2 28:-18.0 32:-17.7 36:-17.4
+F=24 4:-3.0 8:-7.0 10:-9.0 16:-15.0 20:-18.6 24:-20.0 28:-20.0 32:-19.7 36:-19.5
+F=30 4:-3.0 8:-7.0 10:-9.0 16:-15.0 20:-19.0 24:-22.9 28:-25.7 32:-26.0 36:-25.8
+F=31 4:-3.0 8:-7.0 10:-9.0 16:-15.0 20:-19.0 24:-23.0 28:-26.2 32:-26.9 36:-26.9
+F=37 4:-3.0 8:-7.0 10:-9.0 16:-15.0 20:-19.0 24:-23.0 28:-27.0 32:-30.7 36:-32.7
+output bits 16 steps 16 guard 6 share not correctly rounded 0.5650 worst ulp 3
+output bits 16 steps 18 guard 6 share not correctly rounded 0.1686 worst ulp 1
+output bits 24 steps 24 guard 6 share not correctly rounded 0.5677 worst ulp 3
+output bits 24 steps 26 guard 6 share not correctly rounded 0.1699 worst ulp 1
+output bits 31 steps 24 guard 6 share not correctly rounded 0.9958 worst ulp 256
+output bits 31 steps 33 guard 7 share not correctly rounded 0.1684 worst ulp 1
+
+geodesic error left by the tier's worst angle error, at the loosest and tightest margin the tier allows
+fast 4 angle error 0.124 margin 1: 7.86e-06; margin 0.25: 0.8364
+standard 8 angle error 0.00781 margin 0.25: 0.05412; margin 0.0312: 0.4873
+standard 10 angle error 0.00195 margin 0.25: 0.01353; margin 0.0312: 0.123
+precision 16 angle error 3.05e-05 margin 0.0312: 0.001922; margin 3.05e-05: 1.763
+precision 24 angle error 1.19e-07 margin 0.0312: 7.509e-06; margin 3.05e-05: 0.007812
+precision 24 angle error 1.19e-07 margin 4.66e-10: 12.48
+largest rapidity a coordinate can hold: Q1.15 11.09, Q1.31 22.18
+
+CLZ of the OR equals that of the largest margin: True ; equals that of the smallest margin: 0.0000
+tile 16 needs interior share per element for 80 % interior tiles: 0.9862
+tile 32 needs interior share per element for 80 % interior tiles: 0.9931
+radius of the fast tier (margin 1/4): 2.634
+n 2 R 4 share of volume in the fast tier 0.2281
+n 2 R 6 share of volume in the fast tier 0.0299
+n 2 R 8 share of volume in the fast tier 0.0040
+n 3 R 4 share of volume in the fast tier 0.0619
+n 3 R 6 share of volume in the fast tier 0.0011
+n 3 R 8 share of volume in the fast tier 0.0000
+
+M1 cycles: CORDIC step 11; N=4 44, N=8 88, N=24 264; rotation by known sin and cos: 16 bit 18, 32 bit high halves 34, float32 4
+linear CORDIC product N=4: 24 cycles against 4 for an integer multiply-add and 1 for a float32 one
+T4 operations: CORDIC step 5, N=4 20, N=24 120; rotation by multiplies 4 (wide multiply-add)
+share of the full-depth CORDIC steps that is left: certified stop alone | integer compare first, full depth after | both
+n   1000 R 3 w 0.3: 0.0815 (12.3 times fewer) | 0.02223 (45) | 0.01137 (88)
+n   1000 R 3 w 1.0: 0.0813 (12.3 times fewer) | 0.02898 (35) | 0.01182 (85)
+n   1000 R 6 w 0.3: 0.0809 (12.4 times fewer) | 0.01745 (57) | 0.01008 (99)
+n   1000 R 6 w 1.0: 0.0810 (12.3 times fewer) | 0.02248 (44) | 0.01101 (91)
+n  10000 R 3 w 0.3: 0.0802 (12.5 times fewer) | 0.00291 (343) | 0.00126 (793)
+n  10000 R 3 w 1.0: 0.0802 (12.5 times fewer) | 0.00300 (334) | 0.00121 (826)
+n  10000 R 6 w 0.3: 0.0801 (12.5 times fewer) | 0.00179 (559) | 0.00104 (964)
+n  10000 R 6 w 1.0: 0.0801 (12.5 times fewer) | 0.00260 (385) | 0.00112 (896)
+n 100000 R 3 w 0.3: 0.0800 (12.5 times fewer) | 0.00032 (3175) | 0.00013 (7473)
+n 100000 R 3 w 1.0: 0.0800 (12.5 times fewer) | 0.00030 (3302) | 0.00013 (7820)
+n 100000 R 6 w 0.3: 0.0800 (12.5 times fewer) | 0.00020 (5093) | 0.00011 (9259)
+n 100000 R 6 w 1.0: 0.0800 (12.5 times fewer) | 0.00030 (3322) | 0.00012 (8509)
+n   1000 R 3 w 0.3: full-depth distances left 0.02754 mean, 0.04300 worst -> 36 times fewer, same 8 answers: True
+n   1000 R 3 w 1.0: full-depth distances left 0.03900 mean, 0.09000 worst -> 26 times fewer, same 8 answers: True
+n   1000 R 6 w 0.3: full-depth distances left 0.02035 mean, 0.03400 worst -> 49 times fewer, same 8 answers: True
+n   1000 R 6 w 1.0: full-depth distances left 0.02347 mean, 0.03900 worst -> 43 times fewer, same 8 answers: True
+n  10000 R 3 w 0.3: full-depth distances left 0.01196 mean, 0.02430 worst -> 84 times fewer, same 8 answers: True
+n  10000 R 3 w 1.0: full-depth distances left 0.00438 mean, 0.01040 worst -> 228 times fewer, same 8 answers: True
+n  10000 R 6 w 0.3: full-depth distances left 0.00195 mean, 0.00320 worst -> 512 times fewer, same 8 answers: True
+n  10000 R 6 w 1.0: full-depth distances left 0.00266 mean, 0.00600 worst -> 376 times fewer, same 8 answers: True
+n 100000 R 3 w 0.3: full-depth distances left 0.01064 mean, 0.02192 worst -> 94 times fewer, same 8 answers: True
+n 100000 R 3 w 1.0: full-depth distances left 0.00152 mean, 0.00317 worst -> 656 times fewer, same 8 answers: True
+n 100000 R 6 w 0.3: full-depth distances left 0.00022 mean, 0.00036 worst -> 4566 times fewer, same 8 answers: True
+n 100000 R 6 w 1.0: full-depth distances left 0.00037 mean, 0.00068 worst -> 2740 times fewer, same 8 answers: True
