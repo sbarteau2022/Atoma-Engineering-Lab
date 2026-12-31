@@ -88,6 +88,7 @@ use crate::arms::{
     check_set, gives_verifier, lay_out_set, measure, read_run, reply_of, run_cell, run_folder_of,
     set_dir_of, Exit,
 };
+use crate::dispatch::template_value;
 use crate::dispatch::{digest_from_hex, parse_template_settings};
 use crate::gate::TEST_COMMAND;
 use crate::govern::{check_name, write_durable};
@@ -537,9 +538,9 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
 }
 
 fn template_model(args: &[String]) -> String {
-    args.windows(2)
-        .find(|w| w[0] == "--model")
-        .map_or("none".to_string(), |w| w[1].clone())
+    template_value(args, "--model")
+        .unwrap_or("none")
+        .to_string()
 }
 
 /// `kit trial`: runs both arms in OUT, writes OUT/trial.txt, keeps it in
@@ -817,9 +818,7 @@ pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::
     let (Some(runner), Some(template), Some(set), Some(out)) = (runner, template, set, out) else {
         return usage("--runner, --template, --task-set and --out are required");
     };
-    let read = |p: &PathBuf, what: &str| {
-        fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
-    };
+    use crate::tree::read_named as read;
     let req = match (read(&template, "template"), read(&set, "task set")) {
         (Ok(t), Ok(s)) => TrialRequest {
             kit: PathBuf::from(kit),
@@ -857,6 +856,12 @@ pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::
 mod tests {
     use super::*;
     use om_harness::ir::harness_loop::CallRef;
+
+    #[test]
+    fn the_receipt_names_the_model_the_runs_use() {
+        let args = ["--model", "first", "--model", "second"].map(str::to_string);
+        assert_eq!(template_model(&args), "second");
+    }
 
     fn t(passed: u32, tokens: u64, changed_calls: u32, no_record: u32) -> Totals {
         Totals {

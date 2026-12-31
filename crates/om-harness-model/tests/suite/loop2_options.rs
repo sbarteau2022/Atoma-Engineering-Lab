@@ -14,21 +14,8 @@ use om_harness::ir::harness_loop::{
 };
 #[cfg(feature = "edge")]
 use om_harness::DirStore;
-use std::path::{Path, PathBuf};
-
-fn task_file(dir: &TempDir) -> PathBuf {
-    let path = dir.path().join("task.txt");
-    std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
-    path
-}
-
-fn run_txt(out: &Path) -> String {
-    std::fs::read_to_string(out.join("run.txt")).unwrap()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
+#[cfg(not(feature = "edge"))]
+use om_harness_model::memory::ShardMemory;
 
 /// Packet SEAL: `--seal` makes a version 21 plan whose every model attempt
 /// records the request id and, when the answer names both, om-server's
@@ -286,6 +273,26 @@ fn the_stall_limit_option_records_each_attempt_and_closes_a_stalled_run() {
     assert_eq!(choices, vec!["moved", "stalled"]);
     assert_eq!(p.runs[0].outcome.as_deref(), Some("stalled"));
     indexed(&dir, &out);
+    assert!(
+        om_harness_model::arms::measure(&log)
+            .unwrap()
+            .own_stop_failing
+    );
+    // A run the turn limit ended after a failed attempt did not stop on it.
+    let look = json_call("c1", "shell", serde_json::json!({"script": "echo look"}));
+    let peer = Peer::start(&[&attempt(0), &look]);
+    let out = dir.path().join("limit");
+    let flags = [
+        "--verifier",
+        "engineering_verify",
+        "--stall-limit",
+        "3",
+        "--max-turns",
+        "2",
+    ];
+    ok(&om_loop(&peer, &out, &task_file(&dir), &flags));
+    let m = om_harness_model::arms::measure(&read_run(&out).1).unwrap();
+    assert!(!m.passed && !m.own_stop_failing, "{m:?}");
 }
 
 #[cfg(not(feature = "edge"))]
@@ -305,6 +312,18 @@ fn without_the_edge_feature_a_memory_run_is_refused_at_start_naming_the_feature(
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("--features edge"), "{stderr}");
     assert!(!out.exists() && !shard.exists(), "nothing is written");
+}
+
+/// Without the edge memory a run that asks for it is refused by name.
+#[cfg(not(feature = "edge"))]
+#[test]
+fn a_build_without_the_edge_memory_refuses_it() {
+    let dir = TempDir::new("no-edge");
+    let e = ShardMemory::open(dir.path(), b"m")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("this build has no memory store"), "{e}");
 }
 
 /// H-LOOP-6 against the real shard: the answers are kept by digest and the
@@ -376,4 +395,64 @@ fn with_the_edge_feature_the_run_commits_and_recalls_and_replays_with_the_shard_
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// A commit whose flush failed is not on disk. Sent again it must not be
+/// answered as held until a flush has taken it there.
+#[cfg(feature = "edge")]
+#[test]
+fn a_commit_sent_again_after_a_failed_flush_flushes_first() {
+    use om_harness::MemoryPort;
+    let dir = TempDir::new("loop2-flush");
+    let shard = dir.path().join("memory");
+    let mut memory = om_harness_model::memory::ShardMemory::open(&shard, b"m").unwrap();
+    let mut commit =
+        |text: &[u8], n: u8| memory.commit(text, om_ir::digest::Digest32([n; 32]), &[]);
+    commit(b"one", 1).unwrap();
+    // A folder where a flush writes a file fails it, for every account.
+    let segments = std::fs::read_dir(shard.join("shard/segments")).unwrap();
+    let in_the_way: Vec<_> = segments
+        .map(|s| s.unwrap().path().join("mutable_id_tracker.versions"))
+        .collect();
+    assert!(!in_the_way.is_empty());
+    for path in &in_the_way {
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+    }
+    commit(b"two", 2).unwrap_err();
+    commit(b"two", 2).unwrap_err();
+    for path in &in_the_way {
+        std::fs::remove_dir(path).unwrap();
+    }
+    commit(b"two", 2).unwrap();
+}
+
+/// The usage text is written apart from the option loop: it names each option
+/// the loop takes, and says of `--memory` what is so.
+#[test]
+fn the_usage_text_names_each_option_the_parser_takes() {
+    let source = include_str!("../../src/main.rs");
+    let from = source.find("fn parse_args(").unwrap();
+    let parser = &source[from..];
+    let parser = &parser[..parser.find("let archive = match").unwrap()];
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_om-loop"))
+        .output()
+        .unwrap();
+    let usage = String::from_utf8(o.stderr).unwrap();
+    let words: Vec<&str> = usage
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .collect();
+    let tables = om_harness_model::coord_run::VALUE_OPTIONS.iter();
+    let tables = tables.chain(om_harness_model::coord_run::FLAG_OPTIONS);
+    let options = parser.split('"').filter(|s| s.starts_with("--"));
+    let options = options.chain(tables.copied());
+    let missing: Vec<&str> = options
+        .filter(|o| o.len() > 2 && !o.contains(' ') && !words.contains(o))
+        .collect();
+    assert_eq!(
+        missing,
+        Vec::<&str>::new(),
+        "options the usage text leaves out"
+    );
+    assert!(!usage.contains("made at the umask"));
 }

@@ -47,6 +47,7 @@ use om_edge::listen::{accept, Framing};
 use om_edge::request::field;
 use om_gate::origin::{Field, HostPolicy};
 use om_gate::{Admitted, Gate, Principal, Principals, Role, Route};
+use om_ir::digest::unhex;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
@@ -825,7 +826,7 @@ impl Edge {
     }
 
     fn run_of(&self, id: Option<&str>) -> Result<Run, Failed> {
-        let id: Option<RunId> = id.and_then(hex_id);
+        let id: Option<RunId> = id.and_then(unhex).map(RunId);
         id.and_then(|id| self.all().iter().find(|r| r.id == id).cloned())
             .ok_or_else(|| {
                 Failed::new(
@@ -864,15 +865,6 @@ fn closed_as(record: &Record) -> How {
         head: record.head,
         plan: record.plan,
     }
-}
-
-/// 64 lowercase hex digits and nothing else. The length first: nothing JSON
-/// would unescape comes through.
-fn hex_id<T: View>(text: &str) -> Option<T> {
-    if text.len() != 64 {
-        return None;
-    }
-    from_json(format!("\"{text}\"").as_bytes()).ok()
 }
 
 /// An answer that is not what was asked for.
@@ -967,8 +959,8 @@ fn page(named: Named<'_>, query: Option<&str>) -> Result<Page, Failed> {
     let mut limit = None;
     for pair in query.split('&') {
         match pair.split_once('=') {
-            Some(("after", id)) if page.after.is_none() => match hex_id(id) {
-                Some(id) => page.after = Some(id),
+            Some(("after", id)) if page.after.is_none() => match unhex(id) {
+                Some(id) => page.after = Some(RunId(id)),
                 None => return no("after is a run's id, 64 lowercase hex digits"),
             },
             Some(("limit", n)) if limit.is_none() => {
@@ -1636,7 +1628,7 @@ async fn receipt(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>,
         };
         Failed::new(StatusCode::NOT_FOUND, "no_such_receipt", detail)
     };
-    let digest: Digest = id.and_then(hex_id).ok_or_else(none)?;
+    let digest = id.and_then(unhex).map(Digest).ok_or_else(none)?;
     let found = {
         let entries = edge.entries.read().unwrap_or_else(PoisonError::into_inner);
         entries.get(&digest.0).copied()

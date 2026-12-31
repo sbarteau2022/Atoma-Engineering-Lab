@@ -111,8 +111,9 @@ pub struct Tracker {
     lex: Lex,
     /// Open scopes, outermost first.
     stack: Vec<u32>,
-    /// Per brace level (outermost first): the statement lead, or NONE.
-    leads: Vec<u32>,
+    /// The statement lead at the innermost brace level, or NONE. A brace
+    /// opens or closes a statement, so no outer lead is kept.
+    lead: u32,
     /// Highest-priority scope keyword seen since the last boundary (index into KEYWORDS).
     pending: Option<usize>,
     prev: Prev,
@@ -126,7 +127,7 @@ impl Default for Tracker {
         Tracker {
             lex: Lex::Normal,
             stack: Vec::new(),
-            leads: vec![kind::NONE],
+            lead: kind::NONE,
             pending: None,
             prev: Prev::Start,
             word: Vec::new(),
@@ -316,9 +317,8 @@ impl Tracker {
             return;
         }
         let w = std::mem::take(&mut self.word);
-        let lead_slot = self.leads.last_mut().expect("level");
-        if *lead_slot == kind::NONE {
-            *lead_slot = LEADS
+        if self.lead == kind::NONE {
+            self.lead = LEADS
                 .iter()
                 .position(|k| *k == w.as_slice())
                 .map(|i| kind::LEAD_BASE + i as u32)
@@ -339,16 +339,15 @@ impl Tracker {
     /// A significant non-word byte: ends the word, starts a lead if none.
     fn sig(&mut self, p: Prev) {
         self.end_word();
-        let lead_slot = self.leads.last_mut().expect("level");
-        if *lead_slot == kind::NONE {
-            *lead_slot = kind::EXPR;
+        if self.lead == kind::NONE {
+            self.lead = kind::EXPR;
         }
         self.prev = p;
     }
 
     fn boundary(&mut self) {
         self.pending = None;
-        *self.leads.last_mut().expect("level") = kind::NONE;
+        self.lead = kind::NONE;
     }
 
     fn normal(&mut self, b: u8) {
@@ -407,14 +406,11 @@ impl Tracker {
                 };
                 self.sig(Prev::Other);
                 self.stack.push(k);
-                self.leads.push(kind::NONE);
+                self.lead = kind::NONE;
                 self.pending = None;
                 self.in_closure_params = false;
             }
             b'}' => {
-                if self.leads.len() > 1 {
-                    self.leads.pop();
-                }
                 self.stack.pop();
                 self.boundary();
                 self.prev = Prev::Closer;
@@ -474,7 +470,7 @@ impl Tracker {
             Lex::LineComment | Lex::Block { .. } => kind::COMMENT,
             Lex::Str { .. } | Lex::RawOpen(_) | Lex::Raw { .. } => kind::STRING,
             Lex::Quote | Lex::QuoteOne | Lex::CharEsc { .. } => kind::CHAR,
-            Lex::Normal | Lex::Slash => *self.leads.last().expect("level"),
+            Lex::Normal | Lex::Slash => self.lead,
         };
         out.push(l0);
         out.extend(self.stack.iter().rev().take(MAX_DEPTH - 1));

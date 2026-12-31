@@ -105,7 +105,14 @@ fn holds(base: &HeldTree, p: &Place) -> Answer {
     };
     Answer::Holds {
         quotes,
-        because: format!("{} in {} reads the value alone", p.within, p.path),
+        // Long, as a careful answer is: a handback of a few places is some
+        // thousands of bytes.
+        because: format!(
+            "{} in {} reads the value alone{}",
+            p.within,
+            p.path,
+            ", and nothing else of it".repeat(60)
+        ),
     }
 }
 

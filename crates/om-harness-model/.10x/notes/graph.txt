@@ -1,0 +1,2413 @@
+Scoped call graph (typed IR DAG) for om-harness-model at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-harness-model::acp::PROTOCOL_VERSION
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::initialize
+crates/om-harness-model/src/main.rs from acp_command
+## om-harness-model::acp::TURN_PORT_NAME
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::acp::MAX_PROMPT_BYTES
+crates/om-harness-model/src/acp.rs from acp::prompt_text
+## om-harness-model::acp::MAX_SHOWN_OUTPUT
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::end x3
+## om-harness-model::acp::MAX_LINE_BYTES
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::serve
+## om-harness-model::acp::J
+crates/om-harness-model/src/acp.rs from acp::J::Arr
+crates/om-harness-model/src/acp.rs from acp::J::Obj
+crates/om-harness-model/src/acp.rs from acp::<impl J>
+crates/om-harness-model/src/acp.rs from acp::<impl J>::str x2
+crates/om-harness-model/src/acp.rs from acp::<impl J>::lossy x2
+crates/om-harness-model/src/acp.rs from acp::<impl J>::write x8
+crates/om-harness-model/src/acp.rs from acp::text_block x2
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::send
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::notify x2
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::respond x3
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::respond_error x5
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::request x3
+crates/om-harness-model/src/acp.rs from acp::modes_state x5
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::update x2
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::message
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::answer
+crates/om-harness-model/src/acp.rs from acp::<impl ModelPort for AcpModel<'_>>::complete x4
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::begin x2
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::permit x6
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::options x2
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::end x3
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::running
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>::call_tool
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>::call_process
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::initialize x10
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::set_mode
+## om-harness-model::acp::<impl J>::str
+crates/om-harness-model/src/acp.rs from acp::text_block x2
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::notify x2
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::respond
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::respond_error x2
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::request x2
+crates/om-harness-model/src/acp.rs from acp::modes_state x7
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::update
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::message
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::answer
+crates/om-harness-model/src/acp.rs from acp::<impl ModelPort for AcpModel<'_>>::complete x4
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::begin x6
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::permit x4
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::options x3
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::end x4
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::running x3
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>::call_tool
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>::call_process
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::initialize x3
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+## om-harness-model::acp::<impl J>::lossy
+crates/om-harness-model/src/acp.rs from acp::<impl ModelPort for AcpModel<'_>>::complete x2
+## om-harness-model::acp::<impl J>::write  (none)
+## om-harness-model::acp::<impl J>::bytes  (none)
+## om-harness-model::acp::Message
+crates/om-harness-model/src/acp.rs from acp::<impl Message>
+crates/om-harness-model/src/acp.rs from acp::<impl Message>::parse x2
+crates/om-harness-model/src/acp.rs from acp::Wire
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::request
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::deliver
+## om-harness-model::acp::<impl Message>::parse
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+## om-harness-model::acp::<impl Message>::member  (none)
+## om-harness-model::acp::<impl Message>::id_raw  (none)
+## om-harness-model::acp::Wire
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>
+crates/om-harness-model/src/acp.rs from acp::<impl Wire>::new x2
+crates/om-harness-model/src/acp.rs from acp::Shared
+crates/om-harness-model/src/acp.rs from acp::Server
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::new
+## om-harness-model::acp::<impl Wire>::new
+crates/om-harness-model/src/main.rs from acp_command
+## om-harness-model::acp::<impl Wire>::notify  (none)
+## om-harness-model::acp::<impl Wire>::respond  (none)
+## om-harness-model::acp::<impl Wire>::respond_error  (none)
+## om-harness-model::acp::<impl Wire>::request  (none)
+## om-harness-model::acp::Mode
+crates/om-harness-model/src/acp.rs from acp::<impl Mode>
+crates/om-harness-model/src/acp.rs from acp::<impl Mode>::id x3
+crates/om-harness-model/src/acp.rs from acp::<impl Mode>::from_id x3
+crates/om-harness-model/src/acp.rs from acp::<impl Mode>::of x3
+crates/om-harness-model/src/acp.rs from acp::modes_state
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::permit
+crates/om-harness-model/src/acp.rs from acp::Server
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::new x2
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::set_mode x3
+crates/om-harness-model/src/main.rs from acp_command x5
+## om-harness-model::acp::<impl Mode>::id  (none)
+## om-harness-model::acp::<impl Mode>::from_id
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::set_mode
+crates/om-harness-model/src/main.rs from acp_command
+## om-harness-model::acp::Shared
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>
+crates/om-harness-model/src/acp.rs from acp::AcpTurns
+crates/om-harness-model/src/acp.rs from acp::AcpControl
+crates/om-harness-model/src/acp.rs from acp::AcpModel
+crates/om-harness-model/src/acp.rs from acp::AcpTools
+crates/om-harness-model/src/acp.rs from acp::Edge
+crates/om-harness-model/src/acp.rs from acp::Session
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+## om-harness-model::acp::AcpTurns
+crates/om-harness-model/src/acp.rs from acp::<impl TurnPort for AcpTurns>
+crates/om-harness-model/src/acp.rs from acp::Edge
+crates/om-harness-model/src/acp.rs from acp::<impl Edge>::take_turns
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+## om-harness-model::acp::AcpControl
+crates/om-harness-model/src/acp.rs from acp::<impl RunControl for AcpControl<C>>
+crates/om-harness-model/src/acp.rs from acp::<impl Edge>::control x2
+## om-harness-model::acp::AcpModel
+crates/om-harness-model/src/acp.rs from acp::<impl ModelPort for AcpModel<'_>>
+crates/om-harness-model/src/acp.rs from acp::<impl Edge>::model x2
+## om-harness-model::acp::AcpTools
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>
+crates/om-harness-model/src/acp.rs from acp::<impl Edge>::tools x2
+## om-harness-model::acp::command_text
+crates/om-harness-model/src/acp.rs from acp::<impl ToolPort for AcpTools<'_>>::call_process
+## om-harness-model::acp::Edge
+crates/om-harness-model/src/acp.rs from acp::<impl Edge>
+crates/om-harness-model/src/acp.rs from acp::Launcher::run
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+crates/om-harness-model/src/main.rs from run_edge
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/main.rs from <impl acp::Launcher for LoopLauncher>::run
+## om-harness-model::acp::<impl Edge>::take_turns  (none)
+## om-harness-model::acp::<impl Edge>::model  (none)
+## om-harness-model::acp::<impl Edge>::tools  (none)
+## om-harness-model::acp::<impl Edge>::control  (none)
+## om-harness-model::acp::RunStart
+crates/om-harness-model/src/acp.rs from acp::Launcher::run
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+crates/om-harness-model/src/main.rs from <impl acp::Launcher for LoopLauncher>::run
+## om-harness-model::acp::Launcher
+crates/om-harness-model/src/acp.rs from acp::Server
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::new
+crates/om-harness-model/src/main.rs from <impl acp::Launcher for LoopLauncher>
+## om-harness-model::acp::stop_reason
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+## om-harness-model::acp::next_step
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+## om-harness-model::acp::Server
+crates/om-harness-model/src/acp.rs from acp::<impl Server>
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::new x2
+## om-harness-model::acp::<impl Server>::new
+crates/om-harness-model/src/main.rs from acp_command
+## om-harness-model::acp::<impl Server>::serve  (none)
+## om-harness-model::acp::prompt_text
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+## om-harness-model::acp::work_dir_refusal
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::acp::visible
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::permit
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::end
+crates/om-harness-model/src/acp.rs from acp::title_of
+## om-harness-model::acp::fenced
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::permit
+crates/om-harness-model/src/acp.rs from acp::<impl AcpTools<'_>>::end
+crates/om-harness-model/src/acp.rs from acp::prompt_text
+## om-harness-model::acp::control_files
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::watch_begin
+crates/om-harness-model/src/acp.rs from acp::<impl Shared>::watch_end
+## om-harness-model::acp::within  (none)
+## om-harness-model::aggregate::PROGRAM
+crates/om-harness-model/src/aggregate.rs from aggregate::program_path
+## om-harness-model::aggregate::PRICES  (not in the graph)
+## om-harness-model::aggregate::SUFFIX
+crates/om-harness-model/src/aggregate.rs from aggregate::report_dir
+## om-harness-model::aggregate::report_dir
+crates/om-harness-model/src/aggregate.rs from aggregate::compile_with
+crates/om-harness-model/src/aggregate.rs from aggregate::after_govern
+## om-harness-model::aggregate::program_path
+crates/om-harness-model/src/aggregate.rs from aggregate::compile
+crates/om-harness-model/src/aggregate.rs from aggregate::after_govern
+## om-harness-model::aggregate::holds_record
+crates/om-harness-model/src/aggregate.rs from aggregate::at_close
+## om-harness-model::aggregate::compile
+crates/om-harness-model/src/aggregate.rs from aggregate::at_close
+## om-harness-model::aggregate::compile_with
+crates/om-harness-model/src/aggregate.rs from aggregate::compile
+## om-harness-model::aggregate::exit_code
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/govern.rs from govern::finish
+crates/om-harness-model/src/main.rs from recover_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::aggregate::after_govern
+crates/om-harness-model/src/govern.rs from govern::govern_command x3
+## om-harness-model::aggregate::at_close
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch
+crates/om-harness-model/src/main.rs from recover_command
+crates/om-harness-model/src/main.rs from run_edge
+## om-harness-model::arms::RESULTS_HEADER  (none)
+## om-harness-model::arms::Arm
+crates/om-harness-model/src/arms.rs from arms::Cell
+crates/om-harness-model/src/arms.rs from arms::<impl Cell>::name x6
+crates/om-harness-model/src/arms.rs from arms::CELLS x6
+crates/om-harness-model/src/arms.rs from arms::WORK_CELLS x2
+crates/om-harness-model/src/arms.rs from arms::not_run x2
+crates/om-harness-model/src/arms.rs from arms::cell_args x6
+crates/om-harness-model/src/arms.rs from arms::arms_in x12
+## om-harness-model::arms::Cell
+crates/om-harness-model/src/arms.rs from arms::<impl Cell>
+crates/om-harness-model/src/arms.rs from arms::CELLS x7
+crates/om-harness-model/src/arms.rs from arms::WORK_CELLS x3
+crates/om-harness-model/src/arms.rs from arms::cells_named x2
+crates/om-harness-model/src/arms.rs from arms::not_run x2
+crates/om-harness-model/src/arms.rs from arms::cell_args
+crates/om-harness-model/src/arms.rs from arms::ArmsRequest
+crates/om-harness-model/src/arms.rs from arms::arms_in x2
+## om-harness-model::arms::<impl Cell>::name
+crates/om-harness-model/src/arms.rs from arms::cells_named
+## om-harness-model::arms::CELLS
+crates/om-harness-model/src/arms.rs from arms::cells_named
+crates/om-harness-model/src/arms.rs from arms::arms_command
+## om-harness-model::arms::WORK_CELLS
+crates/om-harness-model/src/arms.rs from arms::cells_named
+## om-harness-model::arms::cells_named
+crates/om-harness-model/src/arms.rs from arms::arms_command
+## om-harness-model::arms::not_run
+crates/om-harness-model/src/arms.rs from arms::arms_in x2
+## om-harness-model::arms::cell_args
+crates/om-harness-model/src/arms.rs from arms::arms_in
+## om-harness-model::arms::RunMeasures
+crates/om-harness-model/src/arms.rs from arms::measure x2
+crates/om-harness-model/src/arms.rs from arms::RunRow
+## om-harness-model::arms::measure
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::arms::ArmsRequest
+crates/om-harness-model/src/arms.rs from arms::read_tasks
+crates/om-harness-model/src/arms.rs from arms::arms
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/arms.rs from arms::arms_command
+## om-harness-model::arms::arms
+crates/om-harness-model/src/arms.rs from arms::arms_command
+## om-harness-model::arms::arms_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::call_command::typecheck
+crates/om-harness-model/src/call_command.rs from call_command::call_command
+## om-harness-model::call_command::call_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::campaign::Judge
+crates/om-harness-model/src/campaign.rs from campaign::<impl Judge>
+crates/om-harness-model/src/campaign.rs from campaign::<impl Judge>::parse x7
+crates/om-harness-model/src/campaign.rs from campaign::<impl Judge>::name x7
+crates/om-harness-model/src/campaign.rs from campaign::<impl Judge>::ask x7
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from Args
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::campaign::<impl Judge>::parse
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::campaign::<impl Judge>::name  (none)
+## om-harness-model::campaign::<impl Judge>::ask  (none)
+## om-harness-model::campaign::RunFacts
+crates/om-harness-model/src/campaign.rs from campaign::campaign_receipt
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::campaign::utc
+crates/om-harness-model/src/campaign.rs from campaign::campaign_receipt x2
+## om-harness-model::campaign::campaign_receipt
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::clock::WallClock
+crates/om-harness-model/src/clock.rs from clock::<impl WallClock>
+crates/om-harness-model/src/clock.rs from clock::<impl WallClock>::new x2
+crates/om-harness-model/src/clock.rs from clock::<impl RunControl for WallClock>
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+## om-harness-model::clock::<impl WallClock>::new
+crates/om-harness-model/src/main.rs from run_in x2
+## om-harness-model::code_command::linked_code
+crates/om-harness-model/src/code_command.rs from code_command::linked_workspace
+crates/om-harness-model/src/slice_command.rs from slice_command
+crates/om-harness-model/src/slice_command.rs from slice_command::tree_code
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::code_command::linked_workspace
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::code_command::graph_lines
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in x2
+## om-harness-model::code_command::SeamBytes
+crates/om-harness-model/src/code_command.rs from code_command::seam_bytes
+## om-harness-model::code_command::seam_bytes
+crates/om-harness-model/src/code_command.rs from code_command::seams_report x2
+## om-harness-model::code_command::FileReader
+crates/om-harness-model/src/code_command.rs from code_command::pin_cost
+crates/om-harness-model/src/code_command.rs from code_command::PinInput
+## om-harness-model::code_command::PinCost
+crates/om-harness-model/src/code_command.rs from code_command::pin_cost
+## om-harness-model::code_command::pin_cost
+crates/om-harness-model/src/code_command.rs from code_command::seams_report
+## om-harness-model::code_command::PinInput
+crates/om-harness-model/src/code_command.rs from code_command::seams_report
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+## om-harness-model::code_command::seams_report
+crates/om-harness-model/src/code_command.rs from code_command::code_command x2
+## om-harness-model::code_command::code_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::context_command::open_item
+crates/om-harness-model/src/context_command.rs from context_command::context
+## om-harness-model::context_command::context
+crates/om-harness-model/src/context_command.rs from context_command::context_command
+crates/om-harness-model/src/handback.rs from handback::before
+## om-harness-model::context_command::context_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::coord_run::DEFAULT_MAX_REDESIGNS
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve
+## om-harness-model::coord_run::DEFAULT_SAME_APPROACH
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve
+## om-harness-model::coord_run::MAX_WAIT_MILLIS
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve
+crates/om-harness-model/src/coord_run.rs from coord_run::parse_dispatch_coord
+## om-harness-model::coord_run::VALUE_OPTIONS
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::coord_run::FLAG_OPTIONS
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl DispatchCoord>::check_against
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::coord_run::CoordFlags
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl CoordFlags>
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+## om-harness-model::coord_run::<impl CoordFlags>::take  (none)
+## om-harness-model::coord_run::RunFacts
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl DispatchCoord>::check_against
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::coord_run::CoordRun
+crates/om-harness-model/src/coord_run.rs from coord_run::resolve x2
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl CoordRun>
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from Args
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::bus
+## om-harness-model::coord_run::resolve
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl DispatchCoord>::check_against
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::coord_run::<impl CoordRun>::endpoint  (none)
+## om-harness-model::coord_run::<impl CoordRun>::reopen  (none)
+## om-harness-model::coord_run::<impl CoordRun>::line
+crates/om-harness-model/src/main.rs from coord_lines
+## om-harness-model::coord_run::propose_tool
+crates/om-harness-model/src/main.rs from plan_for
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::plan
+## om-harness-model::coord_run::POLICY_HEADER
+crates/om-harness-model/src/coord_run.rs from coord_run::parse_dispatch_coord
+## om-harness-model::coord_run::DispatchCoord
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::cell_args x3
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/coord_run.rs from coord_run::parse_dispatch_coord x2
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl DispatchCoord>
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::agree
+crates/om-harness-model/src/dispatch.rs from dispatch::Request
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::Policy
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::CoordinatedPlan
+## om-harness-model::coord_run::DISPATCH_SPOOL
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::cell_args
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl DispatchCoord>::check_against
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in x2
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_coordinator
+crates/om-harness-model/src/dispatch.rs from dispatch::recover_coord
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::lay x2
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::coordinator
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::check
+## om-harness-model::coord_run::parse_dispatch_coord
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_coordinator
+crates/om-harness-model/src/dispatch.rs from dispatch::recover_coord
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+## om-harness-model::coord_run::<impl DispatchCoord>::bind_past_runs  (none)
+## om-harness-model::coord_run::<impl DispatchCoord>::without_outside_sources  (none)
+## om-harness-model::coord_run::<impl DispatchCoord>::needs_past_runs  (none)
+## om-harness-model::coord_run::<impl DispatchCoord>::child_args  (none)
+## om-harness-model::coord_run::<impl DispatchCoord>::check_against  (none)
+## om-harness-model::coord_sources::PAST_RUNS_FILE
+crates/om-harness-model/src/coord_sources.rs from coord_sources::read_kept
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+## om-harness-model::coord_sources::MIN_ANSWERER_WINDOW
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::parse
+## om-harness-model::coord_sources::ANSWERER_MAX_OUTPUT_TOKENS
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::sampling
+## om-harness-model::coord_sources::EnvelopeFrom
+crates/om-harness-model/src/coord_run.rs from coord_run
+crates/om-harness-model/src/coord_run.rs from coord_run::DispatchCoord
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl EnvelopeFrom>
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl EnvelopeFrom>::parse x2
+## om-harness-model::coord_sources::AnswererEndpoint
+crates/om-harness-model/src/coord_run.rs from coord_run
+crates/om-harness-model/src/coord_run.rs from coord_run::DispatchCoord
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::parse x2
+## om-harness-model::coord_sources::<impl EnvelopeFrom>::parse
+crates/om-harness-model/src/coord_run.rs from coord_run::parse_dispatch_coord
+## om-harness-model::coord_sources::<impl EnvelopeFrom>::envelope  (none)
+## om-harness-model::coord_sources::<impl AnswererEndpoint>::parse
+crates/om-harness-model/src/coord_run.rs from coord_run::parse_dispatch_coord
+## om-harness-model::coord_sources::<impl AnswererEndpoint>::identity  (none)
+## om-harness-model::coord_sources::<impl AnswererEndpoint>::connect  (none)
+## om-harness-model::coord_sources::<impl AnswererEndpoint>::check_not_the_children_s  (none)
+## om-harness-model::coord_sources::<impl AnswererEndpoint>::sampling  (none)
+## om-harness-model::coord_sources::read_kept
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_coordinator
+crates/om-harness-model/src/dispatch.rs from dispatch::recover_coord
+## om-harness-model::dispatch::TEMPLATE_HEADER
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_of x2
+## om-harness-model::dispatch::RECORD_HEADER
+crates/om-harness-model/src/dispatch.rs from dispatch::record_text_of
+## om-harness-model::dispatch::RECORD_HEADER_COORD
+crates/om-harness-model/src/dispatch.rs from dispatch::record_text_of
+## om-harness-model::dispatch::MAX_TASK_BYTES
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_of
+## om-harness-model::dispatch::MAX_WALL_SECONDS
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_of
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+## om-harness-model::dispatch::MAX_PARALLEL
+crates/om-harness-model/src/arms.rs from arms::arms_command x2
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+## om-harness-model::dispatch::VALUE_OPTIONS
+crates/om-harness-model/src/dispatch.rs from dispatch::check_template_args
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>::of_template
+## om-harness-model::dispatch::FLAG_OPTIONS
+crates/om-harness-model/src/dispatch.rs from dispatch::check_template_args
+## om-harness-model::dispatch::digest_from_hex
+crates/om-harness-model/src/arms.rs from arms::read_run
+crates/om-harness-model/src/coord_sources.rs from coord_sources
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl EnvelopeFrom>::parse
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_record_of
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Body>::digest
+crates/om-harness-model/src/dispatch.rs from dispatch::child_head
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt x4
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_coordinator
+crates/om-harness-model/src/dispatch.rs from dispatch::earlier
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::check
+crates/om-harness-model/src/gate.rs from gate
+crates/om-harness-model/src/gate.rs from gate::parse_gate
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::parse_record_in
+crates/om-harness-model/src/govern.rs from govern::head_file
+crates/om-harness-model/src/govern.rs from govern::stored_claim
+crates/om-harness-model/src/govern.rs from govern::parse_review
+crates/om-harness-model/src/govern.rs from govern::claim_and_dispatch
+crates/om-harness-model/src/govern.rs from govern::stored_review x2
+crates/om-harness-model/src/govern.rs from govern::stored_rollback
+crates/om-harness-model/src/handback.rs from handback::of_run
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::digest_line
+crates/om-harness-model/src/kit.rs from kit::ledger x2
+crates/om-harness-model/src/kit.rs from kit::run_file
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::find
+crates/om-harness-model/src/kit.rs from kit::revert
+crates/om-harness-model/src/kit.rs from kit::verify
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+crates/om-harness-model/src/task_set.rs from task_set
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set x3
+## om-harness-model::dispatch::Template
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::ReadTasks
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_settings
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_alone
+crates/om-harness-model/src/dispatch.rs from dispatch::hands_nothing_over
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_of x2
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Template>
+crates/om-harness-model/src/dispatch.rs from dispatch::tasks_cover
+crates/om-harness-model/src/dispatch.rs from dispatch::agree
+crates/om-harness-model/src/dispatch.rs from dispatch::governed_template
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::CoordinatedPlan
+## om-harness-model::dispatch::check_template_args
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_of
+## om-harness-model::dispatch::parse_template
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::read_tasks
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::template_for
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::claim_for
+## om-harness-model::dispatch::parse_template_settings
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::read_tasks
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_template_alone
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::dispatch::parse_template_alone
+crates/om-harness-model/src/main.rs from template_result
+## om-harness-model::dispatch::<impl Template>::task  (none)
+## om-harness-model::dispatch::<impl Template>::approach  (none)
+## om-harness-model::dispatch::record_text  (none)
+## om-harness-model::dispatch::record_text_of
+crates/om-harness-model/src/dispatch.rs from dispatch::record_text
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+## om-harness-model::dispatch::parse_record
+crates/om-harness-model/src/dispatch.rs from dispatch::carried_tree
+crates/om-harness-model/src/dispatch.rs from dispatch::earlier
+crates/om-harness-model/src/dispatch.rs from dispatch::landing
+## om-harness-model::dispatch::parse_record_of
+crates/om-harness-model/src/dispatch.rs from dispatch::parse_record
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+## om-harness-model::dispatch::SAID_AT_START
+crates/om-harness-model/src/dispatch.rs from dispatch::last_line
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::dispatch::run_content
+crates/om-harness-model/src/dispatch.rs from dispatch::child_head
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+## om-harness-model::dispatch::Verified
+crates/om-harness-model/src/dispatch.rs from dispatch::verify
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt x2
+## om-harness-model::dispatch::verify
+crates/om-harness-model/src/dispatch.rs from dispatch::earlier
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch.rs from dispatch::landing
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+crates/om-report/src/lib.rs from dispatched
+## om-harness-model::dispatch::dispatch_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::enrol::Kind
+crates/om-harness-model/src/enrol.rs from enrol::<impl Kind>
+crates/om-harness-model/src/enrol.rs from enrol::<impl Kind>::ALL x4
+crates/om-harness-model/src/enrol.rs from enrol::<impl Kind>::name x4
+crates/om-harness-model/src/enrol.rs from enrol::TextAtom
+crates/om-harness-model/src/enrol.rs from enrol::payload
+crates/om-harness-model/src/enrol.rs from enrol::derive x8
+## om-harness-model::enrol::<impl Kind>::ALL
+crates/om-harness-model/src/enrol.rs from enrol::derive
+## om-harness-model::enrol::<impl Kind>::name  (none)
+## om-harness-model::enrol::TextAtom
+crates/om-harness-model/src/enrol.rs from enrol::Enrolment
+crates/om-harness-model/src/enrol.rs from enrol::derive x4
+## om-harness-model::enrol::Enrolment
+crates/om-harness-model/src/enrol.rs from enrol::derive x2
+crates/om-harness-model/src/enrol.rs from enrol::enrol
+crates/om-harness-model/src/enrol.rs from enrol::enrol_classified
+crates/om-harness-model/src/enrol.rs from enrol::write_and_mint
+## om-harness-model::enrol::status_speaks
+crates/om-harness-model/src/enrol.rs from enrol::derive
+## om-harness-model::enrol::Refusal
+crates/om-harness-model/src/enrol.rs from enrol::derive x4
+crates/om-harness-model/src/enrol.rs from enrol::<impl std::fmt::Display for Refusal>
+crates/om-harness-model/src/enrol.rs from enrol::<impl std::fmt::Display for Refusal>::fmt x3
+crates/om-harness-model/src/enrol.rs from enrol::<impl From<String> for Refusal>
+crates/om-harness-model/src/enrol.rs from enrol::<impl From<String> for Refusal>::from x2
+crates/om-harness-model/src/enrol.rs from enrol::<impl From<&str> for Refusal>
+crates/om-harness-model/src/enrol.rs from enrol::<impl From<&str> for Refusal>::from x2
+crates/om-harness-model/src/enrol.rs from enrol::enrol_classified
+crates/om-harness-model/src/enrol.rs from enrol::judged x3
+crates/om-harness-model/src/enrol.rs from enrol::replayed
+crates/om-harness-model/src/enrol.rs from enrol::enrol_at_close x3
+## om-harness-model::enrol::enrol
+crates/om-harness-model/src/enrol.rs from enrol::run
+## om-harness-model::enrol::enrol_classified
+crates/om-harness-model/src/enrol.rs from enrol::enrol
+crates/om-harness-model/src/enrol.rs from enrol::enrol_at_close
+## om-harness-model::enrol::Judged
+crates/om-harness-model/src/enrol.rs from enrol::judged x8
+crates/om-harness-model/src/past_runs.rs from past_runs
+crates/om-harness-model/src/past_runs.rs from past_runs::past_run x3
+## om-harness-model::enrol::judged
+crates/om-harness-model/src/past_runs.rs from past_runs
+crates/om-harness-model/src/past_runs.rs from past_runs::past_run
+## om-harness-model::enrol::enrol_at_close
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::enrol::enrol_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::gate::TEST_COMMAND
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::read_tasks x2
+crates/om-harness-model/src/dispatch.rs from dispatch::agree
+crates/om-harness-model/src/gate.rs from gate::report
+crates/om-harness-model/src/gate.rs from gate::<impl VerifierPort for TestCommandVerifier>::verify
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from VERIFIERS
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::gate::GATE_HEADER
+crates/om-harness-model/src/gate.rs from gate::parse_gate
+## om-harness-model::gate::SHELLS
+crates/om-harness-model/src/gate.rs from gate::refuse_shell x2
+## om-harness-model::gate::EXECUTOR_PATH
+crates/om-harness-model/src/gate.rs from gate::ready
+## om-harness-model::gate::OUTPUT_TAIL_BYTES
+crates/om-harness-model/src/gate.rs from gate::<impl ReadyGate>::run x4
+## om-harness-model::gate::MAX_GATE_WALL_SECONDS
+crates/om-harness-model/src/gate.rs from gate::parse_gate
+## om-harness-model::gate::Gate
+crates/om-harness-model/src/gate.rs from gate::parse_gate x2
+crates/om-harness-model/src/gate.rs from gate::ReadyGate
+crates/om-harness-model/src/gate.rs from gate::ready
+crates/om-harness-model/src/gate.rs from gate::report
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from Args
+## om-harness-model::gate::refuse_shell
+crates/om-harness-model/src/gate.rs from gate::parse_gate
+## om-harness-model::gate::parse_gate
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::check_set
+crates/om-harness-model/src/gate.rs from gate::gate_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::gate::GateExit
+crates/om-harness-model/src/gate.rs from gate::GateRun
+crates/om-harness-model/src/gate.rs from gate::<impl GateRun>::passed
+crates/om-harness-model/src/gate.rs from gate::<impl ReadyGate>::run x4
+crates/om-harness-model/src/gate.rs from gate::exit_text x5
+## om-harness-model::gate::GateRun
+crates/om-harness-model/src/gate.rs from gate::<impl GateRun>
+crates/om-harness-model/src/gate.rs from gate::<impl ReadyGate>::run x2
+crates/om-harness-model/src/gate.rs from gate::report
+## om-harness-model::gate::<impl GateRun>::passed  (none)
+## om-harness-model::gate::ReadyGate
+crates/om-harness-model/src/gate.rs from gate::ready x2
+crates/om-harness-model/src/gate.rs from gate::<impl ReadyGate>
+crates/om-harness-model/src/gate.rs from gate::TestCommandVerifier
+crates/om-harness-model/src/gate.rs from gate::gate_line
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::gate::ready
+crates/om-harness-model/src/gate.rs from gate::gate_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::gate::<impl ReadyGate>::run  (none)
+## om-harness-model::gate::exit_text
+crates/om-harness-model/src/gate.rs from gate::report
+## om-harness-model::gate::report
+crates/om-harness-model/src/gate.rs from gate::<impl VerifierPort for TestCommandVerifier>::verify
+crates/om-harness-model/src/gate.rs from gate::gate_command
+## om-harness-model::gate::TestCommandVerifier
+crates/om-harness-model/src/gate.rs from gate::<impl VerifierPort for TestCommandVerifier>
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::gate::gate_line
+crates/om-harness-model/src/gate.rs from gate::gate_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in x2
+## om-harness-model::gate::GATE_CONFINEMENT  (none)
+## om-harness-model::gate::gate_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::govern::RECORD_HEADER
+crates/om-harness-model/src/govern.rs from govern::record_text
+crates/om-harness-model/src/govern.rs from govern::parse_record
+## om-harness-model::govern::REVIEW_HEADER
+crates/om-harness-model/src/govern.rs from govern::parse_review
+## om-harness-model::govern::DIR
+crates/om-harness-model/src/govern.rs from govern::gdir
+crates/om-report/src/lib.rs from dispatched
+## om-harness-model::govern::MAX_PREDICTIONS
+crates/om-harness-model/src/govern.rs from govern::parse_governed_block
+## om-harness-model::govern::MAX_FILE
+crates/om-harness-model/src/govern.rs from govern::read_bounded
+## om-harness-model::govern::Prediction
+crates/om-harness-model/src/govern.rs from govern::<impl Prediction>
+crates/om-harness-model/src/govern.rs from govern::Governed
+crates/om-harness-model/src/govern.rs from govern::parse_governed_block x2
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::brief
+crates/om-harness-model/src/handback.rs from handback::untaken
+crates/om-harness-model/src/handback.rs from handback::ask_for
+crates/om-harness-model/src/kit.rs from kit::ledger
+## om-harness-model::govern::<impl Prediction>::digest  (none)
+## om-harness-model::govern::Governed
+crates/om-harness-model/src/govern.rs from govern::parse_governed_block x2
+crates/om-harness-model/src/govern.rs from govern::frozen_block
+crates/om-harness-model/src/govern.rs from govern::Claim
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::Proposal
+crates/om-harness-model/src/kit.rs from kit::ledger
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::judge
+## om-harness-model::govern::parse_governed_block
+crates/om-harness-model/src/govern.rs from govern::frozen_block
+crates/om-harness-model/src/govern.rs from govern::stored_claim
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::govern::frozen_block
+crates/om-harness-model/src/govern.rs from govern::claim_for
+crates/om-harness-model/src/govern.rs from govern::verify_governed
+crates/om-harness-model/src/govern.rs from govern::govern_command
+## om-harness-model::govern::record_text
+crates/om-harness-model/src/govern.rs from govern::append
+## om-harness-model::govern::parse_record
+crates/om-harness-model/src/govern.rs from govern::read_record
+## om-harness-model::govern::Claim
+crates/om-harness-model/src/dispatch.rs from dispatch::Request
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+crates/om-harness-model/src/govern.rs from govern::<impl Claim>
+crates/om-harness-model/src/govern.rs from govern::claim_for x2
+crates/om-harness-model/src/govern.rs from govern::open_record
+crates/om-harness-model/src/govern.rs from govern::issued_to
+crates/om-harness-model/src/govern.rs from govern::issued_before
+crates/om-harness-model/src/govern.rs from govern::answers
+crates/om-harness-model/src/govern.rs from govern::record_dispatched
+crates/om-harness-model/src/govern.rs from govern::stored_claim x2
+crates/om-harness-model/src/govern.rs from govern::judge
+crates/om-harness-model/src/govern.rs from govern::Work
+## om-harness-model::govern::claim_for
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+## om-harness-model::govern::open_record
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+## om-harness-model::govern::record_dispatched
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+## om-harness-model::govern::Outcome
+crates/om-harness-model/src/govern.rs from govern::<impl Outcome>
+crates/om-harness-model/src/govern.rs from govern::<impl Outcome>::parse x4
+crates/om-harness-model/src/govern.rs from govern::<impl Outcome>::word x4
+crates/om-harness-model/src/govern.rs from govern::Review
+crates/om-harness-model/src/govern.rs from govern::judge
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::judge
+crates/om-task/src/lib.rs from <impl Task>::decisions x5
+## om-harness-model::govern::Review
+crates/om-harness-model/src/govern.rs from govern::parse_review x2
+crates/om-harness-model/src/govern.rs from govern::judge
+crates/om-harness-model/src/govern.rs from govern::review_body
+crates/om-harness-model/src/govern.rs from govern::evidence_paths
+crates/om-harness-model/src/govern.rs from govern::<impl Work>::judge
+crates/om-harness-model/src/govern.rs from govern::stored_review
+crates/om-harness-model/src/govern.rs from govern::Verified
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::judge
+crates/om-harness-model/src/kit.rs from kit::review_body
+crates/om-task/src/lib.rs from <impl Task>::decisions
+## om-harness-model::govern::parse_review
+crates/om-harness-model/src/govern.rs from govern::review
+crates/om-harness-model/src/govern.rs from govern::stored_review
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::review
+crates/om-harness-model/src/kit.rs from kit::verify
+## om-harness-model::govern::review
+crates/om-harness-model/src/govern.rs from govern::judge x13
+crates/om-harness-model/src/govern.rs from govern::review_body x8
+crates/om-harness-model/src/govern.rs from govern::<impl Work>::judge
+crates/om-harness-model/src/govern.rs from govern::govern_command
+## om-harness-model::govern::integrate
+crates/om-harness-model/src/govern.rs from govern::govern_command
+## om-harness-model::govern::ROLLBACK_HEADER
+crates/om-harness-model/src/govern.rs from govern::parse_rollback
+## om-harness-model::govern::CAUSES
+crates/om-harness-model/src/govern.rs from govern::parse_rollback x2
+## om-harness-model::govern::Rollback
+crates/om-harness-model/src/govern.rs from govern::parse_rollback x2
+crates/om-harness-model/src/govern.rs from govern::stored_rollback
+crates/om-harness-model/src/govern.rs from govern::RolledBack
+## om-harness-model::govern::parse_rollback
+crates/om-harness-model/src/govern.rs from govern::stored_rollback
+crates/om-harness-model/src/govern.rs from govern::rollback
+## om-harness-model::govern::rollback
+crates/om-harness-model/src/govern.rs from govern::govern_command
+## om-harness-model::govern::Verified
+crates/om-harness-model/src/govern.rs from govern::verify_governed x2
+crates/om-task/src/lib.rs from om-task (crate root)
+crates/om-task/src/lib.rs from Task
+## om-harness-model::govern::RolledBack
+crates/om-harness-model/src/govern.rs from govern::Verified
+crates/om-harness-model/src/govern.rs from govern::verify_governed
+## om-harness-model::govern::verify_governed
+crates/om-harness-model/src/govern.rs from govern::govern_command
+crates/om-report/src/lib.rs from dispatched
+## om-harness-model::govern::show
+crates/om-harness-model/src/govern.rs from govern::govern_command
+## om-harness-model::govern::govern_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::handback::HANDBACK
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::agree
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/enrol.rs from enrol
+crates/om-harness-model/src/enrol.rs from enrol::derive
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>::verify
+crates/om-harness-model/src/handback.rs from handback::of_run
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from VERIFIERS
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::handback::MAX_HANDBACK_BYTES
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::handback::HeldTree
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::Governing
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::open x2
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::at
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::now
+crates/om-harness-model/src/handback.rs from handback::<impl Tree for HeldTree>
+crates/om-harness-model/src/handback.rs from handback::answer x2
+crates/om-harness-model/src/handback.rs from handback::HandbackVerifier
+crates/om-harness-model/src/handback.rs from handback::take x2
+crates/om-harness-model/src/handback.rs from handback::points x3
+crates/om-harness-model/src/handback.rs from handback::outside x4
+crates/om-harness-model/src/handback.rs from handback::without_graph x2
+## om-harness-model::handback::<impl HeldTree>::open
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Governing>::check
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+crates/om-harness-model/src/govern.rs from govern::answers x3
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::now
+## om-harness-model::handback::<impl HeldTree>::no_graph  (none)
+## om-harness-model::handback::<impl HeldTree>::at  (none)
+## om-harness-model::handback::<impl HeldTree>::now
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>::open
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>::verify
+## om-harness-model::handback::Taken
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::Answers
+crates/om-harness-model/src/handback.rs from handback::Answered::Taken
+crates/om-harness-model/src/handback.rs from handback::answer
+crates/om-harness-model/src/handback.rs from handback::receipt
+crates/om-harness-model/src/handback.rs from handback::take
+crates/om-harness-model/src/handback.rs from handback::points
+crates/om-harness-model/src/handback.rs from handback::untaken x2
+## om-harness-model::handback::Answered
+crates/om-harness-model/src/handback.rs from handback::answer x4
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>::verify x3
+crates/om-harness-model/src/handback.rs from handback::take x3
+## om-harness-model::handback::normal
+crates/om-harness-model/src/handback.rs from handback::answer
+crates/om-harness-model/src/handback.rs from handback::of_run
+## om-harness-model::handback::answer
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>::verify
+crates/om-harness-model/src/handback.rs from handback::take
+## om-harness-model::handback::table
+crates/om-harness-model/src/handback.rs from handback::brief
+crates/om-harness-model/src/handback.rs from handback::findings
+## om-harness-model::handback::brief
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+## om-harness-model::handback::findings
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>::verify
+## om-harness-model::handback::HandbackVerifier
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>::open x2
+crates/om-harness-model/src/handback.rs from handback::<impl VerifierPort for HandbackVerifier>
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::handback::<impl HandbackVerifier>::open
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::handback::<impl HandbackVerifier>::line
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::handback::of_run
+crates/om-harness-model/src/handback.rs from handback::take
+## om-harness-model::handback::take
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Governing>::check
+crates/om-harness-model/src/govern.rs from govern::answers
+## om-harness-model::handback::before
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::laid x3
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::check
+crates/om-harness-model/src/handback.rs from handback::brief
+## om-harness-model::handback::Point
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::Answers
+crates/om-harness-model/src/govern.rs from govern::judge
+crates/om-harness-model/src/govern.rs from govern::Verified
+crates/om-harness-model/src/handback.rs from handback::points x2
+crates/om-harness-model/src/handback.rs from handback::without_graph x2
+crates/om-harness-model/src/handback.rs from handback::untaken x2
+## om-harness-model::handback::Next
+crates/om-harness-model/src/govern.rs from govern
+crates/om-harness-model/src/govern.rs from govern::Answers
+crates/om-harness-model/src/govern.rs from govern::next_lines x2
+crates/om-harness-model/src/handback.rs from handback::next x2
+## om-harness-model::handback::points
+crates/om-harness-model/src/govern.rs from govern::answers
+## om-harness-model::handback::without_graph
+crates/om-harness-model/src/govern.rs from govern::answers
+## om-harness-model::handback::untaken
+crates/om-harness-model/src/govern.rs from govern::answers
+## om-harness-model::handback::next
+crates/om-harness-model/src/govern.rs from govern::answers
+## om-harness-model::handback::ask_for
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+## om-harness-model::http::Url
+crates/om-harness-model/src/http.rs from http::<impl Url>
+crates/om-harness-model/src/http.rs from http::<impl Url>::parse x2
+crates/om-harness-model/src/http.rs from http::<impl Url>::with_path x2
+crates/om-harness-model/src/http.rs from http::<impl fmt::Display for Url>
+crates/om-harness-model/src/http.rs from http::connect
+crates/om-harness-model/src/http.rs from http::exchange
+crates/om-harness-model/src/http.rs from http::post
+crates/om-harness-model/src/http.rs from http::get
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::identity_base_bytes
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig>::checked_base
+## om-harness-model::http::<impl Url>::parse
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig>::checked_base
+## om-harness-model::http::<impl Url>::authority  (none)
+## om-harness-model::http::<impl Url>::with_path  (none)
+## om-harness-model::http::post
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::http::get
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::connect
+## om-harness-model::journal::FILE_JOURNAL
+crates/om-harness-model/src/journal.rs from journal::recover
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from RUN_FILES
+crates/om-harness-model/src/main.rs from finish_journal
+crates/om-harness-model/src/main.rs from run_in
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::close_record
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-harness-model::journal::MAX_JOURNAL_BYTES
+crates/om-harness-model/src/journal.rs from journal::<impl FileJournal>::finish
+crates/om-harness-model/src/journal.rs from journal::recover
+## om-harness-model::journal::FileJournal
+crates/om-harness-model/src/journal.rs from journal::<impl FileJournal>
+crates/om-harness-model/src/journal.rs from journal::<impl FileJournal>::create x2
+crates/om-harness-model/src/journal.rs from journal::<impl JournalPort for FileJournal>
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from finish_journal
+crates/om-ple/src/plan.rs from plan
+crates/om-ple/src/plan.rs from plan::close_record
+## om-harness-model::journal::<impl FileJournal>::create
+crates/om-harness-model/src/main.rs from run_in
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-harness-model::journal::<impl FileJournal>::path  (none)
+## om-harness-model::journal::<impl FileJournal>::written  (none)
+## om-harness-model::journal::<impl FileJournal>::finish  (none)
+## om-harness-model::journal::Recovered
+crates/om-harness-model/src/journal.rs from journal::recover_bytes x2
+crates/om-harness-model/src/journal.rs from journal::recovered_lines
+## om-harness-model::journal::recover_bytes
+crates/om-harness-model/src/journal.rs from journal::recover
+## om-harness-model::journal::Started
+crates/om-harness-model/src/journal.rs from journal::Stopped
+crates/om-harness-model/src/journal.rs from journal::stopped
+## om-harness-model::journal::Stopped
+crates/om-harness-model/src/journal.rs from journal::stopped x2
+crates/om-harness-model/src/journal.rs from journal::recovered_lines
+## om-harness-model::journal::stopped
+crates/om-harness-model/src/journal.rs from journal::recover
+## om-harness-model::journal::RECOVERED_OUTCOME
+crates/om-harness-model/src/journal.rs from journal::recovered_lines
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::open
+## om-harness-model::journal::recovered_lines
+crates/om-harness-model/src/journal.rs from journal::recover
+## om-harness-model::journal::recover
+crates/om-harness-model/src/main.rs from recover_command
+## om-harness-model::kit::RECORD_HEADER
+crates/om-harness-model/src/kit.rs from kit::read_record
+crates/om-harness-model/src/kit.rs from kit::append
+## om-harness-model::kit::PROPOSAL_FILE
+crates/om-harness-model/src/kit.rs from kit::read_tree x3
+crates/om-harness-model/src/kit.rs from kit::propose
+## om-harness-model::kit::RUN_FILE
+crates/om-harness-model/src/kit.rs from kit::run_file
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::lay_out
+## om-harness-model::kit::RUN_KIT
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::lay_out
+## om-harness-model::kit::RUN_DRAFT
+crates/om-harness-model/src/kit.rs from kit::propose x2
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::lay_out
+## om-harness-model::kit::MAX_SKILLS
+crates/om-harness-model/src/kit.rs from kit::read_tree
+## om-harness-model::kit::MAX_TOOLS
+crates/om-harness-model/src/kit.rs from kit::read_tree
+## om-harness-model::kit::MAX_KIT_FILE
+crates/om-harness-model/src/kit.rs from kit::kit_file
+## om-harness-model::kit::RESERVED_TOOLS
+crates/om-harness-model/src/kit.rs from kit::read_tree
+## om-harness-model::kit::Tree
+crates/om-harness-model/src/kit.rs from kit::read_tree x2
+crates/om-harness-model/src/kit.rs from kit::manifest_digest
+crates/om-harness-model/src/kit.rs from kit::entries
+crates/om-harness-model/src/kit.rs from kit::write_tree
+crates/om-harness-model/src/kit.rs from kit::version
+crates/om-harness-model/src/kit.rs from kit::open_live
+crates/om-harness-model/src/kit.rs from kit::init
+crates/om-harness-model/src/kit.rs from kit::init_tree
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::ready_to_apply
+crates/om-harness-model/src/kit.rs from kit::keep_version
+crates/om-harness-model/src/kit.rs from kit::RunKit
+crates/om-harness-model/src/kit_pack.rs from kit_pack
+crates/om-harness-model/src/kit_pack.rs from kit_pack::packs
+crates/om-harness-model/src/kit_pack.rs from kit_pack::lay_out
+crates/om-harness-model/src/kit_pack.rs from kit_pack::chosen
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::showing_calls x3
+## om-harness-model::kit::Entry
+crates/om-harness-model/src/kit.rs from kit::entry_of x2
+crates/om-harness-model/src/kit.rs from kit::entries x2
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::system
+crates/om-harness-model/src/kit_pack.rs from kit_pack
+crates/om-harness-model/src/kit_pack.rs from kit_pack::Pack
+crates/om-harness-model/src/kit_pack.rs from kit_pack::render
+crates/om-harness-model/src/kit_pack.rs from kit_pack::lay_out
+## om-harness-model::kit::entry_of
+crates/om-harness-model/src/kit.rs from kit::offered
+crates/om-harness-model/src/kit.rs from kit::read_tree
+crates/om-harness-model/src/kit.rs from kit::entries x2
+crates/om-harness-model/src/kit_pack.rs from kit_pack
+crates/om-harness-model/src/kit_pack.rs from kit_pack::pack_of
+## om-harness-model::kit::tool_of
+crates/om-harness-model/src/kit.rs from kit::offered
+## om-harness-model::kit::read_tree
+crates/om-harness-model/src/kit.rs from kit::version
+crates/om-harness-model/src/kit.rs from kit::open_live
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::manifest_digest
+crates/om-harness-model/src/kit.rs from kit::version
+crates/om-harness-model/src/kit.rs from kit::open_live
+crates/om-harness-model/src/kit.rs from kit::init_tree
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::kit_command
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit::entries
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::verify
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::lay_out
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::tools
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::system
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::line
+crates/om-harness-model/src/kit.rs from kit::kit_command
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit::Proposal
+crates/om-harness-model/src/kit.rs from kit::Ledger
+crates/om-harness-model/src/kit.rs from kit::ledger x2
+crates/om-harness-model/src/kit.rs from kit::stored_proposal
+crates/om-harness-model/src/kit.rs from kit::judge
+crates/om-harness-model/src/kit.rs from kit::find
+crates/om-harness-model/src/kit.rs from kit::ready_to_apply
+## om-harness-model::kit::proposal_digest
+crates/om-harness-model/src/kit.rs from kit::ledger
+crates/om-harness-model/src/kit.rs from kit::propose
+## om-harness-model::kit::Ledger
+crates/om-harness-model/src/kit.rs from kit::ledger x2
+crates/om-harness-model/src/kit.rs from kit::finish_pending
+crates/om-harness-model/src/kit.rs from kit::find
+crates/om-harness-model/src/kit.rs from kit::applied
+crates/om-harness-model/src/kit.rs from kit::ready_to_apply
+crates/om-harness-model/src/kit.rs from kit::keep_version
+## om-harness-model::kit::ReviewEntry
+crates/om-harness-model/src/kit.rs from kit::Ledger
+crates/om-harness-model/src/kit.rs from kit::cleared
+crates/om-harness-model/src/kit.rs from kit::ledger x2
+crates/om-harness-model/src/kit.rs from kit::review
+## om-harness-model::kit::TrialEntry
+crates/om-harness-model/src/kit.rs from kit::Ledger
+crates/om-harness-model/src/kit.rs from kit::cleared
+crates/om-harness-model/src/kit.rs from kit::ledger x2
+## om-harness-model::kit::cleared
+crates/om-harness-model/src/kit.rs from kit::ledger
+crates/om-harness-model/src/kit.rs from kit::review
+crates/om-harness-model/src/kit.rs from kit::ready_to_apply
+## om-harness-model::kit::ledger
+crates/om-harness-model/src/kit.rs from kit::open_live
+crates/om-harness-model/src/kit.rs from kit::propose
+crates/om-harness-model/src/kit.rs from kit::review
+crates/om-harness-model/src/kit.rs from kit::apply x2
+crates/om-harness-model/src/kit.rs from kit::apply_killed_midway
+crates/om-harness-model/src/kit.rs from kit::revert x2
+crates/om-harness-model/src/kit.rs from kit::verify
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in x2
+## om-harness-model::kit::open_live
+crates/om-harness-model/src/kit.rs from kit::ready_to_apply
+crates/om-harness-model/src/kit.rs from kit::revert
+crates/om-harness-model/src/kit.rs from kit::verify
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::open
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit::init
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::propose
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::judge
+crates/om-harness-model/src/kit.rs from kit::review
+crates/om-harness-model/src/kit.rs from kit::verify
+## om-harness-model::kit::review
+crates/om-harness-model/src/kit.rs from kit::judge x12
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::apply
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::apply_killed_midway  (none)
+## om-harness-model::kit::revert
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::verify
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::kit::RunKit
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::open x2
+crates/om-harness-model/src/main.rs from Args
+## om-harness-model::kit::<impl RunKit>::open
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::kit::<impl RunKit>::pack_mcp  (none)
+## om-harness-model::kit::<impl RunKit>::lay_out  (none)
+## om-harness-model::kit::<impl RunKit>::tools  (none)
+## om-harness-model::kit::<impl RunKit>::system  (none)
+## om-harness-model::kit::<impl RunKit>::line  (none)
+## om-harness-model::kit::kit_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::kit_pack::MAX_PACKS
+crates/om-harness-model/src/kit.rs from kit::read_tree
+## om-harness-model::kit_pack::MAX_PACK_LIST
+crates/om-harness-model/src/kit_pack.rs from kit_pack::pack_of
+## om-harness-model::kit_pack::RUN_PACKS
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::line
+crates/om-harness-model/src/kit.rs from kit::pack_tool
+crates/om-harness-model/src/kit_pack.rs from kit_pack::lay_out
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/work_run.rs from work_run::<impl Jails>::of
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::copy x2
+## om-harness-model::kit_pack::LOAD_PACK
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::tools
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::showing_calls x2
+## om-harness-model::kit_pack::Pack
+crates/om-harness-model/src/kit.rs from kit::RunKit
+crates/om-harness-model/src/kit_pack.rs from kit_pack::pack_of x2
+crates/om-harness-model/src/kit_pack.rs from kit_pack::packs
+crates/om-harness-model/src/kit_pack.rs from kit_pack::render
+crates/om-harness-model/src/kit_pack.rs from kit_pack::chosen x2
+## om-harness-model::kit_pack::pack_of
+crates/om-harness-model/src/kit.rs from kit::read_tree
+crates/om-harness-model/src/kit_pack.rs from kit_pack::packs
+crates/om-harness-model/src/kit_pack.rs from kit_pack::check_refs
+## om-harness-model::kit_pack::packs
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::tools
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::system
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::line
+crates/om-harness-model/src/kit_pack.rs from kit_pack::lay_out
+crates/om-harness-model/src/kit_pack.rs from kit_pack::chosen
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::showing_calls x2
+## om-harness-model::kit_pack::check_refs
+crates/om-harness-model/src/kit.rs from kit::read_tree
+## om-harness-model::kit_pack::render
+crates/om-harness-model/src/kit_pack.rs from kit_pack::lay_out
+## om-harness-model::kit_pack::lay_out
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::lay_out
+## om-harness-model::kit_pack::chosen
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::open
+## om-harness-model::kit_trial::RECEIPT_HEADER
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+## om-harness-model::kit_trial::ARMS
+crates/om-harness-model/src/kit_trial.rs from kit_trial::paired
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt x5
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in x8
+## om-harness-model::kit_trial::MAX_REPEATS
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit_trial::TrialRequest
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_command
+## om-harness-model::kit_trial::RunLine
+crates/om-harness-model/src/kit_trial.rs from kit_trial::Receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::totals
+crates/om-harness-model/src/kit_trial.rs from kit_trial::paired
+crates/om-harness-model/src/kit_trial.rs from kit_trial::run_line
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit_trial::Measured
+crates/om-harness-model/src/kit_trial.rs from kit_trial::RunLine
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit_trial::Totals
+crates/om-harness-model/src/kit_trial.rs from kit_trial::Receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::totals
+crates/om-harness-model/src/kit_trial.rs from kit_trial::verdict x2
+crates/om-harness-model/src/kit_trial.rs from kit_trial::paired
+crates/om-harness-model/src/kit_trial.rs from kit_trial::totals_line
+## om-harness-model::kit_trial::Receipt
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt x2
+## om-harness-model::kit_trial::ShowingCalls
+crates/om-harness-model/src/kit_trial.rs from kit_trial::<impl ShowingCalls>
+crates/om-harness-model/src/kit_trial.rs from kit_trial::showing_calls x2
+crates/om-harness-model/src/kit_trial.rs from kit_trial::calls_of
+## om-harness-model::kit_trial::<impl ShowingCalls>::tools  (none)
+## om-harness-model::kit_trial::<impl ShowingCalls>::is_empty  (none)
+## om-harness-model::kit_trial::showing_calls
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit_trial::verdict
+crates/om-harness-model/src/kit_trial.rs from kit_trial::paired
+crates/om-harness-model/src/kit_trial.rs from kit_trial::parse_receipt
+## om-harness-model::kit_trial::parse_receipt
+crates/om-harness-model/src/kit.rs from kit::verify
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::kit_trial::trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_command
+## om-harness-model::kit_trial::trial_command
+crates/om-harness-model/src/kit.rs from kit::kit_command
+## om-harness-model::mcp_http::HostedPost
+crates/om-harness-model/examples/mcp_http_probe.rs from om-harness-model#example=mcp_http_probe (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl std::fmt::Debug for HostedPost>
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HostedPost>::new x2
+crates/om-harness-model/src/mcp_http.rs from mcp_http::<impl HttpPost for HostedPost>
+## om-harness-model::mcp_http::<impl HostedPost>::new
+crates/om-harness-model/examples/mcp_http_probe.rs from main
+crates/om-harness-model/src/main.rs from mcp_tools
+## om-harness-model::memory::SHARD_MEMORY_SCHEME
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/memory.rs from memory::shard_memory_identity
+## om-harness-model::memory::ShardMemory
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/memory.rs from memory::<impl std::fmt::Debug for ShardMemory>
+crates/om-harness-model/src/memory.rs from memory::<impl ShardMemory>
+crates/om-harness-model/src/memory.rs from memory::<impl ShardMemory>::open x2
+crates/om-harness-model/src/memory.rs from memory::<impl MemoryPort for ShardMemory>
+## om-harness-model::memory::shard_memory_identity
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/memory.rs from memory::<impl ShardMemory>::open
+## om-harness-model::memory::<impl ShardMemory>::open
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::meter::FILE_MODEL_NAME  (not in the graph)
+## om-harness-model::meter::MAX_NAME  (not in the graph)
+## om-harness-model::meter::write_model_name  (not in the graph)
+## om-harness-model::meter::read_model_name  (not in the graph)
+## om-harness-model::meter::start_energy  (not in the graph)
+## om-harness-model::meter::energy_line  (not in the graph)
+## om-harness-model::past_runs::MAX_PAST_RUNS_BYTES
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::read x2
+## om-harness-model::past_runs::MIN_RUNS
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::measured
+crates/om-harness-model/src/past_runs.rs from past_runs::check x2
+## om-harness-model::past_runs::DEFAULT_CACHED_PRICE_PERMILLE
+crates/om-harness-model/src/past_runs.rs from past_runs::run
+## om-harness-model::past_runs::PastTurn
+crates/om-harness-model/src/past_runs.rs from past_runs::PastRun
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRun>::on_paper
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::decode
+crates/om-harness-model/src/past_runs.rs from past_runs::turns_of x2
+## om-harness-model::past_runs::PastRun
+crates/om-harness-model/src/past_runs.rs from past_runs::PastRuns
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRun>
+crates/om-harness-model/src/past_runs.rs from past_runs::Measured x2
+crates/om-harness-model/src/past_runs.rs from past_runs::passed
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::paper_mean
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::measured
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::decode
+crates/om-harness-model/src/past_runs.rs from past_runs::past_run x2
+crates/om-harness-model/src/past_runs.rs from past_runs::run::Read
+## om-harness-model::past_runs::Rule
+crates/om-harness-model/src/past_runs.rs from past_runs::PastRuns
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::prices
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::encode x4
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::decode x5
+crates/om-harness-model/src/past_runs.rs from past_runs::past_run x7
+crates/om-harness-model/src/past_runs.rs from past_runs::check x2
+crates/om-harness-model/src/past_runs.rs from past_runs::run x2
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>::create
+## om-harness-model::past_runs::PastRuns
+crates/om-harness-model/src/coord_sources.rs from coord_sources
+crates/om-harness-model/src/main.rs from Args
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::decode x2
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::read
+crates/om-harness-model/src/past_runs.rs from past_runs::choose
+crates/om-harness-model/src/past_runs.rs from past_runs::check
+crates/om-harness-model/src/past_runs.rs from past_runs::run
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::ActingRegulator
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>::create
+crates/om-harness-model/src/regulate.rs from regulate::named_by
+crates/om-harness-model/src/regulate.rs from regulate::priced
+## om-harness-model::past_runs::ResetCost
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl ResetCost>
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl ResetCost>::of x2
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRun>::cost
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRun>::on_paper
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::prices
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::paper_mean
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::measured
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::price
+crates/om-harness-model/src/past_runs.rs from past_runs::choose
+crates/om-harness-model/src/past_runs.rs from past_runs::check
+crates/om-harness-model/src/regulate.rs from regulate
+crates/om-harness-model/src/regulate.rs from regulate::ActingRegulator
+crates/om-harness-model/src/regulate.rs from regulate::priced
+## om-harness-model::past_runs::<impl ResetCost>::of
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>::create
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+## om-harness-model::past_runs::<impl PastRuns>::prices  (none)
+## om-harness-model::past_runs::<impl PastRuns>::price  (none)
+## om-harness-model::past_runs::<impl PastRuns>::digest  (none)
+## om-harness-model::past_runs::<impl PastRuns>::encode  (none)
+## om-harness-model::past_runs::<impl PastRuns>::decode
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl EnvelopeFrom>::envelope
+crates/om-harness-model/src/past_runs.rs from past_runs::<impl PastRuns>::read
+crates/om-harness-model/src/past_runs.rs from past_runs::run
+## om-harness-model::past_runs::<impl PastRuns>::read
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/past_runs.rs from past_runs::check
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+## om-harness-model::past_runs::<impl PastRuns>::write_new  (none)
+## om-harness-model::past_runs::past_run
+crates/om-harness-model/src/past_runs.rs from past_runs::run
+## om-harness-model::past_runs::past_runs_command
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::port::HTTP_MODEL_SCHEME
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::identity_base_bytes
+## om-harness-model::port::REQUEST_ID_HEADER
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::port::TICKET_HEADER
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::port::RECORD_HEADER
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::port::served_at_of
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::port::MAX_REPLY_BODY
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::port::WindowSource
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::identity_base_bytes x4
+crates/om-harness-model/src/port.rs from port::stated_identity
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::connect x2
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::window_source
+## om-harness-model::port::HttpConfig
+crates/om-harness-model/src/coord_sources.rs from coord_sources
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from endpoint_config
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig> x2
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig>::new x2
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::connect
+## om-harness-model::port::<impl HttpConfig>::new
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::connect
+crates/om-harness-model/src/main.rs from endpoint_config
+crates/om-harness-model/src/port.rs from port::stated_identity
+## om-harness-model::port::Exchange
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::take_exchanges
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask x2
+## om-harness-model::port::ExchangeOutcome
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in x5
+crates/om-harness-model/src/port.rs from port::Exchange
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask x2
+## om-harness-model::port::HttpModelPort
+crates/om-harness-model/src/coord_sources.rs from coord_sources
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::connect
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort> x2
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::connect x2
+crates/om-harness-model/src/port.rs from port::<impl ModelPort for HttpModelPort>
+## om-harness-model::port::run_lane
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::sent
+## om-harness-model::port::stated_identity
+crates/om-harness-model/src/coord_sources.rs from coord_sources
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::identity
+## om-harness-model::port::NoWindow
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::<impl std::fmt::Display for NoWindow>
+crates/om-harness-model/src/port.rs from port::<impl std::fmt::Display for NoWindow>::fmt x6
+crates/om-harness-model/src/port.rs from port::window_from_models x6
+## om-harness-model::port::window_from_models
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::connect
+## om-harness-model::port::<impl HttpConfig>::checked_base  (none)
+## om-harness-model::port::<impl HttpModelPort>::connect
+crates/om-harness-model/src/coord_sources.rs from coord_sources::<impl AnswererEndpoint>::connect
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::port::<impl HttpModelPort>::window_source  (none)
+## om-harness-model::port::<impl HttpModelPort>::set_lane  (none)
+## om-harness-model::port::<impl HttpModelPort>::lane  (none)
+## om-harness-model::port::<impl HttpModelPort>::set_times  (none)
+## om-harness-model::port::<impl HttpModelPort>::close_times  (none)
+## om-harness-model::port::<impl HttpModelPort>::take_exchanges  (none)
+## om-harness-model::record_lines::note_hidden
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::record_lines::is_hidden
+crates/om-harness-model/src/main.rs from credential_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>::of_template
+## om-harness-model::record_lines::STOOD_OPEN
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::record_lines::Unkept
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Unkept>
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Unkept>::error x3
+crates/om-harness-model/src/record_lines.rs from record_lines::Look
+crates/om-harness-model/src/record_lines.rs from record_lines::look x7
+crates/om-harness-model/src/record_lines.rs from record_lines::way x3
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>::before_the_record x2
+crates/om-harness-model/src/record_lines.rs from record_lines::CommandFolder
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::at_the_end x2
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::leave x2
+## om-harness-model::record_lines::<impl Unkept>::error  (none)
+## om-harness-model::record_lines::Look
+crates/om-harness-model/src/record_lines.rs from record_lines::folder_at_the_end
+crates/om-harness-model/src/record_lines.rs from record_lines::look
+crates/om-harness-model/src/record_lines.rs from record_lines::FolderEnd x2
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>::check
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>::before_the_record
+crates/om-harness-model/src/record_lines.rs from record_lines::CommandFolder
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::at_the_end
+## om-harness-model::record_lines::folder_at_the_end
+crates/om-harness-model/src/record_lines.rs from record_lines::child_folder_at_the_end
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>::check
+## om-harness-model::record_lines::children_s_reach
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::record_lines::OPENED_AGAIN
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>::before_the_record
+## om-harness-model::record_lines::FolderEnd
+crates/om-harness-model/src/main.rs from run_in x2
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl FolderEnd>
+## om-harness-model::record_lines::<impl FolderEnd>::check  (none)
+## om-harness-model::record_lines::<impl FolderEnd>::before_the_record  (none)
+## om-harness-model::record_lines::<impl FolderEnd>::way  (none)
+## om-harness-model::record_lines::<impl FolderEnd>::after_error  (none)
+## om-harness-model::record_lines::OPENED_BEFORE_A_RUN
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run x2
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::before_a_run
+## om-harness-model::record_lines::OPENED_AT_THE_WAY_OUT
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::leave
+## om-harness-model::record_lines::CommandFolder
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::run_folder_of
+crates/om-harness-model/src/arms.rs from arms::spawn
+crates/om-harness-model/src/arms.rs from arms::run_cell
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::child_folder
+crates/om-harness-model/src/dispatch.rs from dispatch::run_children
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::taken x2
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::to_the_end
+## om-harness-model::record_lines::<impl CommandFolder>::taken
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::record_lines::<impl CommandFolder>::out  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::run  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::before_a_run  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::child  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::stopped  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::children  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::at_the_end  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::way  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::recorded  (none)
+## om-harness-model::record_lines::<impl CommandFolder>::to_the_end
+crates/om-harness-model/src/arms.rs from arms::arms
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial
+## om-harness-model::record_lines::MCP_CONFINEMENT
+crates/om-harness-model/src/record_lines.rs from record_lines::mcp_confinement
+## om-harness-model::record_lines::MCP_REMOTE
+crates/om-harness-model/src/main.rs from mcp_lines
+## om-harness-model::record_lines::mcp_confinement
+crates/om-harness-model/src/main.rs from mcp_lines
+## om-harness-model::record_lines::credentials_named
+crates/om-harness-model/src/main.rs from credential_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>::of_template
+## om-harness-model::record_lines::Reach
+crates/om-harness-model/src/main.rs from credential_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::children_s_reach
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>::of_template x2
+## om-harness-model::record_lines::<impl Reach>::of_template
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::record_lines::<impl Reach>::variables  (none)
+## om-harness-model::record_lines::<impl Reach>::line  (none)
+## om-harness-model::regulate::REGULATOR_LOG
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::open
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::restart
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+crates/om-harness-model/src/regulate.rs from regulate::verify_verdicts
+## om-harness-model::regulate::PAST_RUNS
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>::create
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+## om-harness-model::regulate::shadow_policy
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::create
+## om-harness-model::regulate::ShadowRegulator
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::create
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::open x2
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::restart
+crates/om-harness-model/src/regulate.rs from regulate::ActingRegulator
+crates/om-harness-model/src/regulate.rs from regulate::<impl RegulatorPort for ShadowRegulator>
+## om-harness-model::regulate::<impl ShadowRegulator>::create
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/regulate.rs from regulate::<impl ShadowRegulator>::restart
+## om-harness-model::regulate::<impl ShadowRegulator>::restart
+crates/om-harness-model/src/dispatch.rs from dispatch::recover_coord
+## om-harness-model::regulate::ActingRegulator
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>
+crates/om-harness-model/src/regulate.rs from regulate::<impl ActingRegulator>::create x2
+crates/om-harness-model/src/regulate.rs from regulate::<impl RegulatorPort for ActingRegulator>
+## om-harness-model::regulate::<impl ActingRegulator>::create
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::regulate::GovernedCheck
+crates/om-harness-model/src/regulate.rs from regulate::verify_governed
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+crates/om-harness-model/src/regulate.rs from regulate::verify_coord_governed
+crates/om-harness-model/src/regulate.rs from regulate::verify_verdicts x2
+## om-harness-model::regulate::verify_governed
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/regulate.rs from regulate::verify_acting
+## om-harness-model::regulate::verify_acting
+crates/om-harness-model/src/enrol.rs from enrol::replayed
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::regulate::verify_coord_governed
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_coordinator
+## om-harness-model::shell::PROGRAM
+crates/om-harness-model/src/main.rs from plan_for
+crates/om-harness-model/src/shell.rs from shell::has_pipefail
+crates/om-harness-model/src/shell.rs from shell::check
+## om-harness-model::shell::FIXED_ARGS
+crates/om-harness-model/src/main.rs from plan_for
+crates/om-harness-model/src/shell.rs from shell::has_pipefail
+crates/om-harness-model/src/shell.rs from shell::check x2
+## om-harness-model::shell::DESCRIPTION
+crates/om-harness-model/src/main.rs from plan_for x2
+## om-harness-model::shell::JAIL_NOTE
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::shell::INTERNET_NOTE
+crates/om-harness-model/src/shell.rs from shell::<impl JailChoice>::note
+## om-harness-model::shell::OFFLINE_NOTE
+crates/om-harness-model/src/shell.rs from shell::<impl JailChoice>::note
+## om-harness-model::shell::GPU_NOTE
+crates/om-harness-model/src/shell.rs from shell::<impl JailChoice>::note
+## om-harness-model::shell::JailChoice
+crates/om-harness-model/src/main.rs from Args
+crates/om-harness-model/src/main.rs from shell_jail_of x2
+crates/om-harness-model/src/shell.rs from shell::<impl JailChoice>
+crates/om-harness-model/src/shell.rs from shell::proxy_line
+## om-harness-model::shell::<impl JailChoice>::jail  (none)
+## om-harness-model::shell::<impl JailChoice>::note  (none)
+## om-harness-model::shell::<impl JailChoice>::shown  (none)
+## om-harness-model::shell::<impl JailChoice>::recorded  (none)
+## om-harness-model::shell::also
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/shell.rs from shell::<impl JailChoice>::jail
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Jails>::of x2
+crates/om-harness-model/src/work_run.rs from work_run::identity
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::copied
+## om-harness-model::shell::LEAD
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::REACH
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::same_reach x2
+## om-harness-model::shell::LEAD_VAR
+crates/om-harness-model/src/arms.rs from arms::spawn
+crates/om-harness-model/src/dispatch.rs from dispatch::run_children
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::shell::lead_line
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::shell::lead_of
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+crates/om-harness-model/src/main.rs from acp_command
+## om-harness-model::shell::same_lead
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::shell::control_line
+crates/om-harness-model/src/main.rs from grant_lines
+## om-harness-model::shell::work_control_line
+crates/om-harness-model/src/main.rs from grant_lines
+## om-harness-model::shell::PROXIES
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/shell.rs from shell::proxy_line x2
+## om-harness-model::shell::Variables
+crates/om-harness-model/src/shell.rs from shell::passed
+## om-harness-model::shell::passed
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/shell.rs from shell::proxy_line
+## om-harness-model::shell::proxy_line
+crates/om-harness-model/src/main.rs from grant_lines
+## om-harness-model::shell::JAILED_SYSTEM_OPENING
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::shell::PROJECT_SYSTEM_OPENING
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::shell::has_pipefail
+crates/om-harness-model/src/enrol.rs from enrol::pipefail
+## om-harness-model::shell::check
+crates/om-harness-model/src/main.rs from template_refusals
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::slice_command::WORKSPACE_NAME
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::plan_body
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from plan_for
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_of
+## om-harness-model::slice_command::commit_hex
+crates/om-harness-model/src/code_command.rs from code_command
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Scope>::from_body
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_command::exclusion_flag
+crates/om-harness-model/src/code_command.rs from code_command
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Scope>::from_body x2
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_command::canonical_exclusions
+crates/om-harness-model/src/code_command.rs from code_command
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Scope>::new
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from parse_args
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_command::manifest_of
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Scope>::manifest
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::now
+crates/om-harness-model/src/slice_command.rs from slice_command::run_slice
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_command::run_slice
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::slice_command::tree_graph
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command x3
+## om-harness-model::slice_command::check_tree
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_command::submit_tree
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Judge<'_>>::judge
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command
+## om-harness-model::slice_command::TreeSubmission
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in x2
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt x2
+crates/om-harness-model/src/slice_command.rs from slice_command::merge_trees
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command
+## om-harness-model::slice_command::merge_trees
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/dispatch.rs from dispatch::verify_attempt
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command
+## om-harness-model::slice_command::manifest_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::slice_command::slice_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::slice_plan::ReadFile
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan
+## om-harness-model::slice_plan::MAX_LINES_LIMIT
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan
+## om-harness-model::slice_plan::PlanAsk
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_plan::Unit
+crates/om-harness-model/src/slice_plan.rs from slice_plan::<impl Unit>
+crates/om-harness-model/src/slice_plan.rs from slice_plan::Allocation
+crates/om-harness-model/src/slice_plan.rs from slice_plan::cut x3
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan x3
+## om-harness-model::slice_plan::<impl Unit>::text  (none)
+## om-harness-model::slice_plan::Allocation
+crates/om-harness-model/src/slice_plan.rs from slice_plan::<impl Allocation>
+crates/om-harness-model/src/slice_plan.rs from slice_plan::Plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan x2
+## om-harness-model::slice_plan::<impl Allocation>::over  (none)
+## om-harness-model::slice_plan::<impl Allocation>::windows  (none)
+## om-harness-model::slice_plan::Plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::<impl Plan>
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan x2
+## om-harness-model::slice_plan::<impl Plan>::report  (none)
+## om-harness-model::slice_plan::plan
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::slice_plan::plan_command
+crates/om-harness-model/src/slice_command.rs from slice_command::slice_command
+## om-harness-model::step_command::Past
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::open x2
+crates/om-harness-model/src/step_command.rs from step_command::list
+crates/om-harness-model/src/step_command.rs from step_command::open
+crates/om-harness-model/src/step_command.rs from step_command::From
+## om-harness-model::step_command::<impl Past>::open
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+crates/om-harness-model/src/step_command.rs from step_command::result
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::open
+## om-harness-model::step_command::<impl Past>::files  (none)
+## om-harness-model::step_command::<impl Past>::outside  (none)
+## om-harness-model::step_command::step_command
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from main
+## om-harness-model::step_command::From
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::open x2
+## om-harness-model::step_command::<impl From>::open
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::open
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::step_command::<impl From>::bus  (none)
+## om-harness-model::step_command::<impl From>::lay_out  (none)
+## om-harness-model::step_command::<impl From>::same_plan  (none)
+## om-harness-model::step_command::<impl From>::same_reach  (none)
+## om-harness-model::step_command::<impl From>::lines
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::step_command::First
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::lay_out x2
+crates/om-harness-model/src/step_command.rs from step_command::<impl Drop for First>
+## om-harness-model::steps::FILE_STEPS
+crates/om-harness-model/src/main.rs from RUN_FILES
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::create
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::read
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::at
+## om-harness-model::steps::DIR_STEPS
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::create
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::put
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::read
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::get
+## om-harness-model::steps::FOLDERS
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::open
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::lay_out
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::folder
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::keep_as
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::adopt
+## om-harness-model::steps::TRIES
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::folder
+## om-harness-model::steps::SETTLED
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read
+## om-harness-model::steps::MAX_FILE
+crates/om-harness-model/src/steps.rs from steps::too_long
+## om-harness-model::steps::Keeper
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::create x2
+crates/om-harness-model/src/steps.rs from steps::Kept
+## om-harness-model::steps::<impl Keeper>::create
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::steps::<impl Keeper>::keep  (none)
+## om-harness-model::steps::<impl Keeper>::adopt  (none)
+## om-harness-model::steps::<impl Keeper>::close
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::steps::Kept
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+crates/om-harness-model/src/steps.rs from steps::<impl ModelPort for Kept<'_>>
+## om-harness-model::steps::encode
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read
+## om-harness-model::steps::decode
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::adopt
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::put_back
+## om-harness-model::steps::Step
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::files
+crates/om-harness-model/src/steps.rs from steps::Steps
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::read
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::at
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::put_back
+## om-harness-model::steps::Steps
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::Past
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::files
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::adopt
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::read x2
+## om-harness-model::steps::<impl Steps>::read
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::open
+## om-harness-model::steps::<impl Steps>::at  (none)
+## om-harness-model::steps::<impl Steps>::put_back  (none)
+## om-harness-model::stream::Details
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::Seen
+crates/om-harness-model/src/stream.rs from stream::<impl Details>
+crates/om-harness-model/src/stream.rs from stream::<impl Details>::of_usage x2
+crates/om-harness-model/src/stream.rs from stream::<impl Details>::of_reply
+crates/om-harness-model/src/stream.rs from stream::Assembled
+crates/om-harness-model/src/stream.rs from stream::Joined
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::Seen
+crates/om-ple/src/model.rs from model::details
+## om-harness-model::stream::<impl Details>::of_reply
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-ple/src/model.rs from model::details x2
+## om-harness-model::stream::Assembled
+crates/om-harness-model/src/stream.rs from stream::assemble x2
+## om-harness-model::stream::response_id
+crates/om-harness-model/src/campaign.rs from campaign::campaign_receipt
+## om-harness-model::stream::piece_ends
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+## om-harness-model::stream::assemble
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::task_set::TASK_SET_HEADER
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set x2
+## om-harness-model::task_set::MAX_TASK_TEXT
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set
+## om-harness-model::task_set::Source
+crates/om-harness-model/src/arms.rs from arms::check_set
+crates/om-harness-model/src/task_set.rs from task_set::SetTask
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set x2
+crates/om-harness-model/src/task_set.rs from task_set::materialize x3
+## om-harness-model::task_set::SetTask
+crates/om-harness-model/src/task_set.rs from task_set::TaskSet
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set x2
+crates/om-harness-model/src/task_set.rs from task_set::materialize
+## om-harness-model::task_set::TaskSet
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::check_set
+crates/om-harness-model/src/arms.rs from arms::lay_out_set
+crates/om-harness-model/src/arms.rs from arms::ReadTasks
+crates/om-harness-model/src/task_set.rs from task_set::parse_task_set x2
+## om-harness-model::task_set::parse_task_set
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::read_tasks
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+## om-harness-model::task_set::read_pinned
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::check_set x2
+crates/om-harness-model/src/task_set.rs from task_set::materialize
+## om-harness-model::task_set::tree_digest
+crates/om-harness-model/src/task_set.rs from task_set::copy_tree
+crates/om-harness-model/src/task_set.rs from task_set::materialize x2
+## om-harness-model::task_set::copy_tree
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/kit_trial.rs from kit_trial
+crates/om-harness-model/src/kit_trial.rs from kit_trial::trial_in
+crates/om-harness-model/src/task_set.rs from task_set::materialize
+## om-harness-model::task_set::materialize
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::lay_out_set
+## om-harness-model::tree::TREE_SCHEME
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::digest
+## om-harness-model::tree::Node
+crates/om-harness-model/src/steps.rs from steps
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read x2
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::adopt
+crates/om-harness-model/src/steps.rs from steps::encode x5
+crates/om-harness-model/src/steps.rs from steps::decode x5
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::put_back x2
+crates/om-harness-model/src/tree.rs from tree::<impl Node>
+crates/om-harness-model/src/tree.rs from tree::<impl Node>::is_dir x2
+crates/om-harness-model/src/tree.rs from tree::<impl Node>::same x8
+crates/om-harness-model/src/tree.rs from tree::Tree
+crates/om-harness-model/src/tree.rs from tree::take_away x3
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::add x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::digest x5
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::odd x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::with_changes x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write_by x7
+crates/om-harness-model/src/tree.rs from tree::node_of x8
+crates/om-harness-model/src/tree.rs from tree::Did::Took
+crates/om-harness-model/src/tree.rs from tree::Did::Put
+crates/om-harness-model/src/tree.rs from tree::put_back x3
+crates/om-harness-model/src/tree.rs from tree::copy_file x2
+crates/om-harness-model/src/work_recall.rs from work_recall
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Named>::new x2
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::read
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change_step x3
+## om-harness-model::tree::<impl Node>::same  (none)
+## om-harness-model::tree::Tree
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again
+crates/om-harness-model/src/steps.rs from steps
+crates/om-harness-model/src/steps.rs from steps::Seen
+crates/om-harness-model/src/steps.rs from steps::encode
+crates/om-harness-model/src/steps.rs from steps::decode
+crates/om-harness-model/src/task_set.rs from task_set
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::read
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::differs
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::with_changes x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::turn_into
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/work_recall.rs from work_recall
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Named>::new
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::Lane
+crates/om-harness-model/src/work_run.rs from work_run::Part
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look_plan
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::start
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::same x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::read
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::drive
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::step
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::copy
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::own
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::clean
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::after
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::check
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::run_check
+## om-harness-model::tree::Fault
+crates/om-harness-model/src/steps.rs from steps
+crates/om-harness-model/src/steps.rs from steps::too_long x3
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::folder x3
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read x4
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::put_back
+crates/om-harness-model/src/tree.rs from tree::<impl fmt::Display for Fault>
+crates/om-harness-model/src/tree.rs from tree::<impl fmt::Display for Fault>::fmt x3
+crates/om-harness-model/src/tree.rs from tree::<impl From<Fault> for String>
+crates/om-harness-model/src/tree.rs from tree::<impl From<Fault> for String>::from
+crates/om-harness-model/src/tree.rs from tree::fault x3
+crates/om-harness-model/src/tree.rs from tree::open x2
+crates/om-harness-model/src/tree.rs from tree::<impl Place>::of x2
+crates/om-harness-model/src/tree.rs from tree::contents
+crates/om-harness-model/src/tree.rs from tree::put
+crates/om-harness-model/src/tree.rs from tree::take_away
+crates/om-harness-model/src/tree.rs from tree::make_dir
+crates/om-harness-model/src/tree.rs from tree::size
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::read
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::add
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::changed_at
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::turn_into x9
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::copy
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write_by x3
+crates/om-harness-model/src/tree.rs from tree::node_of
+crates/om-harness-model/src/tree.rs from tree::put_back
+crates/om-harness-model/src/tree.rs from tree::shift x2
+crates/om-harness-model/src/tree.rs from tree::on_one_mount x2
+crates/om-harness-model/src/tree.rs from tree::copy_file x3
+crates/om-harness-model/src/tree.rs from tree::set_mode
+crates/om-harness-model/src/tree.rs from tree::set_mtime
+crates/om-harness-model/src/tree.rs from tree::remove
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::write x2
+crates/om-harness-model/src/work_run.rs from work_run::create x2
+crates/om-harness-model/src/work_run.rs from work_run::underneath x3
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look_plan
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::start
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change x4
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::same x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::read
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::drive x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::step x3
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::copy x3
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::own
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::clean
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::after
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change_step x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::check x3
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::ran_before x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::run_check x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::copied
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::script x3
+crates/om-harness-model/src/work_run.rs from work_run::outputs x2
+crates/om-harness-model/src/work_run.rs from work_run::entries x3
+## om-harness-model::tree::at
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::add x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::changed_at
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in x3
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::copy x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write_by x2
+crates/om-harness-model/src/tree.rs from tree::put_back x5
+crates/om-harness-model/src/tree.rs from tree::on_one_mount x2
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::start
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit x2
+crates/om-harness-model/src/work_run.rs from work_run::entries
+## om-harness-model::tree::contents
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read
+crates/om-harness-model/src/tree.rs from tree::node_of
+crates/om-harness-model/src/tree.rs from tree::copy_file
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit
+## om-harness-model::tree::put
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::digest x4
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write
+crates/om-harness-model/src/tree.rs from tree::copy_file
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit x2
+## om-harness-model::tree::MAX_NAME
+crates/om-harness-model/src/tree.rs from tree::beside
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit x2
+## om-harness-model::tree::take_away
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/tree.rs from tree::put_back
+## om-harness-model::tree::make_dir
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::write_by
+crates/om-harness-model/src/tree.rs from tree::put_back
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::edit
+## om-harness-model::tree::size
+crates/om-harness-model/src/main.rs from work_tools
+crates/om-harness-model/src/tree.rs from tree::size
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::start x2
+## om-harness-model::tree::<impl Tree>::read
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::lay
+crates/om-harness-model/src/steps.rs from steps::<impl Steps>::put_back x2
+crates/om-harness-model/src/task_set.rs from task_set::tree_digest
+crates/om-harness-model/src/task_set.rs from task_set::copy_tree
+## om-harness-model::tree::<impl Tree>::add  (none)
+## om-harness-model::tree::<impl Tree>::digest  (none)
+## om-harness-model::tree::<impl Tree>::odd  (none)
+## om-harness-model::tree::<impl Tree>::changed_at  (none)
+## om-harness-model::tree::<impl Tree>::differs  (none)
+## om-harness-model::tree::<impl Tree>::with_changes  (none)
+## om-harness-model::tree::<impl Tree>::turn_into  (none)
+## om-harness-model::tree::<impl Tree>::copy  (none)
+## om-harness-model::tree::<impl Tree>::write  (none)
+## om-harness-model::tree::on_one_mount
+crates/om-harness-model/src/work_run.rs from work_run::<impl WorkRunner>::open
+## om-harness-model::tree::copy_file
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::copy
+## om-harness-model::tree::remove
+crates/om-harness-model/src/step_command.rs from step_command::<impl Drop for First>::drop
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::turn_into
+crates/om-harness-model/src/tree.rs from tree::put_back
+crates/om-harness-model/src/work_run.rs from work_run::discard
+## om-harness-model::tree::one_line
+crates/om-harness-model/src/step_command.rs from step_command::open
+crates/om-harness-model/src/steps.rs from steps::too_long
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::read
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::keep_as
+crates/om-harness-model/src/steps.rs from steps::encode
+crates/om-harness-model/src/steps.rs from steps::decode
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::odd
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::with_changes x2
+crates/om-harness-model/src/tree.rs from tree::<impl Tree>::put_in
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change_step x2
+crates/om-harness-model/src/work_run.rs from work_run::paths
+## om-harness-model::turns_file::TURNS_HEADER
+crates/om-harness-model/src/turns_file.rs from turns_file::parse_turns x2
+crates/om-harness-model/src/turns_file.rs from turns_file::write_turns
+## om-harness-model::turns_file::parse_turns
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from run_in
+## om-harness-model::turns_file::write_turns  (none)
+## om-harness-model::wire::DUPLICATE_MEMBER
+crates/om-harness-model/src/wire.rs from wire::read_arguments
+## om-harness-model::wire::milli
+crates/om-harness-model/src/wire.rs from wire::render_request x2
+## om-harness-model::wire::render_argument
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::call
+## om-harness-model::wire::render_tools
+crates/om-harness-model/src/wire.rs from wire::render_request
+crates/om-ple/src/model.rs from model::<impl StreamPort>::render
+crates/om-ple/src/tools.rs from tools::<impl PleTools>::new
+## om-harness-model::wire::Asked
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from Args
+crates/om-harness-model/src/main.rs from parse_args x2
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::HttpConfig
+crates/om-harness-model/src/port.rs from port::<impl HttpConfig>::new
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::identity_base_bytes x2
+crates/om-harness-model/src/port.rs from port::stated_identity
+crates/om-harness-model/src/port.rs from port::<impl Seen>::call x4
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::sent x2
+crates/om-harness-model/src/wire.rs from wire::render_request x4
+## om-harness-model::wire::render_request
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-harness-model/src/step_command.rs from step_command
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::sent
+## om-harness-model::wire::offers_typed
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+## om-harness-model::wire::parse_arguments_typed
+crates/om-harness-model/src/call_command.rs from call_command
+crates/om-harness-model/src/call_command.rs from call_command::typecheck
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::tool_of
+crates/om-ple/src/model.rs from model::<impl StreamPort>::fitted
+## om-harness-model::wire::parse_arguments  (none)
+## om-harness-model::wire::Reading
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-harness-model/src/stream.rs from stream::tests
+crates/om-harness-model/src/wire.rs from wire::parse_reply
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+crates/om-ple/src/stream.rs from stream::tests
+## om-harness-model::wire::parse_reply
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-harness-model/src/stream.rs from stream::tests
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+crates/om-ple/src/stream.rs from stream::tests
+## om-harness-model::wire::status_failure
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::ask
+crates/om-harness-model/src/stream.rs from stream::<impl Joined>::add
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask
+## om-harness-model::work_core::StepId
+crates/om-harness-model/src/work_core.rs from work_core::Fate::Stopped
+crates/om-harness-model/src/work_core.rs from work_core::WorkCore
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::start
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::ready x5
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::undecided
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::done x5
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::outcome x2
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::Dids
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::drive x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::lane x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::place x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::name x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::step x9
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::file x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::clean x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::check
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::ran_before
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::run_check
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::alone x5
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::report x9
+## om-harness-model::work_core::End
+crates/om-harness-model/src/work_core.rs from work_core::Fate::Stopped
+crates/om-harness-model/src/work_core.rs from work_core::Seq
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::undecided x3
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::done x6
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::Did
+crates/om-harness-model/src/work_run.rs from work_run::<impl Did>::passed
+crates/om-harness-model/src/work_run.rs from work_run::<impl Did>::not
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::step x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look x3
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change_step x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::ran_before
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::judge x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::script x6
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::report
+crates/om-harness-model/src/work_run.rs from work_run::word x6
+## om-harness-model::work_core::Fate
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::undecided x3
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::outcome x6
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::look_plan
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::change
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::drive
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::report x11
+## om-harness-model::work_core::WorkCore
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::new x2
+crates/om-harness-model/src/work_run.rs from work_run
+## om-harness-model::work_core::last_checks
+crates/om-harness-model/src/work_core.rs from work_core::check_lists
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::place
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::step
+## om-harness-model::work_core::check_lists
+crates/om-harness-model/src/work_core.rs from work_core::<impl WorkCore>::new
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl ToolTransport for WorkRunner>::call
+## om-harness-model::work_core::<impl WorkCore>::new
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::drive
+## om-harness-model::work_core::<impl WorkCore>::start  (none)
+## om-harness-model::work_core::<impl WorkCore>::done  (none)
+## om-harness-model::work_core::<impl WorkCore>::outcome  (none)
+## om-harness-model::work_recall::Named
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Named>
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Named>::new x2
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Named>::then x2
+crates/om-harness-model/src/work_recall.rs from work_recall::Results
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Results>::get
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Results>::put
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::Checks
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::ran_before
+## om-harness-model::work_recall::<impl Named>::new
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::check
+## om-harness-model::work_recall::<impl Named>::then  (none)
+## om-harness-model::work_recall::Ran
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Ran>
+crates/om-harness-model/src/work_recall.rs from work_recall::Results
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Results>::get
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Results>::put
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::run_check
+## om-harness-model::work_recall::<impl Ran>::output  (none)
+## om-harness-model::work_recall::Results
+crates/om-harness-model/src/work_recall.rs from work_recall::<impl Results>
+crates/om-harness-model/src/work_run.rs from work_run
+crates/om-harness-model/src/work_run.rs from work_run::WorkRunner
+crates/om-harness-model/src/work_run.rs from work_run::Call
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::results
+## om-harness-model::work_recall::<impl Results>::get  (none)
+## om-harness-model::work_recall::<impl Results>::put  (none)
+## om-harness-model::work_recall::<impl Results>::forget  (none)
+## om-harness-model::work_recall::checks_of
+crates/om-harness-model/src/arms.rs from arms
+crates/om-harness-model/src/arms.rs from arms::arms_in
+crates/om-harness-model/src/main.rs from work_lines
+## om-harness-model::work_recall::NOT_RUN
+crates/om-harness-model/src/work_recall.rs from work_recall::checks_of
+crates/om-harness-model/src/work_run.rs from work_run
+## om-harness-model::work_run::RUNNER_SCHEME
+crates/om-harness-model/src/work_run.rs from work_run::identity
+## om-harness-model::work_run::MAX_COPY
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from work_tools
+crates/om-harness-model/src/work_run.rs from work_run::identity
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::start
+## om-harness-model::work_run::MAX_OUTPUT
+crates/om-harness-model/src/work_run.rs from work_run::identity
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::script
+crates/om-harness-model/src/work_tool.rs from work_tool::offer
+## om-harness-model::work_run::MAX_REPORT
+crates/om-harness-model/src/work_run.rs from work_run::identity
+crates/om-harness-model/src/work_run.rs from work_run::<impl Call<'_>>::report
+## om-harness-model::work_run::WorkConfig
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from work_tools
+crates/om-harness-model/src/work_run.rs from work_run::<impl Jails>::of
+crates/om-harness-model/src/work_run.rs from work_run::WorkRunner
+crates/om-harness-model/src/work_run.rs from work_run::<impl WorkRunner>::open
+crates/om-harness-model/src/work_run.rs from work_run::identity
+crates/om-harness-model/src/work_run.rs from work_run::Call
+crates/om-harness-model/src/work_tool.rs from work_tool
+crates/om-harness-model/src/work_tool.rs from work_tool::offer
+## om-harness-model::work_run::WorkRunner
+crates/om-harness-model/src/work_run.rs from work_run::<impl WorkRunner>
+crates/om-harness-model/src/work_run.rs from work_run::<impl WorkRunner>::open x2
+crates/om-harness-model/src/work_run.rs from work_run::<impl ToolTransport for WorkRunner>
+crates/om-harness-model/src/work_tool.rs from work_tool
+crates/om-harness-model/src/work_tool.rs from work_tool::Offered
+## om-harness-model::work_run::<impl WorkRunner>::open
+crates/om-harness-model/src/work_tool.rs from work_tool::offer
+## om-harness-model::work_tool::WORK
+crates/om-harness-model/src/work_tool.rs from work_tool::<impl WorkTool>::work x2
+## om-harness-model::work_tool::DEFAULT_WORK_SECONDS
+crates/om-harness-model/src/main.rs from parse_args
+## om-harness-model::work_tool::SYSTEM_OPENING
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::work_tool::RULES
+crates/om-harness-model/src/kit.rs from kit
+## om-harness-model::work_tool::types
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::changing_it
+crates/om-harness-model/src/work_tool.rs from work_tool::system
+## om-harness-model::work_tool::system
+crates/om-harness-model/src/main.rs from plan_for
+## om-harness-model::work_tool::WorkTool
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::offered
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::tools
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/work_tool.rs from work_tool::<impl WorkTool>
+crates/om-harness-model/src/work_tool.rs from work_tool::<impl WorkTool>::work x2
+crates/om-harness-model/src/work_tool.rs from work_tool::<impl WorkTool>::of_kit x2
+crates/om-harness-model/src/work_tool.rs from work_tool::offer x2
+## om-harness-model::work_tool::<impl WorkTool>::work
+crates/om-harness-model/src/main.rs from work_tools
+## om-harness-model::work_tool::<impl WorkTool>::of_kit
+crates/om-harness-model/src/kit.rs from kit::offered
+crates/om-harness-model/src/kit.rs from kit::<impl RunKit>::tools x2
+## om-harness-model::work_tool::<impl WorkTool>::decl
+crates/om-harness-model/src/work_tool.rs from work_tool::offer
+## om-harness-model::work_tool::class
+crates/om-harness-model/src/kit.rs from kit
+crates/om-harness-model/src/kit.rs from kit::offered
+crates/om-harness-model/src/work_tool.rs from work_tool::<impl WorkTool>::decl
+## om-harness-model::work_tool::Offered
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/main.rs from work_tools
+crates/om-harness-model/src/work_tool.rs from work_tool::offer x2
+## om-harness-model::work_tool::offer
+crates/om-harness-model/src/main.rs from work_tools
+## om-harness-model::workspace::DirWorkspace
+crates/om-harness-model/src/code_command.rs from code_command
+crates/om-harness-model/src/code_command.rs from code_command::linked_code
+crates/om-harness-model/src/code_command.rs from code_command::linked_workspace
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::write_merged
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/lib.rs from om-harness-model (crate root)
+crates/om-harness-model/src/main.rs from om-harness-model#bin=om-loop (crate root)
+crates/om-harness-model/src/slice_command.rs from slice_command
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_of
+crates/om-harness-model/src/slice_command.rs from slice_command::run_slice
+crates/om-harness-model/src/slice_command.rs from slice_command::merged_tree_code
+crates/om-harness-model/src/slice_plan.rs from slice_plan
+crates/om-harness-model/src/workspace.rs from workspace::<impl DirWorkspace>
+crates/om-harness-model/src/workspace.rs from workspace::<impl DirWorkspace>::open x2
+crates/om-harness-model/src/workspace.rs from workspace::<impl WorkspacePort for DirWorkspace>
+## om-harness-model::workspace::<impl DirWorkspace>::open
+crates/om-harness-model/src/code_command.rs from code_command::code_command
+crates/om-harness-model/src/dispatch.rs from dispatch::<impl Scope>::manifest
+crates/om-harness-model/src/dispatch.rs from dispatch::copy_tree
+crates/om-harness-model/src/dispatch.rs from dispatch::write_merged
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::now
+crates/om-harness-model/src/main.rs from run_in x2
+crates/om-harness-model/src/slice_command.rs from slice_command::tree_code
+crates/om-harness-model/src/slice_command.rs from slice_command::merge_trees x2
+crates/om-harness-model/src/slice_command.rs from slice_command::manifest_command
+crates/om-harness-model/src/slice_plan.rs from slice_plan::plan_command
+## om-harness-model::workspace::<impl DirWorkspace>::root  (none)
+## om-harness-model::dispatch::again::<impl Again>::open
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_command
+## om-harness-model::dispatch::again::<impl Again>::digest
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+## om-harness-model::dispatch::again::<impl Again>::summary  (none)
+## om-harness-model::dispatch::again::<impl Again>::outside  (none)
+## om-harness-model::dispatch::again::<impl Again>::lay  (none)
+## om-harness-model::dispatch::again::<impl Again>::coordinator  (none)
+## om-harness-model::dispatch::plan::PLAN_HEADER
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::is_coordinated
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::compose
+## om-harness-model::dispatch::plan::CALLER_LINE
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::template_for
+## om-harness-model::dispatch::plan::CoordinatedPlan
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse x2
+## om-harness-model::dispatch::plan::is_coordinated
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/main.rs from template_result
+## om-harness-model::dispatch::plan::<impl CoordinatedPlan>::parse
+crates/om-harness-model/src/dispatch/plan.rs from dispatch::plan::compose
+crates/om-harness-model/src/main.rs from template_result
+## om-harness-model::dispatch::plan::<impl CoordinatedPlan>::run  (none)
+## om-harness-model::dispatch::plan::compose
+crates/om-harness-model/src/main.rs from template_result

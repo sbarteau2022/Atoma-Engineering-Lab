@@ -83,7 +83,8 @@ impl Ran {
             return Ok(Vec::new());
         };
         let path = plans.join(file);
-        let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = crate::tree::read_record(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         match sha256(&bytes) == self.output {
             true => Ok(bytes),
             false => Err(format!("{} is not the output it was", path.display())),
@@ -115,7 +116,8 @@ pub fn checks_of(out: &Path) -> (usize, usize) {
     let (mut ran, mut again) = (0, 0);
     let calls = fs::read_dir(out.join("plan")).into_iter().flatten();
     for call in calls.flatten() {
-        let events = fs::read_to_string(call.path().join("events.txt")).unwrap_or_default();
+        let events =
+            crate::tree::read_record_text(&call.path().join("events.txt")).unwrap_or_default();
         for line in events.lines().filter(|l| !l.starts_with("start ")) {
             let check = line.split(NOT_RUN).next().unwrap_or(line);
             match (check.contains("] check"), check.len() < line.len()) {

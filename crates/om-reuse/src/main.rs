@@ -12,7 +12,7 @@
 //!   (`mem4_sched`).
 //! - `om-reuse pieces --corpus FILE --tokens N --ms L:MS,...`: where a prompt's
 //!   pieces should end (`pieces`).
-//! - `om-reuse mem2 LOAD [--arms [--diag]]`: PR-MEM-2 stage A, the budget rule
+//! - `om-reuse mem2 LOAD [--budget] [--arms [--diag]]`: PR-MEM-2 stage A, the budget rule
 //!   and the lookup arms T, MRU and BM25 (`mem2`).
 //! - `om-reuse mem2x LOAD [--arms]`: PR-MEM-2B, lookup across sessions on the
 //!   joined session graph (`mem2x`).
@@ -20,6 +20,8 @@
 //!   lookup across sessions by node address (`mem2c`).
 //! - `om-reuse mem2d LOAD --code-commit HEX ...`: PR-MEM-2D, the dimension
 //!   sweep and the bounded search (`mem2d`).
+//! - `om-reuse mem2p LOAD [--recorded FILE]`: packet PATH-1, lookup across
+//!   sessions by path word (`mem2p`).
 //! - `om-reuse well-probe COMMIT PATHS`: compare well indexing with exhaustive lookup.
 //! - `om-reuse helix0 LOAD --code-commit HEX ...`: PR-MEM-2E stage A, what a
 //!   phase key could add; it takes no decision (`helix0`).
@@ -34,6 +36,7 @@
 //!
 //! Every refusal names its cause and exits 2.
 
+mod args;
 mod corpus;
 mod helix0;
 mod mem2;
@@ -43,15 +46,16 @@ mod mem2p;
 mod mem2x;
 mod mem4;
 mod mem4_sched;
-pub use om_tile as memory_tile;
 mod pieces;
 mod reads;
+mod report;
 mod s0;
 mod sig2;
 mod sim;
 mod stats;
 mod well_probe;
 
+pub(crate) use args::{number, opt};
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 
@@ -67,7 +71,7 @@ const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out F
        om-reuse mem4 --corpus FILE
        om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--to-stride N] [--disk] [--replies] [--no-think] [--decoded] [--piece N] [--valued] [--shared]
        om-reuse pieces --corpus FILE --tokens N --ms L:MS,...
-       om-reuse mem2 LOAD [--arms [--diag]]
+       om-reuse mem2 LOAD [--budget] [--arms [--diag]]
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
        om-reuse well-probe COMMIT PATHS
@@ -91,6 +95,11 @@ fn main() {
         usage("no subcommand")
     };
     let rest = &args[1..];
+    if let Some(spec) = args::of(cmd) {
+        if let Err(why) = args::words(&spec, rest) {
+            usage(&format!("{cmd}: {why}"));
+        }
+    }
     let r = match cmd.as_str() {
         "corpus" => cmd_corpus(rest),
         "mem1" => sim::cmd_mem1(rest),
@@ -114,51 +123,36 @@ fn main() {
     }
 }
 
-pub(crate) fn opt<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
-    args.iter()
-        .position(|a| a == key)
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-}
-
 fn cmd_corpus(args: &[String]) -> Result<(), OmError> {
     let tok = opt(args, "--tokenizer").unwrap_or_else(|| usage("--tokenizer"));
     let split = opt(args, "--split").unwrap_or_else(|| usage("--split"));
     let out = opt(args, "--out").unwrap_or_else(|| usage("--out"));
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i].starts_with("--") {
-            i += 2;
-        } else {
-            dirs.push(PathBuf::from(&args[i]));
-            i += 1;
-        }
-    }
-    let splits = std::fs::read_to_string(split)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
-    let edge = corpus::Edge::load(Path::new(tok))?;
-    let mut sessions = Vec::new();
-    for d in &dirs {
+    let splits = corpus::read_text(split)?;
+    // Every folder's split is asked for before the tokenizer is loaded.
+    let words = args::of("corpus").and_then(|spec| args::words(&spec, args).ok());
+    let mut named = Vec::new();
+    for d in words.unwrap_or_default().into_iter().map(PathBuf::from) {
         let name = d
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| OmError::Refused(format!("om-reuse: bad dir {}", d.display())))?;
+            .ok_or_else(|| OmError::Refused(format!("om-reuse: bad dir {}", d.display())))?
+            .to_string();
         let sp = splits
             .lines()
             .filter(|l| !l.starts_with('#'))
             .find_map(|l| {
                 let w: Vec<&str> = l.split(' ').collect();
-                (w.first() == Some(&name)).then(|| w.get(1).copied())
+                (w.first() == Some(&name.as_str())).then(|| w.get(1).copied())
             })
             .flatten()
             .ok_or_else(|| OmError::Refused(format!("om-reuse: {name} is not in {split}")))?;
-        let sp = if sp == "dev" {
-            corpus::Split::Dev
-        } else {
-            corpus::Split::Held
-        };
-        let s = corpus::convert_session(&edge, d, name, sp)?;
+        let sp = corpus::Split::parse(sp)?;
+        named.push((d, name, sp));
+    }
+    let edge = corpus::Edge::load(Path::new(tok))?;
+    let mut sessions = Vec::new();
+    for (d, name, sp) in &named {
+        let s = corpus::convert_session(&edge, d, name, *sp)?;
         eprintln!(
             "{name} {} requests={} last_prompt={}",
             sp.name(),

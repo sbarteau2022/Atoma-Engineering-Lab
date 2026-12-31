@@ -129,6 +129,26 @@ fn a_measured_price_holds_what_real_resets_cost() {
     half.runs[1].accepted = false;
     assert_eq!(half.prices(&options, reset).unwrap()[0], 6420);
 
+    // A trigger with more resets than were measured: what a reset really
+    // cost beyond the paper is carried to it in full while it is a cost, and
+    // only up to the resets measured while it is a saving.
+    let costly = ResetCost {
+        report: 3000,
+        ..reset
+    };
+    let more = [20000, 6000, 500].map(|tokens| LoopOption {
+        value: (tokens / 10) as u16,
+        tokens,
+    });
+    let long: Vec<_> = (0..12).map(|i| turn(100 + 1000 * i, 0, 0)).collect();
+    let long = past(4, &long);
+    let dear = [100, 2000, 3000, 700, 9000, 9000, 9000].map(|p| turn(p, 0, 0));
+    let saving = [100, 2000, 3000, 700, 800].map(|p| turn(p, 0, 0));
+    let dear = measured(long.clone(), 6000, &dear).prices(&more, costly);
+    let saved = measured(long, 6000, &saving).prices(&more, costly);
+    assert_eq!(dear.unwrap(), [16710, 13990, 18310]);
+    assert_eq!(saved.unwrap(), [16710, 3990, 8310]);
+
     // Resets that came out cheaper than the paper says lower the price.
     let cheap = measured(kept.clone(), 1000, &[turn(100, 0, 0), turn(1000, 0, 0)]);
     assert_eq!(cheap.prices(&options, reset).unwrap(), [3210, 3210, 1010]);
@@ -494,7 +514,15 @@ fn the_governor_acts_and_its_choice_is_proven_from_the_run_folder() {
     assert!(om_harness_model::enrol::enrol(&out, accept).is_err());
     fs::write(&kept, good).unwrap();
     verify_acting(&out, &plan, &kinds).unwrap();
-    assert!(past_run(&out, accept, Rule::Measured).unwrap().is_some());
+    // The run is read with the trigger the governor chose, not the plan's.
+    let run = past_run(&out, accept, Rule::Measured).unwrap().unwrap();
+    let window = log.entries().iter().find_map(|e| match e.body().kind {
+        EntryKind::Open { window, .. } => Some(window),
+        _ => None,
+    });
+    let options = trigger_options(&plan, window.unwrap());
+    let ran = options.iter().find(|o| o.value == chosen);
+    assert_eq!(run.trigger, ran.map(|o| o.tokens));
 
     // A chain that says the plan's trigger ran, or that the plan's was
     // another, under the same receipt.
@@ -562,6 +590,7 @@ fn a_choice_minted_under_another_policy_or_mode_is_refused() {
     let t: Vec<_> = (0..20).map(|i| turn(100 + 120 * i, 20, 0)).collect();
     let four: Vec<_> = t.iter().flat_map(|t| [*t; 4]).collect();
     let keeps = measured(past(4, &t), 3000, &four);
+    let mut earlier: Option<Decision> = None;
     for (name, runs, honest_moves) in [("moves", growing(4), true), ("keeps", keeps, false)] {
         let peer = Peer::start(&["finish-call"]);
         let out = dir.path().join(name);
@@ -592,6 +621,14 @@ fn a_choice_minted_under_another_policy_or_mode_is_refused() {
         let same: Vec<_> = same.iter().collect();
         let check = verify_acting(&out, &plan, &same).unwrap();
         assert_eq!(check.moved, usize::from(honest_moves));
+
+        // The other run's decision, under the acting policy, is not the one
+        // these past runs give.
+        if let Some(other) = earlier.replace(honest) {
+            let forged = minted(&out, &log, acting, &other);
+            let e = refusal(&out, &plan, &forged);
+            assert!(e.contains("not the one its past runs give"), "{name}: {e}");
+        }
 
         // All weights zero: every option costs nothing, so the first wins.
         let zero = Policy::new(
@@ -709,6 +746,9 @@ fn a_past_runs_file_is_written_new_and_never_through_a_link() {
     assert!(runs.write_new(&link).is_err());
     assert!(!there.exists());
     runs.write_new(&there).unwrap();
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&there).unwrap().permissions());
+    assert_eq!(mode & 0o077, 0, "for this account alone");
     assert!(runs.write_new(&there).is_err());
     assert_eq!(PastRuns::read(&there).unwrap(), runs);
     // Past the most that is read.
@@ -848,4 +888,47 @@ fn a_file_named_in_full_and_then_by_its_path_is_used_again() {
     assert_eq!(again(silent, &shorter_first), [0, 0, 0, 0]);
     assert_eq!(again("Mend /home/u/proj.", &beside), [0, 500, 500, 0]);
     assert_eq!(again("Mend /old.", &beside), [0, 0, 0, 0]);
+}
+
+/// `past-runs --check` says what it replayed: the report and the pinned files
+/// a reset costs are their shares of the window, and it never says nothing.
+#[test]
+fn a_check_says_what_each_reset_was_charged() {
+    let dir = TempDir::new("check-lines");
+    let file = dir.path().join("past");
+    let kept = past(4, &[turn(100, 0, 0), turn(2000, 0, 0), turn(3000, 0, 0)]);
+    fs::write(&file, kept.encode()).unwrap();
+    let done = om_loop_args(&[
+        "past-runs",
+        "--check",
+        file.to_str().unwrap(),
+        "--window",
+        "10000",
+        "--trigger-permille",
+        "500",
+        "--budget-permille",
+        "100",
+        "--file-budget-permille",
+        "50",
+        "--max-output-tokens",
+        "1000",
+    ]);
+    assert_eq!(done.status.code(), Some(0), "{done:?}");
+    let said = String::from_utf8(done.stdout).unwrap();
+    let last = said.lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("check: cached_price_permille=100 report=1000 files=500 runs="),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_governed_run_leaves_the_regulator_s_log() {
+    let dir = TempDir::new("governed-log");
+    let peer = Peer::start(&["finish-call"]);
+    let out = dir.path().join("run");
+    let o = om_loop_unlimited(&peer, &out, &task_file(&dir), &["--governed"]);
+    assert!(o.status.success(), "{o:?}");
+    let log = om_harness_model::regulate::REGULATOR_LOG;
+    assert!(out.join(log).is_file());
 }

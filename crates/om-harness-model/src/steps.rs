@@ -482,7 +482,7 @@ impl Steps {
     /// and hold link by link. `None` when the run kept no steps.
     pub fn read(dir: &Path, plan: Digest32) -> Result<Option<Steps>, String> {
         let path = dir.join(FILE_STEPS);
-        let text = match fs::read_to_string(&path) {
+        let text = match crate::tree::read_record_text(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),

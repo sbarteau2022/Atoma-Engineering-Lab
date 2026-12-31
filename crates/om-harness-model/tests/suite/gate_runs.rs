@@ -8,14 +8,14 @@
 //! Provenance: written in this repository 2026-12-22, packet COORD-4. Every
 //! file below is written by the test.
 
+pub(super) use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, files_under, s, says_the_loss_once, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO,
     B_SCRIPT,
 };
-use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
-use om_harness_model::dispatch::digest_from_hex;
 use om_harness_model::task_set::tree_digest;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
@@ -39,10 +39,6 @@ pub(super) fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
 pub(super) fn attempt(id: &str, answers: u32) -> String {
     call(
         id,
@@ -60,17 +56,6 @@ pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", serde_json::json!({ "script": script }))
 }
 
-fn hex(text: &str) -> Digest32 {
-    digest_from_hex(text.trim()).unwrap_or_else(|| panic!("not a digest: {text:?}"))
-}
-
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    (plan, log)
-}
-
 fn attempts(log: &LoopLog) -> Vec<GateResult> {
     log.entries()
         .iter()
@@ -79,17 +64,6 @@ fn attempts(log: &LoopLog) -> Vec<GateResult> {
             _ => None,
         })
         .collect()
-}
-
-pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
 }
 
 /// One run with the test command as its gate: the first attempt fails at
@@ -478,12 +452,11 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         "{run_txt}"
     );
     // HARDEN-1 finding H-7: every child runs in the jail, with the internet.
-    assert!(
-        run_txt.contains(
-            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it) closes="
-        ),
-        "{run_txt}"
+    let confined = format!(
+        "shell-confinement: plan-arguments=unconfined {} closes=",
+        jail_words("network=internet (--offline-shell closes it)")
     );
+    assert!(run_txt.contains(&confined), "{run_txt}");
     assert_eq!(
         std::fs::read(out.join("gates/t2.txt")).unwrap(),
         gate_b.as_bytes()
@@ -582,15 +555,6 @@ fn template_v2(path: &Path, endpoint: &str, wall: u64, more: &[&str]) {
     std::fs::write(path, t).unwrap();
 }
 
-fn mode_of(dir: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
-}
-
-fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
-    text.lines().filter(|l| l.starts_with(prefix)).collect()
-}
-
 /// Second review, findings HV2-4, HV2-5 and HV2-8, on a real arms run of
 /// one cell. The first task's command opens the arms folder by its path
 /// and the run then passes its gate; the second task's command opens its
@@ -640,7 +604,9 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
     let set = d.join("set.txt");
     std::fs::write(&set, task_set_text(d, &gate_a, &gate_b)).unwrap();
     let tpl = d.join("template.txt");
-    template_v2(&tpl, &peer.base(), 4, &["--api-key-env", "OM_T_KEY"]);
+    let mut more = vec!["--api-key-env", "OM_T_KEY"];
+    more.extend(may_chmod(&out));
+    template_v2(&tpl, &peer.base(), 4, &more);
     let policy = d.join("coord.txt");
     std::fs::write(&policy, POLICY).unwrap();
     let o = Command::new(recorder_path())
@@ -659,6 +625,12 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
         text.contains("\nrun C0-off t2 exit=none no_record: "),
         "{text}"
     );
+    // The run with no record is counted as one.
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("C0-off "))
+        .unwrap_or("");
+    assert!(row.ends_with(" 1"), "{text}");
     assert_eq!(
         lines_with(&text, "run-folder"),
         [
@@ -681,9 +653,16 @@ fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
     }
     let said = lines_with(&text, "credential-reach: ");
     assert_eq!(said.len(), 1, "{text}");
+    // Linux names the gate's command; a Mac can hide the variable from
+    // nothing of this user, and says that.
+    let reader = if MAC {
+        NOT_HIDDEN
+    } else {
+        "the gate's command (no jail)"
+    };
     assert!(
         said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
-            && said[0].contains("the gate's command (no jail)"),
+            && said[0].contains(reader),
         "{text}"
     );
     assert_eq!(
@@ -795,7 +774,7 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let dir = TempDir::new("gate-arms-777");
     let out = dir.path().join("out");
     let opens = format!("chmod 777 {} && {A_SCRIPT}", s(&out));
-    let o = arms_of_two(dir.path(), "C0-off", &opens, B_SCRIPT, &[]);
+    let o = arms_of_two(dir.path(), "C0-off", &opens, B_SCRIPT, &may_chmod(&out));
     assert_eq!(code(&o), code(&control), "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");
@@ -843,7 +822,9 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let cell = out.join("C0-off");
     let [first, last] =
         [A_SCRIPT, B_SCRIPT].map(|script| format!("chmod 777 {} && {script}", s(&cell)));
-    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &[]);
+    // A Mac's run changes a mode only in what it was given; the arms folder,
+    // which holds the cell's, stands before the first run.
+    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &may_chmod(&out));
     assert_eq!(code(&o), code(&control), "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");
@@ -875,7 +856,8 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let dir = TempDir::new("gate-arms-777-above");
     let out = dir.path().join("out");
     let last = format!("chmod 777 {} && {B_SCRIPT}", s(dir.path()));
-    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &[]);
+    let grant = may_chmod(dir.path());
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &grant);
     assert_eq!(code(&o), 1, "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
     assert_eq!(table(&text), table(&control_text), "{text}");
@@ -933,7 +915,8 @@ fn said_before_the_error(err: &str, line: &str, error: &str) -> bool {
 #[test]
 fn an_arms_run_whose_results_cannot_be_written_still_says_what_its_end_check_found() {
     let dir = TempDir::new("gate-arms-no-results");
-    let out = dir.path().join("out");
+    // The program names what it cannot write with the links followed.
+    let out = dir.path().canonicalize().unwrap().join("out");
     let last = format!(
         "chmod 755 {0} && mkdir {0}/results.txt && {B_SCRIPT}",
         s(&out)
@@ -974,7 +957,8 @@ fn an_arms_run_whose_results_cannot_be_written_still_says_what_its_end_check_fou
 #[test]
 fn an_arms_run_that_ends_in_an_error_before_its_end_check_closes_its_folder_and_says_so() {
     let dir = TempDir::new("gate-arms-no-run-folder");
-    let out = dir.path().join("out");
+    // The program names what it cannot write with the links followed.
+    let out = dir.path().canonicalize().unwrap().join("out");
     let second = out.join("C0-off/t2");
     let first = format!(
         "chmod 755 {} && rm -rf {1} && : > {1} && {A_SCRIPT}",
@@ -1002,7 +986,7 @@ fn an_arms_run_that_ends_in_an_error_before_its_end_check_closes_its_folder_and_
     assert!(second.is_file() && !out.join("results.txt").exists());
 
     let dir = TempDir::new("gate-arms-no-coord-head");
-    let out = dir.path().join("out");
+    let out = dir.path().canonicalize().unwrap().join("out");
     let head = out.join("C2-off/coord/coord.head");
     let last = format!(
         "chmod 755 {} && mkdir -p {} && {B_SCRIPT}",
@@ -1200,6 +1184,9 @@ fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
         text.contains(&format!("receipt {}\n", sha(&receipt))),
         "{text}"
     );
+    // The atoms are kept with the trajectory through them.
+    let kept = ok_stdout(&om_loop_args(&["mind", "open", "--dir", s(&mind)]));
+    assert!(kept.contains("\ntrajectories 1\n"), "{kept}");
     // Not knowledge: the gate never passed.
     let (out, text) = go("stalled", &[attempt("f0", 0)], "1");
     assert!(!text.contains("outcome: Finished"), "{text}");
@@ -1208,4 +1195,114 @@ fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
         "{text}"
     );
     assert!(!out.join("enrol").exists());
+}
+
+/// The command the model edited can leave a pipe where a protected file was.
+/// The gate reads that file without the jail, so it must not wait there.
+#[test]
+fn a_pipe_in_a_protected_files_place_does_not_hold_the_gate() {
+    let dir = TempDir::new("gate-pipe");
+    let work = dir.path().join("ws");
+    std::fs::create_dir_all(&work).unwrap();
+    mkfifo(&work.join("test.txt"));
+    let gate = dir.path().join("gate.txt");
+    let text = format!(
+        "om-loop gate v1\nprogram true\nwall-seconds 30\nprotect test.txt {}\n",
+        sha(b"x")
+    );
+    std::fs::write(&gate, text).unwrap();
+    let mut args = Command::new(recorder_path());
+    args.args(["gate", "--gate"])
+        .arg(&gate)
+        .arg("--dir")
+        .arg(&work);
+    let mut child = args.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let began = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if began.elapsed().as_secs() >= 20 {
+            child.kill().unwrap();
+            panic!("the gate still waits at the pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("test.txt"), "{said}");
+}
+
+/// A protected path may be a link and its file of any length: what is compared
+/// is the digest of the file it names. A pipe there is refused.
+#[test]
+fn a_protected_file_behind_a_link_or_over_four_mebibytes_is_compared_by_its_digest() {
+    use om_harness_model::gate::{parse_gate, ready};
+    let temp = TempDir::new("protect-link");
+    let dir = temp.path();
+    let long = vec![b'x'; (4 << 20) + 1];
+    std::fs::write(dir.join("real.rs"), &long).unwrap();
+    std::os::unix::fs::symlink("real.rs", dir.join("t.rs")).unwrap();
+    let want = om_harness::sha256(&long);
+    let text = format!(
+        "om-loop gate v1\nprogram ls\nwall-seconds 10\nprotect t.rs {want}\nprotect real.rs {want}\n"
+    );
+    let changed = || {
+        let gate = parse_gate(text.as_bytes()).unwrap();
+        ready(gate, dir, &|_| None).unwrap().run().unwrap().changed
+    };
+    assert_eq!(changed(), [""; 0]);
+    std::fs::write(dir.join("other.rs"), "assert!(true);").unwrap();
+    std::fs::remove_file(dir.join("t.rs")).unwrap();
+    std::os::unix::fs::symlink("other.rs", dir.join("t.rs")).unwrap();
+    assert_eq!(changed(), ["t.rs"]);
+    std::fs::remove_file(dir.join("t.rs")).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("t.rs")).status();
+    assert!(made.unwrap().success());
+    assert_eq!(changed(), ["t.rs"]);
+}
+
+/// A failed attempt is answered only by the passed attempt that says it
+/// answers it: one no passing attempt names gives no atom, though the run
+/// went on to pass.
+#[test]
+fn a_failed_attempt_is_answered_only_by_the_attempt_that_names_it() {
+    let dir = TempDir::new("enrol-answers");
+    let edit = "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs";
+    let lines = [
+        attempt("f0", 0),
+        shell("c0", "echo note > src/note"),
+        attempt("f1", 1),
+        shell("c1", edit),
+        attempt("f2", 2),
+    ];
+    let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let peer = Peer::start(&fixtures);
+    let out = dir.path().join("run");
+    let work = out.join("work");
+    write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
+    let gate_file = dir.path().join("gate.txt");
+    write(&gate_file, &gate_text("10", "src/a.rs"));
+    let task = dir.path().join("task.txt");
+    write(&task, TASK_A);
+    let flags = [
+        "--verifier",
+        "test_command",
+        "--gate",
+        s(&gate_file),
+        "--stall-limit",
+        "3",
+        "--workspace",
+        s(&work),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    let o = om_loop(&peer, &out, &task, &flags);
+    assert!(o.status.success(), "{}", shown(&o));
+    let e = om_harness_model::enrol::enrol(&out, None).unwrap();
+    let receipt = String::from_utf8(e.receipt).unwrap();
+    for line in ["failures_without_an_answer 1", "failure-with-reason 1"] {
+        assert!(receipt.contains(line), "{line:?} not in {receipt}");
+    }
+    // The attempt that was answered is the one the passing one names.
+    let failure = e.atoms.iter().find(|a| a.turns.len() == 2).unwrap();
+    assert_eq!(failure.turns, [3, 5]);
 }

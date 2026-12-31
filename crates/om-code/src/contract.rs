@@ -414,7 +414,7 @@ fn solid(b: &[u8]) -> Vec<&[u8]> {
 fn innermost(mut all: Vec<&SymbolFact>) -> Vec<&SymbolFact> {
     all.sort_by_key(|s| (s.start, std::cmp::Reverse(s.end)));
     let holds_none = |(n, s): (usize, &&SymbolFact)| {
-        let mut after = all[n + 1..].iter().take_while(|t| t.start < s.end);
+        let mut after = all[n..].iter().take_while(|t| t.start < s.end);
         !after.any(|t| (t.start, t.end) != (s.start, s.end) && t.end <= s.end)
     };
     let of = all.iter().enumerate();
@@ -495,8 +495,11 @@ pub fn seen(
         ..Seen::default()
     };
     for path in differ {
-        let was = symbols(base, path).zip(read(false, path));
-        let is = symbols(sent, path).zip(read(true, path));
+        let indexed = |code: &LinkedCode, is_sent| {
+            let bytes = read(is_sent, path).filter(|b| code.holds(path, b));
+            symbols(code, path).zip(bytes)
+        };
+        let (was, is) = (indexed(base, false), indexed(sent, true));
         let (Some(was), Some(is)) = (was, is) else {
             out.also.push(path.clone());
             continue;
@@ -529,8 +532,9 @@ pub fn moved(base: &LinkedCode, sent: &LinkedCode) -> Vec<(String, String)> {
         let after = match sent.file(path) {
             // The same bytes hold the same symbols.
             Ok(f) if base.file(path).is_ok_and(|was| was == f) => continue,
-            Ok(f) if f.level == FileLevel::Symbols => sent.symbols_of(path).unwrap_or_default(),
-            _ => Vec::new(),
+            // A file at file level only has no symbols.
+            Ok(_) => sent.symbols_of(path).unwrap_or_default(),
+            Err(_) => Vec::new(),
         };
         let after: BTreeSet<_> = after.iter().map(|a| (&a.name, a.kind, a.body)).collect();
         let gone = before.iter();
@@ -539,4 +543,46 @@ pub fn moved(base: &LinkedCode, sent: &LinkedCode) -> Vec<(String, String)> {
         out.extend(named.iter().map(|s| (text(path), text(&s.name))));
     }
     out.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Provenance: written in this repository, packet of the planted
+    //! faults, 2026-12-30.
+
+    use super::{innermost, SymbolFact, SymbolKind};
+    use om_ir::digest::Digest32;
+
+    fn at(start: u32, end: u32) -> SymbolFact {
+        SymbolFact {
+            path: b"a.rs".to_vec(),
+            name: format!("{start}-{end}").into_bytes(),
+            kind: SymbolKind::Function,
+            start,
+            end,
+            line: 1,
+            file_key: Digest32([0; 32]),
+            surface: Digest32([0; 32]),
+            body: Digest32([0; 32]),
+        }
+    }
+
+    #[test]
+    fn the_symbols_that_hold_no_other_are_kept() {
+        let all = [
+            at(6, 8),
+            at(0, 20),
+            at(12, 20),
+            at(0, 4),
+            at(5, 10),
+            at(6, 8),
+            at(13, 14),
+        ];
+        let kept: Vec<(u32, u32)> = innermost(all.iter().collect())
+            .iter()
+            .map(|s| (s.start, s.end))
+            .collect();
+        // Two of one span hold each other as little as they hold themselves.
+        assert_eq!(kept, [(0, 4), (6, 8), (6, 8), (13, 14)]);
+    }
 }

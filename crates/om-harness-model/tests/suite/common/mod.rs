@@ -4,7 +4,9 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
-use om_harness::ir::harness_loop::{EntryKind, LoopPlan, ToolDecl, ToolTarget, TurnBody};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, LoopOutcome, LoopPlan, ToolDecl, ToolTarget, TurnBody,
+};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::digest::Digest32;
@@ -14,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -380,8 +383,10 @@ pub fn closes_word(network: om_harness::jail::Network) -> String {
     let jail = om_harness::Jail::new(Vec::new(), Vec::new(), network)
         .expect("this machine cannot hold the jail");
     let names = jail.closes();
+    // Seatbelt's profile is one rule for all, beside the descriptors and the
+    // network; Linux names each thing its jail closes.
     assert!(
-        names.len() >= 5,
+        names.len() >= if MAC { 3 } else { 5 },
         "the jail closes fewer things than it names: {names:?}"
     );
     format!(" closes={}", names.join(","))
@@ -526,3 +531,185 @@ pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
     assert_eq!(again.log.head(), head, "replay gave another chain");
     (plan, log)
 }
+
+/// What `run` gives, or a failure when it has not come back after 20 s: a
+/// read that waits for a pipe's other end never does.
+pub fn comes_back<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(run()));
+    told.recv_timeout(Duration::from_secs(20))
+        .expect("it did not come back")
+}
+
+pub fn mkfifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success());
+}
+
+/// The bytes of a turns file holding `turns` (turn 2 first).
+pub fn write_turns(turns: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = om_harness_model::turns_file::TURNS_HEADER.to_vec();
+    for (i, t) in turns.iter().enumerate() {
+        out.extend_from_slice(format!("turn {} {}\n", i + 2, t.len()).as_bytes());
+        out.extend_from_slice(t);
+        out.push(b'\n');
+    }
+    out
+}
+
+pub fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+/// The names of the tools a recorded request offers.
+pub fn offered(peer: &Peer, n: usize) -> Vec<String> {
+    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
+    body["tools"].as_array().map_or(Vec::new(), |tools| {
+        tools
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    })
+}
+
+pub fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// The task most of the option tests give.
+pub const TASK: &str = "Look at the pump and say what is wrong.";
+
+pub fn restate(id: &str) -> String {
+    restate_of(id, TASK)
+}
+
+pub fn restate_of(id: &str, goal: &str) -> String {
+    let args =
+        serde_json::json!({"attempts": "", "gates": "", "goal": goal, "next_step": "finish"});
+    json_call(id, "restate", args)
+}
+
+pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+pub const USER_RS: &str = "\
+use crate::kind::Kind;
+
+pub fn name(k: &Kind) -> &'static str {
+    match k {
+        Kind::A => \"a\",
+        Kind::B => \"b\",
+    }
+}
+";
+
+pub fn mode_of(dir: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
+}
+
+pub fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
+    text.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+pub fn head_of(out: &Path) -> String {
+    std::fs::read_to_string(out.join("dispatch.head"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+pub fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+pub fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+pub const KIND_RS: &str = "\
+pub enum Kind {
+    A,
+    B,
+}
+
+impl Kind {
+    pub fn tag(&self) -> u8 {
+        match self {
+            Kind::A => 1,
+            Kind::B => 2,
+        }
+    }
+}
+";
+
+pub fn run_txt(out: &Path) -> String {
+    std::fs::read_to_string(out.join("run.txt")).unwrap()
+}
+
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+pub fn outcome(log: &LoopLog) -> LoopOutcome {
+    match log.entries().last().unwrap().body().kind {
+        EntryKind::Close { outcome, .. } => outcome,
+        ref other => panic!("{other:?}"),
+    }
+}
+
+pub fn dispositions(log: &om_harness::LoopLog) -> Vec<Disposition> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.calls.iter().map(|c| c.disposition.clone())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// This machine's jail is Seatbelt: the tests run on a Mac.
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// What a test's command runs to print the mode of `path` in octal, with
+/// GNU's `stat` or a Mac's.
+pub fn stat_mode(path: &str) -> String {
+    match MAC {
+        true => format!("stat -f %Mp%Lp {path} | sed 's/^0//'"),
+        false => format!("stat -c %a {path}"),
+    }
+}
+
+/// The options with which a command of the jail can change the mode of
+/// `folder` and of what is in it. Landlock holds no mode, so it needs none.
+/// Seatbelt takes a change of mode for a write and refuses it outside what
+/// the command may write, so a Mac's run is given the folder.
+pub fn may_chmod(folder: &Path) -> Vec<&str> {
+    match MAC {
+        true => vec!["--shell-write", folder.to_str().unwrap()],
+        false => Vec::new(),
+    }
+}
+
+/// This system's jail as the start line and `run.txt` name it, with
+/// `network` after it.
+pub fn jail_words(network: &str) -> String {
+    let jail = match MAC {
+        true => "seatbelt-jail",
+        false => "landlock-jail-2 devices=named capabilities=none",
+    };
+    format!("os={jail} {network}")
+}
+
+/// What `credential-reach:` says on a system with no way to hide a process,
+/// after the variable's name.
+pub const NOT_HIDDEN: &str = ": held by a process that is not hidden on this system (it has no switch that closes a process to the others of its user), so every process of this user can read the variable from it, and root can. Run it on Linux, or as a user that runs nothing else.";

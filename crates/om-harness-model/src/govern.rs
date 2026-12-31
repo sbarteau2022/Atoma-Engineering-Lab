@@ -120,7 +120,9 @@
 //! Provenance: written in this repository (packet GOVERN-1, 2026-12-23).
 //! No code from other repositories.
 
-use crate::dispatch::{digest_from_hex, entry_digest_in, landing, parse_template, Landing};
+use crate::dispatch::{
+    digest_from_hex, landing, parse_record_in, parse_template, put_as, record_text_in, Landing,
+};
 use crate::handback::{self, HeldTree, Next, Point, Taken};
 use om_contract::{is_a_reason, Answer, Contract};
 use om_harness::agent::slice::Decomposition;
@@ -242,9 +244,8 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
     let rule = rest.next().and_then(|l| cells(l));
     let ruled = rule.as_ref().is_some_and(|c| {
         c.len() == 3
-            && c.iter().all(|x| {
-                !x.is_empty() && x.bytes().all(|b| matches!(b, b'-' | b':')) && x.contains('-')
-            })
+            && c.iter()
+                .all(|x| x.bytes().all(|b| matches!(b, b'-' | b':')) && x.contains('-'))
     });
     if !ruled {
         return Err("the **Predictions.** table has no `|---|---|---|` line".to_string());
@@ -298,18 +299,19 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
 /// the files as they stand; the freeze commit and the history of the
 /// freeze file are `om-freeze verify`'s (the repository's gate).
 pub fn frozen_block(root: &Path, id: &str) -> Result<(String, Governed), String> {
-    let doc = fs::read_to_string(root.join(om_prereg::DOCUMENT)).map_err(|e| {
+    let doc = crate::tree::read_record_text(&root.join(om_prereg::DOCUMENT)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
             root.join(om_prereg::DOCUMENT).display()
         )
     })?;
-    let freeze = fs::read_to_string(root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
-        format!(
-            "cannot read {}: {e}",
-            root.join(om_prereg::FREEZE_FILE).display()
-        )
-    })?;
+    let freeze =
+        crate::tree::read_record_text(&root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
+            format!(
+                "cannot read {}: {e}",
+                root.join(om_prereg::FREEZE_FILE).display()
+            )
+        })?;
     let entries = om_prereg::parse_freeze(&freeze)?;
     let block = om_prereg::block(&doc, id)?;
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
@@ -367,78 +369,6 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
     parse_record_in(RECORD_HEADER, ENTRY_DOMAIN, "the governed record", text)
 }
 
-/// A record of this layout under its own header line and digest domain
-/// (`om-loop kit` keeps its ledger in it too).
-pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
-    let mut text = format!("{header}\n");
-    let mut prev = Digest32([0; 32]);
-    for (i, body) in bodies.iter().enumerate() {
-        let n = i as u32 + 1;
-        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
-    }
-    (text, prev)
-}
-
-/// Reads a record of this layout and proves its chain; `what` names it in
-/// a refusal.
-pub(crate) fn parse_record_in(
-    header: &str,
-    domain: &[u8],
-    what: &str,
-    text: &[u8],
-) -> Result<(Vec<String>, Digest32), String> {
-    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
-    let header = format!("{header}\n");
-    if !text.starts_with(header.as_bytes()) {
-        return Err(fault("it does not begin with its header line", 0));
-    }
-    let mut at = header.len();
-    let mut prev = Digest32([0; 32]);
-    let mut bodies = Vec::new();
-    while at < text.len() {
-        let n = bodies.len() as u32 + 1;
-        let Some(len) = text[at..].iter().position(|b| *b == b'\n') else {
-            return Err(fault("an entry line does not end in a line feed", at));
-        };
-        let line = std::str::from_utf8(&text[at..at + len])
-            .map_err(|_| fault("an entry line is not UTF-8", at))?;
-        let parts: Vec<&str> = line.split(' ').collect();
-        let ["entry", k, p, l] = parts.as_slice() else {
-            return Err(fault("a line is not `entry N PREV LEN`", at));
-        };
-        if *k != n.to_string() {
-            return Err(fault(&format!("entry {n} is not numbered {n}"), at));
-        }
-        if digest_from_hex(p) != Some(prev) {
-            return Err(fault(
-                &format!("entry {n} does not name the digest of the entry before it"),
-                at,
-            ));
-        }
-        let Ok(l) = l.parse::<usize>() else {
-            return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
-        };
-        let start = at + len + 1;
-        let end = start.saturating_add(l);
-        if end >= text.len() || text[end] != b'\n' {
-            return Err(fault(
-                &format!("entry {n}'s body is cut short or not followed by a line feed"),
-                start,
-            ));
-        }
-        let body = std::str::from_utf8(&text[start..end])
-            .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
-        bodies.push(body.to_string());
-        at = end + 1;
-    }
-    if bodies.is_empty() {
-        return Err(fault("it holds no entry", at));
-    }
-    Ok((bodies, prev))
-}
-
 /// What the head file beside a record says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeadFile {
@@ -465,7 +395,7 @@ pub(crate) fn head_file(
     file: &Path,
 ) -> std::io::Result<Option<HeadFile>> {
     let before = &bodies[..bodies.len().saturating_sub(1)];
-    let text = match fs::read_to_string(file) {
+    let text = match crate::tree::read_record_text(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && before.is_empty() => {
             return Ok(Some(HeadFile::Behind))
         }
@@ -527,7 +457,7 @@ fn read_to_write(out: &Path) -> Result<Vec<String>, String> {
 /// The entries, the last one's digest, and what the head file says.
 fn read_record(out: &Path) -> Result<(Vec<String>, Digest32, HeadFile), String> {
     let g = gdir(out);
-    let text = fs::read(g.join("govern.record")).map_err(|e| {
+    let text = crate::tree::read_record(&g.join("govern.record")).map_err(|e| {
         format!(
             "{} is not a governed dispatch: cannot read {DIR}/govern.record: {e}",
             out.display()
@@ -558,7 +488,7 @@ fn append(out: &Path, body: String) -> Result<Digest32, String> {
 }
 
 /// The `key value` lines of a body.
-fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
     body.lines()
         .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
         .collect()
@@ -567,8 +497,7 @@ fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
 fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     match lines(body, key).as_slice() {
         [v] => Ok(v),
-        [] => Err(format!("a governed entry holds no `{key}` line")),
-        _ => Err(format!("a governed entry holds two `{key}` lines")),
+        _ => Err(format!("a governed entry does not hold one `{key}` line")),
     }
 }
 
@@ -842,7 +771,7 @@ fn stored_claim(out: &Path, body: &str) -> Result<Claim, String> {
     if kind(body)? != "claim" {
         return Err("the governed record's first entry is not the claim".to_string());
     }
-    let block = fs::read_to_string(gdir(out).join("prereg.txt"))
+    let block = crate::tree::read_record_text(&gdir(out).join("prereg.txt"))
         .map_err(|e| format!("cannot read {DIR}/prereg.txt: {e}"))?;
     let governed = parse_governed_block(&block)?;
     let claim = Claim {
@@ -923,7 +852,6 @@ const DISPOSITIONS: [&str; 4] = ["open", "fixed", "accepted", "declined"];
 fn evidence_path(p: &str) -> Result<(), String> {
     let path = Path::new(p);
     if p.is_empty()
-        || path.is_absolute()
         || path
             .components()
             .any(|c| !matches!(c, std::path::Component::Normal(_)))
@@ -1103,6 +1031,71 @@ pub fn parse_review(text: &str) -> Result<Review, String> {
     })
 }
 
+/// Every prediction of `governed` decided by the review, and no other. `of`
+/// names what predicts.
+pub(crate) fn all_decided(review: &Review, governed: &Governed, of: &str) -> Result<(), String> {
+    let predicted = &governed.predictions;
+    if let Some(p) = predicted
+        .iter()
+        .find(|p| !review.predictions.iter().any(|(id, _, _)| id == &p.id))
+    {
+        return Err(format!(
+            "the review does not decide the prediction {}",
+            p.id
+        ));
+    }
+    let mut decided = review.predictions.iter().map(|(id, _, _)| id);
+    match decided.find(|id| !predicted.iter().any(|p| &&p.id == id)) {
+        Some(id) => Err(format!(
+            "the review decides {id}, which {of} does not predict"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// What an accept needs of its review, whatever it accepts (`what`).
+pub(crate) fn accept_needs(review: &Review, what: &str) -> Result<(), String> {
+    let mut decided = review.predictions.iter();
+    if let Some((id, _, _)) = decided.find(|(_, o, _)| *o == Outcome::Untested) {
+        return Err(format!(
+            "an accept needs every prediction decided; {id} is untested"
+        ));
+    }
+    if review.attempts.is_empty() {
+        return Err(format!(
+            "an accept needs at least one attempt to break the {what}"
+        ));
+    }
+    match review.findings.iter().find(|f| f.1 && f.2 == "open") {
+        Some(f) => Err(format!(
+            "an accept with the blocking finding {} still open",
+            f.0
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The lines a review's entry holds for its evidence: each path as the digest
+/// `of` gives it.
+pub(crate) fn review_lines(r: &Review, of: impl Fn(&str) -> Digest32) -> String {
+    let mut b = String::new();
+    for (id, o, p) in &r.predictions {
+        b.push_str(&format!("\nprediction {id} {} {}", o.word(), of(p)));
+    }
+    for (p, _) in &r.attempts {
+        b.push_str(&format!("\nattempt {}", of(p)));
+    }
+    for (id, blocking, d, p, _) in &r.findings {
+        let weight = if *blocking { "blocking" } else { "minor" };
+        b.push_str(&format!("\nfinding {id} {weight} {d} {}", of(p)));
+    }
+    for (id, settled, p, _) in &r.points {
+        let state = if *settled { "settled" } else { "open" };
+        b.push_str(&format!("\npoint {id} {state} {}", of(p)));
+    }
+    b
+}
+
 /// The rules a review is held to against its claim and the dispatch:
 /// independence, coverage of the predictions, and what an accept needs, a
 /// ruling on every point the handbacks leave among it.
@@ -1133,21 +1126,7 @@ fn judge(
             ));
         }
     }
-    for p in &claim.governed.predictions {
-        if !review.predictions.iter().any(|(id, _, _)| id == &p.id) {
-            return Err(format!(
-                "the review does not decide the prediction {}",
-                p.id
-            ));
-        }
-    }
-    for (id, _, _) in &review.predictions {
-        if !claim.governed.predictions.iter().any(|p| &p.id == id) {
-            return Err(format!(
-                "the review decides {id}, which the preregistration does not predict"
-            ));
-        }
-    }
+    all_decided(review, &claim.governed, "the preregistration")?;
     for (id, _, _, _) in &review.points {
         if !points.iter().any(|p| &p.id == id) {
             return Err(format!(
@@ -1161,24 +1140,7 @@ fn judge(
                 "an accept needs a dispatch that merged; this one's merge is {merge}"
             ));
         }
-        if let Some((id, _, _)) = review
-            .predictions
-            .iter()
-            .find(|(_, o, _)| *o == Outcome::Untested)
-        {
-            return Err(format!(
-                "an accept needs every prediction decided; {id} is untested"
-            ));
-        }
-        if review.attempts.is_empty() {
-            return Err("an accept needs at least one attempt to break the work".to_string());
-        }
-        if let Some(f) = review.findings.iter().find(|f| f.1 && f.2 == "open") {
-            return Err(format!(
-                "an accept with the blocking finding {} still open",
-                f.0
-            ));
-        }
+        accept_needs(review, "work")?;
         for p in points {
             match review.points.iter().find(|r| r.0 == p.id) {
                 Some((_, true, _, _)) => {}
@@ -1201,14 +1163,8 @@ pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
-    if meta.len() > MAX_FILE {
-        return Err(format!(
-            "{} is {} bytes, more than {MAX_FILE}",
-            path.display(),
-            meta.len()
-        ));
-    }
-    fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    crate::tree::read_file(path, MAX_FILE)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)]) -> String {
@@ -1219,35 +1175,14 @@ fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)])
             .map(|(_, d)| *d)
             .unwrap_or(Digest32([0; 32]))
     };
-    let mut b = format!(
-        "kind review\nreviewer {}\nreviewer-model {}\ndispatch-head {}\nverdict {}\nreview-file {file}\n",
+    format!(
+        "kind review\nreviewer {}\nreviewer-model {}\ndispatch-head {}\nverdict {}\nreview-file {file}{}",
         review.reviewer,
         review.reviewer_model.as_deref().unwrap_or("none"),
         review.dispatch_head,
-        if review.accept { "accept" } else { "reject" }
-    );
-    for (id, o, p) in &review.predictions {
-        b.push_str(&format!("prediction {id} {} {}\n", o.word(), ev(p)));
-    }
-    for (p, _) in &review.attempts {
-        b.push_str(&format!("attempt {}\n", ev(p)));
-    }
-    for (id, blocking, d, p, _) in &review.findings {
-        b.push_str(&format!(
-            "finding {id} {} {d} {}\n",
-            if *blocking { "blocking" } else { "minor" },
-            ev(p)
-        ));
-    }
-    for (id, settled, p, _) in &review.points {
-        b.push_str(&format!(
-            "point {id} {} {}\n",
-            if *settled { "settled" } else { "open" },
-            ev(p)
-        ));
-    }
-    b.pop();
-    b
+        if review.accept { "accept" } else { "reject" },
+        review_lines(review, ev)
+    )
 }
 
 pub(crate) fn evidence_paths(r: &Review) -> Vec<&str> {
@@ -1388,27 +1323,15 @@ fn stored_review(out: &Path, body: &str) -> Result<Review, String> {
         })
         .map(|l| digest_from_hex(l.rsplit(' ').next().unwrap_or("")).unwrap_or(Digest32([0; 32])))
         .collect();
-    let mut i = 0;
-    let mut bind = |p: &str, d: Digest32| {
+    let cited = (r.predictions.iter().map(|(_, _, p)| p))
+        .chain(r.attempts.iter().map(|(p, _)| p))
+        .chain(r.findings.iter().map(|f| &f.3))
+        .chain(r.points.iter().map(|p| &p.2));
+    let zero = std::iter::repeat(Digest32([0; 32]));
+    for (p, d) in cited.zip(lines_ev.into_iter().chain(zero)) {
         if let Some(e) = evidence.iter_mut().find(|(q, _)| q == p) {
             e.1 = d;
         }
-    };
-    for (_, _, p) in &r.predictions {
-        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for (p, _) in &r.attempts {
-        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for f in &r.findings {
-        bind(&f.3, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
-    }
-    for p in &r.points {
-        bind(&p.2, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
-        i += 1;
     }
     if review_body(&r, fd, &evidence) != body {
         return Err(format!(
@@ -1471,7 +1394,12 @@ fn apply(
                 Ok(()) => {}
                 // Removed by an integration that was interrupted.
                 Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
-                Err(x) => return Err(format!("cannot remove {}: {x}", t.display())),
+                Err(x) => {
+                    let (t, into) = (t.display(), into.display());
+                    return Err(format!(
+                        "cannot remove {t}: {x}; {into} is part written: run this command again to finish"
+                    ));
+                }
             }
         }
     }
@@ -1481,23 +1409,15 @@ fn apply(
         }
         let from = source.join(rel(&e.path));
         let to = into.join(rel(&e.path));
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|x| format!("cannot create {}: {x}", parent.display()))?;
-        }
-        let bytes = fs::read(&from).map_err(|x| format!("cannot read {}: {x}", from.display()))?;
+        let bytes = crate::tree::read_record(&from)
+            .map_err(|x| format!("cannot read {}: {x}", from.display()))?;
         if sha256(&bytes) != e.content {
             return Err(format!(
                 "{} is not the bytes its tree names",
                 from.display()
             ));
         }
-        fs::write(&to, &bytes).map_err(|x| format!("cannot write {}: {x}", to.display()))?;
-        let mode = fs::metadata(&from)
-            .map_err(|x| format!("cannot read {}: {x}", from.display()))?
-            .permissions();
-        fs::set_permissions(&to, mode)
-            .map_err(|x| format!("cannot set the permissions of {}: {x}", to.display()))?;
+        put_as(&to, &bytes, Some(&from))?;
     }
     Ok(())
 }
@@ -1555,7 +1475,7 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
         let n: usize = one(b, "review")?
             .parse()
             .map_err(|_| "the integrating entry's review is not a number".to_string())?;
-        if authorizing(out, &bodies[..bodies.len() - 1], &work)? + 1 != n {
+        if authorizing(out, &bodies, &work)? + 1 != n {
             return Err(
                 "the integrating entry does not name the latest accepted review".to_string(),
             );
@@ -2171,6 +2091,29 @@ mod tests {
     use super::*;
 
     const BLOCK: &str = "\n**Design.** Two slices raise a() and b().\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 20 | b() returns anything else |\n\nText after the table.\n";
+
+    /// A removal that fails stops the writing and says the folder is part
+    /// written. A directory stands where the file was, which no account can
+    /// remove as a file.
+    #[test]
+    fn a_failed_removal_is_said() {
+        let d = std::env::temp_dir().join(format!("om-govern-remove-{}", std::process::id()));
+        fs::create_dir_all(d.join("gone")).unwrap();
+        let tree = |entries| om_harness::agent::slice::Manifest {
+            workspace: b"w".to_vec(),
+            commit: vec![0; 20],
+            entries,
+        };
+        let base = tree(vec![om_harness::agent::slice::ManifestEntry {
+            path: b"gone".to_vec(),
+            content: sha256(b""),
+            key: sha256(b""),
+        }]);
+        let why = apply(&d, &d, &base, &tree(vec![])).unwrap_err();
+        assert!(why.contains("cannot remove"), "{why}");
+        assert!(why.contains("is part written"), "{why}");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     /// A run stopped after the record and before its head leaves a folder
     /// that is still read, whole, and that the next entry sets right. Every

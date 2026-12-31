@@ -173,19 +173,6 @@ fn checkpoints(run_dir: &Path) -> u64 {
     om_drive::journal::read_checkpoints(run_dir).map_or(0, |c| c.all.len() as u64)
 }
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), t).unwrap();
-        }
-    }
-}
-
 fn flip(path: &Path, at: usize) {
     let mut b = std::fs::read(path).unwrap();
     assert!(at < b.len(), "{} has {} bytes", path.display(), b.len());

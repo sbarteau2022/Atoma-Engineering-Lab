@@ -29,8 +29,6 @@
 
 use om_harness::agent::graph::{build, seeds, walk, Node};
 use om_harness::agent::sitrep::{self, OpenItem};
-use om_harness::ir::harness_loop::LoopPlan;
-use om_harness::{DirStore, LoopLog};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
@@ -61,19 +59,8 @@ pub fn open_item(item: &OpenItem) -> String {
 
 /// The text `om-loop context` prints for the run folder `run`.
 pub fn context(run: &Path, depth: u32) -> Result<String, String> {
-    let read = |name: &str| {
-        let path = run.join(name);
-        std::fs::read(&path).map_err(|e| format!("{e} (file={})", path.display()))
-    };
-    let plan = LoopPlan::decode(&read("plan.bin")?).map_err(|e| e.to_string())?;
-    let head = String::from_utf8_lossy(&read("loop.head")?).into_owned();
-    let head = om_mind::command::parse_digest("loop.head", head.trim())?;
-    let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| e.to_string())?;
-    let at = run.join("store");
-    if !at.is_dir() {
-        return Err(format!("the run has no store (dir={})", at.display()));
-    }
-    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let (plan, log, store) = crate::arms::sealed_run(run)?;
+    let head = log.head();
     let graph = build(&log, &plan, &store).map_err(|e| e.to_string())?;
     let facts = sitrep::facts(&log, &plan, &store).map_err(|e| e.to_string())?;
     let mut from = seeds(&facts, &graph);
@@ -130,14 +117,8 @@ pub fn context_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match context(Path::new(run), depth) {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop: context {run}: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as(
+        "om-loop",
+        context(Path::new(run), depth).map_err(|why| format!("context {run}: {why}")),
+    )
 }

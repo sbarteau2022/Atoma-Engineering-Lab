@@ -601,14 +601,5 @@ pub fn plan_command(args: &[String]) -> ExitCode {
         }
         Ok(format!("base sha256={}\n{}", m.digest(), p.report(&d)))
     })();
-    match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as("om-loop", result)
 }

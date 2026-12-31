@@ -17,8 +17,8 @@
 //! (2026-12-13), "Regulator: typed events, sealed chained receipts, replay,
 //! free-energy verdict".
 
+use om_fixed::cordic::from_f64;
 use om_ir::q32::Q32_31;
-use om_regulator::cordic::from_f64;
 use om_regulator::fixed::{kappa_q, z_q};
 use om_regulator::ir::regulator::{Bases, ConvState, PolicyVersion, SeqId, SkipReason, SpecState};
 use om_regulator::law::{kappa_f64, step_asymmetric_z, Dir, Status};

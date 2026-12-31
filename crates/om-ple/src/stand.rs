@@ -421,7 +421,7 @@ mod micro {
 
     // A scripted endpoint submits controlled errors. Keep the grader outside the task.
     #[test]
-    #[ignore = "writes synthetic paired records into a new OM_PLE_MICRO directory"]
+    #[ignore = "writes scripted paired records into a new OM_PLE_MICRO directory"]
     fn clearance_micro_trial() {
         let root = PathBuf::from(std::env::var_os("OM_PLE_MICRO").unwrap());
         fs::create_dir(&root).unwrap();

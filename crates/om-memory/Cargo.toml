@@ -12,10 +12,11 @@ workspace = true
 [features]
 # Off by default: the default workspace build and gate stay at their present
 # weight (R22 card, ruling R-2). With it off `open` refuses and names it.
-edge = ["dep:om-private", "dep:qdrant-edge"]
+edge = ["dep:libc", "dep:om-private", "dep:qdrant-edge"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+libc = { version = "0.2.191", optional = true }
 om-private = { path = "../om-private", optional = true }
 sha2 = "0.10.9"
 qdrant-edge = { version = "=0.9.0", optional = true }

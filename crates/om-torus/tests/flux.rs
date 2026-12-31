@@ -70,15 +70,13 @@ fn flux_refusals_name_the_cause() {
     }
     assert!(Window::new(MIN_WINDOW).is_ok() && Window::new(MAX_WINDOW).is_ok());
 
-    // A receipt with no surprise field is not a zero, and a probability that
-    // is not positive has no logarithm.
-    assert_eq!(Flux::retired(Surprise::Absent), Err(Refuse::Absent));
+    // A probability that is not positive has no logarithm.
     assert_eq!(Flux::retired(ratio(0.0, 0.5)), Err(Refuse::Probability));
     assert_eq!(Flux::retired(ratio(0.5, 0.0)), Err(Refuse::Probability));
     assert_eq!(Flux::retired(ratio(0.5, -0.25)), Err(Refuse::Probability));
     let f = flux(0.9, 0.5);
     let mut state = f.start();
-    for bad in [Surprise::Absent, ratio(0.0, 0.5)] {
+    for bad in [ratio(0.0, 0.5), ratio(0.5, 0.0)] {
         let before = state.clone();
         assert!(state.step(&f, bad).is_err());
         assert_eq!(state, before, "a refused step changes nothing");

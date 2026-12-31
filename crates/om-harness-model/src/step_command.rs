@@ -30,7 +30,7 @@ use om_harness::store::{DeliverableStore, DirStore};
 use om_harness::{
     may_start_from, replay_loop, run_facts, sha256, start_of_turn, LoopLog, Origin, TurnStart,
 };
-use om_ir::digest::{unhex, Digest32};
+use om_ir::digest::Digest32;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,15 +56,11 @@ impl Past {
     pub fn open(dir: &Path) -> Result<Past, String> {
         let dir =
             fs::canonicalize(dir).map_err(|e| format!("cannot find {}: {e}", dir.display()))?;
-        let read = |name: &str| {
-            let path = dir.join(name);
-            fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-        };
         // Packet LOOP-WAL: a run `om-loop recover` closed has a partial log
         // and no closed record; it is refused by name, not by a missing file.
         let recovered = !dir.join("loop.head").exists()
             && dir.join("loop.partial.head").exists()
-            && fs::read_to_string(dir.join("run.txt"))
+            && crate::tree::read_record_text(&dir.join("run.txt"))
                 .is_ok_and(|t| t.lines().next() == Some(crate::journal::RECOVERED_OUTCOME));
         if recovered {
             return Err(format!(
@@ -72,20 +68,14 @@ impl Past {
                 dir.display()
             ));
         }
-        let head = read("loop.head").map_err(|e| {
-            format!("{e} (a run that ended in an error has none, and is not opened at a turn)")
-        })?;
-        let head = String::from_utf8_lossy(&head);
-        let head = unhex(head.trim())
-            .map(Digest32)
-            .ok_or_else(|| format!("{}/loop.head is not a digest", dir.display()))?;
-        let words = |e: om_ir::OmError| e.to_string();
-        let plan = LoopPlan::decode(&read("plan.bin")?).map_err(words)?;
-        let log = LoopLog::read_verified(&dir.join("loop.log"), head).map_err(words)?;
-        if !dir.join("store").is_dir() {
-            return Err(format!("{} has no store", dir.display()));
+        if !dir.join("loop.head").exists() {
+            return Err(format!(
+                "{} has no loop.head (a run that ended in an error has none, and is not opened at a turn)",
+                dir.display()
+            ));
         }
-        let store = DirStore::open(dir.join("store")).map_err(words)?;
+        let words = |e: om_ir::OmError| e.to_string();
+        let (plan, log, store) = crate::arms::sealed_run(&dir)?;
         replay_loop(&plan, &log, &store).map_err(words)?;
         let steps = Steps::read(&dir, sha256(&plan.encode()))?;
         let facts = run_facts(&dir).map_err(words)?;
@@ -201,7 +191,7 @@ impl Past {
             return Err("sent by the run this one was started from".to_string());
         };
         let name = format!("{n:03}-request.json");
-        let body = fs::read(self.dir.join("transcript").join(&name))
+        let body = crate::tree::read_record(&self.dir.join("transcript").join(&name))
             .map_err(|e| format!("transcript/{name} cannot be read: {e}"))?;
         let root = om_json::parse(&body).map_err(|e| format!("transcript/{name}: {e}"))?;
         let model = root.get("model").and_then(|m| m.value.as_str());

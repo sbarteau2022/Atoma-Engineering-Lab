@@ -1,0 +1,51 @@
+om-torus: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: no independent review yet.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 10,000 random stores read under the five rules: one digest of every verdict, the same on x86_64, aarch64 and s390x (the two
+    last under qemu), and the same before and after the fixes.
+A2  HOLDS. 200,000 changed store files: 24,729 accepted, 175,271 refused, no panic, none written back otherwise. The same counts before
+    the fixes.
+A3  WRONG. On GitHub 77 of the 398 faults planted in recall_store.rs and scope.rs passed unnoticed, 19 % (26 of 285 and 51 of 113).
+    The prediction said under 10 %. What was done about them is under PLANTED FAULTS; the whole set was not run again.
+A4  HOLDS. Decode of 300 small stores: 25 ms each before, 40 microseconds after, when the table is already built.
+
+PLANTED FAULTS (cargo-mutants, only on the lines the fixes changed): 103 tried, 92 noticed, 5 did not build, 6 not noticed, none out of
+time. The six were in Hold::insert, Hold::sweep and the size of the table list; two tests were added for them (tests/refusals.rs). The
+faults were not planted again after that.
+
+PLANTED FAULTS, the whole crate (GitHub): 2,144 tried, 261 not noticed. Each of the 261, after the change made for them:
+    47  removed with the code they were in: unused getters of the clock, conditions that could not be true or could not matter, the
+        saturation and sign handling of the exact products in hold.rs, and the scope tracker's list of leads, of which only the last was
+        ever read;
+   170  noticed by a new test;
+    25  change no answer any test could see;
+    19  left on purpose: ends that only absurd inputs reach (Phase::add above about 1e16, the sixth shift of the ledger's guard, a
+        width of 2^32), and the two cases below.
+The whole set was run again on GitHub (run 52699330547): 2,074 tried, 47 not noticed. 44 are the last two groups; the other three were in
+Store::stream_of, which om-drive calls and om-drive's tests notice; a test here notices them since.
+
+SEEN, NOT CHANGED, because served values would move:
+    Phase::add leaves the phase outside [0, 2 pi) for a step of about 1e16 or more: one subtraction of the turn is not enough there.
+    The integer mind read aligns two scores to the unit of the larger exponent. A score of zero from orthogonal rows can carry a large
+    exponent; a small negative score beside it is then floored to a large one and its atom weighs nothing. It needs row magnitudes about
+    2^64 apart.
+
+The whole suite passed on an Apple M1 (GitHub run 52624572315), before the changes above.
+
+NOT RUN: the Metal twin of kernel.rs (no Mac here).
+
+Independent review
+Found: no value computed differently and no new panic. To be put right: a refusal said "under one unit" for "rounds to nothing" (under half a
+unit); -2^32, which Q32.31 holds, was refused; a record too old to be read stayed for good, and each call paid 2^24 steps before saying so; a
+fault planted in the kernel table's cache was noticed by no test; false comments in recall_store.rs and feed.rs; three faults in Hold::insert
+passed; public items that no shipped source uses.
+Done: the message and the range, with a test. Where a lower bound shows that the read would still be at the floor after 2^24 steps, it is
+refused before the loop, and a sweep drops a record it can not read. Where the bound can not show it, the loop still runs first. No shipped
+code uses Hold. A test builds stores of two degrees; the planted table fault and the three in Hold::insert are now noticed. Removed: the ledger's
+carried_log, decay_limit, log_amplitude and unshifted_log, the clock's fast_unwrapped and slow_unwrapped, both mind reads' byte counters,
+keys_scaled_by and values_scaled_by. The guard against platform maths read a file only up to its first #[cfg(test)]; it now reads up to the
+test module. feed.rs is put right in om-regulator's commit, with the Absent variant.

@@ -131,21 +131,20 @@ pub fn parse_turns(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(turns)
 }
 
-/// The bytes of a turns file holding `turns` (turn 2 first): what
-/// [`parse_turns`] reads back to the same list.
-pub fn write_turns(turns: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = TURNS_HEADER.to_vec();
-    for (i, t) in turns.iter().enumerate() {
-        out.extend_from_slice(format!("turn {} {}\n", i + 2, t.len()).as_bytes());
-        out.extend_from_slice(t);
-        out.push(b'\n');
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bytes of a turns file holding `turns` (turn 2 first).
+    fn write_turns(turns: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = TURNS_HEADER.to_vec();
+        for (i, t) in turns.iter().enumerate() {
+            out.extend_from_slice(format!("turn {} {}\n", i + 2, t.len()).as_bytes());
+            out.extend_from_slice(t);
+            out.push(b'\n');
+        }
+        out
+    }
 
     #[test]
     fn h_turn_9_the_file_round_trips_and_keeps_line_feeds_inside_a_turn() {

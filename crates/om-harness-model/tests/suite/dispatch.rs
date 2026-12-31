@@ -10,10 +10,13 @@
 //! No code from other repositories; every file below is written by the
 //! test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_model::dispatch::{digest_from_hex, parse_record, record_text, run_content, verify};
+use om_harness_model::dispatch::{
+    digest_from_hex, parse_record, record_text, record_text_of, run_content, verify,
+};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -121,13 +124,6 @@ pub(super) fn repo(dir: &Path) -> PathBuf {
     write(&root, "tests/main.rs", "mod a;\nmod b;\n");
     write(&root, ".git/HEAD", "ref: refs/heads/main\n");
     root
-}
-
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
 }
 
 fn manifest_digest(root: &Path, dir: &Path) -> String {
@@ -252,21 +248,14 @@ fn retry_from(prev: &Path, root: &Path, out: &Path) -> Output {
     ])
 }
 
-fn head_of(out: &Path) -> String {
-    std::fs::read_to_string(out.join("dispatch.head"))
-        .unwrap()
-        .trim()
-        .to_string()
-}
-
-fn record(out: &Path) -> String {
+pub(super) fn record(out: &Path) -> String {
     std::fs::read_to_string(out.join("dispatch.record")).unwrap()
 }
 
 /// Rewrites a dispatch record through `edit` and chains it again, with the
 /// head file to match: a record forged whole, which only the checks behind
 /// the chain can refuse.
-fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
+pub(super) fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
     let (mut bodies, _) =
         parse_record(&std::fs::read(out.join("dispatch.record")).unwrap()).unwrap();
     edit(&mut bodies);
@@ -293,7 +282,7 @@ fn slice_at(bodies: &[String], name: &str) -> usize {
         .unwrap()
 }
 
-fn verify_err(out: &Path) -> String {
+pub(super) fn verify_err(out: &Path) -> String {
     match verify(out) {
         Ok(v) => panic!("verify passed with head {}", v.head),
         Err(e) => e,
@@ -561,6 +550,17 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         b[0] = b[0].replacen("kind plan", "kind plot", 1)
     });
     assert_eq!(e, "the record's first entry is not the plan");
+    // A coordinated record cut to its plan entry: refused, not a panic.
+    let e = tampered("cut-coordinated", &|c| {
+        let path = c.join("dispatch.record");
+        let (mut b, _) = parse_record(&std::fs::read(&path).unwrap()).unwrap();
+        b.truncate(1);
+        b[0] += &format!("coord {}\n", "0".repeat(64));
+        let (text, head) = record_text_of(true, &b);
+        std::fs::write(&path, text).unwrap();
+        std::fs::write(c.join("dispatch.head"), format!("{head}\n")).unwrap();
+    });
+    assert_eq!(e, "the record holds no slice entry");
     let e = forged("first-with-previous", &|b| {
         b[0] = b[0].replacen("previous none", &format!("previous {}", "0".repeat(64)), 1)
     });
@@ -1248,22 +1248,6 @@ fn a_base_that_moved_after_the_copy_is_refused_at_the_merge() {
     assert_eq!(verify(&out).unwrap().merge, "refused");
 }
 
-const KIND_RS: &str = "\
-pub enum Kind {
-    A,
-    B,
-}
-
-impl Kind {
-    pub fn tag(&self) -> u8 {
-        match self {
-            Kind::A => 1,
-            Kind::B => 2,
-        }
-    }
-}
-";
-
 /// Version 2: two slices own two symbols of one file. The dispatcher
 /// builds the base graph once for its own checks, adds `--code` to each
 /// child (which `--slice` needs for a version 2 decomposition), and the
@@ -1313,11 +1297,11 @@ fn two_slices_owning_symbols_of_one_file_are_dispatched_and_spliced() {
     let peer = RoutedPeer::start(&[
         (
             ALPHA,
-            edits("sed -i 's/^    B,$/    B,\\n    C,/' k/src/kind.rs"),
+            edits("sed -i.was 's/^    B,$/    B,\\\n    C,/' k/src/kind.rs && rm k/src/kind.rs.was"),
         ),
         (
             BRAVO,
-            edits("sed -i 's/Kind::B => 2,/Kind::B => 20,/' k/src/kind.rs"),
+            edits("sed -i.was 's/Kind::B => 2,/Kind::B => 20,/' k/src/kind.rs && rm k/src/kind.rs.was"),
         ),
     ]);
     let tpl = template(
@@ -1659,7 +1643,8 @@ fn the_children_run_in_the_jail_the_template_picks_and_a_version_1_template_is_r
         let o = dispatch(&root, &decomp, tpl, &out, &["--parallel", "1"]);
         assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
         let line = format!(
-            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network={shown_as}{} process-tree=ended-with-each-call\n",
+            "shell-confinement: plan-arguments=unconfined {}{} process-tree=ended-with-each-call\n",
+            jail_words(&format!("network={shown_as}")),
             closes_word(network)
         );
         for slice in ["packet-a", "packet-b"] {
@@ -1699,16 +1684,6 @@ fn the_children_run_in_the_jail_the_template_picks_and_a_version_1_template_is_r
     );
 }
 
-fn mode_of(dir: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
-}
-
-/// The lines of a record that speak of a folder or of a credential.
-fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
-    text.lines().filter(|l| l.starts_with(prefix)).collect()
-}
-
 const FOLDER_OPENED: &str = "a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// Second review, findings HV2-4 and HV2-5. A dispatch closes its folder
@@ -1734,7 +1709,8 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
     let b = [edits(&opens), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tpl = two_packets(dir.path(), "opens.template", &peer.base(), &[]);
+    let grant = may_chmod(&opened);
+    let tpl = two_packets(dir.path(), "opens.template", &peer.base(), &grant);
 
     for (out, wanted) in [(opened.clone(), 1), (dir.path().join("control"), 0)] {
         let name = out.file_name().unwrap().to_string_lossy().into_owned();
@@ -1780,17 +1756,33 @@ fn a_slice_whose_shell_paths_lead_elsewhere_since_the_dispatch_began_does_not_st
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
     let base = dir.path().canonicalize().unwrap();
-    let (shelf, grant, closed) = (
-        base.join("shelf"),
-        base.join("shelf/grant"),
-        base.join("closed"),
-    );
+    // What the command moves and links: the granted folder. A Mac's jail keeps
+    // that from being moved (it keeps the control files in it), so there the
+    // granted folder lies one deeper and its parent is moved.
+    let shelf = base.join("shelf");
+    let moved = shelf.join(if MAC { "mid" } else { "grant" });
+    let grant = if MAC {
+        moved.join("grant")
+    } else {
+        moved.clone()
+    };
+    let closed = base.join("closed");
+    // Where the link leads the granted name.
+    let led = if MAC {
+        closed.join("grant")
+    } else {
+        closed.clone()
+    };
     std::fs::create_dir_all(&grant).unwrap();
-    std::fs::create_dir(&closed).unwrap();
+    std::fs::create_dir_all(&led).unwrap();
+    let direct = match MAC {
+        true => format!("! mv {g} {g}.direct && ", g = s(&grant)),
+        false => String::new(),
+    };
     let swap = format!(
-        "mv {g} {g}.was && ln -s {} {g} && {A_SCRIPT}",
+        "{direct}mv {m} {m}.was && ln -s {} {m} && {A_SCRIPT}",
         s(&closed),
-        g = s(&grant)
+        m = s(&moved)
     );
     let steals = format!("echo w > {}/made; {B_SCRIPT}", s(&grant));
     let peer = RoutedPeer::start(&[(ALPHA, edits(&swap)), (BRAVO, edits(&steals))]);
@@ -1799,8 +1791,8 @@ fn a_slice_whose_shell_paths_lead_elsewhere_since_the_dispatch_began_does_not_st
     let out = dir.path().join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
-    assert!(grant.is_symlink(), "{}", shown(&o));
-    assert!(!closed.join("made").exists(), "{}", shown(&o));
+    assert!(moved.is_symlink(), "{}", shown(&o));
+    assert!(!led.join("made").exists(), "{}", shown(&o));
     let said = shown(&o);
     assert!(said.contains("\nslice packet-a: ok "), "{said}");
     assert!(said.contains("\nslice packet-b: failed at="), "{said}");
@@ -1858,7 +1850,8 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     let a = [edits(&opens), edits(A_SCRIPT)].concat();
     let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
+    let grant = may_chmod(&opened);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &grant);
 
     let o = dispatch(&root, &decomp, &tpl, &opened, &["--parallel", "1"]);
     let txt = std::fs::read_to_string(opened.join("dispatch.txt")).unwrap();
@@ -1888,7 +1881,8 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
             "{slice}"
         );
     }
-    let first = std::fs::read_to_string(opened.join("slices/packet-a/run/run.txt")).unwrap();
+    let first = std::fs::read_to_string(opened.join("slices/packet-a/run/run.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(&o)));
     assert!(
         lines_with(&first, "run-folder").len() == 1
             && lines_with(&first, "run-folder")[0]
@@ -1925,7 +1919,8 @@ fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_los
     let out = above.join("out");
     let last = format!("chmod 777 {} && {B_SCRIPT}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
-    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
+    let grant = may_chmod(&above);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &grant);
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     says_the_dispatch_s_name_is_lost(&above, &out, &o);
     verify(&out).unwrap();
@@ -1989,7 +1984,8 @@ pub(super) fn says_the_dispatch_was_moved(out: &Path, away: &Path, o: &Output) -
 pub(super) fn says_the_dispatch_s_name_is_lost(above: &Path, out: &Path, o: &Output) {
     assert_eq!(code(o), 1, "{}", shown(o));
     assert_eq!((mode_of(above), mode_of(out)), (0o777, 0o700));
-    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    let txt = std::fs::read_to_string(out.join("dispatch.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(o)));
     let folder = lines_with(&txt, "run-folder:");
     assert!(
         folder.len() == 1
@@ -2022,7 +2018,7 @@ fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_foun
     let dir = TempDir::new("dispatch-no-summary");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let out = dir.path().join("out");
+    let out = dir.path().canonicalize().unwrap().join("out");
     let last = format!(
         "chmod 755 {0} && mkdir {0}/dispatch.txt && {B_SCRIPT}",
         s(&out)
@@ -2104,14 +2100,16 @@ fn a_child_stopped_at_its_wall_has_its_folder_closed_by_the_dispatcher() {
         (ALPHA, vec![shell("c1", "chmod 755 .."), "hold".to_string()]),
         (BRAVO, edits(B_SCRIPT)),
     ]);
-    let tpl = template(
+    let out = dir.path().join("wall");
+    let grant = may_chmod(&out);
+    let tpl = template_with(
         dir.path(),
         "run.template",
         &peer.base(),
         4,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &grant,
     );
-    let out = dir.path().join("wall");
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
     let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
@@ -2190,11 +2188,16 @@ fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
             said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: "),
             "{name}: {txt}"
         );
-        assert_eq!(
-            said[0].contains("the shell (--unjailed-shell)"),
-            warned,
-            "{name}: {txt}"
-        );
+        // Linux names the reader where there is one. A Mac can hide the
+        // variable from nothing of this user, and says that of every run.
+        let (says, warned) = match MAC {
+            true => (said[0].contains(NOT_HIDDEN), true),
+            false => (
+                said[0].contains("the shell (--unjailed-shell)") == warned,
+                warned,
+            ),
+        };
+        assert!(says, "{name}: {txt}");
         for slice in ["packet-a", "packet-b"] {
             let run = out.join("slices").join(slice).join("run/run.txt");
             let text = std::fs::read_to_string(run).unwrap();
@@ -2214,4 +2217,67 @@ fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
         );
         assert!(!txt.contains("a-token-of-the-test") && !err.contains("a-token-of-the-test"));
     }
+}
+
+/// A template may give `--no-executor`, and its children then run with none:
+/// the dispatcher hands them no label for one.
+#[test]
+fn a_template_with_no_executor_starts_its_children() {
+    let dir = TempDir::new("dispatch-no-executor");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let done = vec!["finish-call".to_string()];
+    let peer = RoutedPeer::start(&[(ALPHA, done.clone()), (BRAVO, done)]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let base = peer.base();
+    let tpl = template_with(dir.path(), "t", &base, 60, &tasks, &["--no-executor"]);
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    for name in ["packet-a", "packet-b"] {
+        let run = out.join("slices").join(name).join("run/run.txt");
+        let text = std::fs::read_to_string(run).unwrap_or_else(|e| panic!("{e}: {}", shown(&o)));
+        assert!(text.contains("outcome: Finished"), "{text}");
+    }
+}
+
+/// `template check` of a coordinated plan reads its settings as a child is
+/// given them: with a workspace.
+#[test]
+fn a_coordinated_plan_may_give_what_needs_a_workspace() {
+    let dir = TempDir::new("plan-code");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let more = [
+        "--code",
+        "--reset-trigger-permille",
+        "500",
+        "--graph-depth",
+        "1",
+        "--no-executor",
+    ];
+    let tpl = template_with(dir.path(), "t", "http://127.0.0.1:1", 60, &tasks, &more);
+    let coord = dir.path().join("coord.txt");
+    std::fs::write(&coord, "om-loop dispatch coord v1\nrepeat-window 8\nrepeat-count 3\nfailing-streak 4\ngrace-turns 3\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges on\ngoverned off\nseat off\n").unwrap();
+    let o = om_loop(&[
+        "template",
+        "coordinated",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--decomposition",
+        s(&decomp),
+        "--template",
+        s(&tpl),
+        "--coord",
+        s(&coord),
+        "--wall-seconds",
+        "90",
+    ]);
+    assert!(o.status.success(), "{}", shown(&o));
+    let plan = dir.path().join("plan.txt");
+    std::fs::write(&plan, o.stdout).unwrap();
+    let o = om_loop(&["template", "check", s(&plan)]);
+    assert!(o.status.success(), "{}", shown(&o));
 }

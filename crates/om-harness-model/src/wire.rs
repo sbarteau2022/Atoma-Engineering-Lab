@@ -564,16 +564,12 @@ pub fn offers_typed(request: &ModelRequest) -> bool {
 /// parameter needs it (packet HAR-OFFER): every value as a value
 /// ([`om_harness_mcp::arg_value`]), a number that is not an `i64` as its
 /// text, a list and an object as themselves. The forward bytes are the same
-/// canonical form [`parse_arguments`] makes.
+/// canonical form as without it.
 pub fn parse_arguments_typed(text: &[u8]) -> CallArgs {
     read_arguments(text, true)
 }
 
 /// Reads the arguments text of one call (see the module docs).
-pub fn parse_arguments(text: &[u8]) -> CallArgs {
-    read_arguments(text, false)
-}
-
 fn read_arguments(text: &[u8], typed: bool) -> CallArgs {
     let node = match json::parse(text) {
         Ok(node) => node,
@@ -1011,7 +1007,7 @@ mod tests {
         let e = json::parse(br#"{"a":1,"a":2}"#).unwrap_err();
         assert_eq!(e.what, DUPLICATE_MEMBER);
         assert_eq!(
-            parse_arguments(br#"{"a":1,"a":2}"#),
+            read_arguments(br#"{"a":1,"a":2}"#, false),
             CallArgs::Malformed(ArgFault::DuplicateName)
         );
     }

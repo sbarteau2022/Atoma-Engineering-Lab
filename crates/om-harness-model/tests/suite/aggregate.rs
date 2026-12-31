@@ -70,3 +70,30 @@ fn a_dispatch_is_compiled_once_whole_and_its_slices_are_not() {
     }
     holds(&task, &report);
 }
+
+/// What `om-report` says is taken for a compiled report only when it is a
+/// digest. The program here is a stand-in beside a copy of `om-loop`.
+#[test]
+fn a_report_program_that_says_no_digest_has_compiled_nothing() {
+    let dir = TempDir::new("agg-stand-in");
+    let beside = dir.path().join("om-loop");
+    std::fs::copy(recorder_path(), &beside).unwrap();
+    let said = "#!/bin/sh\necho compiled: abc\n";
+    std::fs::write(dir.path().join("om-report"), said).unwrap();
+    Command::new("chmod")
+        .arg("700")
+        .arg(dir.path().join("om-report"))
+        .status()
+        .unwrap();
+    let peer = Peer::start(&["finish-call"]);
+    let done = Command::new(&beside)
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(dir.path().join("run"))
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .arg(task_file(&dir))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(done.status.code(), Some(4), "{err}");
+    assert!(err.contains("not the digest"), "{err}");
+}

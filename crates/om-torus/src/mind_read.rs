@@ -120,9 +120,6 @@ pub fn read_f64(
     }
     let mut weights: Vec<f64> = scores.iter().map(|(_, s)| (s - m).exp()).collect();
     let z: f64 = weights.iter().sum();
-    if !(z > 0.0 && z.is_finite()) {
-        return Err(Refuse::Input);
-    }
     for w in weights.iter_mut() {
         *w /= z;
     }
@@ -146,42 +143,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
         s += a[i] * b[i];
     }
     s
-}
-
-/// Bytes read per token by a mind read over an atom store with no index.
-///
-/// This is the stage (a) reference count (PR-DECOUPLE-1): the executor must
-/// read every one of `atoms` keys to score them, then the `top_k` values.
-/// Scores and softmax weights are `top_k` scalars each. Keys and values are
-/// f64 in this reference; a real executor at bf16 or int8 reports its own
-/// bytes under its own precision.
-///
-/// ```text
-/// bytes = atoms · d · 8          // read every key (full search)
-///       + top_k · d · 8          // read the top-K values
-///       + top_k · 8              // scores
-///       + top_k · 8              // softmax weights
-/// ```
-pub fn bytes_read_per_token_full_search(d: usize, atoms: usize, top_k: usize) -> usize {
-    atoms * d * 8 + top_k * d * 8 + top_k * 8 * 2
-}
-
-/// Bytes read per token by a mind read with an index that returns the top-`K`
-/// directly (no full-A scan). This is the lower-bound count the §3.7.10 kill
-/// line is compared against when an index is wired in.
-pub fn bytes_read_per_token_indexed(d: usize, top_k: usize) -> usize {
-    top_k * d * 8 * 2 + top_k * 8 * 2
-}
-
-/// Bytes read per token by a layer's own feed-forward weights `W_in` and
-/// `W_out` at f64 (`d_ff` activation units, hidden dimension `d`).
-///
-/// A feed-forward step reads every entry of `W_in` once to compute `W_in · h`
-/// and every entry of `W_out` once to compute `W_out · σ(W_in · h)`. Both are
-/// `d_ff · d` scalars at f64. The result is this function; a real teacher's
-/// weights at bf16 or int8 report under their own precision.
-pub fn bytes_read_per_token_ff(d: usize, d_ff: usize) -> usize {
-    d_ff * d * 8 * 2
 }
 
 #[cfg(test)]
@@ -325,26 +286,5 @@ mod tests {
         let values = vec![vec![1.0, 0.0], vec![2.0, 0.0], vec![3.0, 0.0]];
         let y = read_f64(&h, &keys, &values, 1).unwrap();
         assert_eq!(y, values[0]);
-    }
-
-    #[test]
-    fn bytes_full_search_is_the_atom_count_times_d() {
-        assert_eq!(
-            bytes_read_per_token_full_search(4, 8, 2),
-            8 * 4 * 8 + 2 * 4 * 8 + 2 * 8 * 2
-        );
-    }
-
-    #[test]
-    fn bytes_indexed_is_two_k_d() {
-        assert_eq!(
-            bytes_read_per_token_indexed(4, 2),
-            2 * 4 * 8 * 2 + 2 * 8 * 2
-        );
-    }
-
-    #[test]
-    fn bytes_ff_is_two_d_ff_d() {
-        assert_eq!(bytes_read_per_token_ff(4, 8), 8 * 4 * 8 * 2);
     }
 }

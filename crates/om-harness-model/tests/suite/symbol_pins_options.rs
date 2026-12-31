@@ -16,11 +16,9 @@ use super::common::*;
 use om_harness::agent::sitrep::facts_from_folder;
 use om_harness::ir::harness_loop::{EntryKind, HandedBody, LoopPlan, PinRule};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog};
-use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const TASK: &str = "Add a variant to Kind.";
 
 const KIND_HEAD: &str = "\
@@ -48,17 +46,6 @@ fn kind_rs() -> String {
     )
 }
 
-const USER_RS: &str = "\
-use crate::kind::Kind;
-
-pub fn name(k: &Kind) -> &'static str {
-    match k {
-        Kind::A => \"a\",
-        Kind::B => \"b\",
-    }
-}
-";
-
 fn write(root: &Path, path: &str, text: &str) {
     let full = root.join(path);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -85,10 +72,6 @@ fn repo(dir: &TempDir) -> PathBuf {
     root
 }
 
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
-
 fn status(result: &Output, code: i32) -> String {
     assert_eq!(
         result.status.code(),
@@ -103,27 +86,6 @@ fn status(result: &Output, code: i32) -> String {
         result.stderr.clone()
     })
     .unwrap()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
-fn restate(id: &str) -> String {
-    json_call(
-        id,
-        "restate",
-        serde_json::json!({"attempts": "", "gates": "", "goal": TASK, "next_step": "finish"}),
-    )
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
 }
 
 /// A run of `om-loop` under a reset trigger of 200 permille on the
@@ -191,14 +153,14 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             "file_read",
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
-        &restate("r1"),
+        &restate_of("r1", TASK),
         // The next reset waits for twice what the first one dropped.
         &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
         ) + "\t100"),
-        &restate("r2"),
+        &restate_of("r2", TASK),
         "finish-call",
     ]);
     let out = dir.path().join("run");
@@ -318,14 +280,14 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             "file_read",
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
-        &restate("r1"),
+        &restate_of("r1", TASK),
         // The next reset waits for twice what the first one dropped.
         &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
         ) + "\t100"),
-        &restate("r2"),
+        &restate_of("r2", TASK),
         "finish-call",
     ]);
     let plain = dir.path().join("plain");

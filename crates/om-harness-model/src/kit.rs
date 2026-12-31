@@ -96,10 +96,11 @@
 //! Provenance: written in this repository (packet KIT-1, 2026-12-23). No
 //! code from other repositories.
 
-use crate::dispatch::digest_from_hex;
+use crate::dispatch::{digest_from_hex, parse_record_in, record_text_in};
 use crate::govern::{
-    check_name, evidence_paths, head_file, parse_governed_block, parse_record_in, parse_review,
-    read_bounded, record_text_in, write_durable, Governed, HeadFile, Outcome, Review, HEAD_BEHIND,
+    accept_needs, all_decided, check_name, evidence_paths, head_file, lines, parse_governed_block,
+    parse_review, read_bounded, review_lines, write_durable, Governed, HeadFile, Review,
+    HEAD_BEHIND,
 };
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
@@ -152,10 +153,8 @@ pub struct Entry {
     pub body: String,
 }
 
-fn skill_name(name: &str) -> bool {
+pub(crate) fn skill_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
-        && name != "."
-        && name != ".."
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -291,13 +290,7 @@ fn kit_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("the kit's {rel} is not a regular file"));
     }
-    if meta.len() > MAX_KIT_FILE {
-        return Err(format!(
-            "the kit's {rel} is {} bytes, more than {MAX_KIT_FILE}",
-            meta.len()
-        ));
-    }
-    fs::read(&path).map_err(|e| format!("cannot read {rel}: {e}"))
+    crate::tree::read_file(&path, MAX_KIT_FILE).map_err(|e| format!("cannot read {rel}: {e}"))
 }
 
 /// Reads and checks a kit directory: `skills/` and `tools/` only (and
@@ -390,11 +383,8 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                 [text, plan] => drop(offered(&name, text, plan)?),
                 texts => {
                     for (rel, bytes) in texts {
-                        if kind == "packs" {
-                            crate::kit_pack::pack_of(rel, &name, bytes)?;
-                        } else {
-                            entry_of(rel, &name, bytes)?;
-                        }
+                        // A pack's lists are read by check_refs below.
+                        entry_of(rel, &name, bytes)?;
                     }
                 }
             }
@@ -479,7 +469,7 @@ fn read_bodies(kit: &Path) -> Result<Vec<String>, String> {
 
 /// The entries, and what the head file says.
 fn read_record(kit: &Path) -> Result<(Vec<String>, HeadFile), String> {
-    let text = fs::read(record_path(kit)).map_err(|e| {
+    let text = crate::tree::read_record(&record_path(kit)).map_err(|e| {
         format!(
             "{} is not a kit: cannot read kit.record: {e} (start one with `om-loop kit init`)",
             kit.display()
@@ -505,17 +495,10 @@ pub(crate) fn append(kit: &Path, body: String) -> Result<Digest32, String> {
     Ok(head)
 }
 
-pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
-    body.lines()
-        .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
-        .collect()
-}
-
 pub(crate) fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     match lines(body, key).as_slice() {
         [v] => Ok(v),
-        [] => Err(format!("a kit ledger entry holds no `{key}` line")),
-        _ => Err(format!("a kit ledger entry holds two `{key}` lines")),
+        _ => Err(format!("a kit ledger entry does not hold one `{key}` line")),
     }
 }
 
@@ -938,7 +921,7 @@ pub(crate) fn init_tree(kit: &Path, tree: &Tree) -> Result<Digest32, String> {
 }
 
 fn run_file(run_out: &Path) -> Result<(Digest32, String), String> {
-    let text = fs::read_to_string(run_out.join(RUN_FILE)).map_err(|e| {
+    let text = crate::tree::read_record_text(&run_out.join(RUN_FILE)).map_err(|e| {
         format!(
             "{} is not a run with a kit: cannot read {RUN_FILE}: {e}",
             run_out.display()
@@ -989,7 +972,7 @@ pub fn propose(kit: &Path, run_out: &Path, author: &str) -> Result<String, Strin
     if l.proposals.iter().any(|p| p.digest == digest) {
         return Err(format!("the proposal {digest} is already recorded"));
     }
-    let run_log = match fs::read_to_string(run_out.join("loop.head")) {
+    let run_log = match crate::tree::read_record_text(&run_out.join("loop.head")) {
         Ok(h) => digest_from_hex(h.trim())
             .ok_or_else(|| "the run's loop.head is not a digest".to_string())?
             .to_string(),
@@ -1084,40 +1067,9 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
             "the review rules on the point {id}, and a kit proposal leaves none (they come from a governed dispatch's handbacks)"
         ));
     }
-    for q in &governed.predictions {
-        if !review.predictions.iter().any(|(id, _, _)| id == &q.id) {
-            return Err(format!(
-                "the review does not decide the prediction {}",
-                q.id
-            ));
-        }
-    }
-    for (id, _, _) in &review.predictions {
-        if !governed.predictions.iter().any(|q| &q.id == id) {
-            return Err(format!(
-                "the review decides {id}, which the proposal does not predict"
-            ));
-        }
-    }
+    all_decided(review, governed, "the proposal")?;
     if review.accept {
-        if let Some((id, _, _)) = review
-            .predictions
-            .iter()
-            .find(|(_, o, _)| *o == Outcome::Untested)
-        {
-            return Err(format!(
-                "an accept needs every prediction decided; {id} is untested"
-            ));
-        }
-        if review.attempts.is_empty() {
-            return Err("an accept needs at least one attempt to break the change".to_string());
-        }
-        if let Some(f) = review.findings.iter().find(|f| f.1 && f.2 == "open") {
-            return Err(format!(
-                "an accept with the blocking finding {} still open",
-                f.0
-            ));
-        }
+        accept_needs(review, "change")?;
     }
     Ok(())
 }
@@ -1193,26 +1145,13 @@ fn review_body(r: &Review, p: Digest32, file: Digest32, ev: &[(String, Digest32)
             .map(|(_, d)| *d)
             .expect("every evidence path was stored")
     };
-    let mut b = format!(
-        "kind review\nproposal {p}\nreviewer {}\nreviewer-model {}\nverdict {}\nreview-file {file}",
+    format!(
+        "kind review\nproposal {p}\nreviewer {}\nreviewer-model {}\nverdict {}\nreview-file {file}{}",
         r.reviewer,
         r.reviewer_model.as_deref().unwrap_or("none"),
-        if r.accept { "accept" } else { "reject" }
-    );
-    for (id, o, path) in &r.predictions {
-        b.push_str(&format!("\nprediction {id} {} {}", o.word(), d(path)));
-    }
-    for (path, _) in &r.attempts {
-        b.push_str(&format!("\nattempt {}", d(path)));
-    }
-    for (id, blocking, disp, path, _) in &r.findings {
-        b.push_str(&format!(
-            "\nfinding {id} {} {disp} {}",
-            if *blocking { "blocking" } else { "minor" },
-            d(path)
-        ));
-    }
-    b
+        if r.accept { "accept" } else { "reject" },
+        review_lines(r, d)
+    )
 }
 
 /// The checks before an apply; returns the proposal's kit tree.
@@ -1253,6 +1192,17 @@ fn keep_version(kit: &Path, l: &Ledger, d: Digest32, tree: &Tree) -> Result<(), 
     version(kit, d).map(|_| ())
 }
 
+/// What `apply` does before it moves `live/`: the new version is kept and the
+/// intent is recorded.
+fn begin_apply(kit: &Path, l: &Ledger, p: &Proposal) -> Result<Tree, String> {
+    let tree = ready_to_apply(kit, l, p)?;
+    keep_version(kit, l, p.kit, &tree)?;
+    let (digest, from, to) = (p.digest, p.base, p.kit);
+    let intent = format!("kind applying\nproposal {digest}\nfrom {from}\nto {to}");
+    append(kit, intent)?;
+    Ok(tree)
+}
+
 /// `kit apply KIT PROPOSAL`.
 pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     let mut note = String::new();
@@ -1267,15 +1217,7 @@ pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     }
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
-    let tree = ready_to_apply(kit, &l, &p)?;
-    keep_version(kit, &l, p.kit, &tree)?;
-    append(
-        kit,
-        format!(
-            "kind applying\nproposal {}\nfrom {}\nto {}",
-            p.digest, p.base, p.kit
-        ),
-    )?;
+    begin_apply(kit, &l, &p)?;
     swap_live(kit, p.kit)?;
     append(kit, format!("kind applied\nfrom {}\nto {}", p.base, p.kit))?;
     Ok(format!("{note}applied: {} -> live {}", p.digest, p.kit))
@@ -1287,15 +1229,7 @@ pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
 pub fn apply_killed_midway(kit: &Path, proposal: &str) -> Result<(), String> {
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
-    let tree = ready_to_apply(kit, &l, &p)?;
-    keep_version(kit, &l, p.kit, &tree)?;
-    append(
-        kit,
-        format!(
-            "kind applying\nproposal {}\nfrom {}\nto {}",
-            p.digest, p.base, p.kit
-        ),
-    )?;
+    let tree = begin_apply(kit, &l, &p)?;
     write_tree(&kit.join("live.next"), &tree)?;
     fs::rename(kit.join("live"), kit.join("live.old")).map_err(|e| e.to_string())
 }
@@ -1356,7 +1290,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
     let mut n = 0;
     for b in l.bodies.iter().filter(|b| kind(b) == Ok("review")) {
         let fd = digest_line(b, "review-file")?;
-        let bytes = fs::read(kit.join("reviews").join(format!("{fd}.txt")))
+        let bytes = crate::tree::read_record(&kit.join("reviews").join(format!("{fd}.txt")))
             .map_err(|e| format!("the review {fd}: {e}"))?;
         if sha256(&bytes) != fd {
             return Err(format!(
@@ -1385,7 +1319,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         {
             let hex = line.rsplit(' ').next().unwrap_or("");
             let d = digest_from_hex(hex).ok_or_else(|| format!("{hex:?} is not a digest"))?;
-            let e = fs::read(kit.join("evidence").join(hex))
+            let e = crate::tree::read_record(&kit.join("evidence").join(hex))
                 .map_err(|err| format!("the evidence {hex}: {err}"))?;
             if sha256(&e) != d {
                 return Err(format!(
@@ -1396,7 +1330,7 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         n += 1;
     }
     for (t, b) in l.trials.iter().map(|t| (t, &l.bodies[t.at])) {
-        let bytes = fs::read(kit.join("evidence").join(t.file.to_string()))
+        let bytes = crate::tree::read_record(&kit.join("evidence").join(t.file.to_string()))
             .map_err(|e| format!("the trial receipt {}: {e}", t.file))?;
         if sha256(&bytes) != t.file {
             return Err(format!(
@@ -1810,6 +1744,7 @@ mod tests {
         let live = version(&k, l.live).unwrap();
         w(&version_dir(&k, l.live), "skills/half/SKILL.md", "cut");
         assert!(keep_version(&k, &l, l.live, &live).is_err());
+        assert!(remove_dir(&version_dir(&k, l.live).join("skills/half/SKILL.md")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

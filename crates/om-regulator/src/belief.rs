@@ -114,20 +114,13 @@ fn round_shift(prod: i128, s: u32) -> i128 {
     }
 }
 
-/// `round(num / den · 2^62)`, half away from zero, for `den > 0`. Both are
+/// `round(num / den · 2^62)`, half up, for `num ≥ 0` and `den > 0`. Both are
 /// Q32.31 values held at `2^62` (their low 31 bits are zero: sums of `α`,
 /// `β` and whole numbers), so they are narrowed exactly before the divide
 /// and the shifted numerator stays below `2^127`.
 fn ratio_wide(num: i128, den: i128) -> i128 {
-    let neg = num < 0;
-    let an = (if neg { -num } else { num }) >> 31;
     let den = den >> 31;
-    let q = ((an << WIDE_SHIFT) + den / 2) / den;
-    if neg {
-        -q
-    } else {
-        q
-    }
+    (((num >> 31) << WIDE_SHIFT) + den / 2) / den
 }
 
 /// `round(x · y / 2^62)` for `|x| ≤ 2^62` and `|y| < 2^72`: `y` drops to

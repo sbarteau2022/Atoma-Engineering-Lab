@@ -546,11 +546,12 @@ pub fn trigger(params: &HoldParams, emitted: &[u32], input: &StepInput) -> Optio
     if input.stored == Some(0) {
         return Some(Trigger::NoContinuation);
     }
-    let mut x: Vec<u32> = emitted.to_vec();
-    x.push(input.verified);
-    let n = x.len();
+    // The tokens are `emitted` and then the verified one; only their last
+    // `2 · cycle_period` are read.
+    let n = emitted.len() + 1;
+    let at = |i: usize| emitted.get(i).copied().unwrap_or(input.verified);
     for p in 1..=usize::from(params.cycle_period) {
-        if 2 * p <= n && x[n - p..] == x[n - 2 * p..n - p] {
+        if 2 * p <= n && (n - p..n).all(|i| at(i) == at(i - p)) {
             return Some(Trigger::Cycle { period: p as u8 });
         }
     }

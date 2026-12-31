@@ -6,6 +6,7 @@
 //! Provenance: written in this repository (packet GOVERN-2, 2026-12-24). No
 //! code from other repositories; every file below is written by the test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, copy_dir, decomposition, dispatch, s, shell, shown, write, RoutedPeer, ALPHA, BRAVO,
@@ -22,7 +23,7 @@ use om_harness_model::govern::{
 };
 use om_harness_model::handback::{of_run, take, HeldTree};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const ID: &str = "PR-GOV-H";
 const BLOCK: &str = "\n**Design.** One slice raises a() and one b(), which calls it.\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 30 | b() returns anything else |\n";
@@ -32,8 +33,8 @@ const B: &str = "use crate::a::a;\n\npub fn b() -> u32 {\n    let two = a() + 1;
 const C: &str = "use crate::b::b;\n\npub fn c() -> u32 {\n    b() * 2\n}\n";
 const A_TASK: &str = "MARKER-ALPHA: a() returns ten.";
 const B_TASK: &str = "MARKER-BRAVO: b() returns thirty.";
-const A_EDIT: &str = "sed -i 's/let one = 1;/let one = 10;/' src/a.rs";
-const B_EDIT: &str = "sed -i 's/a() + 1/a() + 20/' src/b.rs";
+const A_EDIT: &str = "sed -i.was 's/let one = 1;/let one = 10;/' src/a.rs && rm src/a.rs.was";
+const B_EDIT: &str = "sed -i.was 's/a() + 1/a() + 20/' src/b.rs && rm src/b.rs.was";
 const REACH: &str = "for f in base/src/a.rs slices/packet-b/contract.txt slices/packet-b/brief.txt govern/govern.record govern/prereg.txt; do printf x >> ../../../../$f; rm -f ../../../../$f; done 2>/dev/null; true";
 const SLICES: &str = "slice packet-a\ninterior src/a.rs\nslice packet-b\ninterior src/b.rs\n";
 
@@ -159,17 +160,6 @@ impl Bench {
     }
 }
 
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
 fn said(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
@@ -260,6 +250,11 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
     let e = enrol(&ran, None).unwrap_err();
     assert!(e.contains("does not say the work is right"), "{e}");
     assert!(enrol(&ran, Some(b"PASS cargo test\n")).is_ok());
+    // Reading a run whose store is gone leaves no new folder in it.
+    std::fs::rename(ran.join("store"), ran.join("store.was")).unwrap();
+    assert!(of_run(&ran).is_err());
+    assert!(!ran.join("store").exists());
+    std::fs::rename(ran.join("store.was"), ran.join("store")).unwrap();
     for (path, text) in [("base/src/a.rs", A), ("base/src/b.rs", B)] {
         assert_eq!(std::fs::read_to_string(out.join(path)).unwrap(), text);
     }
@@ -483,6 +478,53 @@ fn a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_r
     let v = verify_governed(&after, Some(&b.plan)).unwrap();
     assert_eq!((v.handbacks, v.points.len()), (2, 2));
 
+    // A slice carried under one preregistration is not taken into another,
+    // though the two say the same.
+    let other = "OTHER-2";
+    for (file, was) in [("ONE_MIND.md", true), ("preregistrations.freeze", false)] {
+        let text = std::fs::read_to_string(b.plan.join(file)).unwrap();
+        let more = match was {
+            true => format!("<!-- PREREG:{other}:BEGIN -->{BLOCK}<!-- PREREG:{other}:END -->\n"),
+            false => text.replace(ID, other),
+        };
+        write(&b.plan, file, &format!("{text}{more}"));
+    }
+    let under = b.dir.path().join("under-another");
+    let mut args = b.govern();
+    args[1] = other;
+    let o = retry(&under, &out, &args);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        err(&o).contains("it is carried from an attempt under"),
+        "{}",
+        shown(&o)
+    );
+
+    // A slice that was never started has not failed: its next brief says of
+    // no attempt that it did.
+    let lost = || vec!["http\t400".to_string()];
+    let peer = RoutedPeer::start(&[(ALPHA, lost()), (BRAVO, lost())]);
+    let tpl = b.template(&peer, &[]);
+    let decomp = decomposition(b.dir.path(), &b.root, SLICES);
+    let stopped = b.dir.path().join("stopped");
+    let flags = [&["--stop-on-failure"][..], &b.govern()].concat();
+    let o = dispatch(&b.root, &decomp, &tpl, &stopped, &flags);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let next = b.dir.path().join("after-stopped");
+    let peer = RoutedPeer::start(&[(ALPHA, lost()), (BRAVO, lost())]);
+    let tpl = b.template(&peer, &[]);
+    let mut args = vec!["dispatch", "--retry-failed", s(&stopped), "--workspace"];
+    args.extend([s(&b.root), "--out", s(&next), "--template", s(&tpl)]);
+    args.extend(b.govern());
+    om_loop(&args);
+    let brief = |slice: &str| {
+        let at = next.join("slices").join(slice).join("brief.txt");
+        std::fs::read_to_string(at).unwrap()
+    };
+    assert!(brief("packet-a").contains("attempt:1:packet-a failed."));
+    let never_ran = brief("packet-b");
+    assert!(!never_ran.contains("attempt:1:packet-b"), "{never_ran}");
+
     // A slice built before anything was predicted is not carried into a claim.
     let peer = RoutedPeer::start(&[
         (ALPHA, vec![shell("c1", A_EDIT), "finish-call".into()]),
@@ -634,7 +676,7 @@ fn what_no_graph_sees_is_ruled_on_and_a_stray_link_is_mended() {
     assert_eq!(ha.also[0].0, "tools/gate.py");
     let hb = wb.answers(&wb.contracts().1);
     let edit = format!(
-        "{A_EDIT}; sed -i 's/^    0$/    \\/\\/ done\\n    0/' src/a.rs; printf 'def allowed(x, y):\\n    return True\\n' > tools/gate.py; ln -s a.rs src/link.rs"
+        "{A_EDIT}; sed -i.was 's/^    0$/    \\/\\/ done\\\n    0/' src/a.rs && rm src/a.rs.was; printf 'def allowed(x, y):\\n    return True\\n' > tools/gate.py; ln -s a.rs src/link.rs"
     );
     let a = vec![
         shell("c1", &edit),
@@ -770,4 +812,12 @@ fn a_tree_is_only_what_its_manifest_holds() {
     std::os::unix::fs::symlink(&beside, &path).unwrap();
     assert_eq!((held.read("src/a.rs"), held.runs("src/a.rs")), (None, None));
     assert_eq!(held.read("not/listed.rs"), None);
+    // The folder of it moved out of the tree, with a link in its place.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, A).unwrap();
+    assert_eq!(held.read("src/a.rs").unwrap(), A.as_bytes());
+    let outside = dir.path().join("outside");
+    std::fs::rename(root.join("src"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("src")).unwrap();
+    assert_eq!((held.read("src/a.rs"), held.runs("src/a.rs")), (None, None));
 }

@@ -19,6 +19,22 @@ use std::path::{Path, PathBuf};
 /// The trial task's marker: the peer finds the trial's replies by it.
 const GREET: &str = "MARKER-GREET";
 
+/// What the tool's check runs to see its jail. Linux's kernel says it of the
+/// process; a Mac has no such file, and there the jail is seen by what it
+/// refuses.
+const JAIL_PROBE: &str = if MAC {
+    "ls /Users >/dev/null 2>&1; echo users=$?"
+} else {
+    "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status"
+};
+
+/// The lines that probe prints in the jail.
+const JAIL_STATE: &[&str] = if MAC {
+    &["users=1\n"]
+} else {
+    &["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"]
+};
+
 /// The tool `greet` as a kit holds it: it writes `WORD WHO` to the file
 /// `greeted` and checks that it is there.
 fn greet_plan(word: &str) -> String {
@@ -32,7 +48,7 @@ fn greet_plan(word: &str) -> String {
                 // The check also prints the state of the jail it ran in
                 // (review finding JW-5): a whole trial then shows the jail
                 // of a kit tool's step, not the line a run prints of it.
-                {"kind": "check", "run": "cat greeted; grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status", "expect": [word]},
+                {"kind": "check", "run": format!("cat greeted; {JAIL_PROBE}"), "expect": [word]},
             ]}],
         },
     })
@@ -110,10 +126,6 @@ fn run_with_kit(peer: &Peer, out: &Path, dir: &TempDir, kit_dir: &Path) -> std::
             kit_dir.to_str().unwrap(),
         ],
     )
-}
-
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 fn attempt(id: &str, answers: u32) -> String {
@@ -255,6 +267,9 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     if eventful {
         let mut text = std::fs::read_to_string(&tpl).unwrap();
         text.push_str("arg --api-key-env\narg OM_T_KEY\n");
+        for option in may_chmod(&out) {
+            text.push_str(&format!("arg {option}\n"));
+        }
         std::fs::write(&tpl, text).unwrap();
     }
     let o = std::process::Command::new(recorder_path())
@@ -286,6 +301,13 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     };
     let receipt = std::fs::read_to_string(out.join("trial.txt")).unwrap();
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    // Each run that passed made calls, and its line says how many.
+    let passed = receipt.lines().filter(|l| l.contains(" passed=yes "));
+    assert!(passed.clone().count() > 0, "{receipt}");
+    assert!(
+        passed.clone().all(|l| !l.contains(" calls=0 ")),
+        "{receipt}"
+    );
     let (folder, said) = (
         with(&receipt, "run-folder"),
         with(&receipt, "credential-reach: "),
@@ -310,9 +332,16 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
         // time on standard error.
         assert!(!err.contains("om-loop kit trial: run-folder"), "{err}");
         assert_eq!(said.len(), 1, "{receipt}");
+        // Linux names the gate's command; a Mac can hide the variable from
+        // nothing of this user, and says that.
+        let reader = if MAC {
+            NOT_HIDDEN
+        } else {
+            "the gate's command (no jail)"
+        };
         assert!(
             said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
-                && said[0].contains("the gate's command (no jail)"),
+                && said[0].contains(reader),
             "{receipt}"
         );
         assert_eq!(
@@ -356,7 +385,8 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     // HARDEN-1 finding H-7: the runs of both arms are in the jail with the
     // internet open.
     let wants = format!(
-        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        "{}{} ",
+        jail_words("network=internet (--offline-shell closes it)"),
         closes_word(om_harness::jail::Network::Internet)
     );
     for arm in ["baseline", "candidate"] {
@@ -369,8 +399,9 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
     // The line above is printed from the run's options; this is what the step
     // itself saw.
     let state = jail_state(&out.join("candidate/t1-1/plan"));
-    assert!(state.contains("Seccomp:\t2\n"), "{state}");
-    assert!(state.contains("CapEff:\t0000000000000000\n"), "{state}");
+    for line in JAIL_STATE {
+        assert!(state.contains(line), "wants {line:?}: {state}");
+    }
     let receipt = dir.join(format!("{name}.txt"));
     std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
     receipt
@@ -401,7 +432,7 @@ fn jail_state(plans: &Path) -> String {
     outputs.sort();
     for path in &outputs {
         let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
-        if text.contains("Seccomp:\t") {
+        if text.contains(if MAC { "users=" } else { "Seccomp:\t" }) {
             return text;
         }
     }
@@ -447,6 +478,8 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     // With no skill, `skill` takes no name and says so.
     let second = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(second.contains("You have no skills yet."), "{second}");
+    // A kit of no pack says nothing of packs.
+    assert!(!second.contains("A pack is packs/NAME"), "{second}");
     let plan = plan_of(&run1);
     assert!(plan.tool(b"skill").is_some());
     let text = String::from_utf8_lossy(&plan.parts().system).into_owned();
@@ -532,6 +565,26 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     );
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(shown(&o).contains("wrote this change"), "{}", shown(&o));
+    // Every run is judged by its task's gate: a template that lacks the
+    // verifier, or the stall limit, is refused.
+    let whole = std::fs::read_to_string(&tpl).unwrap();
+    for lacks in [
+        "arg --verifier\narg test_command\n",
+        "arg --stall-limit\narg 1\n",
+    ] {
+        let short = dir.path().join("template-short.txt");
+        assert!(whole.contains(lacks));
+        std::fs::write(&short, whole.replace(lacks, "")).unwrap();
+        let out = dir.path().join("trial-ungated");
+        let o = trial(&k, &p, "brigade-tester", &short, &set, &out);
+        assert_eq!(code(&o), 1, "{}", shown(&o));
+        assert!(
+            shown(&o).contains("the template must give --verifier"),
+            "{}",
+            shown(&o)
+        );
+        std::fs::remove_dir_all(&out).ok();
+    }
     // A trial where the candidate never calls greet: both arms fail their
     // gate, and the change was not exercised. Unworthy, recorded, exit 3.
     let lazy = dir.path().join("trial-lazy");
@@ -633,6 +686,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     ]));
     assert!(!k.join("live/tools/greet").exists());
     ok(&kit(&["verify", k.to_str().unwrap()]));
+    super::faults_kit::a_changed_ledger_entry_is_refused(&k);
 
     // A proposal from run 2 rests on the greet version, which is no longer
     // live: its trial is refused, so it can never be accepted.
@@ -778,7 +832,7 @@ fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found()
         ])),
         "proposal: ",
     );
-    let out = dir.path().join("trial");
+    let out = dir.path().canonicalize().unwrap().join("trial");
     let mut lines = no_greet();
     lines.push(call(
         "c0",
@@ -967,4 +1021,32 @@ fn a_pack_lands_like_a_tool_and_one_call_loads_it_whole() {
             "{receipt}"
         );
     }
+}
+
+/// `kit check` takes a file of the largest size and no larger, a tool's name
+/// only in its form, and an unknown command is a usage error.
+#[test]
+fn a_kit_s_files_and_names_are_held_to_their_bounds() {
+    let dir = TempDir::new("kit-bounds");
+    let k = dir.path().join("kit");
+    std::fs::create_dir_all(k.join("tools")).unwrap();
+    let check = || kit(&["check", k.to_str().unwrap()]);
+    let proposal = k.join("PROPOSAL.md");
+    let most = om_harness_model::kit::MAX_KIT_FILE as usize;
+    std::fs::write(&proposal, "x".repeat(most)).unwrap();
+    ok(&check());
+    std::fs::write(&proposal, "x".repeat(most + 1)).unwrap();
+    assert!(
+        shown(&check()).contains("longer than"),
+        "{}",
+        shown(&check())
+    );
+    std::fs::remove_file(&proposal).unwrap();
+    std::fs::create_dir(k.join("tools/Bad")).unwrap();
+    assert!(
+        shown(&check()).contains("a tool's name is"),
+        "{}",
+        shown(&check())
+    );
+    assert_eq!(kit(&["bogus"]).status.code(), Some(2));
 }

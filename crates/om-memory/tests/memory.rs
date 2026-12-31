@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{corpus_query, corpus_text, digest_of, TempDir};
+use common::{corpus_query, corpus_text, digest_of, make_v1, overwrite, TempDir};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_memory::{
@@ -420,15 +420,10 @@ fn planted_fault_a_point_without_a_receipt_digest_fails_loudly() {
     tamper(dir.path(), victim.id(), |p| {
         p.remove("receipt");
     });
-    let memory = open(dir.path()).unwrap();
-    let err = memory.verify().unwrap_err();
+    let err = open(dir.path()).unwrap_err();
     assert!(message(&err).contains("no receipt digest"), "{err:?}");
     assert!(message(&err).contains(&victim.id().to_string()), "{err:?}");
-    // A recall that would return the point fails; it is not left out of the answer.
-    let err = memory
-        .recall(&common::corpus_query_of(victim.summary()), 5)
-        .unwrap_err();
-    assert!(message(&err).contains("no receipt digest"), "{err:?}");
+    assert!(message(&err).contains("found=30, wanted=30"), "{err:?}");
 }
 
 #[test]
@@ -442,8 +437,7 @@ fn planted_fault_a_zero_receipt_digest_in_the_payload_fails_loudly() {
     tamper(dir.path(), victim.id(), |p| {
         p.insert("receipt".to_string(), Value::String("0".repeat(64)));
     });
-    let memory = open(dir.path()).unwrap();
-    assert!(message(&memory.verify().unwrap_err()).contains("is zero"));
+    assert!(message(&open(dir.path()).unwrap_err()).contains("is zero"));
 }
 
 #[test]
@@ -462,13 +456,8 @@ fn planted_fault_a_changed_summary_is_an_error_not_a_result() {
             Value::String(format!("{text} and one more claim")),
         );
     });
-    let memory = open(dir.path()).unwrap();
-    let err = memory
-        .recall(&common::corpus_query_of(victim.summary()), 5)
-        .unwrap_err();
+    let err = open(dir.path()).unwrap_err();
     assert!(message(&err).contains("stored SHA-256"), "{err:?}");
-    assert!(message(&memory.verify().unwrap_err()).contains("stored SHA-256"));
-    drop(memory);
 }
 
 #[test]
@@ -490,8 +479,7 @@ fn planted_fault_a_summary_rewritten_with_its_digest_fails_on_the_point_id() {
             .text_digest();
         p.insert("text_sha256".to_string(), Value::String(digest.to_string()));
     });
-    let memory = open(dir.path()).unwrap();
-    let err = memory.verify().unwrap_err();
+    let err = open(dir.path()).unwrap_err();
     let text = message(&err);
     assert!(text.contains("content digest"), "{err:?}");
     assert!(text.contains(&victim.id().to_string()), "{err:?}");
@@ -508,8 +496,7 @@ fn planted_fault_a_point_written_under_another_schema_is_refused_on_read() {
     tamper(dir.path(), victim.id(), |p| {
         p.insert("schema".to_string(), Value::from(0u32));
     });
-    let memory = open(dir.path()).unwrap();
-    let err = memory.verify().unwrap_err();
+    let err = open(dir.path()).unwrap_err();
     assert!(message(&err).contains("another schema"), "{err:?}");
 }
 
@@ -716,14 +703,12 @@ fn a_panic_in_a_search_is_a_refusal_and_the_shard_is_not_used_again() {
     files_named(dir.path(), "tracker.dat", &mut found);
     found.retain(|p| p.to_string_lossy().contains("payload_storage"));
     assert!(!found.is_empty());
+    let memory = open(dir.path()).unwrap();
+    // Changed under the open memory: an open reads every entry and would
+    // refuse the folder first.
     for p in &found {
-        let mut bytes = std::fs::read(p).unwrap();
-        bytes[..64].fill(0xff);
-        std::fs::write(p, bytes).unwrap();
+        overwrite(p, 0, &[0xff; 64]);
     }
-    let mut memory = open(dir.path()).unwrap();
-    // Something the drop of a whole shard would write.
-    memory.commit(&entry(5000, 1)).unwrap();
     let err = memory.recall(&corpus_query(3), 5).unwrap_err();
     assert!(message(&err).contains("panicked"), "{err:?}");
     let err = memory.len().unwrap_err();
@@ -747,15 +732,16 @@ fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> 
     found
 }
 
-/// A first call may have deleted and failed to flush; the retry finds nothing.
+/// Every write that returns is flushed, so these two have nothing to flush.
 #[test]
-fn a_withdrawal_that_finds_nothing_still_flushes() {
-    let dir = TempDir::new("withdraw-nothing");
+fn a_withdrawal_or_a_commit_that_changes_nothing_writes_nothing() {
+    let dir = TempDir::new("nothing");
     let mut memory = open(dir.path()).unwrap();
     fill(&mut memory, 4, 2);
     let before = files(dir.path());
     assert_eq!(memory.withdraw(digest_of("receipt", 9)).unwrap(), 0);
-    assert!(before != files(dir.path()), "nothing was flushed");
+    assert!(memory.commit(&entry(1, 0)).unwrap().already_present);
+    assert!(before == files(dir.path()), "something was written");
 }
 
 #[cfg(unix)]
@@ -792,6 +778,8 @@ fn more_sources_than_the_limit_are_not_committed_and_stored_ones_are_read() {
     }
     let sources = large.sources().iter().map(|d| Value::from(d.to_string()));
     store_under(dir.path(), small.id(), large.id(), sources.collect());
+    // An earlier build made a version 1 folder, which has no ledger.
+    make_v1(dir.path());
     assert_eq!(open(dir.path()).unwrap().verify().unwrap(), 3);
 }
 
@@ -858,7 +846,10 @@ fn an_identity_record_that_cannot_be_read_is_not_taken_for_none() {
 /// The identity record is this build's and the shard under it is not.
 #[test]
 fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
-    use qdrant_edge::{EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, Modifier};
+    use qdrant_edge::{
+        Distance, EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, EdgeVectorParamsBuilder,
+        Modifier,
+    };
     let sparse = |modifier: Option<Modifier>| {
         let params = EdgeSparseVectorParamsBuilder::new();
         match modifier {
@@ -874,6 +865,14 @@ fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
         EdgeConfigBuilder::new()
             .sparse_vector(text, sparse(Some(Modifier::Idf)))
             .sparse_vector("another", sparse(None))
+            .build(),
+        // The engine's load takes a stored dense vector over; `open` refuses it.
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(Some(Modifier::Idf)))
+            .vector(
+                "dense",
+                EdgeVectorParamsBuilder::new(4, Distance::Dot).build(),
+            )
             .build(),
     ];
     for config in wrong {

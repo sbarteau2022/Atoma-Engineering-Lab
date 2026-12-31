@@ -112,6 +112,7 @@
 //! other accounts under a name safe to use; 2 on a usage error.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
+use crate::dispatch::template_value;
 use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
 use crate::record_lines::CommandFolder;
@@ -326,18 +327,32 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
     Ok(m)
 }
 
+/// A recorded run's folder opened to be read: its plan, its chain read
+/// against its head, and its store. Nothing is made in the folder.
+pub(crate) fn sealed_run(dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), String> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        crate::tree::read_record(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let plan = LoopPlan::decode(&read("plan.bin")?)
+        .map_err(|e| format!("plan.bin does not decode: {e}"))?;
+    let head = String::from_utf8_lossy(&read("loop.head")?).into_owned();
+    let head = crate::dispatch::digest_from_hex(head.trim())
+        .ok_or_else(|| format!("{}/loop.head is not a digest", dir.display()))?;
+    let log = LoopLog::read_verified(&dir.join("loop.log"), head)
+        .map_err(|e| format!("loop.log does not verify: {e}"))?;
+    let at = dir.join("store");
+    if !at.is_dir() {
+        return Err(format!("the run has no store (dir={})", at.display()));
+    }
+    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    Ok((plan, log, store))
+}
+
 /// A run's chain read against its head and replayed from its store, and that
 /// store.
 pub(crate) fn read_run(dir: &Path) -> Result<(LoopLog, DirStore), String> {
-    let head_text =
-        fs::read_to_string(dir.join("loop.head")).map_err(|e| format!("no loop.head: {e}"))?;
-    let head = crate::dispatch::digest_from_hex(head_text.trim())
-        .ok_or_else(|| "loop.head is not a digest".to_string())?;
-    let log = LoopLog::read_verified(&dir.join("loop.log"), head)
-        .map_err(|e| format!("loop.log does not verify: {e}"))?;
-    let plan = LoopPlan::decode(&fs::read(dir.join("plan.bin")).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("plan.bin does not decode: {e}"))?;
-    let store = DirStore::open_recorded(dir.join("store")).map_err(|e| e.to_string())?;
+    let (plan, log, store) = sealed_run(dir)?;
     replay_loop(&plan, &log, &store).map_err(|e| format!("the run does not replay: {e}"))?;
     Ok((log, store))
 }
@@ -581,8 +596,7 @@ pub struct ArmsRequest {
 
 /// Whether `args` give `--verifier NAME`.
 pub(crate) fn gives_verifier(args: &[String], name: &str) -> bool {
-    args.windows(2)
-        .any(|w| w[0] == "--verifier" && w[1] == name)
+    template_value(args, "--verifier") == Some(name)
 }
 
 /// One task of a set, made ready: its start state's tree digest.
@@ -752,12 +766,8 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
     // anything is written.
     for &cell in &req.cells {
         if matches!(cell.arm, Arm::C1 | Arm::C2) {
-            let probe = DispatchCoord {
-                nudges: cell.nudges,
-                ..dc.clone()
-            };
             for n in &names {
-                probe.check_against(&template.args, n)?;
+                dc.check_against(&template.args, n)?;
             }
         }
     }
@@ -1067,9 +1077,7 @@ pub fn arms_command(args: &[String]) -> ExitCode {
     if repo.is_some() && task_set.is_none() {
         return usage("--repo needs --task-set: it is the repository of the set's commit sources");
     }
-    let read = |p: &Path, what: &str| {
-        fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
-    };
+    use crate::tree::read_named as read;
     let set = match &task_set {
         None => Ok(None),
         Some(p) => read(p, "task set").map(|b| Some((p.clone(), b))),
@@ -1093,21 +1101,25 @@ pub fn arms_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match arms(&req) {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop arms: {why}");
-            ExitCode::from(1)
-        }
-    }
+    crate::slice_command::finish_as("om-loop arms", arms(&req))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_option_given_twice_is_read_as_a_run_takes_it() {
+        let args = [
+            "--verifier",
+            "test_command",
+            "--verifier",
+            "engineering_verify",
+        ];
+        let args = args.map(str::to_string);
+        assert!(!gives_verifier(&args, "test_command"));
+        assert!(gives_verifier(&args, "engineering_verify"));
+    }
 
     const FILE: &str = "om-loop dispatch coord v1\nrepeat-window 8\nrepeat-count 3\nfailing-streak 4\ngrace-turns 3\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence close\nmax-redesigns 2\nsame-approach 2\nnudges off\n";
 

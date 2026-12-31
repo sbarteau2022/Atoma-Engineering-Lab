@@ -332,10 +332,6 @@ impl DraftScores {
     pub fn proposed(&self) -> Option<usize> {
         self.proposed.map(usize::from)
     }
-    /// Whether the proposal is an option other than the default.
-    pub fn default_loses(&self) -> bool {
-        self.proposed.is_some_and(|p| p != self.default)
-    }
     /// Bit `i` set when option `i` is admissible and at the least F per
     /// token: the options pruning on F keeps.
     pub fn survivors(&self) -> u32 {

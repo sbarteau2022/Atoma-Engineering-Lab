@@ -830,13 +830,9 @@ impl AcpTools<'_> {
 /// The script of a shell call (`/bin/bash -o pipefail -c SCRIPT`), or the
 /// whole argument vector when it has another form.
 pub fn command_text(command: &Command) -> String {
-    let script = command
-        .args
-        .last()
-        .filter(|_| command.args.len() >= 2 && command.args[command.args.len() - 2] == b"-c");
-    match script {
-        Some(s) => String::from_utf8_lossy(s).into_owned(),
-        None => {
+    match command.args.as_slice() {
+        [.., flag, script] if flag == b"-c" => String::from_utf8_lossy(script).into_owned(),
+        _ => {
             let mut words = vec![String::from_utf8_lossy(&command.program).into_owned()];
             words.extend(
                 command
@@ -1844,10 +1840,7 @@ pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
                     }
                 }
                 (n, false) if CONTROL_FILES.contains(&n) => take_file(root, &path, &mut found),
-                (_, true)
-                    if !meta.file_type().is_symlink()
-                        && !matches!(name.as_str(), "target" | "node_modules") =>
-                {
+                (_, true) if !matches!(name.as_str(), "target" | "node_modules") => {
                     if depth < CONTROL_WALK_DEPTH {
                         stack.push((path, depth + 1));
                     } else {
@@ -1878,7 +1871,7 @@ fn take_file(root: &Path, path: &Path, found: &mut BTreeMap<String, Digest32>) {
     } else if meta.is_file() {
         use std::io::Read;
         let mut bytes = Vec::new();
-        match std::fs::File::open(path)
+        match om_harness::open_to_read(path, u64::MAX)
             .and_then(|f| f.take(CONTROL_FILE_MAX).read_to_end(&mut bytes))
         {
             Ok(_) => {
@@ -1951,7 +1944,8 @@ fn take_module(
 fn hooks_path(tree: &Path, config: &Path) -> Option<PathBuf> {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(config)
+    // Git follows a link here; a pipe at its end is still not waited at.
+    om_harness::open_to_read(&std::fs::canonicalize(config).ok()?, u64::MAX)
         .ok()?
         .take(CONTROL_FILE_MAX)
         .read_to_string(&mut text)
@@ -2032,11 +2026,6 @@ fn changed_names(
         }
     }
     names
-}
-
-/// Whether `path` is inside `root` (both as given; the caller resolves).
-pub fn within(path: &Path, root: &Path) -> bool {
-    path.starts_with(root)
 }
 
 #[cfg(test)]

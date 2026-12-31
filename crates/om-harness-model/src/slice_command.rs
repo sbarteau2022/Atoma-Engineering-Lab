@@ -53,6 +53,7 @@
 //! code from other repositories.
 
 use crate::code_command::linked_code;
+use crate::tree::read_named;
 use crate::workspace::DirWorkspace;
 use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
@@ -115,16 +116,12 @@ pub fn canonical_exclusions(
     Ok(declared)
 }
 
-fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
-}
-
 fn decomposition(path: &Path) -> Result<Decomposition, String> {
-    Decomposition::parse(&read(path, "decomposition")?).map_err(|e| e.to_string())
+    Decomposition::parse(&read_named(path, "decomposition")?).map_err(|e| e.to_string())
 }
 
 fn manifest(path: &Path) -> Result<Manifest, String> {
-    Manifest::parse(&read(path, "manifest")?).map_err(|e| e.to_string())
+    Manifest::parse(&read_named(path, "manifest")?).map_err(|e| e.to_string())
 }
 
 /// The manifest of `dir` under these exclusions.
@@ -355,13 +352,18 @@ pub fn merge_trees(
 }
 
 fn finish(result: Result<String, String>) -> ExitCode {
+    finish_as("om-loop", result)
+}
+
+/// A command's end: its text printed, or `who` and why it failed.
+pub(crate) fn finish_as(who: &str, result: Result<String, String>) -> ExitCode {
     match result {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("om-loop: {why}");
+            eprintln!("{who}: {why}");
             ExitCode::from(1)
         }
     }

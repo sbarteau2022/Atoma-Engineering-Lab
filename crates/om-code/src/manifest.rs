@@ -51,6 +51,7 @@
 //! `path` that names a workspace member is that member's library; any other
 //! dependency is outside the workspace.
 
+use crate::bounds::MAX_DEPTH;
 use crate::code_link::TargetKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -155,7 +156,8 @@ impl<'a> Lexer<'a> {
         Ok(key.to_string())
     }
 
-    fn value(&mut self, multiline: bool) -> Result<Value, ManifestError> {
+    /// Reads one value inside `outer` arrays and tables.
+    fn value(&mut self, multiline: bool, outer: usize) -> Result<Value, ManifestError> {
         let r = self.rest;
         if let Some(body) = r.strip_prefix('"') {
             let end = body
@@ -191,6 +193,9 @@ impl<'a> Lexer<'a> {
             self.rest = &r[end..];
             return Ok(Value::Int(n));
         }
+        if r.starts_with(['[', '{']) && outer == MAX_DEPTH {
+            return Err(self.fail(format!("a value nests past the bound of {MAX_DEPTH}")));
+        }
         if let Some(after) = r.strip_prefix('[') {
             self.rest = after;
             let mut items = Vec::new();
@@ -204,7 +209,7 @@ impl<'a> Lexer<'a> {
                     self.rest = after;
                     return Ok(Value::Array(items));
                 }
-                items.push(self.value(multiline)?);
+                items.push(self.value(multiline, outer + 1)?);
                 if multiline {
                     self.skip_across_lines()?;
                 } else {
@@ -233,7 +238,7 @@ impl<'a> Lexer<'a> {
                     .strip_prefix('=')
                     .ok_or_else(|| self.fail("an inline table key has no `=`"))?;
                 self.skip_inline();
-                let v = self.value(false)?;
+                let v = self.value(false, outer + 1)?;
                 if entries.iter().any(|e| e.0 == k) {
                     return Err(self.fail(format!("the key {k} is given twice")));
                 }
@@ -310,7 +315,7 @@ pub fn read_toml(file: &str, text: &str) -> Result<Vec<Table>, ManifestError> {
             .strip_prefix('=')
             .ok_or_else(|| lx.fail("a line that is neither a table header nor `key = value`"))?;
         lx.skip_inline();
-        let value = lx.value(true)?;
+        let value = lx.value(true, 0)?;
         lx.skip_inline();
         if !lx.rest.is_empty() {
             return Err(lx.fail(format!("text after a value: {:?}", lx.rest)));
@@ -408,11 +413,18 @@ impl Workspace {
             pkg.deps.iter().chain(pkg.dev_deps.iter()).collect()
         };
         for d in deps {
-            let e = match &d.member {
-                Some(m) => Extern::Member(m.clone()),
-                None => Extern::Outside,
+            let Some(m) = &d.member else {
+                out.insert(d.name.clone(), Extern::Outside);
+                continue;
             };
-            out.insert(d.name.clone(), e);
+            // Code names a dependency by its key when the key renames it,
+            // and by the name of its library when it does not.
+            let lib = self.package(m).and_then(Package::lib);
+            let name = match lib {
+                Some(lib) if d.name == m.replace('-', "_") => lib.name.replace('-', "_"),
+                _ => d.name.clone(),
+            };
+            out.insert(name, Extern::Member(m.clone()));
         }
         if kind != TargetKind::Lib && kind != TargetKind::Build {
             if let Some(lib) = pkg.lib() {

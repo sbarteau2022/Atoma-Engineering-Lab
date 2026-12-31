@@ -22,3 +22,85 @@ pass. The unit test of the limit moved into the last of them, since the check mo
 again.
 
 Apple M1 (GitHub, 02c4bc9f, run 52593878653): 40 tests pass with `edge`, 1 is ignored (a cost measurement).
+
+SECOND PART, the ledger (4798227f), measured 2026-12-29 on the same shared machine, load average 12 to 21 throughout, so the
+times are upper bounds more than costs.
+
+C1  holds.  2,000 entries, every entry asked for by its own words: 92 damages (the earlier 22 files and the ledger), 31 answered
+    right, 61 refused at open, 0 refused later, 0 wrong.  On 3f469c5d: 88 damages, 2 wrong.
+C2  holds.  624 flips of the stored vectors: 134 answered right, 490 refused, 0 wrong.  On 3f469c5d the default size of the same
+    test (42 flips) has 1 wrong.
+C3  holds.  A SIGKILL at each of the 8 stop points of a commit and of a withdrawal, at each point of a migration and of the
+    making of a folder, and 12 kills at any moment of a run of writes: no refusal, no part of a batch.  Seen failing with the
+    ledger written only after the engine, and only before it.
+C4  holds.  At 1,000 entries, release: old commit with flush, median 16.0 ms and 8.0 ms in two runs; new commit 20.0 ms in both
+    (1.25 and 2.5 times).  A bare old commit, which was not durable, took 0.03 to 0.17 ms.
+C5  holds.  Open, median of 5, old build against new, release, two runs:
+      1,000 entries     12 ms,  12 ms  against    44 ms,   34 ms   (22 to 32 us an entry added)
+      10,000 entries    39 ms,  32 ms  against   377 ms,  304 ms   (27 to 34 us)
+      100,000 entries  255 ms, 244 ms  against  3.21 s,  2.27 s    (20 to 30 us)
+    Migration of those folders, made by the old build: 0.03 to 0.06 s, 0.24 to 0.33 s, 1.5 to 3.4 s.
+C6  holds.  The folders the old build made at 1,000, 10,000 and 100,000 entries migrate, and each ledger sum equals the sum of
+    the content digests computed apart.  The recall digests before and after are compared by a test on a version 1 folder of 30
+    entries, not on the old build's folders.
+
+Planted faults.  cargo-mutants on the diff stopped at its limit of 45 minutes with 36 of 97 done (identity.rs and ledger.rs):
+30 caught, 6 unviable, 0 missed.  It did not reach store.rs.  Nine faults were put into store.rs by hand (the two orders above
+and accepting any sum, no refusal after a failed write, a verify that compares nothing, no vector check, the record written
+before the ledger at migration, no flush, ledger.next left behind): each failed a test.
+
+THIRD PART, after the independent review of the ledger, measured 2026-12-30, same machine, load average about 11.
+
+The review found two ways a healthy folder was refused for good; both were seen on 69d592d1 by the new tests.
+  R1  Two words of one summary under one 31-bit token id, with different counts: the value the engine keeps differs from one
+      embedding to the next, and the open compared the stored vector with a new one.  The ledger's sum now covers the vector
+      as stored and the open embeds nothing; a migration accepts a value that one of up to 64 embeddings gives.
+  R2  The records were read before anything held the folder: a second first open wrote an empty ledger over an entry.  The
+      folder is now locked (std File::try_lock on its descriptor) before the records the open goes by are read.
+Also: a pipe at the identity record held the open for ever (now refused), and om-harness-model's test
+a_commit_sent_again_after_a_failed_flush_flushes_first had been failing since 4798227f, which the second part did not see:
+a write whose flush failed is now finished by the next write.
+
+C1  again: 92 damages, 31 answered right, 61 refused at open, 0 refused later, 0 wrong.
+C2  again: 624 flips, 134 answered right, 490 refused, 0 wrong.
+C5  again, open, median of 5, release, two runs:
+      1,000 entries      25 ms,   29 ms
+      10,000 entries    148 ms,  178 ms
+      100,000 entries   1.60 s,  1.69 s
+    Migration of folders made by 3f469c5d: 0.03 s, 0.26 s, 1.36 s.
+
+Kills and failed calls through strace on a release build (the reviewer's scripts): a SIGKILL at every call of the file and
+mapping system calls of the making of a folder, a commit, a withdrawal, a migration and a repairing open, and one injected
+error at each such call of a commit and a withdrawal: every folder opened afterwards with the batch wholly in or out.
+
+The reviewer read the fixes once more and found no fault in them: 40 opens and 400 migrations of folders with two, three and four
+words under one id, a second opener in and out of the process, and injected errors followed by a retry, another commit, a withdrawal
+and a reopen.  Limit: a migration refuses a healthy version 1 folder when k words of one summary share an id with different counts and
+none of the 64 embeddings gives the stored value: about 1e-17 for k = 2, 1e-10 for 3, 2e-7 for 4, 3e-4 for 8 (simulated).
+Not covered: a network file system, a power cut, an older build opening a migrated folder.
+
+CERTIFIED: PR 336 at 3f469c5d4bc73c826327941bcca92a91fb4476072bf52145a5f25110247a201f (the crate without its ledger)
+By Stewart, 2026-12-29, on a decision card in the project thread ("Certify, merge when checks pass").
+
+PLANTED FAULTS (GitHub run 52719186628, `edge` on: 189 tried, 31 unnoticed), taken up 2026-12-30 on b36f1126.
+
+18 are in src/absent.rs, which a build with `edge` leaves out.  Without `edge` no value of `Memory` can exist, so `open` is the
+only call there is, and tests/feature_off.rs has its refusal.  Planted one by one in that build: 14 cannot be seen by any test
+(no value to call them on) and 4 do not compile (`open`, `identity`, `commit`, `recall`: no default value).
+
+The other 13:
+  identity.rs  `|` to `^` in the open flags: the two flags share no bit, the value is the same.
+  identity.rs  every open error read as "no record": noticed, tests/identity_file.rs now asks for "cannot be read".
+  store.rs     six BM25 settings deleted: each equals the engine's default (read in bm25_embed.rs), so the model is the same.
+               store/tests.rs pins one embedding, so that a changed default of those, the tokenizer, the stopwords or the
+               stemmer is seen.
+  store.rs     the two conditions on the stored configuration: the sparse half could not be false, the engine's load refuses a
+               missing Idf modifier and another or a second field first.  Removed; a stored dense vector is what reaches the
+               check, and that case is now in the test of another configuration.
+  store.rs     commit, `||` to `&&`: `stored_id != id` could not be true, `read_point` holds the id asked for.  Removed; the
+               comparison of the entry stays.
+  store.rs     verify, `||` to `&&`: both halves are needed and neither was asked alone.  store/tests.rs now deletes a point
+               under an open memory, once leaving the ledger and once rewriting it to match the shard.
+  store.rs     `optimize` answers false: noticed, store/tests.rs makes a segment the engine rewrites.
+So: 3 noticed by a test now, 3 removed with the redundant condition, 7 cannot be seen.  Each noticing test was run with its
+fault planted and failed.  The folder format is unchanged.

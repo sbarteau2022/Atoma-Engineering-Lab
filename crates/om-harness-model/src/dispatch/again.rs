@@ -68,7 +68,7 @@ impl Again {
         let head = verify(&prev)
             .map_err(|e| format!("--from {}: it does not verify: {e}", prev.display()))?
             .head;
-        let (_, bodies, _) = parse_record_of(&read(&prev.join("dispatch.record"), "record")?)?;
+        let (_, bodies, _) = parse_record_of(&read_what(&prev.join("dispatch.record"), "record")?)?;
         let plan = Body::parse(&bodies[0]);
         if prev.join("governed").exists() {
             return Err(format!(
@@ -102,7 +102,7 @@ impl Again {
         let policy: Option<Policy> = match plan.all("coord").is_empty() {
             true => None,
             false => {
-                let bytes = read(&prev.join(COORD_FILE), "coordinator policy file")?;
+                let bytes = read_what(&prev.join(COORD_FILE), "coordinator policy file")?;
                 let dc = parse_dispatch_coord(&bytes)?;
                 // Packet LOOP-WAL, findings 1 and 4: a model's answers after
                 // the turn would be new calls, and the past runs are bound
@@ -206,8 +206,8 @@ impl Again {
         let start = Start {
             attempt: 1,
             previous: None,
-            decomposition_bytes: read(&prev.join("plan/decomposition.txt"), "decomposition")?,
-            template_bytes: read(&prev.join("plan/template.txt"), "template")?,
+            decomposition_bytes: read_what(&prev.join("plan/decomposition.txt"), "decomposition")?,
+            template_bytes: read_what(&prev.join("plan/template.txt"), "template")?,
             scope: Scope::from_body(&plan)?,
             earlier: Vec::new(),
             again: Some(Again {
@@ -286,7 +286,7 @@ impl Again {
                         .and_then(|t| t.copy(&old.join("run"), &run))
                         .map_err(|e| format!("slice {} cannot be kept: {e}", stand.name))?;
                     for said in ["child.stdout", "child.stderr"] {
-                        write(&new.join(said), &read(&old.join(said), said)?)?;
+                        write(&new.join(said), &read_what(&old.join(said), said)?)?;
                     }
                     slice.copy = Some(judge.base.digest());
                     slice.fate = Some(judge.judge(&slice.name, stand.exit));
@@ -393,7 +393,7 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
         [d] => digest_from_hex(d).ok_or("the plan's from is not a digest")?,
         _ => return Err("the plan has two from lines".to_string()),
     };
-    let bytes = read(&path, FILE_FROM)?;
+    let bytes = read_what(&path, FILE_FROM)?;
     if sha256(&bytes) != said {
         return Err(format!("{FILE_FROM} is not the one the plan names"));
     }

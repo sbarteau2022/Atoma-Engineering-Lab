@@ -2,7 +2,7 @@
 //! D5, D7, D9; packets CODE-1 to CODE-3): one file's bytes in, its symbols,
 //! the paths it writes, its matches and its holes out, as
 //! [`crate::code_graph::UnitFacts`]. Rust files always; C-family files
-//! ([`c_family_unit`]) when the cargo feature `c-family` is on.
+//! ([`unit()`]) when the cargo feature `c-family` is on.
 //!
 //! The rest of the crate works on those facts: [`link`] joins them across a
 //! workspace read by [`manifest`], [`seams`] says where a change reaches,
@@ -14,7 +14,7 @@
 //! showed that `syn` reads every tracked `.rs` file of this repository; it
 //! is not imported here.
 //!
-//! # What [`rust_unit`] does
+//! # What [`unit()`] does with a `.rs` file
 //!
 //! A pure function of the file key and the bytes. No name is resolved, no
 //! macro expanded, no `cfg` evaluated (both sides are kept), no type
@@ -152,7 +152,7 @@ impl std::error::Error for CodeError {}
 
 /// The unit facts of one Rust file. `path` names the file in an error and
 /// nowhere else (the file key already names the path).
-pub fn rust_unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, CodeError> {
+fn rust_unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, CodeError> {
     on_parse_thread(path, bytes, move |b| rust::unit(file_key, b))
 }
 
@@ -191,7 +191,7 @@ fn on_parse_thread(
 ///
 /// Without the cargo feature `c-family` this is an error of kind
 /// [`CodeErrorKind::CFamilyFeatureOff`] for every such file.
-pub fn c_family_unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, CodeError> {
+fn c_family_unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, CodeError> {
     let class = classify(path);
     if !matches!(
         class,
@@ -249,7 +249,7 @@ pub fn unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, C
 /// [`crate::code_graph::symbol_id_preimage`]. `root` and `qualified_path`
 /// are stated in [`crate::code_graph`]; a unit supplies only the in-file
 /// part ([`UnitFacts::in_file_path`]).
-pub fn symbol_id(root: &[u8], qualified_path: &[u8], kind: SymbolKind) -> Digest32 {
+pub(crate) fn symbol_id(root: &[u8], qualified_path: &[u8], kind: SymbolKind) -> Digest32 {
     render::sha256(&symbol_id_preimage(root, qualified_path, kind))
 }
 

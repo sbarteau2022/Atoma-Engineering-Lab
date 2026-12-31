@@ -1,0 +1,154 @@
+om-harness-model: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2.
+
+STATUS: the findings are the author's own reading and tests. Every file under src/ was read whole; of the tests, the part of each file before
+its first test. The 19 commits of the fixes were then reviewed independently; what that found is at the end, and the text below says what
+is so after it.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The joined record reader on 100,000 changed records (cut, joined, bytes turned, inserted or taken out): 0 panics, and each
+    of the 638 it read is written again byte for byte.
+A2  HOLDS. The two readers, before they were joined, differed on 913 of 100,000: a length written with a + or a leading zero.
+A3  HOLDS. With the joined reader, 936 records read while the dispatch, govern and kit tests ran were each written again byte for byte.
+A4  WRONG. 39,666 source lines, 66 over the 39,600 predicted (39,609 before the audit). The fixes stood at 39,584; the changes after the
+    review took it over.
+A5  NOT MEASURED. Planted faults are left to GitHub.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES. Each fault has a test that failed before its fix, but where said.
+Id      Before                                                          After
+G1      a pipe a jailed command left at a gate's protected file, or at  one opener for such files: it does not wait at a pipe, follows no link
+        .git/config, held the harness past its wall                     at the last part of the name, checks on the open file that it is
+                                                                        regular, and reads a bound. The protected file and .git/config
+                                                                        are resolved first, so a link to a regular file is followed
+G2      a work step that grew a file was read whole into memory         hashed and copied in pieces; a change step that leaves more than
+        (1,500 MiB: 1,518 MiB of memory) and passed                     512 MiB in scope fails and names the limit
+G3      a model's reply was read up to 48 MiB and refused past 32 MiB   refused past 32 MiB unparsed; 47 MiB: 1,285 MiB of memory, now 111
+G4      a template option given twice was judged by its first value     judged by the value the run takes, the last
+        and run by its last
+MDL-1   dispatch verify panicked on a coordinated record cut short      refused
+MDL-2   a commit sent again after a failed flush flushed nothing        every commit flushes
+MDL-3   the help said the memory folder is made at the umask            it says what is so
+MDL-4   the record chain was read and written twice, numbers checked    once, and a number is a plain decimal in every record
+        two ways
+MDL-5   a function and two exports only tests used                      gone, with wire::parse_arguments, which only tests called and
+                                                                        ONE_MIND does not name
+MDL-6   two new files written by hand                                   om-private's writer; both files are now mode 0600
+MDL-7   template check refused --code and --graph-depth in a            accepted: one list of what a child is given
+        coordinated plan, which dispatch takes
+MDL-8   reading the handback of a run with no store made an empty one   nothing is made
+MDL-9   the usage text left out four options                            a test holds it against the parser; the --coord-* options, which
+                                                                        stand in a table of their own, only since the review
+MDL-10  a comment on the wrong item, a function with no caller, two     put right
+        fields that never changed
+MDL-11  found while fixing: a template with --no-executor stopped       --executor-label is not given to such a child
+        every child of its dispatch at its start
+
+BYTES: no record, plan, receipt, ledger or template changes, and no byte of a run.txt that was written before. Every recorded run under
+evidence/ that the crate can open gave the same answers before and after: 22 runs (step and context), 5 templates, 3 past-runs files. One of
+the 22 (review/relay-live beam-T2-r2) does not replay, and did not before.
+What does change in behaviour:
+- A reply, assembled from a stream or whole, over 32 MiB is refused and not parsed. A stream may be 48 MiB on the wire.
+- A change step of a work plan fails when the files it leaves in scope are over 512 MiB, or all files of its copy over 8 GiB; its output is
+  kept. A check step has no such bound. A folder a step leaves that cannot be searched is left out, and is no fault of the call.
+- Between the fixes and the review, a protected file that was a link or over 4 MiB read as changed, and a check step that built more than
+  512 MiB (a file and its hard link counted twice) was refused. Both are put right.
+- The files of a run, a dispatch, a governed record and a kit are read by one reader: a link at the last part of the path (not one in a
+  folder above it), a pipe or a device is refused. It has no bound of length, so nothing that was written is refused later for its size. A
+  file named on the command line that went through the same code (decomposition, manifest, template, task set, coordinator policy,
+  past-runs) may be a link; a pipe there, such as a process substitution, is now refused.
+- The work runner is named om-loop work runner v6, because what a change step may leave is a new rule. Records made under v5 keep that name;
+  replay and verify run no step, so the new bounds do not reach them.
+- run.txt is mode 0600 in every case (before: only the one an error left).
+- A govern record or kit ledger with a + or a leading zero in a length is refused, as a dispatch record was (the program writes neither).
+- The texts of the errors for a run folder that cannot be opened are one set now; no script or document quoted them.
+- wire::parse_arguments is gone from the public interface.
+
+SIZE: src 39,609 lines before, 39,666 after. tests 31,581 before, 31,720 after, with the new tests in. No test was removed or weakened.
+Short of the plan: of about 320 duplicated source lines estimated, the record chain, the run-folder opener, the review rules, the tree writer
+and the dead items came out. The --workspace options were not joined (tried: no line gained). The refusals run_in repeats after parse_args
+stay (they keep a later change of the parser from leaving a gate or a slice out in silence). The line rules of three file formats stay.
+
+MEMORY OF A REPLY, for om-json, unchanged here: at the peak of the whole program (18 MiB with a reply of a few bytes) a reply that is a dense
+array costs 58 MiB at 1 MiB and 913 MiB at 31 MiB: 30 to 40 bytes for each byte, members nobody asks for included.
+
+MATH CERTIFICATE: two uses of floating point, the seconds of a run written into the campaign receipt and the seconds in one message of a work
+plan. Nothing decides or compares with either.
+
+LIMITS, stated: the new bounds and the opener were tried on Linux only. The planted faults are below.
+
+INDEPENDENT REVIEW of the 19 commits of the fixes, and what was done. It found no new hole; two behaviour regressions (the bound after a
+work step failed legitimate steps; a protected file that was a link or over 4 MiB read as changed); a stream bound that refused long streams
+of short replies, under a comment that was not true; a usage test that did not see the --coord-* options; reads that waited at a pipe among the files of
+runs, dispatches, records and kits; run.txt with two modes; and repeated text. All are fixed, with tests for the two regressions, the stream,
+a folder that cannot be searched (tried as an ordinary user: it failed the whole call) and the reader.
+
+PLANTED FAULTS, the whole crate. GitHub run 52645177715, 40 parts: 4,334 tried, 689 unnoticed.
+
+One agent's files, 300 of the 689 (three lots: 59 in parts 3, 11 and 16; 227 and 14 in the other parts, by source file):
+                                        59    227     14    total
+  the code was redundant, now gone       3      9      0       12
+  noticed now by a test                 49    187     12      248
+  change nothing seen, or only wording   5     12      0       17
+  left, with the reason below            2     19      2       23
+Each new test was tried with its fault planted and failed. Of the noticed, 9 are in the enrolment's mint call and at its close
+(enrol.rs) and are noticed only with the feature `mind`, which CI does not build: a run of CI's kind will list them again.
+No fault showed a wrong behaviour of the program.
+
+Left, 23, a refusal, bound or record with no test:
+- a race or a timing: step_command.rs:173; dispatch.rs:1753; steps.rs:193, 194 (3), 195.
+- not reachable through the program, or no way to set it up here: record_lines.rs:133, 528 (2); journal.rs:122; slice_plan.rs:251 (3, the
+  symbol lists never hold one span twice).
+- needs a folder root cannot read or write (the tests run as root): steps.rs:82 (2); kit.rs:466.
+- needs a machine whose shell has no pipefail: shell.rs:383.
+- needs a second program or set-up not built here: aggregate.rs:154 (a stand-in om-report); memory.rs:90 (2); enrol.rs:210 (one check
+  sent through both an MCP tool and the shell).
+- seen only on macOS: shell.rs:177 (the Linux jail keeps no control files).
+
+Source lines: 39,666 before these tests, 39,640 after (the planted-fault work of the other agent not counted).
+One refusal reads differently: an oversized kit file is "longer than N bytes", not "more than". No recorded byte or number changed.
+
+THE CONFIRM RUN, GitHub run 52728902776, at 327ee3ee: the 689 and their neighbours, 877 planted again (876 tried, 1 did not build), 165
+unnoticed. These are not only faults left over: some counted as noticed are not on GitHub's machine: the nine of the mint call, which need the
+feature `mind`; and one test was wrong (work_shown.rs put the kit's draft in the workspace, so the draft's size was never added).
+
+The other files: the other 389 of the 689. 311 are of the second agent's files: 15 the code was redundant, 217 noticed by a test, 78 left, 1
+already gone by an earlier commit. 78 more, in the first agent's files (parts 18 and up), were handled by neither agent until the confirm run.
+
+The 165, both agents' files, each once:
+  noticed since 327ee3ee (tests or code of later commits)               7
+  noticed now by a new or corrected test                               43
+  change nothing that can be seen, or only wording (read, not proved)  47
+  noticed only with a feature CI does not build, or only as one user   13
+  left                                                                 55
+  total                                                              165
+Each of the "noticed now" and "one user" or "feature" tests was tried with its fault planted and failed. No fault showed a wrong behaviour of
+the program. No behaviour and no recorded byte changed.
+
+Noticed since, 7:
+- dispatch.rs:1489, 3304; govern.rs:1396; main.rs:1240; port.rs:787; work_run.rs:1062 (2).
+Noticed now, 43:
+- aggregate.rs:154; arms.rs:326, 404; dispatch.rs:1033; enrol.rs:173, 208, 209; journal.rs:152, 288; kit.rs:217 (3), 399, 455, 1240, 1502;
+  kit_pack.rs:101; kit_trial.rs:268, 496; main.rs:1737, 3393 (2), 4031, 4264, 4454; past_runs.rs:548, 777, 923; regulate.rs:416;
+  slice_command.rs:488, 492, 495; slice_plan.rs:427; steps.rs:448; stream.rs:291; task_set.rs:124; turns_file.rs:98; work_run.rs:464, 678,
+  1044, 1227, 1439, 1442.
+Change nothing seen, or only wording, 47:
+- acp.rs:662, 1280, 1541; arms.rs:574; code_command.rs:178, 263, 291; dispatch/again.rs:278, 451; gate.rs:189, 541 (3), 542, 549;
+  govern.rs:1250 (2), 1251 (2); journal.rs:310, 359, 361; kit.rs:612; memory.rs:49; past_runs.rs:304, 430; slice_command.rs:228 (2);
+  slice_plan.rs:251; step_command.rs:114 (2); steps.rs:194 (2), 423; task_set.rs:224, 273 (2); tree.rs:309, 486; work_run.rs:670, 673, 677,
+  678, 680, 924, 1426; workspace.rs:161.
+Feature or user, 13:
+- only with feature `mind`, 9: enrol.rs:740, 741, 742, 743, 744, 745, 761 (3).
+- only with feature `c-family`, 1: slice_plan.rs:214.
+- only as an ordinary user, which GitHub is (the tests here run as root), 2: steps.rs:82 (2).
+- only as root, which GitHub is not, 1: record_lines.rs:709.
+Left, 55:
+- a race, a signal or a timing, 16: gate.rs:545 (3); main.rs:1133, 4474; steps.rs:77, 193, 194, 195 (2); tree.rs:130, 273 (2);
+  work_run.rs:1362 (3).
+- not reachable through the program, or not shown to be, 17: code_command.rs:230; http.rs:159; journal.rs:122 (3); main.rs:4479, 4568;
+  past_runs.rs:775; record_lines.rs:133, 528 (2); slice_plan.rs:251 (4); steps.rs:82; tree.rs:355.
+- needs a set-up not built here (a fault in a folder left open, a seen warning on stderr), 3: acp.rs:1147; arms.rs:538; dispatch.rs:1754.
+- needs a machine or a tool with no pipefail, 5: enrol.rs:208, 210; main.rs:3761, 3951; shell.rs:383.
+- needs the feature edge and a memory of an older version, 3: memory.rs:86 (3).
+- an exact size or time share of 512 MiB and more, 4: steps.rs:88; work_run.rs:271, 466, 1108.
+- seen only on macOS or its file systems, 7: shell.rs:177; tree.rs:311 (6).

@@ -13,7 +13,7 @@ use om_regulator::law::{
     status_of, Status, ASYM_Z_MAX, CHARGED_Z, CONSTANTS_DIGEST_HEX, CONVICTION_ATR_N, CONV_DEF,
     PHI, STRAINED_Z,
 };
-use om_regulator::observe::{observe_return, WILDER_WINDOW};
+use om_regulator::observe::{observe_return_detail, WILDER_WINDOW};
 use om_regulator::operator::reading_of;
 use sha2::{Digest, Sha256};
 
@@ -84,13 +84,15 @@ fn a_non_finite_return_is_refused_by_the_library() {
     // test adapter). The library refuses instead of poisoning the state.
     let st = ConvState::new(0.0, 0, 0.0).unwrap();
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let m = observe_return(&st, bad, false).unwrap_err().to_string();
+        let m = observe_return_detail(&st, bad, false)
+            .unwrap_err()
+            .to_string();
         assert!(
             m.contains("regulator.observe") && m.contains("not a finite"),
             "{m}"
         );
     }
-    assert!(observe_return(&st, 0.01, false).is_ok());
+    assert!(observe_return_detail(&st, 0.01, false).is_ok());
 }
 
 #[test]

@@ -15,16 +15,24 @@ mod contract;
 mod abi;
 #[cfg(feature = "c-family")]
 mod c_family;
+#[cfg(feature = "c-family")]
+mod c_golden;
 mod cli;
+mod cli_golden;
 mod digests;
+mod facts_rules;
+mod graph_rules;
 mod h_parse;
 mod hostile;
+mod limits;
 mod link;
+mod link_golden;
 mod link_seams;
 mod macros;
 mod manifest;
 mod oracle;
 mod port;
 mod refs;
+mod rust_golden;
 mod seam;
 mod spans;

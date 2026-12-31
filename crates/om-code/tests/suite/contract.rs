@@ -1256,6 +1256,38 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
     assert_eq!(c, issued(&tree(), &[PUSH]));
     let said = String::from_utf8(out.stdout).unwrap();
     assert!(said.contains(&c.digest().to_string()), "{said}");
+    assert!(
+        said.contains("places 3: 2 callers, 1 dependencies; 1 context nodes;"),
+        "{said}"
+    );
+    let allowed = issue.replace("--out c", "--may-leave 3 --out c3");
+    let args: Vec<String> = allowed
+        .split(' ')
+        .map(|a| a.replace("<impl_Pool>", "<impl Pool>"))
+        .collect();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_om-code"))
+        .current_dir(&dir)
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let c3 = Contract::parse(&std::fs::read_to_string(dir.join("c3")).unwrap()).unwrap();
+    assert_eq!(c3.may_leave, 3);
+    for (args, why) in [
+        (
+            "contract issue base --list base.list --packet T-1 --out c",
+            "at least one --touch",
+        ),
+        (
+            "contract issue base --list base.list --touch a#b --out c",
+            "needs --packet",
+        ),
+        ("contract bound base", "wrong command or arguments"),
+    ] {
+        let (code, said) = run(args);
+        assert_eq!(code, Some(2), "{args}: {said}");
+        assert!(said.contains(why), "{args}: {said}");
+    }
 
     std::fs::write(dir.join("h"), good(&c).render()).unwrap();
     let check = |more: &str| {
@@ -1270,6 +1302,18 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
         said.ends_with("TAKEN\n") && said.contains("may-leave 0"),
         "{said}"
     );
+    // The same bytes, and one of them now a program.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(said.contains("files also 0;"), "{said}");
+        let at = dir.join("sent/a/src/lib.rs");
+        let was = std::fs::metadata(&at).unwrap().permissions();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (_, said) = run(&honest);
+        assert!(said.contains("files also 1;"), "{said}");
+        std::fs::set_permissions(&at, was).unwrap();
+    }
     // Without the digest, with another, of another commit.
     assert_eq!(run(&check("--contract c --commit c0")).0, Some(2));
     let other = check(&format!("--contract c --commit c0 --digest {}", sha("x")));
@@ -1348,6 +1392,17 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
         );
         std::fs::remove_file(&main).unwrap();
         std::fs::write(&main, MAIN).unwrap();
+        assert_eq!(run(&honest).0, Some(0));
+        // A manifest that is a link leaves no tree to compare.
+        let manifest = dir.join("sent/Cargo.toml");
+        let text = std::fs::read(&manifest).unwrap();
+        std::fs::remove_file(&manifest).unwrap();
+        symlink(dir.join("base/Cargo.toml"), &manifest).unwrap();
+        let (code, said) = run(&honest);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("is a link"), "{said}");
+        std::fs::remove_file(&manifest).unwrap();
+        std::fs::write(&manifest, text).unwrap();
         assert_eq!(run(&honest).0, Some(0));
     }
 
@@ -1612,4 +1667,57 @@ fn a_change_inside_a_place_crosses_on_its_own_line_alone() {
     };
     assert!(crossed("{ 0 }", "{ 2 }"));
     assert!(!crossed("        1\n", "        2\n"));
+}
+
+/// A symbol the merged tree lost is looked for by its name and not asked
+/// of that tree.
+#[test]
+fn a_symbol_a_sibling_took_away_crosses_without_an_error() {
+    let (base, own) = (held(tree()), held(rounded()));
+    let c = issue(&base.1, &ask(&[ROUND])).unwrap();
+    let gone = with(
+        rounded(),
+        ROUND.0,
+        "pub fn round(x: u64) -> u64 {\n    x - x % 4\n}\n",
+        "",
+    );
+    crossings(&c, &base, &own, &held(gone)).expect("crossings");
+}
+
+/// What was moved in the file of a named symbol, and is not inside it, is
+/// named too.
+#[test]
+fn a_neighbour_of_a_named_symbol_is_named_with_it() {
+    let base = build(&tree());
+    let total = (
+        "a/src/pool.rs".to_string(),
+        "<impl Pool>::total".to_string(),
+    );
+    let grown = issue_over(&base, &ask(&[PUSH]), std::slice::from_ref(&total)).unwrap();
+    assert!(grown.touched.contains(&total), "{:?}", grown.touched);
+}
+
+/// The names a whole file writes are those it writes, and a function is no
+/// type whose name an unresolved path holds.
+#[test]
+fn a_whole_file_lists_only_what_it_writes_and_a_function_claims_no_path() {
+    let mut files = tree();
+    files.push((
+        "a/src/held.rs",
+        "pub fn h() {\n    unknown!(round);\n}\n".to_string(),
+    ));
+    files.push((
+        "a/src/typed.rs",
+        "pub fn t<T: Make>() -> u64 {\n    T::idle()\n}\n".to_string(),
+    ));
+    let mods = "pub mod held;\npub mod pool;\npub mod typed;";
+    let files = with(files, "a/src/lib.rs", "pub mod pool;", mods);
+    let c = issued(&files, &[ROUND, ("a/src/unit.rs", "idle")]);
+    let held = c
+        .places
+        .iter()
+        .find(|p| p.path == "a/src/held.rs" && p.within == "-")
+        .unwrap_or_else(|| panic!("{c:?}"));
+    assert_eq!(held.writes, ["round"]);
+    assert!(c.places.iter().all(|p| p.class != "claimed"), "{c:?}");
 }

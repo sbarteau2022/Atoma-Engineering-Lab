@@ -12,7 +12,7 @@ use om_harness::ir::harness_loop::{
     StopReason, ToolOffer,
 };
 use om_harness::{ModelError, ModelPort};
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
+use om_harness_model::{wire::Asked, ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
 use om_hosted::endpoint::Secret;
 use std::time::{Duration, Instant};
 
@@ -175,8 +175,14 @@ fn every_protocol_fault_is_a_typed_failure_of_the_right_kind() {
 #[test]
 fn the_wall_budget_cuts_a_slow_reply_and_a_stalled_one() {
     for script in [vec!["slow\t3000"], vec!["stall\t3000"]] {
+        // The peer stands before the clock starts: the first start of one
+        // asks cargo for its program, which waits while another test's
+        // cargo holds the build.
+        let peer = Peer::start(&script);
+        let mut port = port_for(&peer);
         let started = Instant::now();
-        let err = complete(&script, 300).unwrap_err();
+        let err = port.complete(&request(), 300).unwrap_err();
+        let took = started.elapsed();
         assert_eq!(
             err.kind,
             ModelFailureKind::TimedOut,
@@ -184,9 +190,8 @@ fn the_wall_budget_cuts_a_slow_reply_and_a_stalled_one() {
             err.detail
         );
         assert!(
-            started.elapsed() < Duration::from_millis(2500),
-            "{script:?} took {:?}",
-            started.elapsed()
+            took < Duration::from_millis(2500),
+            "{script:?} took {took:?}"
         );
     }
 }
@@ -624,4 +629,153 @@ fn a_reply_names_its_record_and_ticket_only_when_both_are_well_formed() {
     assert_eq!(served_at_of(Some(&record), Some("7x")), None);
     assert_eq!(served_at_of(Some(&record), None), None);
     assert_eq!(served_at_of(None, Some("7")), None);
+}
+
+/// An event stream is mostly framing: its bytes on the wire may be more than
+/// a run records, when what they assemble to is not.
+#[test]
+fn a_stream_with_much_framing_and_a_short_reply_is_read() {
+    use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut request = [0; 65536];
+        let _ = peer.read(&mut request).unwrap();
+        let padding = format!(": {}\n", "p".repeat(1021));
+        let mut body = padding.repeat(MAX_RAW_REPLY_BYTES / 1024 + 1);
+        body += "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\
+                 \"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        let _ = peer
+            .write_all(head.as_bytes())
+            .and_then(|()| peer.write_all(body.as_bytes()));
+    });
+    let mut config = HttpConfig::new(&base, "m");
+    config.context_window = Some(8192);
+    config.reply = Asked::Streamed;
+    let mut port = HttpModelPort::connect(config).unwrap().0;
+    let reply = port.complete(&request(), 60_000).unwrap();
+    assert_eq!(reply.text, b"hi");
+    server.join().unwrap();
+}
+
+/// The port takes a reply of the most raw bytes a run records, to the byte.
+/// One more is not read: the port stops and does not hold and parse more.
+#[test]
+fn a_reply_longer_than_the_harness_takes_is_not_read() {
+    use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
+    use std::io::{Read, Write};
+    for more in [0, 1] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let mut request = [0; 65536];
+            let _ = peer.read(&mut request).unwrap();
+            let mut body = br#"{"choices":[{"index":0,"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#.to_vec();
+            body.resize(MAX_RAW_REPLY_BYTES + more, b' ');
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            // The port may close before all of it is taken.
+            let _ = peer
+                .write_all(head.as_bytes())
+                .and_then(|()| peer.write_all(&body));
+        });
+        let mut config = HttpConfig::new(&base, "m");
+        config.context_window = Some(8192);
+        let mut port = HttpModelPort::connect(config).unwrap().0;
+        match port.complete(&request(), 60_000) {
+            Ok(reply) => assert!(more == 0 && reply.text == b"hi", "{more}"),
+            Err(refused) => {
+                let said = format!("{refused:?}");
+                assert!(more == 1 && said.contains("33554432"), "{more}: {said}");
+            }
+        }
+        server.join().unwrap();
+    }
+}
+
+/// Neither a header's name nor its value can end the line it goes on.
+#[test]
+fn a_header_that_would_end_its_line_is_not_sent() {
+    let listening = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/x", listening.local_addr().unwrap());
+    let url = om_harness_model::http::Url::parse(&base).unwrap();
+    for (name, value) in [("a\nb", "v"), ("a:b", "v"), ("a", "v\r\nX: y")] {
+        let headers = [(name.to_string(), value.to_string())];
+        let said = om_harness_model::http::get(&url, &headers, Duration::from_secs(5), 8);
+        let said = format!("{:?}", said.map(|_| ()));
+        assert!(
+            said.contains("control character"),
+            "{name:?} {value:?}: {said}"
+        );
+    }
+}
+
+/// What the endpoint says it had cached reaches the run's times log.
+#[test]
+fn the_cached_tokens_of_a_reply_are_in_the_times_log() {
+    let peer = Peer::start(&["unknown-members", "finish-call"]);
+    let dir = TempDir::new("http-cached");
+    let out = dir.path().join("run");
+    let o = record(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--tokens-unlimited", "--context-window", "8192"],
+    );
+    assert!(o.status.success(), "{o:?}");
+    let times = om_times::read(&out).unwrap().unwrap();
+    let cached: Vec<_> = times
+        .frames
+        .iter()
+        .filter_map(|f| match &f.what {
+            om_times::What::Call(c) => Some(c.cached),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cached, [Some(0), None]);
+}
+
+/// The bound is on the reply a run records, streamed pieces put together.
+#[test]
+fn a_stream_that_assembles_to_too_long_a_reply_is_refused() {
+    use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut request = [0; 65536];
+        let _ = peer.read(&mut request).unwrap();
+        let piece = |content: &str| {
+            format!("data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}}}}]}}\n\n")
+        };
+        let mut body = piece(&"a".repeat(1 << 20)).repeat(MAX_RAW_REPLY_BYTES >> 20);
+        body += &piece(&"a".repeat(64));
+        body += "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\
+                 \"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        let _ = peer
+            .write_all(head.as_bytes())
+            .and_then(|()| peer.write_all(body.as_bytes()));
+    });
+    let mut config = HttpConfig::new(&base, "m");
+    config.context_window = Some(8192);
+    config.reply = Asked::Streamed;
+    let mut port = HttpModelPort::connect(config).unwrap().0;
+    let refused = port.complete(&request(), 60_000).unwrap_err();
+    let said = format!("{refused:?}");
+    assert!(said.contains("33554432"), "{said}");
+    server.join().unwrap();
 }

@@ -11,6 +11,7 @@
 
 use crate::corpus::{bad, read};
 use crate::opt;
+use crate::report::edge_bytes;
 use crate::stats::{median, Mix};
 use om_ir::digest::hex;
 use om_ir::OmError;
@@ -161,14 +162,6 @@ fn parse(dir: &Path) -> Result<Parsed, OmError> {
     Ok((names, edges, Sha256::digest(&bytes).into()))
 }
 
-fn edge_bytes(n: usize, edges: &BTreeSet<(usize, usize)>) -> Vec<u8> {
-    let mut e = format!("om-edges 1\nnodes {n}\n");
-    for (u, v) in edges {
-        let _ = writeln!(e, "{u} {v}");
-    }
-    e.into_bytes()
-}
-
 fn stems() -> Vec<String> {
     let mut v = vec![STEM.to_string()];
     v.extend((1..=CONTROLS).map(|j| format!("{STEM}.typed-{j:02}")));
@@ -193,6 +186,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     if raw.lines().next() != Some("om-bench sig raw 2") {
         return Err(bad("a raw file is not `om-bench sig raw 2`".into()));
     }
+    let mut nodes = None;
     let mut f = Fits {
         nodes: 0,
         d: [[f64::NAN; SEEDS]; 5],
@@ -201,7 +195,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     };
     for l in raw.lines() {
         if let Some(n) = l.strip_prefix("component_nodes ") {
-            f.nodes = n.parse().map_err(|_| bad(format!("`{l}`")))?;
+            nodes = Some(n.parse().map_err(|_| bad(format!("`{l}`")))?);
         }
         let Some(rest) = l.strip_prefix("fit ") else {
             continue;
@@ -242,6 +236,7 @@ fn table(raw: &str) -> Result<Option<Fits>, OmError> {
     if f.d.iter().flatten().any(|d| d.is_nan()) {
         return Err(bad("a raw file lacks one of its 25 fits".into()));
     }
+    f.nodes = nodes.ok_or_else(|| bad("a raw file lacks its component_nodes line".into()))?;
     Ok(Some(f))
 }
 
@@ -385,6 +380,11 @@ pub fn cmd_sig2(args: &[String]) -> Result<(), OmError> {
         }
         "run" => {
             let only = opt(args, "--only");
+            if let Some(o) = only {
+                if !stems().iter().any(|s| s == o) {
+                    return Err(bad(format!("--only {o}: no graph has that name")));
+                }
+            }
             let listed = sums(&sig)?;
             for stem in stems() {
                 if only.is_some_and(|o| o != stem) {
@@ -587,5 +587,106 @@ mod tests {
         assert_eq!(f.unsettled, [5; 5]);
         assert_eq!(table("refused too small\n").expect("parses"), None);
         assert!(table("om-bench sig raw 1\n").is_err());
+    }
+
+    #[test]
+    fn a_tie_is_no_win() {
+        let c = vec![Some(fits(0.2, 0.2, 0.19)); 5];
+        // One seed of the best split equals the flat one.
+        let mut tie = fits(0.2, 0.2, 0.1);
+        tie.d[4][0] = 0.2;
+        let r = reading(&tie, &c);
+        assert!(r.contains("geometry NO-PREFERENCE") && r.contains("curvature NO-PREFERENCE"));
+        assert!(r.contains("source NOT-READ"));
+        // Mixed curvature is best, and one seed ties the hyperbolic end, then
+        // the flat end.
+        for (level, hyp) in [(0.15, 0.15), (0.2, 0.25)] {
+            let mut t = fits(0.2, 0.1, 0.15);
+            (t.d[2][0], t.d[4][0]) = (level, hyp);
+            assert!(
+                reading(&t, &c).contains("curvature NO-PREFERENCE"),
+                "{level}"
+            );
+        }
+        let mut loose = c.clone();
+        loose[1].as_mut().expect("some").unsettled[0] = 1;
+        assert!(reading(&fits(0.2, 0.2, 0.1), &loose).contains("control 2 has an unsettled fit"));
+    }
+
+    #[test]
+    fn the_first_of_two_equal_components_and_a_class_of_two() {
+        assert_eq!(largest(4, &[(0, 1), (2, 3)].into()), [0, 1].into());
+        let edges: BTreeSet<(usize, usize)> = [(0, 1), (0, 2), (1, 3)].into();
+        let kinds = ["a", "a", "b", "b"];
+        assert!((0..20).any(|seed| typed_rewire(&kinds, &edges, seed) != edges));
+    }
+
+    #[test]
+    fn a_bad_edge_or_fit_line_is_refused() {
+        let dir = std::env::temp_dir().join(format!("om-reuse-sig2-edge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join(format!("{STEM}.nodes")), "a 0\na 1\n").expect("nodes");
+        std::fs::write(dir.join(format!("{STEM}.edges")), "h\nn\n0 2\n").expect("edges");
+        let e = parse(&dir).expect_err("node 2 of 2").to_string();
+        assert!(e.contains("names no node"), "{e}");
+        std::fs::remove_dir_all(&dir).expect("clean");
+
+        let mut raw = String::from("om-bench sig raw 2\ncomponent_nodes 9\n");
+        for a in SPLITS {
+            for r in 1..=SEEDS {
+                let _ = writeln!(
+                    raw,
+                    "fit a {a} r {r} held_out_pairs 1 steps 1 converged 1 loss 1 sigma 1 d_held 0.5"
+                );
+            }
+        }
+        assert!(table(&raw).expect("parses").is_some());
+        let first = raw.lines().nth(2).expect("a fit");
+        for wrong in [
+            format!("{raw}{first}\n"),
+            raw.replacen("d_held 0.5", "d_held inf", 1),
+            raw.replacen("sigma", "sigme", 1),
+            raw.replacen(" r 1 ", " r 6 ", 1),
+        ] {
+            assert!(table(&wrong).is_err(), "{wrong}");
+        }
+    }
+
+    /// `controls` on a copy of the committed graph writes the committed
+    /// digests; `run` refuses a file that is not the committed one before any
+    /// fit starts.
+    #[test]
+    fn the_command_writes_and_checks_the_committed_files() {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/mem/mem2b/ktrace2");
+        let dir = std::env::temp_dir().join(format!("om-reuse-sig2-cmd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        for f in [format!("{STEM}.edges"), format!("{STEM}.nodes")] {
+            std::fs::copy(from.join(&f), dir.join(&f)).expect("copy");
+        }
+        let run = |a: &[&str]| {
+            let mut args = vec![a[0].to_string(), dir.display().to_string()];
+            args.extend(a[1..].iter().map(|x| x.to_string()));
+            cmd_sig2(&args).map_err(|e| e.to_string())
+        };
+        run(&["controls"]).expect("controls");
+        assert_eq!(
+            sums(&dir.join("sig2")).expect("written"),
+            sums(&from.join("sig2")).expect("committed")
+        );
+        let typed = format!("{STEM}.typed-01");
+        for (stem, path) in [
+            (
+                typed.as_str(),
+                dir.join("sig2").join(format!("{typed}.edges")),
+            ),
+            (STEM, dir.join(format!("{STEM}.edges"))),
+        ] {
+            std::fs::write(&path, "junk\n").expect("tamper");
+            let e = run(&["run", "--only", stem]).expect_err("tampered");
+            assert!(e.contains("is not the committed file"), "{stem}: {e}");
+        }
+        let e = run(&["controls"]).expect_err("not the graph");
+        assert!(e.contains("is not the block's graph"), "{e}");
+        std::fs::remove_dir_all(&dir).expect("clean");
     }
 }

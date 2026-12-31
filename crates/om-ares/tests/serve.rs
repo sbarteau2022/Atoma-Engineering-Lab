@@ -1011,3 +1011,29 @@ fn it_does_not_start_open_to_a_network_without_a_gate_or_with_its_log_in_the_roo
         assert!(!home.0.join(log).exists(), "{log}");
     }
 }
+
+/// What was cut off the edge's log is said, and only when something was; and
+/// a start on this system does not say it cannot hide its memory.
+#[test]
+fn what_is_cut_off_the_log_is_said() {
+    let home = Home::new("torn");
+    for (folder, from) in RUNS {
+        home.put(folder, from);
+    }
+    let (code, said) = home.add("ann", RUNS[0].0);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("unfinished"), "{said}");
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.0.join("root/edge.log"))
+        .unwrap();
+    log.write_all(&[9, 0, 0]).unwrap();
+    drop(log);
+    let (code, said) = home.add("ann", RUNS[1].0);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("3 bytes of an unfinished entry"), "{said}");
+    let s = home.serve(&[]);
+    #[cfg(target_os = "linux")]
+    assert!(!s.said.contains("no way to hide"), "{}", s.said);
+    s.stop();
+}

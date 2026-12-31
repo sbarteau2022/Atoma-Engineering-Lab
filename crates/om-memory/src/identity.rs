@@ -18,11 +18,20 @@ use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fmt;
+#[cfg(feature = "edge")]
 use std::path::Path;
 
-/// Version of this crate's layout in the shard: payload keys, id derivation,
-/// digests and the identity file. Bump it when any of them changes.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Version of this crate's layout of the folder: payload keys, id derivation,
+/// digests, the identity file and the ledger. Bump it when any of them
+/// changes. Version 1 is version 2 without the ledger; `open` migrates it.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The version of a point's payload, stored in every point. Version 2 of the
+/// folder did not change it.
+pub(crate) const POINT_SCHEMA: u32 = 1;
+
+/// The folder version `open` migrates from.
+const PREVIOUS_SCHEMA: u32 = 1;
 
 /// The engine version the crate is pinned to (`qdrant-edge = "=0.9.0"`). A
 /// test reads `Cargo.toml` and fails if the two differ.
@@ -48,6 +57,9 @@ pub(crate) const LANGUAGE: &str = "english";
 
 /// Hashed first in the configuration digest; it names the scheme.
 const CONFIG_SCHEME: &str = "om-memory-config-v1";
+/// More than any identity record is long.
+#[cfg(feature = "edge")]
+const MAX_RECORD: u64 = 4096;
 /// First line of the identity file.
 const IDENTITY_MAGIC: &str = "om-memory-identity";
 
@@ -55,9 +67,14 @@ const IDENTITY_MAGIC: &str = "om-memory-identity";
 /// version, the one sparse field and its inverse-document-frequency modifier,
 /// the BM25 numbers, the tokenizer settings and where the payload lives.
 pub fn config_description() -> String {
+    description_of(SCHEMA_VERSION)
+}
+
+/// The configuration of a folder of version `schema`.
+fn description_of(schema: u32) -> String {
     format!(
         "{CONFIG_SCHEME}\n\
-         schema={SCHEMA_VERSION}\n\
+         schema={schema}\n\
          engine=qdrant-edge {ENGINE_VERSION}\n\
          field={TEXT_VECTOR} kind=sparse modifier=idf\n\
          bm25 k={BM25_K:?} b={BM25_B:?} avg_len={BM25_AVG_LEN:?}\n\
@@ -79,9 +96,18 @@ pub struct Identity {
 impl Identity {
     /// The identity this build writes and accepts.
     pub fn current() -> Identity {
+        Identity::of(SCHEMA_VERSION)
+    }
+
+    /// The identity of a folder of the version `open` migrates.
+    pub(crate) fn previous() -> Identity {
+        Identity::of(PREVIOUS_SCHEMA)
+    }
+
+    fn of(schema: u32) -> Identity {
         Identity {
-            schema: SCHEMA_VERSION,
-            config_digest: Digest32(Sha256::digest(config_description().as_bytes()).into()),
+            schema,
+            config_digest: Digest32(Sha256::digest(description_of(schema).as_bytes()).into()),
         }
     }
 
@@ -94,7 +120,8 @@ impl Identity {
     }
 
     /// Reads an identity file's text. Refuses any text that is not exactly the
-    /// three lines `encode` writes.
+    /// three lines `encode` writes. A record of a newer version is refused by
+    /// that, whatever follows its schema line.
     pub(crate) fn decode(text: &str, site: &str) -> Result<Identity, OmError> {
         let bad = |what: &str| {
             OmError::Refused(format!(
@@ -112,6 +139,12 @@ impl Identity {
         let schema: u32 = schema
             .parse()
             .map_err(|_| bad("the schema is not a number"))?;
+        if schema > SCHEMA_VERSION {
+            return Err(OmError::Refused(format!(
+                "{site}: the directory was made by a newer version and is not touched \
+                 (found=schema={schema}, expected=schema={SCHEMA_VERSION})"
+            )));
+        }
         let digest = lines
             .next()
             .and_then(|l| l.strip_prefix("config_digest="))
@@ -128,36 +161,36 @@ impl Identity {
     }
 
     /// Reads the record at `dir`/[`IDENTITY_FILE`]; `Ok(None)` when there is
-    /// none.
+    /// none. A regular file, no link, of a bounded size; a pipe or a device
+    /// there does not hold the open. Its mode is not judged: a directory of
+    /// version 1 may hold a record others can read.
+    #[cfg(feature = "edge")]
     pub(crate) fn read(dir: &Path, site: &str) -> Result<Option<Identity>, OmError> {
-        let path = dir.join(IDENTITY_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Identity::decode(&text, site).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(OmError::Refused(format!(
-                "{site}: the identity record cannot be read: {e} (file={IDENTITY_FILE})"
-            ))),
-        }
-    }
-
-    /// Writes the record to `dir`/[`IDENTITY_FILE`]: a temporary file, synced,
-    /// then renamed, so a crash leaves the old record or the new one.
-    pub(crate) fn write(&self, dir: &Path, site: &str) -> Result<(), OmError> {
-        use std::io::Write;
-        let fail = |e: std::io::Error| {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let cannot = |why: &dyn fmt::Display| {
             OmError::Refused(format!(
-                "{site}: the identity record cannot be written: {e} (file={IDENTITY_FILE})"
+                "{site}: the identity record cannot be read: {why} (file={IDENTITY_FILE})"
             ))
         };
-        let tmp = dir.join(format!("{IDENTITY_FILE}.tmp"));
-        let mut file = std::fs::File::create(&tmp).map_err(fail)?;
-        file.write_all(self.encode().as_bytes()).map_err(fail)?;
-        file.sync_all().map_err(fail)?;
-        drop(file);
-        std::fs::rename(&tmp, dir.join(IDENTITY_FILE)).map_err(fail)?;
-        std::fs::File::open(dir)
-            .and_then(|d| d.sync_all())
-            .map_err(fail)
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dir.join(IDENTITY_FILE));
+        let file = match file {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(cannot(&e)),
+        };
+        if !file.metadata().map_err(|e| cannot(&e))?.is_file() {
+            return Err(cannot(&"not a regular file"));
+        }
+        let mut text = String::new();
+        file.take(MAX_RECORD)
+            .read_to_string(&mut text)
+            .map_err(|e| cannot(&e))?;
+        // A record that is cut here does not decode.
+        Identity::decode(&text, site).map(Some)
     }
 }
 
@@ -191,7 +224,7 @@ mod tests {
         let upper_digest = format!("{rest}config_digest={}\n", digest.to_uppercase());
         for broken in [
             text.replace("om-memory-identity", "other"),
-            text.replace("schema=1", "schema=one"),
+            text.replace("schema=2", "schema=two"),
             text.replace("config_digest=", "config_digest=0"),
             format!("{text}extra\n"),
             text.trim_end().to_string(),
@@ -211,10 +244,27 @@ mod tests {
             "k=1.2",
             "b=0.75",
             "avg_len=256.0",
-            "schema=1",
+            "schema=2",
         ] {
             assert!(text.contains(needle), "{needle} not in {text}");
         }
+    }
+
+    /// The digest the builds of version 1 wrote. A folder is migrated only if
+    /// its record holds exactly this.
+    #[test]
+    fn the_previous_identity_is_the_one_version_1_wrote() {
+        assert_eq!(
+            Identity::previous().encode(),
+            "om-memory-identity\nschema=1\nconfig_digest=\
+             087ab16a090a6b63b4d99db00d0ae42b50429df1c898eb294322004e4d830db3\n"
+        );
+    }
+
+    #[test]
+    fn a_record_of_a_newer_version_is_named_so_whatever_follows() {
+        let err = Identity::decode("om-memory-identity\nschema=3\nnew=line\n", "t").unwrap_err();
+        assert!(matches!(&err, OmError::Refused(m) if m.contains("newer version")));
     }
 
     #[test]

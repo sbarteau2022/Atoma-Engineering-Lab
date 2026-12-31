@@ -41,10 +41,9 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
     );
     let stdout = ok_stdout(&result);
     assert!(stdout.contains("shell jail: abi="), "{stdout}");
+    let shown = jail_words("network=internet (--offline-shell closes it)");
     assert!(
-        stdout.contains(
-            " tmp=shell-tmp os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)\n"
-        ),
+        stdout.contains(&format!(" tmp=shell-tmp {shown}\n")),
         "{stdout}"
     );
     assert_eq!(
@@ -131,13 +130,13 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
             &[],
             Network::Internet,
             true,
-            "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)",
+            &jail_words("network=internet (--offline-shell closes it)"),
         ),
         (
             &["--offline-shell"],
             Network::Closed,
             false,
-            "os=landlock-jail-2 devices=named capabilities=none network=closed (--offline-shell)",
+            &jail_words("network=closed (--offline-shell)"),
         ),
     ];
     let mut identities = Vec::new();
@@ -184,10 +183,17 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
         // The record names the jail, by default the option, and what the
         // jail closes by its own names, of which one is its network's.
         let closes = closes_word(*network);
-        for (name, of) in [
-            (om_harness::jail::NETWORK_CLOSED, Network::Closed),
-            (om_harness::jail::OTHER_SOCKETS_CLOSED, Network::Internet),
-        ] {
+        let named = match MAC {
+            true => [
+                om_harness::jail::SEATBELT_OFFLINE,
+                om_harness::jail::SEATBELT_INTERNET,
+            ],
+            false => [
+                om_harness::jail::NETWORK_CLOSED,
+                om_harness::jail::OTHER_SOCKETS_CLOSED,
+            ],
+        };
+        for (name, of) in named.into_iter().zip([Network::Closed, Network::Internet]) {
             assert_eq!(closes.contains(name), *network == of, "{flags:?}: {closes}");
         }
         let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
@@ -528,7 +534,7 @@ fn a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value() {
         "--library-collection",
         "c",
     ];
-    let mcp = ["--mcp-server", "/bin/true", "--mcp-server-sha256", &sha];
+    let mcp = ["--mcp-server", "/usr/bin/true", "--mcp-server-sha256", &sha];
     let mcp_key = ["--mcp-tool", "t", "--mcp-env-from", "K=OM_T_OTHER"];
     let give = ["--shell-env", "OM_T_OTHER"];
     let by_library = [&library[..], &["--key-env", "OM_T_OTHER"], &give].concat();
@@ -580,4 +586,17 @@ fn a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value() {
         stderr.contains("sha256") && !stderr.contains("--shell-env"),
         "{stderr}"
     );
+}
+
+/// A run that will make no jail is not refused for what the jail would
+/// refuse: with no executor a grant widens nothing.
+#[test]
+fn a_run_with_no_commands_is_not_refused_for_its_jail() {
+    let dir = TempDir::new("no-jail-check");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, "t").unwrap();
+    let peer = Peer::start(&["finish-call"]);
+    let flags = ["--no-executor", "--shell-write", "/dev"];
+    let out = dir.path().join("out");
+    ok_stdout(&record_with(&peer.base(), &out, &task, &[], &flags));
 }

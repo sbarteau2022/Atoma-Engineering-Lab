@@ -36,6 +36,7 @@ use crate::link::{graph_digest, line_starts, link, LinkUnit};
 use crate::manifest::read_workspace;
 use crate::seams::{enum_seams, method_floor, symbol_seams, Seam, SeamClass as GraphClass};
 use crate::{c_family_enabled, classify, facts_digest, line_of_starts, FileClass};
+use om_contract::MAX_EVIDENCE;
 use om_harness::agent::code::{
     last_name, method_names, outside_digest_of, parent_name, CodePort, CodeRefusal, CodeSeam,
     FileFact, FileLevel, SeamClass, SymbolFact,
@@ -43,6 +44,7 @@ use om_harness::agent::code::{
 use om_harness::agent::workspace::file_key;
 use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
 
 struct LinkedFile {
     key: Digest32,
@@ -64,6 +66,32 @@ pub struct LinkedCode {
     /// Every symbol: path, in-file name, kind.
     all: Vec<(Vec<u8>, Vec<u8>, SymbolKind)>,
     c_family_not_read: usize,
+}
+
+/// The bytes of a regular file of the tree at `root`: no path that leaves it,
+/// no link, no pipe or device, nothing over [`MAX_EVIDENCE`] bytes. A tree
+/// under review is another's work, and every file of it is read through here.
+pub fn plain(root: impl AsRef<Path>, path: &str) -> Result<Vec<u8>, String> {
+    let inside = |c| matches!(c, Component::Normal(_));
+    if path.is_empty() || !Path::new(path).components().all(inside) {
+        return Err("the path leaves the tree".into());
+    }
+    let mut at = root.as_ref().to_path_buf();
+    let mut meta = None;
+    for part in Path::new(path).components() {
+        at.push(part);
+        let found = at.symlink_metadata().map_err(|e| e.to_string())?;
+        if found.is_symlink() {
+            return Err("it is a link, or lies behind one".into());
+        }
+        meta = Some(found);
+    }
+    if !meta.is_some_and(|m| m.is_file() && m.len() <= MAX_EVIDENCE) {
+        return Err(format!(
+            "it is no regular file of at most {MAX_EVIDENCE} bytes"
+        ));
+    }
+    std::fs::read(at).map_err(|e| e.to_string())
 }
 
 /// What [`LinkedCode::build`] could not do, in words that name the file.
@@ -665,6 +693,12 @@ impl LinkedCode {
         (self.files.len(), floored)
     }
 
+    /// Whether `bytes` are the bytes `path` was indexed from: its symbols'
+    /// spans are offsets into those and into no others.
+    pub(crate) fn holds(&self, path: &str, bytes: &[u8]) -> bool {
+        matches!(self.listed(path.as_bytes()), Ok(f) if f.bytes == bytes)
+    }
+
     fn listed(&self, path: &[u8]) -> Result<&LinkedFile, CodeRefusal> {
         self.files.get(path).ok_or_else(|| CodeRefusal::NoSuchFile {
             path: path.to_vec(),
@@ -742,5 +776,30 @@ impl CodePort for LinkedCode {
 
     fn bytes(&self, path: &[u8]) -> Result<Vec<u8>, CodeRefusal> {
         Ok(self.listed(path)?.bytes.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Provenance: written in this repository, packet of the planted
+    //! faults, 2026-12-30.
+
+    use super::trait_of_impl;
+
+    #[test]
+    fn the_trait_of_an_impl_name_is_the_last_word_of_its_path() {
+        let of = |name: &str| {
+            trait_of_impl(name.as_bytes()).map(|t| String::from_utf8_lossy(t).into_owned())
+        };
+        assert_eq!(of("<impl Port for T>").as_deref(), Some("Port"));
+        assert_eq!(of("m::<impl a::Port<X> for T>").as_deref(), Some("Port"));
+        assert_eq!(
+            of("<impl a::Port<for<'a> fn()> for T>").as_deref(),
+            Some("Port")
+        );
+        // No trait, even where the type is written with a space.
+        assert_eq!(of("<impl dyn Tr>"), None);
+        assert_eq!(of("<impl T>"), None);
+        assert_eq!(of("plain"), None);
     }
 }

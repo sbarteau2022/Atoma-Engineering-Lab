@@ -514,9 +514,6 @@ pub enum RhoEstimate {
 /// a divisor. The square root is `isqrt(drafted · 2^62)`, which is
 /// `sqrt(drafted)` in Q32.31.
 fn drift_increment(clamped: i64, drafted: u8) -> Q32_31 {
-    if drafted == 0 || clamped <= 0 {
-        return Q32_31::ZERO;
-    }
     let root = isqrt(u128::from(drafted) << 62);
     if root == 0 {
         return Q32_31::ZERO;

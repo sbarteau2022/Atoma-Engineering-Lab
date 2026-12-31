@@ -1,0 +1,141 @@
+om-reuse: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs with other
+work running.
+
+STATUS: built by one author, read by an independent reviewer (no changed number on any recorded input), one fix round made. Planted faults ran on GitHub and were worked through (section PLANTED FAULTS).
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS: the c1 arms of mem7-sched.txt, and its c3 arms, print every line as recorded (all 18 blocks).
+A2  FAILS on the code it was made for: besides REU-3, mem1 panicked on a corpus with a session of no request. After the fixes, 100,000
+    changed corpus files given to each of mem4, mem1 and pieces: 0 ends other than 0 and 2 (94,091 refused, 5,909 run, for each).
+A3  HOLDS, under emulation: mem1's recorded command built for aarch64 and run under qemu prints the x86_64 bytes (the whole of
+    mem1/precondition.txt).
+A4  HOLDS. REU-6: a cut reply body changes the printed budget and recall of mem2, without a word.
+A5  FAILS. om_server::relay::verify refuses every session of corpus c1: the committed tarball holds no forwarded bodies. The second half
+    held: on c1, c2 and c3 the calls with status 200 are the replies the tools read. The tools now check the digests of request and
+    reply, the head line and the request count themselves.
+A6  HOLDS for every command run to its end both before the fixes (or with a record that the old code gave) and after them; one, mem2d's
+    development run on c2, was not run to its end and is not covered.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                          After
+REU-1   a token id of 4294967297 read as 1                              refused
+REU-2   --budget-gb 18446744074 ran as 0.29 GB; --slots 4294967296      refused; every number has a range
+        printed 0 and ran 1; a large --mean-gap-ms or --prefill-us
+        wrapped
+REU-3   panics in mem4, mem1 and mem2; pieces printed NaN and negative  refused with a reason; mem4 passes over a split with no session
+        times
+REU-5   BM25, SHA-256, the budget rule, the bootstrap, the left-out      once each (report.rs, stats.rs)
+        block, the guards, the fit threads, the gap lines, the graph
+        files: two to four copies
+REU-6   a cut or missing reply was taken for a refused call              the relay's log says which calls were answered; the files are
+                                                                        checked against its digests, or the run ends
+REU-7   unknown options ignored, bad numbers replaced by defaults, a     refused before the command runs; one exception kept: mem2 takes
+        split word `dve` read as held                                   --budget, which PR-MEM-2's frozen command says
+REU-8   sig2 run --only nope did nothing with exit 0; a raw file         refused
+        without component_nodes read as 0 nodes
+Now also refused, where a number was printed before: mem4 on a corpus in which no prompt repeats anything of the one before (it printed
+NaN); a session whose record holds a request with no line in relay.log, answered or not ("12 exchanges and there are 13 requests");
+a file of more than 268,435,456 bytes. The loader's refusal texts for a damaged record are new; they can appear in a `left_out` line of a run with --excluded. No
+recorded run has one.
+
+RECORDS. Run after the fixes and compared byte for byte; `before` means the same command on the code as audited.
+Same bytes as the record: mem1 (mem1/precondition.txt), mem4 (memory-audit/mem4-states.txt), pieces on c1 (piece-plan),
+mem2 --budget, --arms and --arms --diag, mem2x with and without --arms, mem2c on c1 (both budgets) and on c2 (both budgets), mem2p on c2
+and c3, ktrace, ktrace2 on c1, c2 and c3, helix0 on c2, sig2 controls, run and read (every file), and mem4-sched for the 18 blocks of
+mem7-sched.txt, the 24 of mem8-sched.txt and 1 of mem6-bytes.txt. mem2d on c3, both budgets: the same but for the one line that repeats
+the arguments (the code commit was given short and the pin tree lay elsewhere).
+Same before and after (no other record to hold them to): corpus on c1, c3 001-024 and c3 025-048, pieces on the two c3 corpora.
+The rebuilt c1 corpus differs from the committed corpus.txt.gz with both programs: a change in another crate, not in om-reuse.
+Differ from the record, the same before and after: 3 blocks of mem3-code.txt and 9 of mem6-bytes.txt. They were made before later
+changes of om-sched, which mem4-sched runs; this was not traced to one commit.
+The files mem4-sched.txt and mem4-bytes-*.txt are in an older program's line format, and their rule `few` is gone from the code, so they
+cannot be held to their record. 11 of their commands were run before and after: the same bytes (one, without --budget-gb, is refused by
+both). The other budgets and strides they name were not all run.
+NOT RUN TO THE END: mem2d's development run on c2 (mem2d/dev-c2*.txt), stopped by this session's 2 hour limit on a background command
+on a loaded machine. mem2d's code path is covered by its c3 run above.
+
+SIZE: src 10,277 lines on e5ce33f2 (7,575 outside the inline tests), 10,590 after (7,770). The shared code takes out more than it adds, but the checks
+of arguments, of records and of numbers add more than that: the crate did not shrink. tests/ none before, tests/cli.rs 275 lines (9 tests).
+
+ADDED BY MAIN DURING THE AUDIT, read line by line after the work was brought onto it: src/memory_tile.rs (332 lines) and
+src/well_probe.rs (396), the well-probe command of evidence/mem/well-probe. With them src is 11,328 lines (8,387 outside the inline
+tests). On the joined tree the command prints run.txt again (all but the four timed fields) and scripts/bench/tit/tiled_recall.py writes
+trajectories.csv again byte for byte. Changed: well-probe has its line in args.rs, and its refusal for an unreadable file names the file.
+Seen and left: of memory_tile only Well::encode and Well::decode are run by the command; TileWord, Address, Local, key, residual and
+shared_level are run by their tests alone, and `pub mod` in a binary keeps the compiler from saying so.
+
+Independent review. No changed number on any recorded input. Seven points, each checked before the change:
+1  A reply recorded whole (its digest agrees) that holds no message, an error say, ended the run; before the audit it was a call that
+   gave nothing. It is passed over again, a body that is no JSON too: the digests are what finds a damaged file.
+2  A request with no line in relay.log ends the run. Kept, and named above.
+3  Six of the fixes could be taken out with every test passing: the request and reply digests, relay.head, the seq, the request count,
+   the --piece bound and mem4's refusal. Each has a test, and each test was seen to fail with its check removed.
+4  The joined copies were held by the long record runs alone. Small tests with worked values now: BM25 and the order of equal scores,
+   the quarter guard, --excluded, the slack and held-positive rules, the order of the gap lines and the counts above and below, the
+   graph files, the two percentiles. Eight changes to the shared code were each seen to fail one of them.
+5  pieces refused an exact fit that rounding left below 0 (--ms 64:11.2,128:5.6,256:2.8,512:1.4 at 1024 tokens). Taken as 0.
+6  No bound on a read. Now one reader and one constant (corpus.rs, 268,435,456 bytes); the largest file a recorded command reads is the
+   tokenizer, 19,989,343 bytes. What om-discover, om-telemetry and om-bench read for this program keeps their own rules.
+7  The parts of memory_tile that only tests run: one line in its head says they wait for the experiment.
+After the round: corpus on c1 and c3, mem1, mem4, pieces, mem2 --budget and --arms --diag, mem2x --arms and tiled_recall.py give the
+same bytes as before it. The other long runs were not made again. src is 11,631 lines (8,420 outside the inline tests); 110 unit tests,
+tests/cli.rs 324 lines (12 tests).
+
+LIMITS, stated: the chain digests of a relay record are not recomputed (om-server keeps that function to itself), so a log rewritten
+together with its head is taken. The f64 of the arms uses the platform's ln, log2, powi and cos; x86_64 and aarch64 Linux agree on mem1,
+another C library was not tried.
+
+PLANTED FAULTS. GitHub listed 994 unnoticed of about 2,700 (the joined tree at 016d3f52). Worked on branch reuse-faults and checked
+here with cargo-mutants on the listed faults only, never the whole crate.
+  noticed now                     837
+  no longer in the code            98   the line is gone: deleted as redundant, or moved into a small function whose faults are noticed
+  equivalent                       29   no output can differ
+  left                             30   a difference exists and no test pins it
+The tests: the whole output of every command on a slice of corpus c1 or a committed record (tests/outputs.rs), one of them on two
+session records written by the test (shell reads), and hand-worked and boundary tests beside the code. The session commands read under
+a tokenizer of bytes made by the test with the checkpoint's chat template (tests/fixtures/chat_template.jinja, 7,755 bytes, a Qwen file),
+so their counts are byte counts, not the records'.
+Removed as redundant: range checks of the well probe that the callers hold; two fields of the simulator's outcome nothing read; a second
+arm test in mem2's ranking; a clamp in the statistics; a sum in helix0 and one in mem2d that another line gave; in mem2x a test on the
+walk's share and one on a positive's request; in the loader a division by a count that is 1 where the value is used, and a check of
+track lengths that hold by construction.
+Equivalent (29):
+  args 1: `<` or `<=` in the count of words past the most.   pieces 4: the sum of deviations is 0; the two bounds of the fit.
+  helix0 6: a track clause no loaded session can break; distinct bits (| or ^); a scale that cancels (2); an empty tally; a chance of 0.
+  mem2 3: no self loop; a walk over zero mass (2).           mem2c 1: a tenth of 1.
+  mem2p 1: a line of 3 words holds no count.                 mem4-sched 6: made-up reply ids need only differ from prompt ids.
+  well 2: indices are distinct; both chart forms agree at 0. memory_tile 2: h is normal, so never 0; disjoint bits.
+  report 1, sim 1, stats 1: a factor of 1; recording nothing moves no order; a bound never met with equality.
+Left (30):
+  mem2 power_line 12: the text table of a bootstrap of 2,000 by 1,000 at six sizes, over 30 s a call in a test build.
+  helix0 6: need a held session whose scored lookups have no cell (4), or a positive read again at the asking request (1), or a tie at
+    the pass gap (1).
+  well 5: four change only the timed figures; one needs a linked file outside crates/.
+  mem4-sched 4: the token budget changes the step count and not what is resumed; a pool that never stalls; a bound above which a pool
+    would need more memory than the machine; the disk rows of the test corpus write nothing.
+  mem2d 2: change only the times printed to standard error under --timing, or when they are printed.
+  corpus 1: the last reply's tool time, absent or 0 in every recorded session.
+Records, run again with a release build of the last commit: corpus (c1, c3 twice), mem1 --power, mem4, pieces (3), mem2 (--budget,
+--arms, --diag), mem2x (both), mem2c (c1 and c2, both budgets), mem2p (c2, c3), mem2d on c3, ktrace, ktrace2 (c1, c2), helix0 c2 and
+sig2 (controls, run, read): all exit 0 and the same bytes as the earlier runs. Not run again: ktrace2 c3, the mem4-sched blocks and
+mem2d's c2 development run.
+Found on the way: no recorded number changed. Test time: the crate's tests take about 40 s here (the aim for the new ones was 20 s).
+After main moved memory_tile.rs into a crate of its own (om-tile, 379 lines with the tests written here), src is 12,087 lines; the
+word `memory_tile` above means that file. 145 unit tests, tests/cli.rs 334 lines (12 tests), tests/outputs.rs 870 (16 tests).
+
+THE SAME C LIBRARY, ANOTHER PROCESSOR (2026-12-31). The first run of the new tests on GitHub's machines (run 52885389797) failed in the
+fits of mem2c and mem2d: one printed loss was 0.000466 where this machine and the records' method give 0.000464. Cause, shown here with
+GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4,-AVX512F: glibc 2.39 has one exp, ln and cos for processors with FMA and one for those
+without, and they differ in the last bit; the run without FMA prints GitHub's bytes. Of the 16 whole-output tests only losses differ (mem2c,
+mem2d, and well-probe's two fits in the sixteenth digit); every count, recall, gap and reading is the same. So a loss
+figure of these commands is no exact number across machines, and a record that prints one is reproduced byte for byte only on a processor
+of the same kind. The tests hold everything but the losses to the byte, and the losses to 2 parts in 100. The code was not changed: with
+other mathematics the recorded figures would move.
+
+SECOND RUN OF THE FAULTS, GitHub run 52886849504 on 166807f3 (2026-12-31): 965 tried, 55 unnoticed, every one of them in the lists
+above (27 equivalent, 28 left); 4 more ended by the time limit. Of the 59 named above two are in om-tile now and two are noticed.
+GITHUB'S M1, same run: 173 tests of om-reuse, one failed. The test of a ring of ties built its ring with the platform's sin and cos, so
+the count of queries that rounding reorders was 40 there and 41 here. The ring is made with add and multiply from two written numbers
+now, and only the count that goes through the library's logarithm is held in a range. The program itself is unchanged.

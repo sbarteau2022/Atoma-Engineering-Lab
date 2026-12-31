@@ -29,6 +29,7 @@
 //! Provenance: written in this repository (2026-12-25). No source file is
 //! carried.
 
+use crate::dispatch::template_value;
 use crate::dispatch::{decimal, digest_from_hex};
 use crate::past_runs::PastRuns;
 use crate::port::{stated_identity, HttpConfig, HttpModelPort};
@@ -181,10 +182,7 @@ impl AnswererEndpoint {
 
     /// Refuses an answerer whose model is the children's: no self-approval.
     pub fn check_not_the_children_s(&self, template_args: &[String]) -> Result<(), String> {
-        let children = template_args
-            .windows(2)
-            .find(|w| w[0] == "--model")
-            .map(|w| w[1].as_str());
+        let children = template_value(template_args, "--model");
         if children == Some(self.model.as_str()) {
             return Err(format!(
                 "the coordinator's answerer is the children's own model ({}): a model does not approve its own proposals; name another model",
@@ -208,7 +206,7 @@ impl AnswererEndpoint {
 
 /// Reads the kept past-runs file under OUT.
 pub fn read_kept(out: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(out.join(PAST_RUNS_FILE))
+    crate::tree::read_record(&out.join(PAST_RUNS_FILE))
         .map_err(|e| format!("cannot read {PAST_RUNS_FILE}: {e}"))
 }
 
@@ -260,6 +258,9 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         a.check_not_the_children_s(&args).unwrap();
+        // A run takes the last value of an option given twice.
+        let twice = ["--model", "worker", "--model", "judge"].map(str::to_string);
+        a.check_not_the_children_s(&twice).unwrap_err();
         for bad in [
             "http://127.0.0.1:8080 judge 100 -",
             "http://127.0.0.1:8080 judge 8192",

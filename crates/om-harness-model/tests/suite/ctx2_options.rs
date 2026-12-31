@@ -24,8 +24,6 @@ use om_harness_model::DirWorkspace;
 use om_telemetry::DecisionKind;
 use std::path::{Path, PathBuf};
 
-const TASK: &str = "Look at the pump and say what is wrong.";
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
 
 /// The work graph of the run in `out`, from what the folder holds.
@@ -45,18 +43,6 @@ fn handed(log: &LoopLog) -> Vec<HandedBody> {
             Some(h.clone())
         })
         .collect()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
-fn restate(id: &str) -> String {
-    json_call(
-        id,
-        "restate",
-        serde_json::json!({"attempts": "", "gates": "", "goal": TASK, "next_step": "finish"}),
-    )
 }
 
 fn workspace(dir: &TempDir) -> PathBuf {

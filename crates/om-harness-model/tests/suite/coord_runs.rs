@@ -11,6 +11,7 @@
 //! evidence/review/coord-r22.txt. Every file below is written by the test;
 //! the clean engineering manifest is the PH-2 case kept in the repository.
 
+use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, decomposition, dispatch, repo, s, says_the_dispatch_s_name_is_lost,
@@ -18,12 +19,12 @@ use super::dispatch::{
 };
 use om_coord::{read_tap_chain, CoordLog};
 use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
-use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
-use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_model::dispatch::{digest_from_hex, verify};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome};
+use om_harness::{DirStore, LoopLog};
+use om_harness_model::dispatch::verify;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const ONE_SLICE: &str = "\
 slice packet-a
@@ -40,10 +41,6 @@ pub(super) fn clean_manifest() -> String {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/ph2/cases/clean.json"),
     )
     .unwrap()
-}
-
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 pub(super) fn attempt(id: &str, answers: u32, summary: &str) -> String {
@@ -85,27 +82,6 @@ fn stall_redesign_finish_after(first: &str) -> Vec<String> {
     ]
 }
 
-fn hex(text: &str) -> Digest32 {
-    digest_from_hex(text.trim()).unwrap_or_else(|| panic!("not a digest: {text:?}"))
-}
-
-/// A run's plan and chain, read against its head and replayed.
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn outcome(log: &LoopLog) -> LoopOutcome {
-    match log.entries().last().unwrap().body().kind {
-        EntryKind::Close { outcome, .. } => outcome,
-        ref other => panic!("the chain ends in {other:?}"),
-    }
-}
-
 fn redesigns(log: &LoopLog) -> Vec<(u32, Trigger)> {
     log.entries()
         .iter()
@@ -137,21 +113,20 @@ fn last_attempt_passed(log: &LoopLog) -> bool {
         .unwrap_or(false)
 }
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
-
 fn task_file(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("task.txt");
     std::fs::write(&path, TASK).unwrap();
     path
+}
+
+/// A repository under `dir`, its one-slice decomposition and the template
+/// that runs it on `peer`.
+fn one_slice(dir: &Path, peer: &RoutedPeer, extra: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
+    let root = repo(dir);
+    let decomp = decomposition(dir, &root, ONE_SLICE);
+    let of = [("packet-a", TASK)];
+    let tpl = template_with(dir, "template.txt", &peer.base(), 120, &of, extra);
+    (root, decomp, tpl)
 }
 
 /// The arm with a coordination policy and no coordinator (PR-COORD-1's
@@ -364,14 +339,9 @@ fn sent_bodies(out: &Path, log: &CoordLog) -> Vec<BusBody> {
 fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() {
     let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish())]);
     let dir = TempDir::new("coord-dispatch");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
+    let (root, decomp, tpl) = one_slice(
         dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
+        &peer,
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
     // Close on silence and a long wait: the run finishes only if the
@@ -417,6 +387,8 @@ fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() 
     let c = v.coordinator.expect("a coordinated record");
     assert!(c.contains(&format!("replayed to {}", clog.head())), "{c}");
     assert_eq!(v.merge, "merged");
+    // Both agents read their taps to the end, and nothing says otherwise.
+    assert!(!c.contains("never read"), "{c}");
     let o = Command::new(recorder_path())
         .args(["dispatch", "verify", s(&out)])
         .output()
@@ -483,16 +455,7 @@ fn the_coordinator_nudges_a_child_that_repeats_a_call() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-nudge");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let out = dir.path().join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
@@ -562,16 +525,7 @@ fn a_person_on_the_seat_nudges_a_running_child() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-seat");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let mut text = std::fs::read_to_string(&policy).unwrap();
     text.push_str("governed off\nseat on\n");
@@ -832,16 +786,7 @@ fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
     ];
     let peer = RoutedPeer::start(&[(ALPHA, lines)]);
     let dir = TempDir::new("coord-governed");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &[],
-    );
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &[]);
     let policy = policy_file(dir.path(), 3, 0, "own", "on");
     let mut text = std::fs::read_to_string(&policy).unwrap();
     text.push_str("governed on\n");
@@ -966,6 +911,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     let c0 = row("C0-off");
     assert_eq!((c0[3].as_str(), c0[4].as_str()), ("1", "0"), "{text}");
     assert_eq!(&c0[8..], ["0", "0", "1", "0"], "{text}");
+    // One task with a record: the tokens per task are its tokens.
+    assert_eq!(c0[7], c0[5], "{text}");
     assert!(
         row("C0-on")[3..].join(" ").starts_with("not run:"),
         "{text}"
@@ -995,7 +942,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     // Review finding JW-5: the children ran in the jail.
     let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
     let wants = format!(
-        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        "shell-confinement: plan-arguments=unconfined {}{} ",
+        jail_words("network=internet (--offline-shell closes it)"),
         closes_word(om_harness::jail::Network::Internet)
     );
     assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
@@ -1022,6 +970,57 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         .unwrap();
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
+    // One of the two is not enough.
+    let gate = ["--verifier", "engineering_verify"];
+    for only in [&gate[..], &["--stall-limit", "1"]] {
+        let tpl = template_with(
+            dir.path(),
+            "one.txt",
+            &peer.base(),
+            120,
+            &[("t1", TASK)],
+            only,
+        );
+        let o = Command::new(recorder_path())
+            .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+            .args(["--out", s(&dir.path().join("one"))])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"),
+            "{only:?}: {}",
+            shown(&o)
+        );
+    }
+    // With no jail, the cells that have a shell are said to reach the key. A
+    // Mac can hide it from nothing of this user, and says that of every run.
+    let keyed = [
+        &gate[..],
+        &["--stall-limit", "1", "--unjailed-shell"],
+        &["--api-key-env", "OM_T_ARMS_KEY"],
+    ]
+    .concat();
+    let quick = Peer::start(&["finish-call"]);
+    let tpl = template_with(
+        dir.path(),
+        "keyed.txt",
+        &quick.base(),
+        120,
+        &[("t1", TASK)],
+        &keyed,
+    );
+    let o = Command::new(recorder_path())
+        .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+        .args(["--cells", "C0-off", "--out", s(&dir.path().join("keyed"))])
+        .env("OM_T_ARMS_KEY", "k-4721")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr);
+    let reach = match MAC {
+        true => NOT_HIDDEN,
+        false => "the shell (--unjailed-shell)",
+    };
+    assert!(said.contains(reach), "{said}");
 }
 
 /// The same child, whose first command opens the directory above the
@@ -1036,16 +1035,9 @@ fn a_coordinated_dispatch_whose_folder_s_name_is_lost_keeps_the_coordinator_s_re
     std::fs::create_dir(&above).unwrap();
     let first = format!("chmod 777 {}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&first))]);
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
-        dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
-        &["--verifier", "engineering_verify", "--stall-limit", "1"],
-    );
+    let mut flags = vec!["--verifier", "engineering_verify", "--stall-limit", "1"];
+    flags.extend(may_chmod(&above));
+    let (root, decomp, tpl) = one_slice(dir.path(), &peer, &flags);
     let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
     let out = above.join("out");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
@@ -1233,6 +1225,8 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
+    // An agent whose tap ended with a whole entry has no such line.
+    assert_eq!(text.matches("tap_left_over").count(), 1, "{text}");
     // The answer is back at its place, once, and the agent reads it.
     let names: Vec<String> = std::fs::read_dir(&down)
         .unwrap()
@@ -1300,14 +1294,9 @@ fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
     let judge_base = format!("http://{}", line.trim().strip_prefix("listening ").unwrap());
 
     let dir = TempDir::new("coord-model-answerer");
-    let root = repo(dir.path());
-    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
-    let tpl = template_with(
+    let (root, decomp, tpl) = one_slice(
         dir.path(),
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK)],
+        &peer,
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
     let past = "om-past-runs 1\ncached_price_permille 100\n\
@@ -1408,6 +1397,23 @@ fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
     std::fs::write(copy.join("plan/past-runs.txt"), past.replace("90000", "1")).unwrap();
     let e = verify(&copy).err().unwrap();
     assert!(e.contains("not the one the policy names"), "{e}");
+    // A coordinator of this policy that did not close is recovered with its
+    // model answerer opened again from the kept file, the answer taken from
+    // the journal: the head and the closing entry are taken away.
+    let cut = dir.path().join("unclosed");
+    copy_tree(&out, &cut);
+    std::fs::remove_file(cut.join("coord/coord.head")).unwrap();
+    let journal = cut.join("coord/coord.log");
+    let bytes = std::fs::read(&journal).unwrap();
+    let (mut last, mut at) = (0, om_coord::log::COORD_LOG_MAGIC.len() + 2);
+    while at < bytes.len() {
+        last = at;
+        at += 36 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    std::fs::write(&journal, &bytes[..last]).unwrap();
+    let o = om_loop_args(&["dispatch", "recover-coord", s(&cut)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(coord_log(&cut).closed());
 }
 
 /// Cuts the last whole frame off a tap.

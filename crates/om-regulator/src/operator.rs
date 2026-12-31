@@ -234,8 +234,9 @@ impl PredictionOperator {
         }
     }
 
-    /// Test-only in the source; here a checked way to plant a state: the type
-    /// refuses an invalid one before it gets here.
+    /// Plants a state, so that a test can put a key exactly at a bound that no
+    /// short run of observations reaches. Only under `test-seam`.
+    #[cfg(feature = "test-seam")]
     pub fn set_state(&mut self, seq: SeqId, key: ProposerKey, st: SpecState) {
         self.state.insert((seq, key), st);
     }

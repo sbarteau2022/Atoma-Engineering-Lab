@@ -152,8 +152,13 @@ impl Held {
     /// process alone: a program it starts has other descriptors. What is
     /// written through it lands in the directory held, whatever stands at
     /// the name ([`Lost::Name`]). It lasts as long as this hold, or until
-    /// [`Held::keep_again`] answers [`Again::Made`]. `None` where the system
-    /// has no such path (a system that is not Linux, or no `/proc`).
+    /// [`Held::keep_again`] answers [`Again::Made`]. On macOS the path is
+    /// `/.vol/DEVICE/INODE`, which names the directory itself; it is not
+    /// this process's alone, and it gives no right a name would not: macOS
+    /// still asks for the right to enter the folders above, so an owner that
+    /// took it from itself has no way there. `None` where no such path leads
+    /// to the directory (that case, no `/proc` on Linux, a volume that
+    /// answers no `/.vol` name, or another system).
     pub fn way(&self) -> Option<PathBuf> {
         way(&self.handle)
     }
@@ -434,12 +439,18 @@ fn open_held(dir: &Path) -> Result<(File, Kept), String> {
     Ok((handle, kept))
 }
 
-/// The directory `/proc` gives for a descriptor, looked at before it is
-/// handed out; `None` without `/proc`.
+/// The path the system gives to what is held, whatever its name: `/proc`'s
+/// for the descriptor, or on macOS, which has no `/proc`, the volume's own
+/// for the inode. It is looked at before it is handed out; `None` when it
+/// does not lead to what is held.
 fn way(handle: &File) -> Option<PathBuf> {
-    let fd = std::os::fd::AsRawFd::as_raw_fd(handle);
-    let way = PathBuf::from(format!("/proc/self/fd/{fd}"));
-    let (there, held) = (std::fs::metadata(&way).ok()?, handle.metadata().ok()?);
+    let held = handle.metadata().ok()?;
+    let way = PathBuf::from(if cfg!(target_os = "macos") {
+        format!("/.vol/{}/{}", held.dev(), held.ino())
+    } else {
+        format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(handle))
+    });
+    let there = std::fs::metadata(&way).ok()?;
     ((there.dev(), there.ino()) == (held.dev(), held.ino())).then_some(way)
 }
 

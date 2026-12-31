@@ -1,0 +1,32 @@
+om-ares: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen: crates/om-ares/.10x/notes/SITREP.md.
+If this layer fails, a person is shown a run as verified that is not, or acts on a run that another program chose.
+
+LIST A. Checked before the fixes are merged.
+
+A1  After AR-1 to AR-3, the tests of om-ares and the two suites of om-harness-model that drive it (app_edge, app_page where a
+    browser is there) pass with no test changed. Wrong with one failure or one changed test.
+A2  One byte flipped at each of 200 places spread over the loop.log of an added run: the status and events routes never
+    answer 200 for it. Wrong with one 200.
+A3  An edge.log with one added run and 10,000 replay entries is opened by `om-ares serve` in under 2 s in release.
+    Wrong if longer.
+A4  A request with each of HEAD, OPTIONS, PUT, DELETE and PATCH on every path of ROUTES, one at a time, under a viewer's
+    token: no answer is 5xx and the edge still answers /healthz after. Wrong with one.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+
+B1  A standards body adopts (working group document or later) a format for hash-chained records of what an AI agent did.
+                                                                                                        (30 %, end of 2028)
+    Today it is an individual Internet-Draft with no standing: draft-sharif-agent-audit-trail-12, 11 December 2026
+    (read in part, through a summarizing fetch). Taken here: chained logs and receipts of our own form. The step not
+    taken: a mapping of the events log to an outside form.
+    Wrong if no standards body has adopted one by 31 Dec 2028.
+B2  A coding agent in wide use lets a third party replay a run offline from its record, with no model asked, and compare.
+                                                                                                        (25 %, end of 2028)
+    NovaFabric (arXiv 2609.12582, September 2026, abstract only) records runs of unchanged agents and reports that its
+    replay did not complete in its own measurements. Taken here: replay of a closed run from stored answers, served as a
+    route. The step not taken: a signed head, so that a root written whole again is told apart.
+    Wrong if no such agent documents it by 31 Dec 2028.

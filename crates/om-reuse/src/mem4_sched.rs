@@ -20,7 +20,7 @@
 //! prompt once a round, at most [`RUNNING`] running at once.
 
 use crate::corpus::{read, Corpus, Session, Split};
-use crate::opt;
+use crate::{number, opt};
 use om_ir::OmError;
 use om_sched::abi::{PageRef, SnapRef};
 use om_sched::determinism::Mode as DetMode;
@@ -306,6 +306,33 @@ fn same_bytes(
     }
 }
 
+/// What that many pages and states take, raw.
+fn written_bytes([pages, states]: [u64; 2]) -> u64 {
+    pages * PAGE_BYTES + states * STATE_BYTES
+}
+
+/// The folders tried: a fifth, a tenth and a twentieth of `all` bytes, the
+/// files raw, the pages coded 1.395 to 1, or the states coded 1.13 to 1 too.
+fn folders(all: u64) -> impl Iterator<Item = (u64, &'static str, Disk)> {
+    let pages = PAGE_BYTES * 1000 / 1395;
+    [5, 10, 20].into_iter().flat_map(move |part| {
+        [
+            ("raw", PAGE_BYTES, STATE_BYTES),
+            ("pages coded", pages, STATE_BYTES),
+            ("both coded", pages, STATE_BYTES * 100 / 113),
+        ]
+        .map(|(name, page, state)| {
+            let budget = all / part;
+            let disk = Disk {
+                budget,
+                page,
+                state,
+            };
+            (part, name, disk)
+        })
+    })
+}
+
 /// Packet MEM-3, prediction N5: the same pools with a folder of restore points
 /// that holds a part of what is written with room for all, its files raw or
 /// coded. A coded size is a number here: no byte is coded.
@@ -323,37 +350,25 @@ fn on_disk(
         state: STATE_BYTES,
     };
     let (s, [pages, states]) = run(&arm, Some(raw), groups)?;
-    let all = pages * PAGE_BYTES + states * STATE_BYTES;
+    let all = written_bytes([pages, states]);
     println!(
         "  a state every {each} pages, room for all: {pages} pages and {states} states written, {all} bytes: resumed {}",
         resumed(prompt, &s)
     );
-    for part in [5, 10, 20] {
-        for (name, page, state) in [
-            ("raw", PAGE_BYTES, STATE_BYTES),
-            ("pages coded", PAGE_BYTES * 1000 / 1395, STATE_BYTES),
-            (
-                "both coded",
-                PAGE_BYTES * 1000 / 1395,
-                STATE_BYTES * 100 / 113,
-            ),
-        ] {
-            let budget = all / part;
-            let disk = Disk {
-                budget,
-                page,
-                state,
-            };
-            let (s, _) = run(&arm, Some(disk), groups)?;
-            println!(
-                "    1/{part} of it, {name}: resumed {} preempted {}",
-                resumed(prompt, &s),
-                s.preemptions
-            );
-        }
+    for (part, name, disk) in folders(all) {
+        let (s, _) = run(&arm, Some(disk), groups)?;
+        println!(
+            "    1/{part} of it, {name}: resumed {} preempted {}",
+            resumed(prompt, &s),
+            s.preemptions
+        );
     }
     Ok(())
 }
+
+const GB: u64 = 1_000_000_000;
+/// The longest piece `--piece` takes, in tokens.
+const MOST_PIECE: u64 = 1 << 24;
 
 pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let path = opt(args, "--corpus").unwrap_or_else(|| crate::usage("--corpus"));
@@ -368,20 +383,20 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let longest = corpus.sessions.iter().flat_map(|s| &s.requests);
     let longest = longest.map(|r| r.ids.len() as u32 + r.reply_len).max();
     let context = (longest.unwrap_or(1) / PAGE + 1).next_multiple_of(16);
-    let gb = opt(args, "--budget-gb").and_then(|n| n.parse::<u64>().ok());
-    let budget = gb.unwrap_or_else(|| crate::usage("--budget-gb")) * 1_000_000_000;
-    let stride = |name: &str| opt(args, name).and_then(|n| n.parse::<u64>().ok());
-    let least = stride("--from-stride").unwrap_or(1);
-    let most = stride("--to-stride").unwrap_or(u64::MAX);
+    let gb = number(args, "--budget-gb", 0..=u64::MAX / GB)?;
+    let budget = gb.unwrap_or_else(|| crate::usage("--budget-gb")) * GB;
+    let least = number(args, "--from-stride", 0..=u64::MAX)?.unwrap_or(1);
+    let most = number(args, "--to-stride", 0..=u64::MAX)?.unwrap_or(u64::MAX);
     let flag = |name: &str| args.iter().any(|a| a == name);
+    let piece = number(args, "--piece", 0..=MOST_PIECE)?;
     let rule = Rule {
         replies: flag("--replies"),
         decoded: flag("--decoded"),
-        piece: opt(args, "--piece").and_then(|n| n.parse().ok()),
+        piece: piece.and_then(|n| u32::try_from(n).ok()),
         valued: flag("--valued") || flag("--shared"),
         shared: flag("--shared"),
     };
-    let turn: Option<usize> = opt(args, "--in-turn").and_then(|n| n.parse().ok());
+    let turn = number(args, "--in-turn", 0..=u64::MAX)?.and_then(|n| usize::try_from(n).ok());
     for split in [Split::Dev, Split::Held] {
         let of: Vec<&Session> = corpus
             .sessions
@@ -512,6 +527,9 @@ mod tests {
         assert_eq!(out.ids, [1, 2, 90, 70, 91, 71, 3, 4, 90, 70, 91, 71]);
         assert_eq!(out.spans, [span(0, 2), span(2, 7), span(7, 12)]);
         assert_eq!(without_thoughts(&out), out);
+        // A span wholly inside a thought is left with nothing, and is dropped.
+        r.spans = vec![span(0, 2), span(3, 5), span(9, 14)];
+        assert_eq!(without_thoughts(&r).spans, [span(0, 2), span(7, 12)]);
     }
 
     /// Packet MEM-7. Prompts of one session, each with the reply before it: a
@@ -579,5 +597,43 @@ mod tests {
             budget: None,
         };
         assert!(run(&a, None, &[&[&s]]).is_err());
+    }
+
+    /// 786,432 x 1000 / 1395 and 20,201,472 x 100 / 113, rounded down.
+    #[test]
+    fn the_folders_tried_by_hand() {
+        let tried: Vec<_> = folders(1_000)
+            .map(|(part, name, d)| (part, name, d.budget, d.page, d.state))
+            .collect();
+        assert_eq!(tried.len(), 9);
+        assert_eq!(tried[0], (5, "raw", 200, 786_432, 20_201_472));
+        assert_eq!(tried[4], (10, "pages coded", 100, 563_750, 20_201_472));
+        assert_eq!(tried[8], (20, "both coded", 50, 563_750, 17_877_408));
+    }
+
+    /// Six prompts of eight pages each in a pool of twenty: pages and states
+    /// are given up, and go to the folder.
+    #[test]
+    fn what_the_pools_give_up_is_written() {
+        let sessions: Vec<Session> = (0..6u32)
+            .map(|k| session(&[(k * 1_000..k * 1_000 + 500).collect()]))
+            .collect();
+        let each: Vec<[&Session; 1]> = sessions.iter().map(|s| [s]).collect();
+        let groups: Vec<&[&Session]> = each.iter().map(|g| &g[..]).collect();
+        let a = Arm {
+            rule: Rule::default(),
+            stride: 1,
+            snapshots: 12,
+            pages: 20,
+            budget: None,
+        };
+        let room = Disk {
+            budget: u64::MAX / 4,
+            page: PAGE_BYTES,
+            state: STATE_BYTES,
+        };
+        let (_, written) = run(&a, Some(room), &groups).unwrap();
+        assert_eq!(written, [18, 12]);
+        assert_eq!(written_bytes([2, 3]), 2 * 786_432 + 3 * 20_201_472);
     }
 }

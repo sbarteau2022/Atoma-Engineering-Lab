@@ -277,6 +277,33 @@ mod tests {
         ];
         let got: Vec<_> = library.plans.iter().map(of).collect();
         assert_eq!(got, want.map(|(n, c, s)| (n.to_string(), c, s)));
+        let rows: Vec<_> = library.rows().into_iter().map(|r| r.name).collect();
+        assert_eq!(rows, ["off", "on", "plain"]);
+        // 256 plans at most, of 1048576 bytes each at most.
+        let put = |name: String, size: usize| {
+            let file = d.join("plans").join(&name);
+            let mut o = std::fs::OpenOptions::new();
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            let mut f = o
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(file)
+                .unwrap();
+            // No two plans are the same bytes: the second line is the name.
+            let mut text = format!("template wall-seconds 5\n{name}\n").into_bytes();
+            text.resize(size.max(text.len()), b'\n');
+            std::io::Write::write_all(&mut f, &text).unwrap();
+        };
+        let open = || Library::open(&d.join("plans"), &program, &[]);
+        put("plain.txt".into(), 1_048_576);
+        for n in 3..256 {
+            put(format!("p{n}.txt"), 0);
+        }
+        assert_eq!(open().unwrap().rows().len(), 256);
+        put("one-more.txt".into(), 0);
+        let e = open().unwrap_err();
+        assert!(e.starts_with("edge.plans: too many plans"), "{e}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

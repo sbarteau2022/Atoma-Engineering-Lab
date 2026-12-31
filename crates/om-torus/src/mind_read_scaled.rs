@@ -54,8 +54,7 @@
 //! the query's length and width and `top_k`, never the rows again. It
 //! allocates a score and an index per atom, and selects the top `K` in time
 //! linear in the atom count (`select_nth_unstable_by`), then orders those `K`. It
-//! still reads every key: there is no index here, and
-//! [`bytes_read_per_token`] says what a read touches.
+//! still reads every key: there is no index here.
 
 #![forbid(unsafe_code)]
 
@@ -403,30 +402,6 @@ impl Table {
         &self.values[atom]
     }
 
-    /// The same table with every key times `2^by`.
-    pub fn keys_scaled_by(&self, by: i32) -> Result<Table, Refuse> {
-        Ok(Table {
-            keys: self
-                .keys
-                .iter()
-                .map(|k| k.scaled_by(by))
-                .collect::<Result<_, _>>()?,
-            ..self.clone()
-        })
-    }
-
-    /// The same table with every value times `2^by`.
-    pub fn values_scaled_by(&self, by: i32) -> Result<Table, Refuse> {
-        Ok(Table {
-            values: self
-                .values
-                .iter()
-                .map(|v| v.scaled_by(by))
-                .collect::<Result<_, _>>()?,
-            ..self.clone()
-        })
-    }
-
     /// The score of every atom, `h · key`, as an exact integer with an
     /// exponent. `order` is the order in which the `d` products are summed,
     /// a permutation of `0..d`; the answer does not depend on it, which is
@@ -682,24 +657,6 @@ fn mul_pow2(mut x: f64, mut e: i32) -> f64 {
         e += step;
     }
     x
-}
-
-/// Bytes a read touches with no index, at `bits`-bit mantissas packed to
-/// whole bytes and a 4-byte exponent a row, as a store would hold them:
-/// every key, then the `top_k` values. A score and a weight, 8 bytes each,
-/// are counted for each of the `top_k`.
-/// [`Table`] itself holds every width in `i16`, so in memory a width of 8 or
-/// less touches what 16 does; the packed row is the store's, not built here.
-pub fn bytes_read_per_token(d: usize, atoms: usize, top_k: usize, bits: u8) -> usize {
-    let row = d * usize::from(bits).div_ceil(8) + 4;
-    atoms * row + top_k * row + top_k * 16
-}
-
-/// The same with an index that returns the top `K` without a scan: the
-/// `top_k` keys to score and the `top_k` values.
-pub fn bytes_read_per_token_indexed(d: usize, top_k: usize, bits: u8) -> usize {
-    let row = d * usize::from(bits).div_ceil(8) + 4;
-    2 * top_k * row + top_k * 16
 }
 
 #[cfg(test)]

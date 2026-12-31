@@ -253,8 +253,7 @@ pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
 /// Reads `rel` under `base` and checks its SHA-256.
 pub fn read_pinned(base: &Path, rel: &Path, want: Digest32, what: &str) -> Result<Vec<u8>, String> {
     let path = base.join(rel);
-    let bytes =
-        fs::read(&path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))?;
+    let bytes = crate::tree::read_named(&path, what)?;
     let got = sha256(&bytes);
     if got != want {
         return Err(format!(

@@ -16,35 +16,6 @@ use om_harness::{replay_loop, sha256, DirStore, LoopLog};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-const KIND_RS: &str = "\
-pub enum Kind {
-    A,
-    B,
-}
-
-impl Kind {
-    pub fn tag(&self) -> u8 {
-        match self {
-            Kind::A => 1,
-            Kind::B => 2,
-        }
-    }
-}
-";
-
-const USER_RS: &str = "\
-use crate::kind::Kind;
-
-pub fn name(k: &Kind) -> &'static str {
-    match k {
-        Kind::A => \"a\",
-        Kind::B => \"b\",
-    }
-}
-";
-
 const SOFT_RS: &str = "\
 use crate::kind::Kind;
 
@@ -56,14 +27,10 @@ pub fn is_a(k: &Kind) -> bool {
 }
 ";
 
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
-
 /// One cargo workspace of one member: an enum, a match over it with no
 /// catch-all arm in another file, one with a catch-all arm in a third, and
 /// one C file.
-fn repo(dir: &TempDir, name: &str) -> PathBuf {
+pub(super) fn repo(dir: &TempDir, name: &str) -> PathBuf {
     let root = dir.path().join(name);
     write(
         &root,
@@ -91,7 +58,7 @@ fn repo(dir: &TempDir, name: &str) -> PathBuf {
     root
 }
 
-fn code_args<'a>(command: &'a str, root: &'a Path) -> Vec<&'a str> {
+pub(super) fn code_args<'a>(command: &'a str, root: &'a Path) -> Vec<&'a str> {
     vec![
         "code",
         command,
@@ -160,6 +127,8 @@ fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
         "hard k/src/user.rs:4 in name: ",
         "seams: 13 (soft=1 hard=2 file=0 abi=0 use=10)\n",
         "definitions: 31 bytes\n",
+        "every placed seam with the definitions, enclosing symbols (FILE seams left out): 378 bytes in 3 files of 423 bytes: 89.3%\n",
+        "the whole seam set (a FILE seam is its whole file): 378 bytes in 3 files of 423 bytes: 89.3%\n",
     ] {
         assert!(listed.contains(line), "{line:?} not in {listed}");
     }
@@ -554,10 +523,6 @@ fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
     assert!(e.contains("--seams-out belongs to slice merge"), "{e}");
 }
 
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
-
 /// A run under `--code`: the plan is version 10 and carries the graph's
 /// digest, the run record states the graph and what the build read of the
 /// C family, the model's symbol read and seam walk are receipts that replay
@@ -750,4 +715,81 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     assert!(plan.parts().policy.code.is_none());
     let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
     assert!(!text.contains("code_graph:"), "{text}");
+}
+
+/// The sizes `code seams --symbol-pins` reports, whole: two changed
+/// definitions, one of which holds a seam of the other, so their spans
+/// overlap. The C file's one level is counted by `code digest`.
+#[test]
+fn the_reported_sizes_count_each_byte_once() {
+    let dir = TempDir::new("code4-sizes");
+    let root = repo(&dir, "repo");
+    let mut seams = code_args("seams", &root);
+    seams.extend([
+        "--symbol-pins",
+        "k/src/kind.rs::Kind",
+        "k/src/soft.rs::is_a",
+    ]);
+    let printed = ok_stdout(&om_loop(&seams));
+    let sizes = &printed[printed.find("seams: ").unwrap()..];
+    assert_eq!(
+        sizes,
+        "\
+        seams: 13 (soft=1 hard=2 file=0 abi=0 use=10)\n\
+        definitions: 129 bytes\n\
+        hard seams with the definitions, the sites alone: 266 bytes in 3 files of 423 bytes: 62.8%\n\
+        hard seams with the definitions, their enclosing symbols: 352 bytes in 3 files of 423 bytes: 83.2%\n\
+        hard and soft seams with the definitions, the sites alone: 266 bytes in 3 files of 423 bytes: 62.8%\n\
+        hard and soft seams with the definitions, their enclosing symbols: 352 bytes in 3 files of 423 bytes: 83.2%\n\
+        every placed seam with the definitions, enclosing symbols (FILE seams left out): 378 bytes in 3 files of 423 bytes: 89.3%\n\
+        the whole seam set (a FILE seam is its whole file): 378 bytes in 3 files of 423 bytes: 89.3%\n\
+        symbol pins of the hard seams with the definitions: 1021 bytes pinned of 1021 bytes of whole-file pins in 3 files (0 by symbols, 3 whole): 100.0%\n\
+        \x20\x20pin k/src/kind.rs: whole pinned=366 whole=366\n\
+        \x20\x20pin k/src/soft.rs: whole pinned=322 whole=322\n\
+        \x20\x20pin k/src/user.rs: whole pinned=333 whole=333\n\
+        symbol pins of the hard and soft seams with the definitions: 1021 bytes pinned of 1021 bytes of whole-file pins in 3 files (0 by symbols, 3 whole): 100.0%\n\
+        \x20\x20pin k/src/kind.rs: whole pinned=366 whole=366\n\
+        \x20\x20pin k/src/soft.rs: whole pinned=322 whole=322\n\
+        \x20\x20pin k/src/user.rs: whole pinned=333 whole=333\n\
+        "
+    );
+    if !cfg!(feature = "c-family") {
+        let printed = ok_stdout(&om_loop(&code_args("digest", &root)));
+        assert!(printed.contains("\nfile_level_only: 1: "), "{printed}");
+    }
+    let mut digest = code_args("digest", &root);
+    digest.push("k/src/kind.rs::Kind");
+    let refused = om_loop(&digest);
+    assert_eq!(refused.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(said.contains("code digest takes no symbol"), "{said}");
+}
+
+/// A C macro's span ends with its line break, and its lines are still the
+/// lines it is written on.
+#[cfg(feature = "c-family")]
+#[test]
+fn a_definition_that_ends_in_a_line_break_takes_its_own_lines_only() {
+    let dir = TempDir::new("slice-macro");
+    let root = dir.path().join("tree");
+    let source = "#define A 1\n#define B 2\n#define C 3\n";
+    write(&root, "src/a.c", source);
+    let cargo = "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    write(&root, "Cargo.toml", cargo);
+    write(&root, "src/lib.rs", "");
+    let out = dir.path().join("d");
+    let said = ok_stdout(&om_loop(&[
+        "slice",
+        "plan",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--area",
+        "src/a.c",
+        "--max-lines",
+        "1",
+        s(&out),
+    ]));
+    assert!(said.contains("allocations=3 allocated_lines=3 "), "{said}");
 }

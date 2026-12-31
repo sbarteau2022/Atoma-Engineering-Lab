@@ -1,6 +1,7 @@
 //! Scoped recall over the current engineering DAG. A tile groups nodes with
 //! the same kind and outgoing relation types. It is a structural address,
 //! independent of spelling, distinct from the content id of one revision.
+//! Provenance: written in this repository (2026-12-30, the PLE harness).
 use crate::context::{Edge, Graph, Kind, Node};
 use om_tile::TileWord;
 use std::collections::{BTreeMap, BTreeSet};

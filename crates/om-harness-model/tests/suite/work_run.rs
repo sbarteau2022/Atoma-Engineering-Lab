@@ -333,7 +333,7 @@ fn each_gate_refuses_its_case_and_nothing_changes() {
             one(
                 &["total.sh"],
                 vec![
-                    change("sed -i s/b=1/b=2/ total.sh; echo 3 > cache"),
+                    change("sed -i.was s/b=1/b=2/ total.sh && rm total.sh.was; echo 3 > cache"),
                     check("cat cache", &["3"]),
                 ],
             ),
@@ -547,7 +547,7 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
     };
     // The first passes once, beside the second, and says so to it.
     let first = format!(
-        "grep 1 n.txt || exit 8; test -e $SHARED/seen && exit 7
+        "grep 1 n.txt || exit 8; test -e $SHARED/seen && echo met twice && exit 7
          {}; test -e $SHARED/up && touch $SHARED/seen",
         until("up")
     );
@@ -565,7 +565,16 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
     let says = "solutions[0]: did not pass: solutions[0].steps[1] check run again alone \
                 exited with code 7";
     assert!(report.contains(says), "{report}");
+    // What the check said when run again is in the report.
+    assert!(report.contains("\nmet twice\n"), "{report}");
     assert_eq!(b.text("n.txt"), "2\n");
+    // One solution ran beside no other, so no check of it is run again.
+    let steps = vec![change("echo 7 > n.txt"), check("grep 7 n.txt", &[])];
+    let (passed, report) = b.call(plan("parallel", &["n.txt"], vec![steps]));
+    assert!(passed, "{report}");
+    let events = fs::read_to_string(b.out.join("plan/2/events.txt")).unwrap();
+    assert!(events.contains("solutions[0].steps[1] check"), "{events}");
+    assert!(!events.contains("run again alone"), "{events}");
 }
 
 /// Every solution of a look runs, both ways, and the report is the same.
@@ -586,13 +595,21 @@ fn a_look_runs_every_solution_and_shows_each() {
     }
     assert_eq!(reports[0], reports[1].replacen("plan 2\n", "plan 1\n", 1));
     let r = &reports[0];
-    assert!(r.starts_with("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0].steps[1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
+    // GNU's `ls` and BSD's end and word a missing name each in its way.
+    let (code, says) = match MAC {
+        true => (1, "ls: nowhere: "),
+        false => (2, "ls: cannot"),
+    };
+    let head = format!("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0].steps[1] read exited with code {code}\nsolutions[1]: passed\n");
+    assert!(r.starts_with(&head), "{r}");
     assert!(
         r.contains("== solutions[0].steps[0] read: passed ==\none\ntwo\n"),
         "{r}"
     );
     assert!(
-        r.contains("== solutions[0].steps[1] read: did not pass ==\nls: cannot"),
+        r.contains(&format!(
+            "== solutions[0].steps[1] read: did not pass ==\n{says}"
+        )),
         "{r}"
     );
     assert!(
@@ -623,6 +640,15 @@ fn the_time_is_shared_and_running_out_is_named() {
         assert!(report.contains("== solutions[0].steps[1] check: ran out of time ==\n1\n"));
         assert_ne!(b.tree(), before);
     }
+    // A share under a millisecond is spent before its first script starts.
+    let mut b = Bench::new("work-time-none");
+    let of = one(
+        &["n.txt"],
+        vec![edit("n.txt", "one", "1"), check("grep 1 n.txt", &[])],
+    );
+    let (passed, report) = b.call_within(1, &of).unwrap();
+    let says = "on the untouched workspace ran out of time: its share of the call is 0.0 seconds";
+    assert!(!passed && report.contains(says), "{report}");
 }
 
 /// W3: a check that runs out of time on the untouched workspace does not say
@@ -776,22 +802,39 @@ fn a_workspace_too_large_to_copy_is_refused_by_its_size() {
     );
     let (passed, report) = b.call(one(&[], vec![read("wc -c < big")]));
     assert!(passed && report.contains(&MAX_COPY.to_string()), "{report}");
+    // What a change leaves is held to the most that is ever read, outside
+    // the scope too.
+    big.set_len(1).unwrap();
+    let grown = change("truncate -s 9G huge");
+    let (passed, report) = b.call(one(&["n.txt"], vec![grown, check("test -e huge", &[])]));
+    assert!(!passed && report.contains("the most read is"), "{report}");
 }
 
 /// A copy keeps the times build tools go by, and a file carried over is new.
 #[test]
 fn a_copy_keeps_the_times_of_the_workspace() {
     let mut b = Bench::new("work-times");
-    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    // Half a second too: a copy keeps the fraction of a time.
+    let at = |s| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(s);
+    let old = at(1_000_000_500);
     let open = |p: &str| fs::File::open(b.out.join("work").join(p)).unwrap();
     open("total.sh").set_modified(old).unwrap();
+    // The shell of macOS compares whole seconds under -nt, so the three
+    // files stand more than a second apart.
+    open("docs/a.md").set_modified(at(2_000_000_000)).unwrap();
     let steps = vec![
         edit("n.txt", "one", "1"),
         check(
             "test n.txt -nt docs/a.md && test docs/a.md -nt total.sh",
             &[],
         ),
-        check("grep 1 n.txt && stat -c %Y total.sh", &["1000000"]),
+        check(
+            match MAC {
+                true => "grep 1 n.txt && stat -f %Fm total.sh",
+                false => "grep 1 n.txt && stat -c %.9Y total.sh",
+            },
+            &["1000000.500000000"],
+        ),
     ];
     let (passed, report) = b.call(one(&["n.txt"], steps));
     assert!(passed, "{report}");
@@ -881,7 +924,7 @@ fn an_output_cannot_pass_for_the_report() {
 
     let odd = "docs/a\nkept: solutions[1]";
     let make = format!(
-        "sed -i s/b=1/b=2/ total.sh; touch $'{}'",
+        "sed -i.was s/b=1/b=2/ total.sh && rm total.sh.was; touch $'{}'",
         odd.escape_debug()
     );
     let (passed, report) = b.call(one(&["total.sh", "docs"], vec![change(&make), three()]));
@@ -1027,8 +1070,8 @@ fn the_identity_names_the_jail_by_what_it_closes() {
         .runner
         .identity();
 
-        // A changed rule gets a new name: the records of `v4` keep theirs.
-        assert_eq!(RUNNER_SCHEME, "om-loop work runner v5");
+        // A changed rule gets a new name: the records of `v5` keep theirs.
+        assert_eq!(RUNNER_SCHEME, "om-loop work runner v6");
         let mut h = RUNNER_SCHEME.as_bytes().to_vec();
         h.push(0);
         let mut put = |b: &[u8]| {
@@ -1077,7 +1120,12 @@ fn a_step_of_an_offline_run_has_no_network() {
     });
     let (passed, report) = closed.call(step());
     assert!(!passed && !report.contains("sent"), "{report}");
-    assert!(report.contains("Permission denied"), "{report}");
+    let refused = if MAC {
+        "Operation not permitted"
+    } else {
+        "Permission denied"
+    };
+    assert!(report.contains(refused), "{report}");
     assert!(listener.accept().is_err(), "a closed step connected");
 
     let mut open = Bench::with("work-net-open", |c| {
@@ -1097,30 +1145,42 @@ fn a_step_of_an_offline_run_has_no_network() {
 /// that was granted when the run began: what the link leads to stays closed.
 #[test]
 fn a_swapped_grant_gives_the_next_step_and_the_next_plan_nothing() {
+    // A Mac's jail keeps a granted folder from being moved (it keeps the
+    // control files in it), so there the granted folder lies one deeper and
+    // the script moves its parent.
+    let (moved, at, led) = match MAC {
+        true => ("mid", "mid/grant", "grant"),
+        false => ("grant", "grant", ""),
+    };
     let mut b = Bench::with("work-swap", |c| {
         let given = c.out.with_file_name("shared");
-        let inner = given.join("grant");
-        let closed = c.out.with_file_name("closed");
-        fs::create_dir(&inner).unwrap();
-        fs::create_dir(&closed).unwrap();
+        let inner = given.join(at);
+        let closed = c.out.with_file_name("closed").join(led);
+        fs::create_dir_all(&inner).unwrap();
+        fs::create_dir_all(&closed).unwrap();
         fs::write(closed.join("word"), "secret").unwrap();
         c.grants = grants(Network::Internet, &[&given, &inner]);
     });
     let closed = b.out.with_file_name("closed");
+    let direct = if MAC {
+        "! mv $SHARED/mid/grant $SHARED/direct && "
+    } else {
+        ""
+    };
     let swap = format!(
-        "mv $SHARED/grant $SHARED/was && ln -s {} $SHARED/grant && echo swapped",
+        "{direct}mv $SHARED/{moved} $SHARED/was && ln -s {} $SHARED/{moved} && echo swapped",
         closed.display()
     );
-    let tried = "cat $SHARED/grant/word; echo w > $SHARED/grant/made; echo tried";
-    let seen = format!("{tried}; test -L $SHARED/grant && echo a link");
+    let tried = format!("cat $SHARED/{at}/word; echo w > $SHARED/{at}/made; echo tried");
+    let seen = format!("{tried}; test -L $SHARED/{moved} && echo a link");
     let steps = vec![change(&swap), check(&seen, &["a link"])];
     let (_, report) = b.call(one(&["n.txt"], steps));
-    assert!(b.shared.join("grant").is_symlink(), "{report}");
+    assert!(b.shared.join(moved).is_symlink(), "{report}");
     assert!(!report.contains("secret"), "{report}");
-    let (_, report) = b.call(one(&[], vec![read(tried)]));
+    let (_, report) = b.call(one(&[], vec![read(&tried)]));
     assert!(report.contains("tried"), "{report}");
     assert!(!report.contains("secret"), "{report}");
-    assert!(!closed.join("made").exists());
+    assert!(!closed.join(led).join("made").exists());
 }
 
 /// A step that only reads may read what the run was granted to write, and
@@ -1134,4 +1194,67 @@ fn a_read_step_cannot_write_what_the_run_may_write() {
     assert!(report.contains("given"), "{report}");
     assert!(report.contains("tried"), "{report}");
     assert!(!b.shared.join("made").exists(), "{report}");
+}
+
+/// A folder a step left readable and not searchable is skipped, not a fault of
+/// the call. Root searches it all the same.
+#[test]
+fn a_folder_that_cannot_be_searched_is_left_out() {
+    use om_harness_model::tree::{size, Tree};
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new("unsearched");
+    let from = std::fs::canonicalize(temp.path()).unwrap();
+    std::fs::create_dir(from.join("d")).unwrap();
+    std::fs::write(from.join("d/f"), "x").unwrap();
+    let mode = |m| {
+        let m = std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(from.join("d"), m).unwrap()
+    };
+    mode(0o444);
+    let sizes = size(&from);
+    let tree = Tree::read(&from).map(|t| t.odd().is_some());
+    let searched = std::fs::metadata(from.join("d/f")).is_ok();
+    mode(0o755);
+    assert_eq!(sizes.unwrap(), u64::from(searched));
+    assert_eq!(tree.unwrap(), !searched);
+}
+
+/// A recorded file is read through no link and from no pipe or device; a file
+/// someone names may be a link to one.
+#[test]
+fn a_recorded_file_is_regular_and_a_named_one_may_be_a_link() {
+    use om_harness_model::tree::{read_named, read_what};
+    let temp = TempDir::new("record");
+    let d = temp.path();
+    std::fs::write(d.join("f"), "x").unwrap();
+    std::os::unix::fs::symlink("f", d.join("l")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", d.join("z")).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(d.join("p"))
+        .status();
+    assert!(made.unwrap().success());
+    assert_eq!(read_what(&d.join("f"), "record").unwrap(), b"x");
+    assert_eq!(read_named(&d.join("l"), "record").unwrap(), b"x");
+    for (name, kind) in [("l", "a link"), ("p", "a pipe")] {
+        let e = read_what(&d.join(name), "record").unwrap_err();
+        assert!(e.contains("not a regular file") && e.contains(kind), "{e}");
+    }
+    for name in ["z", "p"] {
+        let e = read_named(&d.join(name), "record").unwrap_err();
+        assert!(e.contains("not a regular file"), "{e}");
+    }
+}
+
+/// A record that was written is read, however long: here just under and just
+/// over 128 MiB, which was once the most.
+#[test]
+fn a_record_of_any_length_is_read() {
+    use om_harness_model::tree::read_what;
+    let temp = TempDir::new("long-record");
+    let path = temp.path().join("f");
+    let file = std::fs::File::create(&path).unwrap();
+    for len in [(128 << 20) - 1, (128 << 20) + 1] {
+        file.set_len(len).unwrap();
+        assert_eq!(read_what(&path, "record").unwrap().len() as u64, len);
+    }
 }

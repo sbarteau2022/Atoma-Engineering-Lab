@@ -79,7 +79,9 @@ pub fn load(root: &Path, act: &Added) -> Result<Loaded, String> {
     let record = read(&dir)?;
     is_the_one(&record, act)?;
     let checked = check_against(&dir, &record)?;
-    if checked.missing > 0 || checked.log.end.is_none() {
+    // The end is the record's last event, so a log that shows nothing less
+    // than the record has its end.
+    if checked.missing > 0 {
         return Err(at(
             "the run's events log is not finished",
             format!("shown={}, missing={}", checked.shown, checked.missing),

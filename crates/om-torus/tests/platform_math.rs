@@ -38,26 +38,42 @@ const CALLS: [&str; 26] = [
     ".cbrt(",
 ];
 
-/// Every production source file across `om-torus` and `om-fixed`, so a macro
-/// defined in one file and invoked in another is visible to the scanner.
-const SOURCES: [(&str, &str); 9] = [
-    ("kernel.rs", include_str!("../src/kernel.rs")),
-    ("clock.rs", include_str!("../src/clock.rs")),
-    ("ledger.rs", include_str!("../src/ledger.rs")),
-    ("hold.rs", include_str!("../src/hold.rs")),
-    ("mind_read.rs", include_str!("../src/mind_read.rs")),
-    (
-        "mind_read_scaled.rs",
-        include_str!("../src/mind_read_scaled.rs"),
-    ),
-    ("torus_lib.rs", include_str!("../src/lib.rs")),
-    ("cordic.rs", include_str!("../../om-fixed/src/cordic.rs")),
-    ("lib.rs", include_str!("../../om-fixed/src/lib.rs")),
-];
+/// Every source file of this crate, found by listing `src/`, so that a new
+/// module can not be left out, and the two files of `om-fixed` it computes
+/// with. `lib.rs` of this crate is named `torus_lib.rs`, beside om-fixed's.
+fn sources() -> Vec<(String, String)> {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = Vec::new();
+    let mut folders = vec![here.join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let name = path.strip_prefix(here.join("src")).unwrap();
+                let name = match name.to_str().unwrap() {
+                    "lib.rs" => "torus_lib.rs".to_string(),
+                    other => other.to_string(),
+                };
+                out.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    for name in ["cordic.rs", "lib.rs"] {
+        let path = here.join("../om-fixed/src").join(name);
+        out.push((name.to_string(), std::fs::read_to_string(path).unwrap()));
+    }
+    out.sort();
+    out
+}
 
 /// `(file, function, calls)`: the f64 reference functions and how many
 /// platform calls each holds. Anything else is a failure.
-const REFERENCE: [(&str, &str, usize); 9] = [
+const REFERENCE: [(&str, &str, usize); 12] = [
+    ("block.rs", "BlockKernel::new", 1),
+    ("block.rs", "Double::halved", 1),
+    ("ff_read.rs", "silu", 1),
     ("mind_read.rs", "read_f64", 1),
     ("kernel.rs", "kernel_value", 2),
     ("kernel.rs", "phi", 2),
@@ -65,12 +81,12 @@ const REFERENCE: [(&str, &str, usize); 9] = [
     ("clock.rs", "two_oscillator_weight", 2),
     ("clock.rs", "State::advance", 1),
     ("ledger.rs", "Ledger::new", 1),
-    ("ledger.rs", "Ledger::step", 6),
+    ("ledger.rs", "Ledger::step", 5),
     ("ledger.rs", "Ledger::amplitude", 1),
 ];
 
 fn production(source: &str) -> &str {
-    match source.find("#[cfg(test)]") {
+    match source.find("#[cfg(test)]\nmod ") {
         Some(at) => &source[..at],
         None => source,
     }
@@ -485,62 +501,36 @@ fn expected(file: &str) -> Vec<(String, usize)> {
     want
 }
 
-fn check(file: &str, source: &str) {
-    let crate_sources: Vec<&str> = SOURCES.iter().map(|(_, s)| *s).collect();
-    let macros = tainted_macros_in_sources(&crate_sources);
-    let mut got = calls_with_macros(source, &macros);
-    got.sort();
-    assert_eq!(
-        got,
-        expected(file),
-        "{file}: platform math calls are not the listed reference functions. \
-         A fixed-point path must not call the platform's math library; a new \
-         f64 reference function is added to REFERENCE with its bound stated"
-    );
-}
-
+/// A module with a platform call has each such function in `REFERENCE`, where
+/// the reason it may is the module's: `kernel` (the f64 kernel that the fixed
+/// point one is checked against), `clock` (the f64 oscillator state beside the
+/// Q32.31 one), `ledger` (the f64 ledger that checks the arguments of
+/// `LedgerQ`), `mind_read` (the f64 reference of the mind read), `block` (the
+/// f64 block kernel: a floor check and a scaling, both by powers of two) and
+/// `ff_read` (an f64 activation that no served path calls). Every other module
+/// is an integer path or has no call.
 #[test]
-fn the_kernel_calls_platform_math_only_in_its_reference_functions() {
-    check("kernel.rs", include_str!("../src/kernel.rs"));
-}
-
-/// `mind_read.rs` is the f64 reference of the mind read: its platform calls
-/// are counted so that a new one is seen (it was outside this scan until
-/// 2026-12-18, evidence/review/mind-read-scaled.txt finding F-5).
-#[test]
-fn the_f64_mind_read_calls_platform_math_only_in_read_f64() {
-    check("mind_read.rs", include_str!("../src/mind_read.rs"));
-}
-
-/// The scaled-integer mind read is an integer path: no platform call at all.
-#[test]
-fn the_scaled_mind_read_calls_no_platform_math() {
-    check(
-        "mind_read_scaled.rs",
-        include_str!("../src/mind_read_scaled.rs"),
-    );
-}
-
-#[test]
-fn the_clock_calls_platform_math_only_in_its_reference_functions() {
-    check("clock.rs", include_str!("../src/clock.rs"));
-}
-
-#[test]
-fn the_ledger_calls_platform_math_only_in_its_reference_type() {
-    check("ledger.rs", include_str!("../src/ledger.rs"));
-}
-
-#[test]
-fn the_hold_calls_no_platform_math() {
-    check("hold.rs", include_str!("../src/hold.rs"));
-}
-
-#[test]
-fn the_fixed_point_crate_calls_no_platform_math() {
-    check("torus_lib.rs", include_str!("../src/lib.rs"));
-    check("cordic.rs", include_str!("../../om-fixed/src/cordic.rs"));
-    check("lib.rs", include_str!("../../om-fixed/src/lib.rs"));
+fn every_module_calls_platform_math_only_in_its_reference_functions() {
+    let sources = sources();
+    let texts: Vec<&str> = sources.iter().map(|(_, s)| s.as_str()).collect();
+    let macros = tainted_macros_in_sources(&texts);
+    for (file, source) in &sources {
+        let mut got = calls_with_macros(source, &macros);
+        got.sort();
+        assert_eq!(
+            got,
+            expected(file),
+            "{file}: platform math calls are not the listed reference functions. \
+             A fixed-point path must not call the platform's math library; a new \
+             f64 reference function is added to REFERENCE with its bound stated"
+        );
+    }
+    for (file, _, _) in REFERENCE {
+        assert!(
+            sources.iter().any(|(name, _)| name == file),
+            "{file} is in REFERENCE and is no source file"
+        );
+    }
 }
 
 #[test]

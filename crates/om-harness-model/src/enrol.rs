@@ -486,10 +486,6 @@ fn derive<S: DeliverableStore>(
         };
         let cause = load(store, &b.cause, "stated cause")?;
         let changes = load(store, &b.changes, "stated change")?;
-        if cause.is_empty() || changes.is_empty() {
-            unexplained += 1;
-            continue;
-        }
         let findings = load(store, findings, "findings")?;
         atoms.push(TextAtom {
             kind: Kind::FailureWithReason,
@@ -646,15 +642,8 @@ pub fn judged(
 
 /// Reads a run folder, checks its chain and replays it.
 fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
-    let plan = LoopPlan::decode(&read(&run_dir.join("plan.bin"))?).map_err(|e| e.to_string())?;
-    let head = String::from_utf8_lossy(&read(&run_dir.join("loop.head"))?).into_owned();
-    let head = om_mind::command::parse_digest("loop.head", head.trim())?;
-    let log = LoopLog::read_verified(&run_dir.join("loop.log"), head).map_err(|e| e.to_string())?;
-    let at = run_dir.join("store");
-    if !at.is_dir() {
-        return Err(format!("the run has no store (dir={})", at.display()).into());
-    }
-    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let (plan, log, store) = crate::arms::sealed_run(run_dir)?;
+    let head = log.head();
     let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(format!(
@@ -785,16 +774,6 @@ pub fn enrol_at_close(run_dir: &Path, mind: &Path) -> Result<Vec<String>, String
 
 /// `om-loop mind enrol ...`.
 pub fn enrol_command(rest: &[String]) -> ExitCode {
-    match run(rest) {
-        Ok(lines) => {
-            for l in lines {
-                println!("{l}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("om-loop mind enrol: {why}");
-            ExitCode::from(1)
-        }
-    }
+    let said = run(rest).map(|lines| lines.iter().map(|l| format!("{l}\n")).collect());
+    crate::slice_command::finish_as("om-loop mind enrol", said)
 }

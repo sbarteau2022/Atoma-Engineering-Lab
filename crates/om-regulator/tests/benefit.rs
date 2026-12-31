@@ -9,6 +9,7 @@ mod common;
 
 use common::{dig, key, policy, policy_with, weights};
 use om_ir::q32::Q32_31;
+use om_regulator::benefit::DraftScores;
 use om_regulator::benefit::{benefit, expected_accepted, per_token, score, BenefitRefusal, Scored};
 use om_regulator::ir::regulator::{
     Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, ThrottleRule,
@@ -46,6 +47,11 @@ fn item(l: u8, c: PlanCost, a: i64) -> Scored {
 }
 
 // ------------------------------------------------------- limiting cases
+
+/// Whether the proposal is an option other than the default.
+fn default_loses(s: &DraftScores) -> bool {
+    s.proposed().is_some_and(|p| p != s.default_index())
+}
 
 #[test]
 fn acceptance_zero_gives_no_benefit() {
@@ -219,7 +225,7 @@ fn high_acceptance_and_a_sublinear_verify_make_the_default_lose() {
     assert_eq!(s.benefit()[0], 0);
     assert!(s.benefit()[1] > 0);
     assert_eq!(s.proposed(), Some(1));
-    assert!(s.default_loses());
+    assert!(default_loses(&s));
     assert_eq!(s.survivors(), 0b10);
 }
 
@@ -228,7 +234,7 @@ fn acceptance_zero_keeps_the_default() {
     let s = score(&weights(), &sublinear(), 0).unwrap();
     assert_eq!(s.benefit(), &[0, 0]);
     assert_eq!(s.proposed(), Some(0));
-    assert!(!s.default_loses());
+    assert!(!default_loses(&s));
 }
 
 #[test]
@@ -242,7 +248,7 @@ fn a_verify_cost_linear_in_rows_never_beats_the_default() {
         let s = score(&w, &xs, 0).unwrap();
         assert_eq!(s.per_token()[0], s.per_token()[1], "l={l}");
         assert_eq!(s.proposed(), Some(0));
-        assert!(!s.default_loses());
+        assert!(!default_loses(&s));
     }
 }
 
@@ -306,7 +312,7 @@ fn four_sources_observed_alike_score_alike_through_the_regulator() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(reports.iter().all(|r| *r == reports[0]));
-    assert!(reports[0].default_loses());
+    assert!(default_loses(&reports[0]));
 }
 
 // ------------------------------------------- the regulator, Off, replay
@@ -347,7 +353,7 @@ fn shadow_reports_the_default_losing_while_the_receipt_keeps_f_alone() {
     log.append(decided.receipt.unwrap()).unwrap();
 
     let report = reg.score_drafts(subject, &d).unwrap();
-    assert!(report.default_loses());
+    assert!(default_loses(&report));
     assert_eq!(report.proposed(), Some(1));
 
     let back = replay(&log).unwrap();

@@ -21,6 +21,7 @@
 //!
 //! This packet trains nothing and measures no quality.
 
+use crate::checked;
 use om_fixed::cordic::{atan2, from_f64, mul, sin};
 use om_ir::q32::Q32_31;
 
@@ -42,6 +43,9 @@ pub enum Refuse {
     Disturbance,
     /// A disturbance, an offset or a step was not finite, or a count overflowed.
     Input,
+    /// An argument of a Q32.31 path is `2^32` or more in size, which it can
+    /// not hold.
+    Range,
     /// No fixed point to lock to: `K = 0` or `|D| > K`. From
     /// [`Clock::contraction`] and what calls it, also a fixed point that does
     /// not contract: `|D| = K`, or `√(K² − D²) ≥ 2`.
@@ -149,27 +153,8 @@ impl Clock {
         })
     }
 
-    pub fn step(self) -> f64 {
-        self.step
-    }
-
-    pub fn coupling(self) -> f64 {
-        self.coupling
-    }
-
-    pub fn detuning(self) -> f64 {
-        self.detuning
-    }
-
-    pub fn sigma(self) -> f64 {
-        self.sigma
-    }
-
-    /// `r = 1 − √(K² − D²)`. Refuses when the fixed point does not contract.
     pub fn contraction(self) -> Result<f64, Refuse> {
-        if self.coupling == 0.0 || self.detuning.abs() > self.coupling {
-            return Err(Refuse::Unlocked);
-        }
+        // With no lock the root is of a negative number, or `r` is 1.
         let r = 1.0 - (self.coupling * self.coupling - self.detuning * self.detuning).sqrt();
         // |r| < 1 is the contraction. Past √(K² − D²) = 2 the fixed point
         // repels and the width below would be the root of a negative number.
@@ -265,7 +250,7 @@ impl Clock {
             return Err(Refuse::Input);
         }
         let mut fast = PhaseQ::zero();
-        fast.add(from_f64(offset))?;
+        fast.add(ranged(offset)?)?;
         Ok(StateQ {
             clock: self,
             fast,
@@ -321,10 +306,6 @@ impl Phase {
             self.wind = self.wind.checked_sub(1).ok_or(Refuse::Input)?;
         }
         Ok(())
-    }
-
-    fn unwrapped(self) -> f64 {
-        (self.wind as f64) * TAU + self.frac
     }
 }
 
@@ -386,14 +367,6 @@ impl State {
         self.slow.wind
     }
 
-    pub fn fast_unwrapped(&self) -> f64 {
-        self.fast.unwrapped()
-    }
-
-    pub fn slow_unwrapped(&self) -> f64 {
-        self.slow.unwrapped()
-    }
-
     /// Advance one position by the disturbance `ξ` in radians.
     /// `ξ` is the sample. `σ` is not applied again.
     pub fn advance(&mut self, clock: Clock, disturbance: f64) -> Result<Advance, Refuse> {
@@ -408,9 +381,6 @@ impl State {
         let dpsi = clock.detuning - clock.coupling * psi.sin() + disturbance;
         let slow_step = clock.step / f64::from(LOCK);
         let fast_step = slow_step * f64::from(LOCK) + dpsi;
-        if !fast_step.is_finite() || !slow_step.is_finite() {
-            return Err(Refuse::Input);
-        }
         let slipped = fast_step.abs() >= std::f64::consts::PI;
         let mut fast = self.fast;
         let mut slow = self.slow;
@@ -488,9 +458,6 @@ impl PhaseQ {
         if sum >= tau {
             self.frac = Q32_31(sum - tau);
             self.wind = self.wind.checked_add(1).ok_or(Refuse::Input)?;
-        } else if sum < 0 {
-            self.frac = Q32_31(sum + tau);
-            self.wind = self.wind.checked_sub(1).ok_or(Refuse::Input)?;
         } else {
             self.frac = Q32_31(sum);
         }
@@ -498,8 +465,14 @@ impl PhaseQ {
     }
 }
 
+/// `x` in Q32.31, or a refusal where [`from_f64`] would cut it down to the end
+/// of the range.
+fn ranged(x: f64) -> Result<Q32_31, Refuse> {
+    checked::q(x).ok_or(Refuse::Range)
+}
+
 fn q_add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Input)
+    checked::add(a, b).ok_or(Refuse::Input)
 }
 
 fn q_neg(a: Q32_31) -> Q32_31 {
@@ -586,18 +559,15 @@ impl StateQ {
         }
         let from_turn = self.lock_turn()?;
         let psi = Q32_31(self.offset_raw()?);
-        let coupled = q_neg(mul(from_f64(clock.coupling), sin(psi)));
+        let coupled = q_neg(mul(ranged(clock.coupling)?, sin(psi)));
         let dpsi = q_add(
-            q_add(from_f64(clock.detuning), coupled)?,
-            from_f64(disturbance),
+            q_add(ranged(clock.detuning)?, coupled)?,
+            ranged(disturbance)?,
         )?;
         let slow_q = from_f64(clock.step / f64::from(LOCK));
         let fast_q = q_add(q_add(slow_q, slow_q)?, dpsi)?;
         let fast_step = fast_q.to_f64();
         let slow_step = slow_q.to_f64();
-        if !fast_step.is_finite() || !slow_step.is_finite() {
-            return Err(Refuse::Input);
-        }
         let slipped = fast_step.abs() >= std::f64::consts::PI;
         let mut fast = self.fast;
         let mut slow = self.slow;
@@ -648,6 +618,10 @@ impl StateQ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unwrapped(phase: Phase) -> f64 {
+        (phase.wind as f64) * TAU + phase.frac
+    }
 
     /// `check_f` draws disturbances from `random.Random(seed).gauss(0, σ)`.
     /// This is that generator: MT19937 seeded by `init_by_array`, then the
@@ -916,12 +890,12 @@ mod tests {
         let mut state = clock.start();
         let mut largest = 0.0_f64;
         for i in 0..200 {
-            let before = state.fast_unwrapped();
+            let before = unwrapped(state.fast);
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped(), "position {i}");
             assert_eq!(ev.position(), i as u64);
             largest = largest.max(ev.fast_step().abs());
-            assert!((state.fast_unwrapped() - before - ev.fast_step()).abs() < 1e-9);
+            assert!((unwrapped(state.fast) - before - ev.fast_step()).abs() < 1e-9);
         }
         println!(
             "A2 largest fast step over 200 positions {largest:.3} < π; margin {:.3}",
@@ -930,8 +904,8 @@ mod tests {
         assert!(largest < pi);
         assert!((largest - step).abs() < 1e-12);
         assert_eq!(state.slips(), 0);
-        assert!((state.fast_unwrapped() - 200.0 * step).abs() < 1e-9);
-        assert!((state.slow_unwrapped() - 200.0 * step / 2.0).abs() < 1e-9);
+        assert!((unwrapped(state.fast) - 200.0 * step).abs() < 1e-9);
+        assert!((unwrapped(state.slow) - 200.0 * step / 2.0).abs() < 1e-9);
     }
 
     /// Every injected disturbance that pushes the fast step to magnitude at
@@ -946,9 +920,9 @@ mod tests {
         let mut seen = Vec::new();
         for i in 0..50 {
             let xi = if i % 7 == 0 { pi } else { 0.0 };
-            let before = state.fast_unwrapped();
+            let before = unwrapped(state.fast);
             let ev = state.advance(clock, xi).unwrap();
-            let moved = state.fast_unwrapped() - before;
+            let moved = unwrapped(state.fast) - before;
             assert!(
                 (moved - ev.fast_step()).abs() < 1e-9,
                 "step wrapped away at {i}: moved {moved}, reported {}",
@@ -978,7 +952,7 @@ mod tests {
         }
         assert_eq!(phase.slips(), 0);
         assert!(phase.wind_fast() >= 1);
-        assert!((phase.fast_unwrapped() - 12.0).abs() < 1e-9);
+        assert!((unwrapped(phase.fast) - 12.0).abs() < 1e-9);
     }
 
     /// Check H1. Weight `3/2 + 2 cos d_s + 1/2 cos d_f`. Unlocked minimum −1,
@@ -1085,7 +1059,7 @@ mod tests {
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped());
             points.push(state.fast() / TAU);
-            let unwrapped = state.fast_unwrapped();
+            let unwrapped = unwrapped(state.fast);
             assert!(
                 (unwrapped - (k as f64) * step).abs() < 1e-8,
                 "k={k} unwrapped {unwrapped}"
@@ -1144,8 +1118,8 @@ mod tests {
             let ev = state.advance(clock, 0.0).unwrap();
             assert!(!ev.slipped());
             assert!((ev.fast_step() - step).abs() < 1e-12);
-            assert!((state.fast_unwrapped() - prev - step).abs() < 1e-9);
-            prev = state.fast_unwrapped();
+            assert!((unwrapped(state.fast) - prev - step).abs() < 1e-9);
+            prev = unwrapped(state.fast);
             assert_eq!(state.position(), (i + 1) as u64);
             assert!(state.offset().abs() < 1e-9);
         }

@@ -797,9 +797,8 @@ struct Args {
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
-    hooks: bool,
     /// Packet TAP: how replies are asked for in a timed run.
-    tap: Option<Asked>,
+    tap: Asked,
     /// `--keep-steps` (packet STEP): the files are kept before each call.
     keep_steps: bool,
     /// `--from RUN --from-turn N` (packet STEP).
@@ -1230,18 +1229,14 @@ const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
 const TURN_CALL_MAX_OUTPUT_BYTES: u64 = 1 << 20;
 
 /// `--mcp-env KEY=VALUE`: KEY is the text before the first `=`, so it holds
-/// no `=`; it must not be empty, and neither may hold a NUL byte.
+/// no `=`; it must not be empty. The text is a command line argument (a
+/// template may not give this option), so it holds no NUL byte.
 fn mcp_env_pair(text: &str) -> Result<(String, String), String> {
     let Some((key, value)) = text.split_once('=') else {
         return Err(format!("--mcp-env needs KEY=VALUE, got {text:?} (no =)"));
     };
     if key.is_empty() {
         return Err(format!("--mcp-env {text:?} has an empty KEY"));
-    }
-    if key.contains('\0') || value.contains('\0') {
-        return Err(format!(
-            "--mcp-env KEY={key:?}: a NUL byte cannot be passed in an environment"
-        ));
     }
     Ok((key.to_string(), value.to_string()))
 }
@@ -1292,7 +1287,7 @@ fn usage(why: &str) -> ExitCode {
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] [--shell-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--verifier engineering_verify | --verifier test_command --gate FILE] [(--mcp-server PATH --mcp-server-sha256 HEX | --mcp-url URL [--mcp-key-env VAR]) --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
@@ -1300,7 +1295,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools] [--summary-grace-seconds N] [--unjailed-shell | [--shell-read PATH...] [--shell-write PATH...] [--offline-shell] [--shell-gpu]] [--shell-env VAR...] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools] [--summary-grace-seconds N] [--unjailed-shell | [--shell-read PATH...] [--shell-write PATH...] [--offline-shell] [--shell-gpu]] [--shell-env VAR...] [--work-plans] [--kit KIT [--pack NAME...]] [--work-dir DIR] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -1339,7 +1334,7 @@ fn usage(why: &str) -> ExitCode {
          --keep-steps               keep the files of OUT/work and the shell's TMPDIR as they stood before each model call, so the finished run can be opened at any turn and a run started from there\n  \
          --from RUN --from-turn N   go on from the start of turn N of the finished run RUN, which kept its steps: the same options and task, a new OUT (packet STEP)\n  \
          --coord-spool DIR          the bus's directory, made or closed as this account's own (mode 0700) before it is used; a link, another account's directory and a shared one are refused\n  \
-         --memory DIR               the short-term memory the run recalls from and commits to; the folder is made at the umask, so it belongs under a directory of the operator's own\n\
+         --memory DIR               the short-term memory the run recalls from and commits to; a new folder is made for this account alone, and one another account could change is refused\n\
          \n\
          om-loop template check FILE | run FILE --out DIR --cancel-file PATH TASKFILE | coordinated ...  one run on \
          a version 2 run template with no task, or one dispatch of a coordinated plan (EDGE-5)\n\
@@ -1390,7 +1385,6 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut no_builtin_tools = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
-    let mut _hooks = false;
     let mut tap = false;
     let mut whole_replies = false;
     let mut keep_steps = false;
@@ -1577,7 +1571,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 judges.push(judge);
             }
             "--campaign" => campaign = Some(value("--campaign")?),
-            "--hooks" => _hooks = true,
+            "--hooks" => {}
             "--tap" => tap = true,
             "--whole-replies" => whole_replies = true,
             "--keep-steps" => keep_steps = true,
@@ -2235,10 +2229,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         mcp,
         judges,
         campaign,
-        hooks: true,
         tap: match (tap, whole_replies) {
-            (true, false) => Some(Asked::Streamed),
-            _ => Some(Asked::Whole),
+            (true, false) => Asked::Streamed,
+            _ => Asked::Whole,
         },
         seal,
         governed,
@@ -2947,7 +2940,7 @@ fn plan_for(
         lean_reset: args.reset.is_some(),
         turn_start_reset: args.turn_start_reset,
         library,
-        hooks: args.hooks,
+        hooks: true,
         phases,
         attempts: args
             .stall_limit
@@ -3305,15 +3298,21 @@ fn grant_lines(args: &Args) -> String {
     let mut out = String::new();
     if let Some(dir) = &args.work_dir {
         let jailed = !args.unjailed_shell && !args.no_executor && !args.no_builtin_tools;
-        let writes = match jailed {
-            true => "the folder the run's commands work in and the jail lets them write",
-            false => "the folder the run's commands work in; there is no jail (--unjailed-shell)",
+        let writes = match (jailed, args.no_executor || args.no_builtin_tools) {
+            (true, _) => "the folder the run's commands work in and the jail lets them write",
+            (false, false) => {
+                "the folder the run's commands work in; there is no jail (--unjailed-shell)"
+            }
+            (false, true) => "the folder the run's commands work in; the run has no shell tool",
         };
         out.push_str(&format!(
             "work-dir: {:?} (--work-dir: {writes})\n",
             dir.display().to_string()
         ));
-        out.push_str(&shell::work_control_line(jailed));
+        out.push_str(&match args.no_executor || args.no_builtin_tools {
+            true => "work-control-files: none (the run has no shell tool)\n".to_string(),
+            false => shell::work_control_line(jailed),
+        });
     }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args
@@ -3576,6 +3575,17 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Writes `run.txt`: made for its owner alone, as the one an error leaves is.
+fn write_run_record(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// The words of each failure the chain records by kind only.
 /// A lane as `run.txt` and the console show it.
 fn lane_text(lane: &Lane) -> String {
@@ -3711,7 +3721,7 @@ fn endpoint_config(
     // sends it back.
     config.reasoning = true;
     config.typed_calls = true;
-    config.reply = args.tap.unwrap_or_default();
+    config.reply = args.tap;
     // The endpoint's own rules, the token that is not sent in the clear to
     // another machine among them, with no connection made.
     config.checked_base().map_err(|e| e.to_string())?;
@@ -3744,12 +3754,9 @@ fn check_jail(args: &Args) -> Result<(), String> {
 /// machine alone, before anything is written (packet EDGE-5, second
 /// independent read, finding 1): `om-loop template check` makes them too, so
 /// it passes no template whose every run would be refused.
-fn template_refusals(args: &Args, workspace: bool) -> Result<(), String> {
+fn template_refusals(args: &Args) -> Result<(), String> {
     open_library(args)?;
     endpoint_config(args, None)?;
-    if args.code.is_some() && !workspace {
-        return Err("--code needs --workspace".to_string());
-    }
     if !args.no_builtin_tools {
         shell::check()?;
     }
@@ -3959,6 +3966,12 @@ fn run_in(
         None => None,
         Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
     };
+    if let Some(entries) = memory.as_ref().and_then(ShardMemory::migrated) {
+        eprintln!(
+            "om-loop: warning: the memory had no ledger and was given one from what it holds; \
+             a loss before now cannot be seen (entries={entries})"
+        );
+    }
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
     let mut bus = match (stood, &args.coord) {
@@ -4035,13 +4048,13 @@ fn run_in(
     // Audit JAI-1: the operator's paths are followed here, once, before any
     // command of the run, and each of its commands is given what they led to.
     let commands = !(args.no_builtin_tools || args.no_executor || args.unjailed_shell);
-    let grants = match commands || args.work_plans || args.kit.is_some() {
-        true => Some(
+    // `--work-plans` and `--kit` are refused where there are no commands.
+    let grants = commands
+        .then(|| {
             args.shell_jail
-                .jail(args.shell_read.clone(), args.shell_write.clone())?,
-        ),
-        false => None,
-    };
+                .jail(args.shell_read.clone(), args.shell_write.clone())
+        })
+        .transpose()?;
     let lead = grants.as_ref().map(shell::lead_line).unwrap_or_default();
     if let Some(was) = &args.lead {
         shell::same_lead(was, &lead)?;
@@ -4123,11 +4136,9 @@ fn run_in(
         port.set_lane(lane);
         say!("lane: {}", lane_text(&lane));
     }
-    if args.tap.is_some() {
-        let log = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
-            .map_err(|e| e.to_string())?;
-        port.set_times(log);
-    }
+    let times = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
+        .map_err(|e| e.to_string())?;
+    port.set_times(times);
     // Packet ENERGY-1: the model's name for the price list, and the
     // machine's energy counters, beside the chain from here to the close.
     meter::write_model_name(&out, port.identity(), &args.model)?;
@@ -4391,6 +4402,25 @@ fn run_in(
         sums.push_str(&format!("{}  {meta_name}\n", sha256(meta.as_bytes())));
     }
     write(&out.join("transcript.sha256"), sums.as_bytes())?;
+    // The lines `run.txt` states of a run however it ended.
+    let shared_lines = |log: &LoopLog| {
+        [
+            mcp_lines(&args, turn_port.as_ref()),
+            library_lines(&plan, library.as_ref()),
+            executor_lines(&args),
+            grant_lines.clone(),
+            reach.clone(),
+            args.kit.as_ref().map(|k| k.line()).unwrap_or_default(),
+            work_lines(&args),
+            gate.as_ref().map(gate_line).unwrap_or_default(),
+            contract_line.clone(),
+            coord_lines(&args),
+            builtin_lines(&args, &plan, &engine),
+            model_end_lines(&plan),
+            later_lines(&plan, log),
+        ]
+        .concat()
+    };
     let run = match ran {
         Ok(run) => run,
         Err(abort) => {
@@ -4404,19 +4434,7 @@ fn run_in(
             text.push_str(&times);
             text.push_str(&step_lines);
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
-            text.push_str(&mcp_lines(&args, turn_port.as_ref()));
-            text.push_str(&library_lines(&plan, library.as_ref()));
-            text.push_str(&executor_lines(&args));
-            text.push_str(&grant_lines);
-            text.push_str(&reach);
-            text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-            text.push_str(&work_lines(&args));
-            text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
-            text.push_str(&contract_line);
-            text.push_str(&coord_lines(&args));
-            text.push_str(&builtin_lines(&args, &plan, &engine));
-            text.push_str(&model_end_lines(&plan));
-            text.push_str(&later_lines(&plan, &abort.log));
+            text.push_str(&shared_lines(&abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
             }
@@ -4438,7 +4456,7 @@ fn run_in(
             text.push_str(&fault_lines(&abort.faults));
             text.push_str(end.before);
             text.push_str(&end.before_the_record().0);
-            write(&end.way()?.join("run.txt"), text.as_bytes())?;
+            write_run_record(&end.way()?.join("run.txt"), text.as_bytes())?;
             end.recorded = true;
             say_part!("{text}");
             say!("written under {}", end.out.dir().display());
@@ -4528,19 +4546,7 @@ fn run_in(
             },
         );
     }
-    text.push_str(&mcp_lines(&args, turn_port.as_ref()));
-    text.push_str(&library_lines(&plan, library.as_ref()));
-    text.push_str(&executor_lines(&args));
-    text.push_str(&grant_lines);
-    text.push_str(&reach);
-    text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-    text.push_str(&work_lines(&args));
-    text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
-    text.push_str(&contract_line);
-    text.push_str(&coord_lines(&args));
-    text.push_str(&builtin_lines(&args, &plan, &engine));
-    text.push_str(&model_end_lines(&plan));
-    text.push_str(&later_lines(&plan, &run.log));
+    text.push_str(&shared_lines(&run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
@@ -4607,7 +4613,7 @@ fn run_in(
     text.push_str(end.before);
     let (folder_lines, unkept) = end.before_the_record();
     text.push_str(&folder_lines);
-    write(&end.way()?.join("run.txt"), text.as_bytes())?;
+    write_run_record(&end.way()?.join("run.txt"), text.as_bytes())?;
     end.recorded = true;
     say_part!("{text}");
     say!("written under {}", end.out.dir().display());
@@ -4875,24 +4881,25 @@ fn template_result(words: &[String]) -> Result<ExitCode, String> {
     let coordinated = plan::is_coordinated(&bytes)
         .then(|| plan::CoordinatedPlan::parse(&bytes))
         .transpose()?;
-    let (settings, wall) = match &coordinated {
-        Some(p) => (p.template.args.clone(), p.wall_seconds),
+    let [out, cancel, task] = given.unwrap_or(["run", "cancel", "task"]);
+    // A coordinated plan's settings are read as a child of it is given them.
+    let (mut one, wall) = match &coordinated {
+        Some(p) => (p.child_args(), p.wall_seconds),
         None => {
             let t = om_harness_model::dispatch::parse_template_alone(&bytes)?;
-            (t.args, t.wall_seconds)
+            let mut one = t.args;
+            // The plan's digest does not follow from where the run's folder
+            // is.
+            if !one.iter().any(|a| a == "--no-executor") {
+                one.extend(["--executor-label".into(), "run/work".into()]);
+            }
+            one.extend(["--out".into(), out.into()]);
+            (one, t.wall_seconds)
         }
     };
-    let [out, cancel, task] = given.unwrap_or(["run", "cancel", "task"]);
-    let mut one = settings;
-    // The plan's digest does not follow from where the run's folder is.
-    if !one.iter().any(|a| a == "--no-executor") {
-        one.extend(["--executor-label".into(), "run/work".into()]);
-    }
-    one.extend(["--out", out, "--cancel-file", cancel, task].map(String::from));
-    // A dispatch's child is given more than this and none of these: what it
-    // has of the template is read here as it will read it.
+    one.extend(["--cancel-file", cancel, task].map(String::from));
     let one = parse_args(one.into_iter())?;
-    template_refusals(&one, coordinated.is_some())?;
+    template_refusals(&one)?;
     // Read by every command, whatever the plan says.
     for dir in om_jail::SYSTEM_READ {
         keep_out("what every jail reads,", Path::new(dir), &keep)?;

@@ -11,10 +11,11 @@
 //! lookups, positives, the budget, the arms' rankings, the kept sets, the
 //! recall per session and the gaps with their G-STAT intervals.
 
-use crate::corpus::{bad, Edge, Split};
+use crate::corpus::{bad, read_text, Edge, Split};
 use crate::opt;
 use crate::reads::{load_session_tracked, Session, ShellReads, Track};
-use crate::stats::{boot_median, gap_verdict, median, Mix};
+use crate::report::{bm25, budget_for, median_gaps, write_graph};
+use crate::stats::{boot_median, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +30,6 @@ pub const PRESSURE_CENTRE: f64 = 2.449_489_742_783_178;
 pub const DEPTH: usize = 4;
 pub const DECAY: f64 = 0.5;
 /// BM25 constants (Robertson and Zaragoza 2009).
-pub const K1: f64 = 1.2;
-pub const B: f64 = 0.75;
 /// G-STAT: resamples and seed.
 pub const RESAMPLES: usize = 10_000;
 pub const BOOT_SEED: u64 = 20_261_221;
@@ -328,35 +327,8 @@ fn rank(
                 .iter()
                 .map(|&f| (f, terms(&kn.latest[&f].text)))
                 .collect();
-            let n = docs.len() as f64;
-            let avgdl = docs.values().map(|d| d.len() as f64).sum::<f64>() / n.max(1.0);
             let q: BTreeSet<String> = terms(&s.reqs[i].text).into_iter().collect();
-            let mut df: BTreeMap<&str, f64> = BTreeMap::new();
-            for d in docs.values() {
-                let set: BTreeSet<&str> = d.iter().map(String::as_str).collect();
-                for t in set {
-                    *df.entry(t).or_default() += 1.0;
-                }
-            }
-            let mut score: BTreeMap<u32, f64> = BTreeMap::new();
-            for (&f, d) in &docs {
-                let mut tf: BTreeMap<&str, f64> = BTreeMap::new();
-                for t in d {
-                    *tf.entry(t.as_str()).or_default() += 1.0;
-                }
-                let dl = d.len() as f64;
-                let mut sc = 0.0;
-                for t in &q {
-                    let Some(&tft) = tf.get(t.as_str()) else {
-                        continue;
-                    };
-                    let nt = df[t.as_str()];
-                    let idf = (1.0 + (n - nt + 0.5) / (nt + 0.5)).ln();
-                    sc +=
-                        idf * tft * (K1 + 1.0) / (tft + K1 * (1.0 - B + B * dl / avgdl.max(1e-12)));
-                }
-                score.insert(f, sc);
-            }
+            let score = bm25(&docs, &q);
             c.sort_by(|a, b| {
                 score[b]
                     .partial_cmp(&score[a])
@@ -367,19 +339,8 @@ fn rank(
         Arm::T => {
             let w = walk(s, cites, i, prior);
             let sc = |f: &u32| w.get(&Node::File(*f)).copied().unwrap_or(0.0);
-            c.sort_by(|a, b| {
-                let (x, y) = (sc(a), sc(b));
-                let reached = (y > 0.0).cmp(&(x > 0.0));
-                reached
-                    .then_with(|| {
-                        if x > 0.0 && y > 0.0 {
-                            y.partial_cmp(&x).unwrap_or(Ordering::Equal)
-                        } else {
-                            Ordering::Equal
-                        }
-                    })
-                    .then_with(|| base(a, b))
-            });
+            // A node not reached scores 0, every reached one above it.
+            c.sort_by(|a, b| sc(b).total_cmp(&sc(a)).then_with(|| base(a, b)));
         }
     }
     c
@@ -439,11 +400,7 @@ pub fn budget(sessions: &[Session]) -> Result<(u64, f64, f64, usize), OmError> {
         return Err(bad("no scored lookup in the corpus".into()));
     }
     let m = median(&totals);
-    let x = m / PRESSURE_CENTRE / 1024.0;
-    let lo = (x.floor() as u64).max(1) * 1024;
-    let hi = (x.ceil() as u64).max(1) * 1024;
-    let d = |b: u64| (m / b as f64 - PRESSURE_CENTRE).abs();
-    let b = if d(lo) <= d(hi) { lo } else { hi };
+    let b = budget_for(m);
     Ok((b, m, m / b as f64, totals.len()))
 }
 
@@ -529,8 +486,7 @@ pub(crate) fn load_split_tracked(
     let tok = opt(args, "--tokenizer").ok_or_else(|| bad("--tokenizer DIR".into()))?;
     let repo = opt(args, "--code-repo").ok_or_else(|| bad("--code-repo REPO".into()))?;
     let split = opt(args, "--split").ok_or_else(|| bad("--split FILE".into()))?;
-    let text = std::fs::read_to_string(split)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
+    let text = read_text(split)?;
     let edge = Edge::load(Path::new(tok))?;
     // The code graph is read at corpus c1's pin unless the corpus names its own.
     let commit = opt(args, "--code-commit").unwrap_or(C1_COMMIT);
@@ -593,9 +549,10 @@ pub(crate) fn load_split_tracked(
     ))
 }
 
-/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--arms [--diag]]`.
+/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--budget] [--arms [--diag]]`.
 ///
-/// Without `--arms` it prints the budget line alone. `--diag` (after `--arms`)
+/// Without `--arms` it prints the budget line alone (`--budget` says the same,
+/// as PR-MEM-2's frozen command does). `--diag` (after `--arms`)
 /// prints the priors and the post-hoc diagnostic instead of the arms. It also
 /// takes the loading options `--code-commit`, `--shell-root` and `--pin-tree`.
 pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
@@ -661,21 +618,7 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
         }
         let _ = writeln!(out, "{line}");
     }
-    for x in ["MRU", "BM25"] {
-        let t = &held["T"];
-        let other = &held[x];
-        let gaps: Vec<f64> = t.iter().zip(other).map(|(a, b)| a - b).collect();
-        let (med, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = gap_verdict(lo, hi);
-        let _ = writeln!(
-            out,
-            "gap T-{x} held n={} median {med:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",
-            gaps.len()
-        );
-        if verdict == "CONTAINS_0" {
-            let _ = writeln!(out, "{}", power_line("T", x, &gaps));
-        }
-    }
+    median_gaps(&mut out, &held, "T", &["MRU", "BM25"])?;
     print!("{out}");
     Ok(())
 }
@@ -804,23 +747,8 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
             }
         }
     }
-    let mut e = format!("om-edges 1\nnodes {}\n", names.len());
-    for (u, v) in &edges {
-        let _ = writeln!(e, "{u} {v}");
-    }
-    // The bytes must parse as PR-MEM-3's measurer reads them.
-    om_bench::graph::parse_edge_file(e.as_bytes())
-        .map_err(|x| bad(format!("ktrace edge file: {x}")))?;
-    let dir = Path::new(out);
-    std::fs::create_dir_all(dir).map_err(|x| OmError::Refused(format!("om-reuse: {out} ({x})")))?;
-    let w = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(name), bytes)
-            .map_err(|x| OmError::Refused(format!("om-reuse: {name} ({x})")))
-    };
-    w("trace-c1.edges", e.as_bytes())?;
-    let mut nl = names.join("\n");
-    nl.push('\n');
-    w("trace-c1.nodes", nl.as_bytes())?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    write_graph(out, "trace-c1", &names, &edges)?;
     println!(
         "nodes {} edges {} files {}",
         names.len(),
@@ -833,6 +761,7 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::{B, K1};
 
     use crate::reads::{CallNode, ReadEv, Req};
 
@@ -924,5 +853,98 @@ mod tests {
     fn the_seeds_and_constants_are_the_blocks() {
         assert!((PRESSURE_CENTRE - (1.5f64 * 4.0).sqrt()).abs() < 1e-12);
         assert_eq!((DEPTH, DECAY, K1, B), (4, 0.5, 1.2, 0.75));
+    }
+
+    /// Four requests reading f0, f1, f0, f1; K-CODE joins the two files.
+    fn alternating() -> (Session, BTreeSet<(u32, u32)>) {
+        (session(&[0, 1, 0, 1], 2), [(0, 1)].into_iter().collect())
+    }
+
+    #[test]
+    fn k_code_joins_the_files_of_a_session_either_way_round() {
+        let s = session(&[0], 3);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let code = [pair("f1", "f0"), pair("f1", "f2"), pair("f2", "f2")]
+            .into_iter()
+            .collect();
+        assert_eq!(session_cites(&s, &code), [(0, 1), (1, 2)].into());
+    }
+
+    /// Reached and followed counted by hand over the four lookups.
+    #[test]
+    fn the_priors_of_a_session_by_hand() {
+        let (s, c) = alternating();
+        let (reached, followed, p) = priors(&[(&s, c)]);
+        assert_eq!(reached, [0, 3, 4, 6, 3]);
+        assert_eq!(followed, [0, 2, 2, 2, 2]);
+        assert_eq!(p, [0.5, 0.6, 0.5, 0.375, 0.6]);
+    }
+
+    /// At lookup 2 the arcs seen at lookups 0 and 1 carry their counts:
+    /// C0->f0, f0->C0, C1->C0 and f1->f0 followed, C1->f1 and f1->C1 not. f1 is
+    /// reached best over C2->C1->f1: 0.6 times 1/3, halved for its second hop.
+    #[test]
+    fn a_walk_by_hand() {
+        let (s, c) = alternating();
+        let w = walk(&s, &c, 2, &[0.8, 0.6, 0.5, 0.4, 0.01]);
+        let want = [
+            (Node::Call(0), 0.6),
+            (Node::Call(1), 0.6),
+            (Node::Call(2), 1.0),
+            (Node::File(0), 1.0),
+            (Node::File(1), 0.1),
+        ];
+        assert_eq!(w.len(), want.len());
+        for (n, v) in want {
+            assert!((w[&n] - v).abs() < 1e-12, "{n:?} {}", w[&n]);
+        }
+    }
+
+    /// Lookups 1 and 2 have a candidate read again. A candidate costs 1,000 ids.
+    #[test]
+    fn the_lookups_the_budget_and_the_shared_start_by_hand() {
+        let (mut s, c) = alternating();
+        for r in &mut s.reqs {
+            r.reads[0].cost = 1000;
+        }
+        assert_eq!(lookups(&s), [(1, 1000, [0].into()), (2, 2000, [1].into())]);
+        let (b, m, p, n) = budget(std::slice::from_ref(&s)).unwrap();
+        assert_eq!((b, m, p, n), (1024, 1500.0, 1500.0 / 1024.0, 2));
+        let of = |s: &Session, b| run_session(s, &c, &[0.5; 5], Arm::Mru, b);
+        // f0 is the newer at lookup 2: a budget of one keeps it alone.
+        assert_eq!(of(&s, 1000), (1, 2, 0));
+        // Another text of f0 at lookup 2 shares nothing.
+        assert_eq!(of(&s, 2000), (2, 2, 0));
+        for r in &mut s.reqs {
+            r.reads[0].text_sha = [r.reads[0].file as u8; 32];
+        }
+        assert_eq!(of(&s, 2000), (2, 2, 1000));
+    }
+
+    /// The budget binds past it, not at it: the lookups total 1,000 and 2,000.
+    #[test]
+    fn a_budget_that_holds_every_candidate_does_not_bind() {
+        let (mut s, c) = alternating();
+        for r in &mut s.reqs {
+            r.reads[0].cost = 1000;
+        }
+        let said = |b| {
+            diag(
+                std::slice::from_ref(&s),
+                std::slice::from_ref(&c),
+                &[0.5; 5],
+                b,
+            )
+        };
+        assert!(
+            said(2000).contains("lookups 2 budget_binds 0 "),
+            "{}",
+            said(2000)
+        );
+        assert!(
+            said(1999).contains("lookups 2 budget_binds 1 "),
+            "{}",
+            said(1999)
+        );
     }
 }

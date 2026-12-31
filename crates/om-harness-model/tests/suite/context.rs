@@ -120,3 +120,12 @@ fn a_call_without_a_result_has_a_line() {
     };
     assert_eq!(open_item(&item), "call-without-result:7.2");
 }
+
+#[test]
+fn the_command_walks_to_the_depth_it_is_given() {
+    let run = copy("m1/harness/three-step");
+    let folder = run.path().to_str().unwrap();
+    let done = super::common::om_loop_args(&["context", folder, "--depth", "1"]);
+    let said = String::from_utf8_lossy(&done.stdout);
+    assert!(said.contains(" depth 1 reached "), "{done:?}");
+}

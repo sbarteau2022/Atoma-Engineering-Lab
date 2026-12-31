@@ -26,7 +26,7 @@
 //! script, and the step (user messages so far, less one) when its result was
 //! read. That is the [`Track`]; a [`Session`] is unchanged by it.
 
-use crate::corpus::{bad, json, read, Edge, Split};
+use crate::corpus::{answered, bad, json, read, sha, Edge, Split};
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -276,11 +276,10 @@ impl ShellReads<'_> {
             return Ok(None);
         };
         let p = self.tree.join(path);
-        let bytes = std::fs::read(&p)
-            .map_err(|e| bad(format!("{PIN_TREE_FAULT}: {} ({e})", p.display())))?;
+        let bytes = read(&p).map_err(|e| bad(format!("{PIN_TREE_FAULT}: {e}")))?;
         let mut framed = format!("blob {}\0", bytes.len()).into_bytes();
         framed.extend_from_slice(&bytes);
-        let got: String = sha(&framed).iter().map(|b| format!("{b:02x}")).collect();
+        let got = om_ir::digest::hex(&sha(&framed));
         if &got != blob {
             return Err(bad(format!(
                 "{PIN_TREE_FAULT}: {} is not the pinned file (blob {got}, the pin has {blob})",
@@ -346,11 +345,6 @@ pub fn read_path(tool: &str, content: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-fn sha(bytes: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes).into()
-}
-
 /// The text of a message's `content`, as the relay recorded it.
 fn content_text(m: &serde_json::Value) -> String {
     match &m["content"] {
@@ -362,6 +356,19 @@ fn content_text(m: &serde_json::Value) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+/// Whether `msgs` starts with all of `prev`.
+fn appends(prev: &[serde_json::Value], msgs: &[serde_json::Value]) -> bool {
+    msgs.starts_with(prev)
+}
+
+/// `more` on a line of its own after `text`.
+fn add_line(text: &mut String, more: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(more);
 }
 
 /// Read one session folder (`record/exchanges/*.request.json`), with shell
@@ -378,32 +385,10 @@ pub fn load_session_tracked(
     split: Split,
     shell: Option<&ShellReads<'_>>,
 ) -> Result<(Session, Track), OmError> {
-    let ex = dir.join("record").join("exchanges");
-    let mut seqs: Vec<String> = std::fs::read_dir(&ex)
-        .map_err(|e| OmError::Refused(format!("om-reuse: {} ({e})", ex.display())))?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|f| f.strip_suffix(".request.json").map(str::to_string))
-        .collect();
-    seqs.sort();
-    // The same filter as the corpus: an exchange the upstream refused has no
-    // reply and is not a request the engine would serve.
+    // The same calls as the corpus reads (`corpus::answered`).
     let mut bodies = Vec::new();
-    for q in &seqs {
-        let Ok(resp) = read(&ex.join(format!("{q}.response.body"))) else {
-            continue;
-        };
-        let Ok(r) = serde_json::from_slice::<serde_json::Value>(&resp) else {
-            continue;
-        };
-        if r["choices"][0]["message"].is_null() {
-            continue;
-        }
-        let p = ex.join(format!("{q}.request.json"));
-        bodies.push(json(&read(&p)?, &p)?);
-    }
-    if bodies.is_empty() {
-        return Err(bad(format!("{} holds no answered exchange", ex.display())));
+    for (request, _) in answered(dir)? {
+        bodies.push(json(&request, &dir.join("record"))?);
     }
     let mut files: Vec<String> = Vec::new();
     let mut file_ix: BTreeMap<String, u32> = BTreeMap::new();
@@ -416,7 +401,7 @@ pub fn load_session_tracked(
         let msgs = body["messages"]
             .as_array()
             .ok_or_else(|| bad(format!("{name}: request {i} has no messages")))?;
-        if msgs.len() < prev.len() || msgs[..prev.len()] != prev[..] {
+        if !appends(&prev, msgs) {
             return Err(bad(format!(
                 "{name}: request {i} rewrites earlier messages; reads need an appending history"
             )));
@@ -429,10 +414,7 @@ pub fn load_session_tracked(
         };
         for m in &msgs[prev.len()..] {
             let text = content_text(m);
-            if !req.text.is_empty() {
-                req.text.push('\n');
-            }
-            req.text.push_str(&text);
+            add_line(&mut req.text, &text);
             match m["role"].as_str() {
                 Some("user") => track.user(),
                 Some("assistant") => {
@@ -476,8 +458,9 @@ pub fn load_session_tracked(
                     };
                     if !paths.is_empty() {
                         let ids = edge.program.ingress(text.as_bytes())?.ids.len();
-                        let cost = u32::try_from((ids / paths.len()).max(1))
-                            .map_err(|_| bad("cost".into()))?;
+                        // Kept only for a path outside the pin, and such a
+                        // path is a typed read's, which names one file.
+                        let cost = u32::try_from(ids.max(1)).map_err(|_| bad("cost".into()))?;
                         let result = PinFile {
                             cost,
                             text_sha: sha(text.as_bytes()),
@@ -523,13 +506,6 @@ pub fn load_session_tracked(
         reqs.push(req);
         track.end_request();
     }
-    if track.at.len() != calls.len()
-        || track.act.len() != calls.len()
-        || track.step.len() != reqs.len()
-        || track.last_act.len() != reqs.len()
-    {
-        return Err(bad(format!("{name}: the track does not fit the session")));
-    }
     Ok((
         Session {
             name: name.to_string(),
@@ -544,7 +520,7 @@ pub fn load_session_tracked(
 
 #[cfg(test)]
 mod tests {
-    use super::{read_path, shell_paths, ShellReads};
+    use super::{add_line, appends, content_text, read_path, shell_paths, ShellReads};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::path::Path;
@@ -746,5 +722,23 @@ mod tests {
         );
         assert_eq!(read_path("file_read", "refused: no such file"), None);
         assert_eq!(read_path("shell", "file a/b.rs"), None);
+    }
+
+    #[test]
+    fn a_history_appends_or_is_refused_and_its_text_is_one_line_each() {
+        let m = |t: &str| serde_json::json!({"role": "user", "content": t});
+        let prev = [m("a"), m("b")];
+        assert!(appends(&prev, &prev));
+        assert!(appends(&prev, &[m("a"), m("b"), m("c")]));
+        assert!(!appends(&prev, &[m("a")]));
+        assert!(!appends(&prev, &[m("a"), m("x"), m("c")]));
+        let parts =
+            serde_json::json!({"content": [{"text": "one"}, {"other": 1}, {"text": "two"}]});
+        assert_eq!(content_text(&parts), "one\ntwo");
+        let mut text = String::new();
+        for more in ["", "a", "", "b"] {
+            add_line(&mut text, more);
+        }
+        assert_eq!(text, "a\n\nb");
     }
 }

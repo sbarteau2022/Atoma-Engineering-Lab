@@ -8,7 +8,7 @@
 //! - Trust: nothing is trained. A token's kind is what the hints say of it
 //!   (how long its repeats are, what share of them agree, where the model
 //!   ranked it). A table counts how often each kind was right. The finer kind
-//!   leans on the coarser by [`LEAN`] chances, and every hint is counted once
+//!   leans on the coarser by `LEAN` chances, and every hint is counted once
 //!   the text is written, drafted or not.
 //! - Act: one line of the likeliest next tokens, as long as the table of
 //!   prices finds worth it. A step is worth the tokens a step brought so far.
@@ -114,10 +114,8 @@ impl Seen {
         for f in self.all() {
             total += f.times;
             let at = out.partition_point(|b: &Follow| (b.times, b.last) >= (f.times, f.last));
-            if at < FAN {
-                out.insert(at, *f);
-                out.truncate(FAN);
-            }
+            out.insert(at, *f);
+            out.truncate(FAN);
         }
         (out, total)
     }

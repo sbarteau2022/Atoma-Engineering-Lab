@@ -302,7 +302,12 @@ fn a_command_of_the_run_cannot_read_the_times() {
     ok(&om_loop(&peer, &out, &task, &["--tap", "--whole-replies"]));
     let second = String::from_utf8(peer.request_body(2)).unwrap();
     let told = &second[second.find("\"role\":\"tool\"").unwrap()..];
-    assert!(told.contains("ermission denied"), "{told}");
+    let refused = if MAC {
+        "Operation not permitted"
+    } else {
+        "ermission denied"
+    };
+    assert!(told.contains(refused), "{told}");
     assert!(
         !told.contains("READ-IT") && !told.contains("WROTE-IT"),
         "{told}"

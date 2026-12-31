@@ -21,8 +21,6 @@ use om_harness::{DeliverableStore, DirStore, LoopLog};
 use om_telemetry::DecisionKind;
 use std::process::Command;
 
-const TASK: &str = "Look at the pump and say what is wrong.";
-
 fn resets(log: &LoopLog) -> Vec<ResetBody> {
     log.entries()
         .iter()
@@ -33,10 +31,6 @@ fn resets(log: &LoopLog) -> Vec<ResetBody> {
             Some(*r)
         })
         .collect()
-}
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
 }
 
 fn restate(id: &str, goal: &str) -> String {
@@ -71,6 +65,14 @@ fn the_reset_options_reset_the_window_on_the_wire_and_gate_the_readback() {
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
+    // A run that reset by the lean rule is read as a past run; only the
+    // older way of resetting is refused.
+    let past = om_harness_model::past_runs::past_run(
+        &out,
+        Some(b"PASS true\n"),
+        om_harness_model::past_runs::Rule::Measured,
+    );
+    assert!(past.unwrap().unwrap().trigger.is_some());
     let (plan, log) = read_run(&out);
     assert_eq!(
         plan.parts().policy.reset,

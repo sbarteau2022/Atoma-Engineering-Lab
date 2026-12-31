@@ -16,7 +16,6 @@
 //! source file is carried.
 
 use std::fs::{File, TryLockError};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -46,14 +45,12 @@ fn place(root: &Path, run: &Started) -> PathBuf {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    om_private::new_own(path)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| {
-            at(
-                "cannot write a file of the start",
-                format!("{}: {e}", path.display()),
-            )
-        })
+    om_private::write_new_own(path, bytes).map_err(|e| {
+        at(
+            "cannot write a file of the start",
+            format!("{}: {e}", path.display()),
+        )
+    })
 }
 
 /// Starts the process of `run`. It is given the files of the run's start, the
@@ -250,7 +247,7 @@ mod tests {
             om_private::keep(&root.join(at)).unwrap();
             om_private::keep(&there).unwrap();
             std::fs::write(there.join("loop.log"), b"x").unwrap();
-            let program = Path::new("/bin/true");
+            let program = Path::new("/usr/bin/true");
             let (how, why) = attend(&root, (program, &[]), &plan(), &run, "x", || false);
             assert_eq!(how, How::NotStarted);
             assert!(why.unwrap().contains(&run.folder()));
@@ -272,6 +269,87 @@ mod tests {
         assert!(why.contains("still going") && why.contains(&run.folder()));
         drop(said);
         assert_eq!(left(&root, &run), Ok(How::EdgeStopped));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A program of these lines, in the root.
+    fn program(root: &Path, lines: &str) -> PathBuf {
+        let at = root.join("program");
+        std::fs::write(&at, format!("#!/bin/sh\n{lines}\n")).unwrap();
+        let may = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700);
+        std::fs::set_permissions(&at, may).unwrap();
+        at
+    }
+
+    #[test]
+    fn a_run_that_ends_by_itself_says_why_only_when_it_failed() {
+        for (tag, program, failed) in [
+            ("good", "/usr/bin/true", false),
+            ("bad", "/usr/bin/false", true),
+        ] {
+            let (root, run) = root(tag);
+            let program = (Path::new(program), &[][..]);
+            let (how, why) = attend(&root, program, &plan(), &run, "x", || false);
+            assert_eq!(how, How::NotClosed);
+            assert_eq!(
+                why.is_some_and(|w| w.contains("the program failed")),
+                failed
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// It is asked to close, by the file it was given, and has time to.
+    #[test]
+    fn a_run_asked_to_close_is_waited_for() {
+        let (root, run) = root("asked");
+        let closed = root.join("closed");
+        let lines = format!(
+            "while [ ! -e \"$7\" ]; do sleep 0.05; done\nsleep 0.5\ntouch '{}'",
+            closed.display()
+        );
+        let program = program(&root, &lines);
+        let (how, why) = attend(&root, (&program, &[]), &plan(), &run, "x", || true);
+        assert_eq!((how, why), (How::EdgeStopped, None));
+        assert!(closed.is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// At its wall, and ten seconds after it was asked in vain.
+    #[test]
+    fn a_run_that_does_not_close_is_stopped_after_its_grace() {
+        let (root, run) = root("grace");
+        let program = program(&root, "exec sleep 60");
+        let plan = Plan {
+            wall: Duration::ZERO,
+            ..plan()
+        };
+        let since = Instant::now();
+        let (how, why) = attend(&root, (&program, &[]), &plan, &run, "x", || false);
+        assert_eq!((how, why), (How::Wall, None));
+        let took = since.elapsed();
+        assert!(took >= Duration::from_secs(10) && took < Duration::from_secs(40));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An earlier edge's process that ends soon after this one starts is
+    /// waited for; what cannot be looked at is no run that never started.
+    #[test]
+    fn a_process_that_is_about_to_end_is_waited_for() {
+        let (root, run) = root("settle");
+        om_private::keep(&root.join(STARTS)).unwrap();
+        std::fs::write(place(&root, &run), b"no folder").unwrap();
+        assert!(left(&root, &run).unwrap_err().contains("cannot look"));
+        std::fs::remove_file(place(&root, &run)).unwrap();
+        om_private::keep(&place(&root, &run)).unwrap();
+        let said = om_private::new_own(&place(&root, &run).join("said")).unwrap();
+        said.try_lock().unwrap();
+        let goes = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            said.unlock().unwrap();
+        });
+        assert_eq!(left(&root, &run), Ok(How::EdgeStopped));
+        goes.join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

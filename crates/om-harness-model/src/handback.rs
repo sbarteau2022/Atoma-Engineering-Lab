@@ -61,8 +61,8 @@ use om_contract::{open_points, path_word, Bound, Contract, Ends, Handback, Place
 use om_harness::agent::code::{CodePort, FileFact, FileLevel};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
-use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion, LoopPlan};
-use om_harness::{sha256, DeliverableStore, DirStore, LoopLog, VerifierPort, VerifyAnswer};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion};
+use om_harness::{sha256, DeliverableStore, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -165,14 +165,13 @@ impl HeldTree {
     }
 }
 
-/// The bytes of a file the manifest names, if they are still the ones it has.
+/// The bytes of a file the manifest names, if they are still the ones it has
+/// and no part of its path has become a link.
 fn held(dir: &Path, m: &Manifest, path: &str) -> Option<Vec<u8>> {
     let e = m.get(path.as_bytes())?;
-    let full = dir.join(path);
-    if !full.symlink_metadata().ok()?.is_file() {
-        return None;
-    }
-    std::fs::read(full).ok().filter(|b| sha256(b) == e.content)
+    om_code::port::plain(dir, path)
+        .ok()
+        .filter(|b| sha256(b) == e.content)
 }
 
 impl Tree for HeldTree {
@@ -187,7 +186,7 @@ impl Tree for HeldTree {
     }
     fn runs(&self, path: &str) -> Option<bool> {
         use std::os::unix::fs::PermissionsExt;
-        self.manifest.get(path.as_bytes())?;
+        self.read(path)?;
         let meta = self.dir.join(path).symlink_metadata().ok()?;
         meta.is_file()
             .then(|| meta.permissions().mode() & 0o111 != 0)
@@ -606,10 +605,7 @@ impl VerifierPort for HandbackVerifier {
 /// The handback the sealed log of a run ends with. Refused when its plan names
 /// another checker or none: then nothing held its finish.
 pub fn of_run(run: &Path) -> Result<String, String> {
-    let read = |name: &str| {
-        std::fs::read(run.join(name)).map_err(|e| format!("cannot read the run's {name}: {e}"))
-    };
-    let plan = LoopPlan::decode(&read("plan.bin")?).map_err(|e| e.to_string())?;
+    let (plan, log, store) = crate::arms::sealed_run(run)?;
     let checker = plan.parts().verifier.as_ref().map(|v| v.name.as_slice());
     if checker != Some(HANDBACK.as_bytes()) {
         return Err(format!(
@@ -617,10 +613,6 @@ pub fn of_run(run: &Path) -> Result<String, String> {
             checker.map_or("none".into(), String::from_utf8_lossy)
         ));
     }
-    let head = String::from_utf8_lossy(&read("loop.head")?).into_owned();
-    let head = crate::dispatch::digest_from_hex(head.trim())
-        .ok_or_else(|| "the run's loop.head is not a digest".to_string())?;
-    let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| e.to_string())?;
     let mut found = None;
     for entry in log.entries() {
         let EntryKind::Turn(turn) = &entry.body().kind else {
@@ -637,7 +629,6 @@ pub fn of_run(run: &Path) -> Result<String, String> {
         }
     }
     let summary = found.ok_or_else(|| "the run has no finish its checker took".to_string())?;
-    let store = DirStore::open(run.join("store")).map_err(|e| e.to_string())?;
     let bytes = store
         .get(&summary)
         .map_err(|e| e.to_string())?
@@ -934,6 +925,10 @@ mod tests {
             seen.extend(part);
         }
         assert_eq!(seen, (1..=400).collect::<Vec<_>>());
+        assert!(
+            table(&c, 1, TABLE_BYTES).len() > 8 * 1024,
+            "a finding holds a page of it"
+        );
         // One place is shown however little room there is.
         assert!(table(&c, 7, 1).contains("place 7: "));
         assert!(table(&c, 1, usize::MAX).contains("place 400: "));

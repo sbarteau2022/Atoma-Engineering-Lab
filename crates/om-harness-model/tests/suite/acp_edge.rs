@@ -40,12 +40,12 @@ fn named_or_kept(said: &str, project: &Path, shown: &str, disk: &str) {
     }
 }
 
-fn call(id: &str, tool: &str, args: Value) -> String {
+pub(super) fn call(id: &str, tool: &str, args: Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
 /// An editor: writes requests, collects every line the agent writes.
-struct Editor {
+pub(super) struct Editor {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<Value>,
@@ -53,7 +53,7 @@ struct Editor {
 }
 
 impl Editor {
-    fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+    pub(super) fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
         Editor::spawn(
             names_no_proxy(&mut Command::new(recorder_path())),
             peer,
@@ -68,7 +68,12 @@ impl Editor {
         Editor::spawn(names_no_proxy(&mut command), peer, sessions, &[])
     }
 
-    fn spawn(command: &mut Command, peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+    pub(super) fn spawn(
+        command: &mut Command,
+        peer: &Peer,
+        sessions: &Path,
+        extra: &[&str],
+    ) -> Editor {
         let mut child = command
             .arg("acp")
             .arg("--sessions")
@@ -102,13 +107,13 @@ impl Editor {
         }
     }
 
-    fn send(&mut self, v: Value) {
+    pub(super) fn send(&mut self, v: Value) {
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{v}").unwrap();
         stdin.flush().unwrap();
     }
 
-    fn next(&mut self) -> Value {
+    pub(super) fn next(&mut self) -> Value {
         let v = self
             .lines
             .recv_timeout(Duration::from_secs(60))
@@ -119,7 +124,7 @@ impl Editor {
 
     /// Reads until the answer to request `id`; returns it and the
     /// notifications before it. Answers a permission request with `choice`.
-    fn until(&mut self, id: i64, choice: Option<&str>) -> (Value, Vec<Value>) {
+    pub(super) fn until(&mut self, id: i64, choice: Option<&str>) -> (Value, Vec<Value>) {
         let mut notes = Vec::new();
         loop {
             let v = self.next();
@@ -140,14 +145,14 @@ impl Editor {
         }
     }
 
-    fn close(mut self) {
+    pub(super) fn close(mut self) {
         drop(self.stdin.take());
         let status = self.child.wait().unwrap();
         assert!(status.success(), "om-loop acp exited {status}");
     }
 }
 
-fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
+pub(super) fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
     notes
         .iter()
         .filter(|n| {
@@ -157,7 +162,7 @@ fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-fn open_session(editor: &mut Editor, cwd: &Path) -> String {
+pub(super) fn open_session(editor: &mut Editor, cwd: &Path) -> String {
     editor.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
         "protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true},
         "clientInfo":{"name":"test-editor","version":"0"}}}));
@@ -173,11 +178,27 @@ fn open_session(editor: &mut Editor, cwd: &Path) -> String {
     new["result"]["sessionId"].as_str().unwrap().to_string()
 }
 
-fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
+pub(super) fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
     editor.send(
         json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
         "sessionId": session, "prompt": [{"type":"text","text": text}]}}),
     );
+}
+
+/// What `om-loop acp` says as it refuses `extra`.
+pub(super) fn acp_refuses(peer: &Peer, sessions: &std::path::Path, extra: &[&str]) -> String {
+    let out = names_no_proxy(&mut Command::new(recorder_path()))
+        .arg("acp")
+        .arg("--sessions")
+        .arg(sessions)
+        .args(["--endpoint", &peer.base(), "--model", "peer-model"])
+        .arg("--tokens-unlimited")
+        .args(extra)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{extra:?} was accepted");
+    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 /// The editor's MCP servers are not attached, and the note says why without
@@ -413,23 +434,7 @@ fn the_edges_own_options_are_refused() {
         vec!["--from-turn", "1"],
         vec!["--coord-shared", "x"],
     ] {
-        let out = names_no_proxy(&mut Command::new(recorder_path()))
-            .arg("acp")
-            .arg("--sessions")
-            .arg(&sessions)
-            .args([
-                "--endpoint",
-                &peer.base(),
-                "--model",
-                "peer-model",
-                "--tokens-unlimited",
-            ])
-            .args(&extra)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "{extra:?} was accepted");
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = acp_refuses(&peer, &sessions, &extra);
         assert!(err.contains("is not a session option"), "{extra:?}: {err}");
     }
 }
@@ -447,23 +452,7 @@ fn unjailed_runs_only_ask_and_unjailed_flags_are_refused() {
         vec!["--mcp-url", "https://example.invalid/mcp"],
         vec!["--unjailed-shell", "--mode", "auto"],
     ] {
-        let out = names_no_proxy(&mut Command::new(recorder_path()))
-            .arg("acp")
-            .arg("--sessions")
-            .arg(&sessions)
-            .args([
-                "--endpoint",
-                &peer.base(),
-                "--model",
-                "peer-model",
-                "--tokens-unlimited",
-            ])
-            .args(&extra)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "{extra:?} was accepted");
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = acp_refuses(&peer, &sessions, &extra);
         assert!(err.contains("refused"), "{extra:?}: {err}");
     }
     let project = dir.path().join("project");
@@ -565,12 +554,31 @@ fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
     let dir = TempDir::new("acp-lead");
     let base = dir.path().canonicalize().unwrap();
     let (project, shelf) = (base.join("project"), base.join("shelf"));
-    let (grant, closed) = (shelf.join("grant"), base.join("closed"));
-    for d in [&project, &grant, &closed] {
+    // What the command moves and links: the granted folder. A Mac's jail keeps
+    // that from being moved (it keeps the control files in it), so there the
+    // granted folder lies one deeper and its parent is moved.
+    let moved = shelf.join(if MAC { "mid" } else { "grant" });
+    let grant = if MAC {
+        moved.join("grant")
+    } else {
+        moved.clone()
+    };
+    let closed = base.join("closed");
+    // Where the link leads the granted name.
+    let led = if MAC {
+        closed.join("grant")
+    } else {
+        closed.clone()
+    };
+    for d in [&project, &grant, &led] {
         std::fs::create_dir_all(d).unwrap();
     }
     let (g, c) = (grant.display(), closed.display());
-    let swap = format!("mv {g} {g}.was && ln -s {c} {g}");
+    let m = moved.display();
+    let swap = match MAC {
+        true => format!("! mv {g} {g}.was && mv {m} {m}.was && ln -s {c} {m}"),
+        false => format!("mv {g} {g}.was && ln -s {c} {g}"),
+    };
     let peer = Peer::start(&[
         &call("c1", "shell", json!({ "script": swap })),
         &call("f1", "finish", json!({"summary": "All done."})),
@@ -592,10 +600,10 @@ fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
     prompt(&mut editor, 2, &session, "Swap it.");
     let (done, _) = editor.until(2, None);
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
-    assert!(grant.is_symlink());
+    assert!(moved.is_symlink(), "{done}");
     prompt(&mut editor, 3, &session, "Go on.");
     let (done, notes) = editor.until(3, None);
-    assert!(!closed.join("made").exists(), "{done}");
+    assert!(!led.join("made").exists(), "{done}");
     let said = format!("{done} {notes:?}");
     assert!(said.contains("does not lead where it led before"), "{said}");
     editor.close();
@@ -931,7 +939,7 @@ fn asks(notes: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn set_mode(editor: &mut Editor, id: i64, session: &str, mode: &str) {
+pub(super) fn set_mode(editor: &mut Editor, id: i64, session: &str, mode: &str) {
     editor.send(json!({"jsonrpc":"2.0","id":id,"method":"session/set_mode","params":{"sessionId": session, "modeId": mode}}));
     let (answer, _) = editor.until(id, None);
     assert!(answer["result"].is_object(), "{answer}");
@@ -953,6 +961,12 @@ fn choosing_ask_again_asks_again() {
     ]);
     let mut editor = Editor::start(&peer, &sessions, &[]);
     let session = open_session(&mut editor, &project);
+    // With a jail `auto` can be chosen, and a change that was recorded says
+    // nothing about the record.
+    editor.send(json!({"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId": session, "modeId":"auto"}}));
+    let (set, notes) = editor.until(4, None);
+    assert!(set.get("result").is_some(), "{set}");
+    assert!(!said_of(&notes).contains("edge.log"), "{notes:?}");
     set_mode(&mut editor, 5, &session, "ask");
     prompt(&mut editor, 6, &session, "One.");
     let (_, notes) = editor.until(6, Some("allow-session"));
@@ -1130,11 +1144,21 @@ fn a_walk_past_its_depth_says_so() {
         files.keys().any(|k| k.starts_with("(walk stopped")),
         "{files:?}"
     );
+    // Above that depth a repository's hook is found, and nothing is said of
+    // a walk that stopped.
+    let shallow = dir.path().join("shallow");
+    std::fs::create_dir_all(shallow.join("sub/.git/hooks")).unwrap();
+    std::fs::write(shallow.join("sub/.git/hooks/pre-commit"), "x").unwrap();
+    let files = om_harness_model::acp::control_files(&shallow);
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        ["sub/.git/hooks/pre-commit"]
+    );
 }
 
 // ---- Second read (same file, "Second read, at b2f6ad24").
 
-fn said_of(notes: &[Value]) -> String {
+pub(super) fn said_of(notes: &[Value]) -> String {
     updates(notes, "agent_message_chunk")
         .iter()
         .map(|u| u["content"]["text"].as_str().unwrap().to_string())
@@ -1353,4 +1377,39 @@ fn a_commit_in_a_submodule_is_not_a_control_change() {
             "{at}"
         );
     }
+}
+
+/// The git configuration is in the tree the model's commands write. A pipe in
+/// its place must not hold the reading of the control files.
+#[test]
+fn a_pipe_in_the_git_configs_place_does_not_hold_the_reading() {
+    let dir = TempDir::new("control-pipe");
+    std::fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
+    mkfifo(&dir.path().join(".git/config"));
+    let root = dir.path().to_path_buf();
+    comes_back(move || om_harness_model::acp::control_files(&root));
+}
+
+/// A result too long for the editor is cut and says by how much.
+#[test]
+fn a_long_result_says_what_is_not_shown() {
+    let dir = TempDir::new("acp-long");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let script = "head -c 70000 /dev/zero | tr '\\0' a";
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({ "script": script })),
+        "text\tdone",
+    ]);
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &[]);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 6, &session, "One.");
+    let (_, notes) = editor.until(6, None);
+    editor.close();
+    let shown = serde_json::to_string(&updates(&notes, "tool_call_update")).unwrap();
+    assert!(
+        shown.contains("more bytes not shown here"),
+        "{}",
+        shown.len()
+    );
 }

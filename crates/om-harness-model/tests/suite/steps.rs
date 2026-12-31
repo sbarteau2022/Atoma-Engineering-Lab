@@ -123,8 +123,11 @@ fn a_finished_run_opens_at_any_turn_and_goes_on_from_one() {
     }
     // Whoever opens a run is not given a program that runs as them.
     let mode = |p: PathBuf| p.metadata().unwrap().permissions().mode() & 0o7777;
-    assert_eq!(mode(a.join("work/b")), 0o6755);
-    assert_eq!(mode(runs.at("open3/files/work/b")), 0o755);
+    // A Mac's jail lets a command set no setuid or setgid bit: there the
+    // `chmod` is refused and the file stays as it was made.
+    let (in_run, opened) = if MAC { (0o644, 0o644) } else { (0o6755, 0o755) };
+    assert_eq!(mode(a.join("work/b")), in_run);
+    assert_eq!(mode(runs.at("open3/files/work/b")), opened);
     let four = runs.at("open4/files");
     assert_eq!(tree(&four.join("work")), tree(&a.join("work")));
     let list = ok_stdout(&step(&a, &[]));
@@ -266,6 +269,13 @@ fn what_a_run_cannot_start_from_is_refused_by_name() {
     let e = refused(&om_loop(&other, &out, &runs.task, &from), 1);
     assert!(e.contains("the model is not the one the run asked"), "{e}");
 
+    // From the first turn no call was made before it, and none is taken
+    // over from the earlier run.
+    let (done, again) = runs.from("first-turn", &a, "1", &["--keep-steps"]);
+    ok(&done);
+    let kept = text(&again.join("steps.log"));
+    assert_eq!(kept.matches("\ncall 1 ").count(), 1, "{kept}");
+
     // A folder that holds other files is left as it is.
     let used = runs.at("used");
     write(&used, "work/mine", "mine");
@@ -316,6 +326,23 @@ fn the_files_at_the_end_are_kept_when_a_command_closed_the_folder() {
     let log = text(&a.join("steps.log"));
     let end = log.lines().last().unwrap();
     assert!(end.starts_with("end work "), "{log}");
+}
+
+/// A folder a command closed is left to the reading to name, and the step is
+/// kept. Only a user who is not root can fail this one.
+#[test]
+fn a_folder_a_command_closed_does_not_lose_the_step() {
+    let closes = shell("c1", "mkdir -p shut && chmod 000 shut");
+    let runs = Runs::new("steps-shut", &[vec![closes, "finish-call".into()]]);
+    let (done, a) = runs.run("a", &["--keep-steps", "--unjailed-shell"]);
+    ok(&done);
+    let log = text(&a.join("steps.log"));
+    assert!(!log.contains("cannot list"), "{log}");
+    // For the folder's removal.
+    std::process::Command::new("chmod")
+        .args(["-R", "700", s(&a.join("work"))])
+        .status()
+        .unwrap();
 }
 
 /// The code graph is of the files the first run began with, as its plan has
@@ -484,4 +511,22 @@ fn a_run_is_not_started_from_one_whose_shell_paths_led_elsewhere() {
     to(&given);
     let (done, _) = runs.from("again", &a, "4", &reads);
     ok(&done);
+}
+
+/// What `step` opens as sent is held to the chain's request: an altered
+/// transcript file is not handed out.
+#[test]
+fn a_step_opens_no_altered_request() {
+    let runs = Runs::new("steps-altered", &[vec!["finish-call".to_string()]]);
+    let (done, a) = runs.run("a", &["--keep-steps", "--tap", "--whole-replies"]);
+    ok(&done);
+    let sent = a.join("transcript/001-request.json");
+    let mut bytes = std::fs::read(&sent).unwrap();
+    bytes.push(b' ');
+    std::fs::write(&sent, bytes).unwrap();
+    let said = ok_stdout(&step(&a, &["1", "--out", s(&runs.at("altered"))]));
+    assert!(
+        said.contains("is not what the chain's request makes"),
+        "{said}"
+    );
 }

@@ -51,8 +51,12 @@ fn fit(tokens: u32, ms: &[(u32, f64)]) -> (f64, f64) {
     );
     let sxy: f64 = xs.iter().zip(ms).map(|(x, m)| (x - mx) * (m.1 - my)).sum();
     let sxx: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
-    let each = sxy / sxx;
-    (each, (my - each * mx) / f64::from(tokens))
+    // Times that are exactly a time a piece can leave either number a hair
+    // below 0 by rounding: that is nothing.
+    let near = |v: f64, ms: f64| if v < 0.0 && ms > -1e-9 * my { 0.0 } else { v };
+    let each = near(sxy / sxx, sxy / sxx * mx);
+    let rest = my - each * mx;
+    (each, near(rest, rest) / f64::from(tokens))
 }
 
 /// Tokens computed, pieces run and states made for all prompts in order.
@@ -96,17 +100,29 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let text = String::from_utf8(read(Path::new(need("--corpus")))?)
         .map_err(|e| refused(&format!("the corpus is not text ({e})")))?;
     let corpus = Corpus::parse(&text)?;
-    let tokens: u32 = need("--tokens").parse().map_err(|_| refused("--tokens"))?;
+    let tokens: u32 = need("--tokens")
+        .parse()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| refused("--tokens is a count of tokens above 0"))?;
     let ms: Vec<(u32, f64)> = need("--ms")
         .split(',')
         .map(|p| {
             let (l, t) = p.split_once(':')?;
-            Some((l.parse().ok().filter(|&l| l > 0)?, t.parse().ok()?))
+            let l = l.parse().ok().filter(|&l| l > 0)?;
+            let t = t.parse().ok().filter(|t: &f64| t.is_finite() && *t > 0.0)?;
+            Some((l, t))
         })
         .collect::<Option<_>>()
         .filter(|v: &Vec<_>| v.len() > 1)
         .ok_or_else(|| refused("--ms is L:MS,L:MS,..."))?;
     let (each, token) = fit(tokens, &ms);
+    // Lengths that cut the prompt into as many pieces give no line to fit.
+    if !(each.is_finite() && token.is_finite() && each >= 0.0 && token >= 0.0) {
+        return Err(refused(&format!(
+            "--ms fits {each:.2} ms a piece and {token:.4} ms a token: no time of a piece"
+        )));
+    }
     println!("a piece takes {each:.2} ms and {token:.4} ms a token");
     for &(piece, t) in &ms {
         let fitted = each * f64::from(tokens.div_ceil(piece)) + token * f64::from(tokens);
@@ -218,5 +234,28 @@ mod tests {
             .to_vec();
         let (each, token) = fit(4028, &ms);
         assert!((each - 30.0).abs() < 1e-9 && (token - 0.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_prompt_that_ends_on_a_piece_edge_is_not_cut_there() {
+        let grid = Plan {
+            piece: 64,
+            turns: false,
+        };
+        assert_eq!(cuts(grid, 512, &[]), [64, 128, 192, 256, 320, 384, 448]);
+    }
+
+    /// Times that fall a hair as the pieces grow in number: below 1e-9 of the
+    /// mean time it is rounding and a piece costs nothing, past it it is not.
+    #[test]
+    fn only_a_hair_below_nothing_is_nothing() {
+        let of = |slope: f64| {
+            let ms =
+                [64, 256, 512].map(|l: u32| (l, 4000.0 + slope * f64::from(4028u32.div_ceil(l))));
+            fit(4028, &ms)
+        };
+        // The mean has 29 pieces (63, 16 and 8) and 4000 ms.
+        assert_eq!(of(-1e-8).0, 0.0);
+        assert!((of(-1e-6).0 + 1e-6).abs() < 1e-9);
     }
 }

@@ -1,0 +1,179 @@
+om-code: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: reviewed by a second party once (part "Independent review" below; the rows above it are as they were before). No planted faults here (the crate is over 3,000 lines); they are left to GitHub.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The tree at e5ce33f2 links to the same graph bytes before and after, with and without c-family, and indexes to the same facts.
+    So do 99b69a3, 16de2c2, 5827e91 and 3c874dc, which hold recorded measurements.
+A2  HOLDS. The repository's own files are inside the bounds: the deepest delimiter nesting is 16 of 128, the longest chain 1,999 of 4,096.
+    18 chain shapes at 1,000,000 levels, and again at the most levels that fit the 4 MiB of a unit (release and debug builds): every run
+    ended with exit 0, parsed or refused, none aborted.
+A3  HOLDS. 1 MiB C files of 81,513 functions in one declaration (0.8 s, file level), 144,959 variables in one declaration (0.5 s), 88,307
+    flat declarations (0.7 s), one enum (0.6 s), one struct (0.8 s), one parameter list (1.1 s).
+A4  HOLDS. 200,000 mutated files in 50,000 linked workspaces (cuts, splices, repeats of the 1,254 tracked .rs files and manifests; fixed
+    seed): 38,380 linked, 11,620 refused, no abort, no panic, the slowest link 1.3 s. The driver was a temporary test, not committed.
+A5  HOLDS. 4,000 globs and 4,000 unknown names (205 KB): 0.3 s and 32 MB.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+CD-1    closures, assignments and operators after a block, with no    refused past 4,096
+        delimiters, got past the bound: abort on the parse thread
+CD-2    abort on a chain of 16,000 renames                            64,000 in 0.8 s; followed at most 128 deep
+CD-3    abort on a manifest value of 100,000 nested arrays            refused past 128
+CD-4    920 bytes, 11 s and 1.5 GB of placements                      refused in 0.1 s
+CD-5    11 modules that glob each other: 20 s                         0.02 s
+CD-6    4,000 globs and 4,000 unknown names: 31 s, 3.6 GB             0.3 s, 32 MB
+CD-7    2,000 functions in one declaration: 9 s; 8,000: over 60 s     at most 1,024 symbols of one declaration, else file level; 0.1 s
+CD-8    a module declared under two cfgs failed the whole link        one module
+CD-9    a dependency was looked up by its package's name              by its library's name
+CD-10   60 nested modules over 20,000 functions: 6.5 s                0.6 s (flat: 0.4 s)
+CD-11   five items public and named by nothing outside                private or gone
+CD-12   25 names importing each other two ways: 10 s; 30: over 30 s   1,000 in 0.04 s, same digests where the old one ended
+CD-13   a listed file that is a link was followed                     refused; in `check` it is a difference
+CD-14   `seen` panicked on bytes shorter than the indexed ones        the file is compared whole
+CD-15   a parent chain of 200,000 not checked in 10 s                 0.2 s (debug)
+
+BYTES: no encoding, digest or printed line changes. Newly refused or changed: a chain past 4,096 that got past the old count; imports or
+globs followed past 128; a manifest value past 128; files placed past the bound; more than 1,024 declarators in one C declaration (file
+level); a tree with a listed link. Trees shaped as CD-8 or CD-9 get another graph; none recorded is.
+SIZE: src 15,450 lines before, 15,800 after; tests/ 8,442 and 8,910.
+TIME: cargo test -p om-code --features c-family: the suite ran 80 to 113 s.
+
+MATH CERTIFICATE: one float, the percentage `link` prints (main.rs, pct). It decides nothing and is not encoded.
+
+LIMITS, stated: names bound somewhere and globbed in many places still cost names times globs. CD-7 is a bound, not a linear reading, since
+the recorded surface digest of each name holds the commas of all the others. CD-10 is linear for nested modules only; a module inside a
+function body is rendered once for each module around it, within the depth bound.
+
+INDEPENDENT REVIEW (2026-12-29/30). Twelve findings on om-code. Each was checked on the code; all held.
+No    Finding                                                        Fixed, and what was measured
+1-3   small input, output of N times M: placements times imports,     one budget, link::LINK_BUDGET, 600,000,000 units. Refused within
+      long qualified names, N candidates for M references (and       11 s; the link that stays just inside takes 6 s and 816 MB at most.
+      headers of one name)                                           A qualified name over 65,536 bytes is refused.
+4     the C declarator cap counted only declarators with symbols     every declarator of a declaration that declares a function or type
+5     100 modules globbing each other, 20,000 calls: 40 s           refused by the step budget in 8 to 10 s. Not solved as one graph.
+6     an answer cut by depth was remembered                          kept only with the depth it needed; the two orders are tested
+7     nom-8.0.0 gained 8 refers_to and 3 matches_on: "no digest      the cause was answers found inside a cycle used again outside it
+      changes" was not so                                            (a glob of a crate nothing names beside local globs in one body).
+                                                                     Fixed; nom links to the bytes of e5ce33f2 again. The lost link
+                                                                     through `super::` in a glob cycle was a regression of the same
+                                                                     work (names no scope binds taken for one another). Fixed.
+8-9   a linked Cargo.toml in the sent tree: error, not difference    kept as a refusal and CD-13 corrected
+10    placements told apart without mod_dir                          told apart
+11    700 lines `::foo::m! { a }` refused as one chain               accepted
+12    tests: two had not failed before their fix; five paths barely  said in the header of limits.rs; tests added, each seen to fail
+      tested                                                         with its fault put in
+Also (another worker's report): doc comments counted as chain; a file with about 1,365 lines of inner doc was refused. Attributes now add
+nothing; 100,000 doc lines parse; a chain with attributes in it is refused as before. The longest chain of this repository is 311 of 4,096.
+The open-import cache of CD-12 is gone: without it the same graphs, in the same time, on every crate of the registry.
+
+MARGIN: the most a tracked tree charges is 53,600,000 units (e5ce33f2), a margin of 11; other recorded commits about 17,000,000; the most
+of a registry crate about 6,000,000. The 1 GB is of what the budget lets the link make. Parsed input is apart from it (windows-0.62.2,
+1.4 GB and 43 s alone, gives the same graph in both builds).
+BYTES: the trees at 99b69a3, 16de2c2, 5827e91, 3c874dc and e5ce33f2 link to the same graph bytes. Index digests of 25 registry crates with C
+files and of 894 of 896 with .rs files are the same. quick-xml-0.42.0 differs because src/de/mod.rs, refused at line 1365 for its inner
+doc lines, is now parsed (its graph differs for that). unicode-normalization-0.1.26 differs in one refusal: its tables file is still
+refused, one line later, because attributes no longer count. Every other registry crate that linked before links to the same graph. Refused before and linked now:
+ammonia-4.2.6, ed25519-dalek-2.2.0, h2-0.4.21, libm-0.2.15 and 0.2.16, parking_lot-0.12.5 and 0.13.0, quick_cache-0.6.24 and 0.7.0. Newly refused or changed: the budget; a qualified name over 65,536 bytes; declarators counted all; a linked Cargo.toml
+refuses `contract check`; a chain of globs past 128 says ReexportDepth in every order of its uses.
+NOT DONE: no solving of the glob graph; no permutation generator for the order of references (two cases and one generated program);
+generated programs differ from e5ce33f2 only in the reasons given where the compiler refuses the program.
+TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226, 1 ignored. om-ares 76; om-harness-model 510, 5 ignored.
+
+RECHECK (2026-12-30) of the review round. It held on 1-3, 5-8, 10 and 11. Four things, each checked here first.
+4     The declarator cap was per declaration and nothing bounded the file: 200 declarations of 1,024 names (820 KB of C) ran over 100 s,
+      30 lines of 1,024 four-parameter functions 21 s, 200,000 comments in one definition over 60 s. Now one count over the file of the
+      bytes of the nodes that symbols read, MAX_C_RENDERED_BYTES, 8 MiB, past which the file is at file level; a function definition's
+      children are read by the cursor. The same files take 0.3 to 2.4 s. The most a tracked C file reads is 868,000 bytes, a registry
+      one 409,000. Newly at file level: a file whose namespaces and symbols share more than that. The declarator cap itself is gone.
+A     A glob's targets were skipped with no charge: 20,000 `mod a{}`, one `use a::*;` and 20,000 unknown calls took 44 s. Charged: 1.4 s.
+      Going over every loop found two more that were slow: a file placed 20,000 times with 100,000 macro calls (33 s; over 120 s at
+      60,000) and 3,000 candidates copied from a memo 3,000 times (10 s). Both are refused now. The comment at LINK_BUDGET says which
+      charge covers which loop. A library was looked for among all crates, one for each C file; it is in a map now.
+B     True: the order of two `mod` lines decides whether a `use` in a cycle is proven (SITREP, Limits). e5ce33f2 does the same. Left: the
+      small change that was looked at could prove a link to a glob's target where the named import shadows it. No sentence here says any
+      more that answers never depend on order; "in every order of its uses" above is of that chain of globs only.
+C     True: 400 integration tests with `mod common;` of 3,280 lines charge 793,000,000 units and are refused (e5ce33f2: 5.8 s, 579 MB;
+      the reviewer's 3,539 lines: 9 s, 736 MB). The charge is near the cost. Budget kept: shapes just inside it already take 815 MB.
+MARGIN: e5ce33f2 charges 54,000,000 units now (margin 11); the most of a registry crate 6,000,000.
+BYTES: the five recorded trees link to the bytes of e5ce33f2; every registry crate links to the graph it did after the review round;
+index digests as stated above.
+TESTS: cargo test -p om-code 178 passed, 1 ignored; with c-family 226 passed, 1 ignored.
+
+PLANTED FAULTS
+
+397 faults that no test noticed (planted on the hosted runner). Each one still
+in the code was planted again after the tests were written, with cargo-mutants
+on the listed lines only, with om-code/c-family on as that runner has it. The
+slow tests the runner skips were skipped here too.
+
+noticed now   321
+removed        47
+equivalent     17
+left           12
+
+GitHub tried them again with every fault of the same kind in the same function
+(run 52759438462, feature on): 529 tried, 36 unnoticed. They are the 29 below
+and 7 in code a build with the feature never reaches (lib.rs c_family_enabled;
+main.rs code_paths, 2; port.rs build, 2, c_family and c_family_not_read). In a
+build without it a test notices each of the 7.
+
+Removed, each a condition or function whose absence changes no output:
+  c_family.rs: the element bounds that a file of at most 1 MiB cannot reach;
+    a context reset that was never different; two guards the C grammar or the
+    tree cursor already give (the called name of an include is an identifier;
+    a cursor cannot leave the node it was made from); a guard on parentheses.
+  link.rs: a second depth marker, a placed-directory choice with one value, a
+    condition on the settling depth, the removal of a trailing `self` from an
+    import (the path walk already passes over it), and match arms and guards
+    that could not differ.
+  main.rs, contract.rs, rust.rs: conditions that were always or never true.
+  code_graph.rs, code_link.rs: two name() functions nothing called.
+
+Equivalent:
+  c_family.rs linkage_guard, three comparisons: the extra case is an empty
+    line, or two spans that cannot touch.
+  c_family.rs include, two guards on a length of 2: a shorter literal does
+    not parse.
+  c_family.rs item, the reset of the outer span: the grammar puts nothing
+    inside a template that would read it.
+  code_graph.rs in_file_path, two: checked facts have each parent before its
+    child.
+  contract.rs innermost and issue, port.rs dependencies and within: the case
+    that differs is an empty symbol, or a site that starts where an item ends.
+  contract.rs moved, the guard for an unchanged file: only spares work.
+  contract_command.rs mode: the two answers are only compared with each other
+    (!= to ==), and the other (delete !) is in code not built on unix.
+  link.rs clamp_detail: cutting 4096 bytes to 4096 changes nothing.
+  rust.rs span: a span never starts after it ends.
+
+Left:
+  code_link.rs check_graph_counts (3): needs a graph of more than 16,777,216
+    elements.
+  link.rs, the comparisons of spent with LINK_BUDGET (8): they differ only at
+    exactly the budget, or in how long a refused run goes on. The slow budget
+    test does not notice them either.
+  link.rs binds (1): a module that binds nothing is walked anyway; only the
+    charge and the walk differ.
+
+One defect was found and fixed: the check of a qualified name's length counted
+two bytes of "::" where the name has no prefix (a C-family file, a crate's
+root), so a name of 65,535 or 65,536 bytes was refused. No recorded result
+changes: such a refusal writes nothing.
+
+Two things were found and not changed, because a change would alter a linked
+graph or a contract:
+  The value `self` in a method is read as a path, and the link step proves a
+    RefersTo link from the method to its module.
+  The narrowed view (seams_of and unresolved_through) keeps the files of a
+    crate that hold a symbol of it, so a file of that crate with only macro
+    calls is left out.
+
+Charges against LINK_BUDGET and the digests in the golden tests are pinned
+from a run; the graphs and text were read against their sources.
+
+BYTES after the removals: programs built before and after (release, c-family) give the same exit, the same printed text, the same graph
+bytes and the same facts on the five recorded trees and on 896 registry crates (index: all 901; link: 526 linked, 375 refused alike).

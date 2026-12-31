@@ -32,8 +32,8 @@
 //! code from other repositories.
 
 use super::{
-    agree, decimal, dispatch, hands_nothing_over, parse_template, read, Request, Scope, Start,
-    Template, MAX_PARALLEL, MAX_WALL_SECONDS,
+    agree, child_args, decimal, dispatch, hands_nothing_over, parse_template, Request, Scope,
+    Start, Template, MAX_PARALLEL, MAX_WALL_SECONDS,
 };
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord};
 use crate::slice_command::{commit_hex, exclusion_flag};
@@ -188,6 +188,11 @@ impl CoordinatedPlan {
         })
     }
 
+    /// What `template check` reads: the arguments of a child of this plan.
+    pub fn child_args(&self) -> Vec<String> {
+        child_args(&self.template.args, &self.scope, "slice", false)
+    }
+
     /// The template with `task` after each slice's own words.
     fn template_for(&self, task: &str) -> Result<Vec<u8>, String> {
         // The settings are the lines before the first task, which no
@@ -292,7 +297,7 @@ pub fn compose(args: &[String]) -> Result<Vec<u8>, String> {
         .as_bytes(),
     );
     for (i, part) in [(4, "decomposition"), (5, "template"), (6, "coord")] {
-        let bytes = read(Path::new(of(i)?), part)?;
+        let bytes = crate::tree::read_named(Path::new(of(i)?), part)?;
         out.extend_from_slice(format!("part {part} {}\n", bytes.len()).as_bytes());
         out.extend_from_slice(&bytes);
         out.push(b'\n');
@@ -371,8 +376,10 @@ mod tests {
         assert_eq!((p.parallel, p.stop_on_failure), (1, false));
         // The seat is as the policy has it.
         let off = COORD.replace("seat on", "seat off");
-        let bytes = made("off", [DECOMPOSITION, TEMPLATE, &off], &GIVEN).unwrap();
+        let given = [&GIVEN[..], &["--workspace-no-default-excludes"]].concat();
+        let bytes = made("off", [DECOMPOSITION, TEMPLATE, &off], &given).unwrap();
         assert!(!CoordinatedPlan::parse(&bytes).unwrap().seat);
+        assert!(String::from_utf8_lossy(&bytes).contains("\ndefault-excludes no\n"));
     }
 
     /// Every cut, every line left out, given twice or moved, and bytes after

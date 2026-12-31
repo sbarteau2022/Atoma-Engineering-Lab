@@ -49,7 +49,7 @@ pub fn write_model_name(dir: &Path, identity: Digest32, name: &str) -> Result<()
 /// `None` when the run has none (a run made before ENERGY-1).
 pub fn read_model_name(dir: &Path) -> Result<Option<(Digest32, String)>, String> {
     let path = dir.join(FILE_MODEL_NAME);
-    let text = match std::fs::read(&path) {
+    let text = match crate::tree::read_record(&path) {
         Ok(b) => String::from_utf8(b).map_err(|_| format!("{} is not UTF-8", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{} cannot be read ({e})", path.display())),

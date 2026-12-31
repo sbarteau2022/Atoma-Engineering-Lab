@@ -18,8 +18,9 @@ use crate::mem2::{load_split, BOOT_SEED, RESAMPLES};
 use crate::mem2x::{events, graph, keep, rank, scored, sort_by_score, Arm, Ev, Lookup};
 use crate::opt;
 use crate::reads::Session;
+use crate::report::{excluded, left_out, mean_gap, per_session, positives};
 use crate::sig2::{largest, typed_rewire};
-use crate::stats::{boot_mean, boot_median, gap_verdict, Mix};
+use crate::stats::{boot_median, gap_verdict, Mix};
 use om_bench::signature::{
     distance, draw_split_and_init, fit_seed, fit_until, Pairs, STOP_CEILING, TOTAL_DIM,
 };
@@ -473,44 +474,35 @@ pub fn read_line(r: &Reading, v: &BTreeMap<(&str, &str), &str>, too_many: bool) 
     line
 }
 
+/// One fitted space as its session's line states it.
+pub(crate) fn fit_line(name: &str, sp: &Option<Space>) -> String {
+    match sp {
+        Some(x) => format!(
+            " {name} nodes {} steps {} settled {} loss {:.6}",
+            x.x.len(),
+            x.steps,
+            u8::from(x.settled),
+            x.loss
+        ),
+        None => format!(" {name} none"),
+    }
+}
+
 /// `om-reuse mem2c --sessions DIR --tokenizer DIR --code-repo REPO --split FILE
 /// [--excluded FILE] [--budget-ids ruled]`.
 pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
-    let excluded: BTreeSet<String> = match opt(args, "--excluded") {
-        Some(f) => std::fs::read_to_string(f)
-            .map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => BTreeSet::new(),
-    };
-    let (sessions, code, skipped) = load_split(args, &excluded, opt(args, "--excluded").is_some())?;
+    let (excluded, tolerant) = excluded(args)?;
+    let (sessions, code, skipped) = load_split(args, &excluded, tolerant)?;
     let evs = events(&sessions);
     let (all, ruled, mut out) = scored(&sessions, &evs)?;
-    for (name, why) in &skipped {
-        let _ = writeln!(out, "left_out {name} {why}");
-    }
-    let named = sessions.len() + skipped.len();
-    let _ = writeln!(out, "left_out_total {} of {named}", skipped.len());
-    if skipped.len() * 4 > named * MAX_LEFT_OUT_QUARTERS {
-        print!("{out}");
-        return Err(bad(
-            "over one quarter of the split's sessions are left out: the corpus is void".into(),
-        ));
-    }
+    left_out(&mut out, sessions.len(), &skipped)?;
     let budget = match opt(args, "--budget-ids") {
         Some("ruled") => ruled,
         Some(b) => return Err(bad(format!("--budget-ids {b}: only `ruled` is a reading"))),
         None => BUDGET_IDS,
     };
     let _ = writeln!(out, "budget_used {budget}");
-    let (mut pos_all, mut pos_over) = (0usize, 0usize);
-    for (_, _, l) in &all {
-        pos_all += l.pos.len();
-        pos_over += l.pos.iter().filter(|f| l.cands[*f].cost > budget).count();
-    }
-    let _ = writeln!(out, "positives {pos_all} cost_over_budget {pos_over}");
+    positives(&mut out, &all, budget);
     let ks: Vec<usize> = (0..sessions.len())
         .filter(|k| all.iter().any(|l| l.0 == *k))
         .collect();
@@ -519,46 +511,20 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
             let _ = writeln!(out, "session {} {} lookups 0", s.name, s.split.name());
         }
     }
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut starts: BTreeMap<usize, Start> = BTreeMap::new();
-    for chunk in ks.chunks(threads) {
-        let done: Vec<(usize, Start)> = std::thread::scope(|sc| {
-            let hs: Vec<_> = chunk
-                .iter()
-                .map(|&k| {
-                    let (evs, sessions, code) = (&evs, &sessions, &code);
-                    sc.spawn(move || (k, start(evs, sessions, code, k)))
-                })
-                .collect();
-            hs.into_iter()
-                .map(|h| h.join().map_err(|_| bad("a fit thread panicked".into())))
-                .collect::<Result<_, _>>()
-        })?;
-        starts.extend(done);
-    }
+    let starts = per_session(&ks, |k| start(&evs, &sessions, &code, k))?;
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     let (mut scored_held, mut unfit_n) = (0usize, 0usize);
     for &k in &ks {
         let s = &sessions[k];
         let st = &starts[&k];
-        let fit = |name: &str, sp: &Option<Space>| match sp {
-            Some(x) => format!(
-                " {name} nodes {} steps {} settled {} loss {:.6}",
-                x.x.len(),
-                x.steps,
-                u8::from(x.settled),
-                x.loss
-            ),
-            None => format!(" {name} none"),
-        };
         let _ = writeln!(
             out,
             "fit session {} graph_nodes {}{}{}{} unfit {}",
             s.name,
             st.nodes,
-            fit("TH", &st.th),
-            fit("TE", &st.te),
-            fit("THT", &st.tht),
+            fit_line("TH", &st.th),
+            fit_line("TE", &st.te),
+            fit_line("THT", &st.tht),
             u8::from(unfit(st))
         );
         let ls: Vec<&(usize, usize, Lookup<'_>)> = all.iter().filter(|l| l.0 == k).collect();
@@ -608,20 +574,10 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
     let mut v: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     let claimed = READINGS.iter().flat_map(|r| r.2.iter().copied());
     for (a, b) in claimed.chain(SHOWN) {
-        let gaps: Vec<f64> = held[a].iter().zip(&held[b]).map(|(x, y)| x - y).collect();
-        let (mean, lo, hi) = boot_mean(&gaps, RESAMPLES, BOOT_SEED);
-        let word = verdict(&gaps, lo, hi);
+        let (gaps, word) = mean_gap(&mut out, &held, (a, b), verdict)?;
         v.insert((a, b), word);
-        let (med, mlo, mhi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let (up, down) = (
-            gaps.iter().filter(|g| **g > 0.0).count(),
-            gaps.iter().filter(|g| **g < 0.0).count(),
-        );
-        let _ = writeln!(
-            out,
-            "gap {a}-{b} held n={} mean {mean:.1}bp ci95 [{lo:.1}, {hi:.1}] {word} above {up} below {down} median {med:.1}bp [{mlo:.1}, {mhi:.1}]",
-            gaps.len()
-        );
+        let (med, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
+        let _ = writeln!(out, " median {med:.1}bp [{lo:.1}, {hi:.1}]");
     }
     let too_many = over_tenth(unfit_n, scored_held);
     let _ = writeln!(
@@ -643,6 +599,7 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stats::boot_mean;
 
     fn path(n: usize) -> (Vec<String>, BTreeSet<(usize, usize)>) {
         (
@@ -675,6 +632,9 @@ mod tests {
             assert!((norm(&row[A_HYP..]) - norm(&q[A_HYP..])).abs() < 1e-9);
         }
         assert_ne!(s.x, r.x);
+        // The directions are of both signs, as normal draws are.
+        let signs: BTreeSet<bool> = r.x.values().map(|v| v[0] > 0.0).collect();
+        assert_eq!(signs.len(), 2);
         assert_eq!(r.x, random_directions(&s, 7).x);
     }
 
@@ -839,6 +799,7 @@ mod tests {
     fn over_one_tenth_unfit_is_strictly_over() {
         assert!(!over_tenth(0, 10) && !over_tenth(1, 10) && over_tenth(2, 10));
         assert!(!over_tenth(9, 96) && over_tenth(10, 96));
+        assert!(over_tenth(2, 19));
     }
 
     #[test]
@@ -982,6 +943,26 @@ mod tests {
         assert!(at("y") < at("x"));
         // Fusing an order with itself keeps it.
         assert_eq!(fuse(&o1, &o1, &l), o1);
+        // f is 1st and 120th, g 31st twice: with 60 and ranks from 1, g wins
+        // (2/91 > 1/61 + 1/180); one less in the constant and f would.
+        let names: Vec<&'static str> = (0..120)
+            .map(|i| &*Box::leak(format!("n{i:03}").into_boxed_str()))
+            .collect();
+        let c: Vec<(&'static str, usize)> =
+            names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let mut o1 = names.clone();
+        o1.swap(30, 1);
+        let (f, g) = (o1[0], o1[30]);
+        let mut o2: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| *n != f && *n != g)
+            .collect();
+        o2.insert(30, g);
+        o2.push(f);
+        let out = fuse(&o1, &o2, &look(&c));
+        let at = |n: &str| out.iter().position(|v| *v == n).expect("present");
+        assert!(at(g) < at(f));
     }
 
     #[test]

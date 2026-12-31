@@ -465,6 +465,14 @@ pub fn ready(
     })
 }
 
+/// The digest of the file a protected path names, read in pieces. A link is
+/// followed, as it is when the file is named; a pipe or device is refused
+/// without waiting at it.
+fn digest_of(path: &Path) -> std::io::Result<Digest32> {
+    let file = om_harness::open_to_read(&std::fs::canonicalize(path)?, u64::MAX)?;
+    Ok(crate::tree::hashed(file, &mut std::io::sink())?.1)
+}
+
 fn executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -494,9 +502,7 @@ impl ReadyGate {
             .gate
             .protect
             .iter()
-            .filter(|(path, want)| {
-                std::fs::read(self.dir.join(path)).ok().map(|b| sha256(&b)) != Some(*want)
-            })
+            .filter(|(path, want)| digest_of(&self.dir.join(path)).ok() != Some(*want))
             .map(|(path, _)| path.clone())
             .collect();
         let (mut reader, writer) =
@@ -847,6 +853,9 @@ mod tests {
         gate("program /bin/echo\narg a|b\nwall-seconds 5\n").unwrap();
     }
 
+    /// How `ls` of a missing name ends: BSD's with 1, GNU's with 2.
+    const LS_FAILED: &str = ["exit=2\n", "exit=1\n"][cfg!(target_os = "macos") as usize];
+
     fn run_in(dir: &Path, lines: &str) -> GateRun {
         let g = gate(lines).unwrap();
         ready(g, dir, &none).unwrap().run().unwrap()
@@ -907,7 +916,7 @@ mod tests {
         assert!(!r.passed());
         let g = gate("program ls\narg no-such-file\nwall-seconds 10\n").unwrap();
         let text = String::from_utf8(report(&r, &g)).unwrap();
-        assert!(text.starts_with("exit=2\n"), "{text}");
+        assert!(text.starts_with(LS_FAILED), "{text}");
         assert!(text.contains("no-such-file"), "stderr is kept: {text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -926,10 +935,10 @@ mod tests {
     fn the_wall_kills_the_command_and_its_children() {
         let dir = tmp("wall");
         let started = Instant::now();
-        let r = run_in(&dir, "program /usr/bin/sleep\narg 30\nwall-seconds 1\n");
+        let r = run_in(&dir, "program sleep\narg 30\nwall-seconds 1\n");
         assert_eq!(r.exit, GateExit::Wall);
         assert!(started.elapsed() < Duration::from_secs(10));
-        let g = gate("program /usr/bin/sleep\narg 30\nwall-seconds 1\n").unwrap();
+        let g = gate("program sleep\narg 30\nwall-seconds 1\n").unwrap();
         assert!(String::from_utf8(report(&r, &g))
             .unwrap()
             .starts_with("exit=wall 1s\n"));
@@ -987,7 +996,7 @@ mod tests {
             .unwrap(),
         };
         match v.verify(b"test_command", b"").unwrap() {
-            VerifyAnswer::Fail(b) => assert!(b.starts_with(b"exit=2\n")),
+            VerifyAnswer::Fail(b) => assert!(b.starts_with(LS_FAILED.as_bytes())),
             other => panic!("{other:?}"),
         }
         std::fs::write(dir.join("flag"), "").unwrap();

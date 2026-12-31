@@ -74,7 +74,9 @@
 use crate::http::{self, Arrivals, HttpError, Url};
 use crate::stream::{self, Details};
 use crate::wire::{self, Asked};
-use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use om_harness::ir::harness_loop::{
+    ModelFailureKind, ModelReply, ModelRequest, MAX_RAW_REPLY_BYTES,
+};
 use om_harness::{sha256, ModelError, ModelPort};
 use om_hosted::endpoint::{is_loopback_literal, Secret};
 use om_ir::digest::{unhex, Digest32};
@@ -109,8 +111,9 @@ pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Diges
     (record != Digest32::ZERO).then_some((record, ticket))
 }
 
-/// The most bytes of reply body the port reads.
-pub const MAX_REPLY_BODY: usize = 48 << 20;
+/// The most bytes of an event stream read from the wire. A stream is mostly
+/// framing: what it assembles to may be at most [`MAX_RAW_REPLY_BYTES`].
+const MAX_STREAM_BYTES: usize = 48 << 20;
 
 /// Where a context window came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,7 +720,10 @@ impl HttpModelPort {
             &headers,
             &body,
             Duration::from_millis(wall_millis),
-            MAX_REPLY_BODY,
+            match self.reply {
+                Asked::Streamed => MAX_STREAM_BYTES,
+                Asked::Whole => MAX_RAW_REPLY_BYTES,
+            },
             &mut seen.when,
         );
         let response = match answer {
@@ -763,7 +769,10 @@ impl HttpModelPort {
             joined.body
         } else if is("application/json") {
             seen.answered = true;
-            seen.details = Details::of_reply(&response.body);
+            // A longer one is refused below, and is not parsed.
+            if response.body.len() <= MAX_RAW_REPLY_BYTES {
+                seen.details = Details::of_reply(&response.body);
+            }
             response.body
         } else {
             return Err(ModelError::new(
@@ -774,6 +783,16 @@ impl HttpModelPort {
                 ),
             ));
         };
+        // A run records no longer a reply than this, assembled or whole.
+        if whole.len() > MAX_RAW_REPLY_BYTES {
+            return Err(ModelError::new(
+                ModelFailureKind::Malformed,
+                format!(
+                    "the reply is longer than a run records (bytes={}, max={MAX_RAW_REPLY_BYTES})",
+                    whole.len()
+                ),
+            ));
+        }
         let how = wire::Reading {
             reasoned: self.reasoning,
             // Packet HAR-OFFER: a request that offers a typed parameter

@@ -167,7 +167,7 @@ impl From<kernel::Refuse> for Refuse {
         match r {
             kernel::Refuse::Degree => Refuse::Degree,
             kernel::Refuse::Floor => Refuse::Floor,
-            kernel::Refuse::Leak => Refuse::Leak,
+            kernel::Refuse::Leak | kernel::Refuse::LeakBelowUnit => Refuse::Leak,
             kernel::Refuse::Input => Refuse::Input,
             kernel::Refuse::Empty => Refuse::Empty,
             kernel::Refuse::Overflow => Refuse::Overflow,
@@ -503,7 +503,7 @@ impl BlockKernel {
         for block in phases.chunks(self.order as usize) {
             let mut cur = vec![1.0f64];
             for theta in block {
-                let f = phi(self.n, reduce(*theta));
+                let f = phi(self.n, reduce(*theta)).expect("new checked the degree");
                 let mut next = Vec::with_capacity(cur.len() * f.len());
                 for a in &cur {
                     for fi in &f {
@@ -525,6 +525,7 @@ impl BlockKernel {
     fn features_q(self, phases: &[f64]) -> Result<Vec<Q32_31>, Refuse> {
         let scale = (1u64 << FINE_BITS) as f64;
         let roots: Vec<i128> = kernel::coeffs(self.n)
+            .expect("new checked the degree")
             .iter()
             .map(|c| (c.sqrt() * scale).round() as i128)
             .collect();
@@ -967,6 +968,32 @@ mod tests {
 
     fn key(j: usize, pairs: usize) -> Vec<f64> {
         (0..pairs).map(|p| phase(j, p)).collect()
+    }
+
+    #[test]
+    fn an_angle_is_brought_within_half_a_turn() {
+        let tau = std::f64::consts::TAU;
+        for (theta, want) in [(4.0, 4.0 - tau), (-4.0, tau - 4.0), (PI, PI), (-PI, -PI)] {
+            assert_eq!(reduce(theta), want, "{theta}");
+        }
+    }
+
+    #[test]
+    fn a_sum_keeps_what_one_word_drops() {
+        let a = Double::sum(1.0, 2f64.powi(-60));
+        assert_eq!(a.plus(a), Double::sum(2.0, 2f64.powi(-59)));
+        let low = Double {
+            hi: 1.0,
+            lo: f64::NAN,
+        };
+        assert!(!low.is_finite());
+        let tiny = 2f64.powi(-115);
+        let b = Double { hi: -1.0, lo: tiny };
+        let want = Double {
+            hi: 2f64.powi(-60),
+            lo: tiny,
+        };
+        assert_eq!(Double::sum(1.0, 2f64.powi(-60)).plus(b), want);
     }
 
     #[test]

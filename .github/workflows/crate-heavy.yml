@@ -22,28 +22,31 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # the results of an earlier run (AGAIN_OF)
 
 env:
-  CRATES: om-fixed om-transduce om-memory om-mind om-dag
-  FAULTS_IN: om-mind
-  # A store's engine is behind a feature of its crate. Compiling SurrealDB's core with any optimisation
-  # takes more than 11 GB (run 52566522947): its faults are tried one at a time over dependencies built without, and the memory limit
-  # holds for the test programs, not for the compiler.
-  FEATURES: om-memory/edge om-mind/surreal
-  JOBS: 1
-  MEMORY_KB: unlimited
-  OPT_LEVEL: 0
-  TIMEOUT: 300
-  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte|g2_clone_checks|a_source_written_while|two_writers_of_one|g4_withdrawal_removes|rows_without_their_summaries"
+  CRATES: om-reuse om-tile om-torus om-regulator om-memory om-private om-code om-ares om-harness-model
+  FAULTS_IN: om-reuse
+  # An earlier run whose unnoticed faults alone are tried again, as CRATE=RUN (empty; every fault).
+  AGAIN_OF: om-reuse=52699330547
+  SHARDS: 16 # as many as the matrix below lists; 20 machines run at a time
+  # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
+  # MEMORY_KB unlimited (and prlimit below at 11000000000), OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
+  FEATURES: om-memory/edge om-code/c-family
+  JOBS: 3
+  MEMORY_KB: 5000000 # om-memory/edge needs 9000000 (and prlimit below) and JOBS 2: on a damaged file its engine asks for 4 GiB
+  OPT_LEVEL: 3
+  TIMEOUT: 240
+  SLOW: ""
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=11000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=5000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
 jobs:
   m1:
     name: Whole suite (M1)
     if: ${{ !github.event.repository.private && !inputs.part }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
       - uses: actions/checkout@v7
@@ -56,6 +59,7 @@ jobs:
           ONLY: ${{ inputs.only_m1 }}
         run: |
           bad=0
+          cargo fetch --locked # some tests build a program of another crate with --offline
           for c in ${ONLY:-$CRATES}; do
             f=$(printf '%s\n' $FEATURES | grep "^$c/" || true)
             cargo test --locked --no-fail-fast -p "$c" ${f:+--features "$f"} || bad=1
@@ -67,9 +71,10 @@ jobs:
     if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-mind"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
+      max-parallel: 18 # of the 20 machines the account gets
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-reuse"],"shard":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,14 +87,23 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq bubblewrap
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           mkdir "$RUNNER_TEMP/work"
+          cargo fetch --locked # some tests build a program of another crate with --offline
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(printf '%s\n' $AGAIN_OF | sed -n 's/^${{ matrix.crate }}=//p')
+          [ -n "$run" ] || exit 0
+          gh run download "$run" --pattern 'faults-${{ matrix.crate }}-*' --dir "$RUNNER_TEMP/earlier"
+          cat "$RUNNER_TEMP"/earlier/*/missed.txt > "$RUNNER_TEMP/again.txt"
+          wc -l "$RUNNER_TEMP/again.txt"
       # All its processes together stay under the machine's 16 GB: several faults that ask for memory without end, at once,
       # are the likely cause of a machine GitHub lost (run 52443850752, om-calc 5). Past the limit only the process that asked
       # is ended, a fault noticed; without OOMPolicy systemd ends the whole run (run 52461857375, om-bench 4).
       - run: >
           sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p OOMPolicy=continue --uid="$(id -u)" --gid="$(id -g)"
-          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" FEATURES="$(printf '%s\n' $FEATURES | grep '^${{ matrix.crate }}/')" JOBS="$JOBS" MEMORY_KB="$MEMORY_KB" OPT_LEVEL="$OPT_LEVEL" TIMEOUT="$TIMEOUT" TMPDIR="$RUNNER_TEMP/work"
+          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" FEATURES="$(printf '%s\n' $FEATURES | grep '^${{ matrix.crate }}/')" JOBS="$JOBS" MEMORY_KB="$MEMORY_KB" OPT_LEVEL="$OPT_LEVEL" TIMEOUT="$TIMEOUT" AGAIN="$RUNNER_TEMP/again.txt" TMPDIR="$RUNNER_TEMP/work"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" nice
-          scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/10
+          scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/$SHARDS
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -112,7 +126,7 @@ jobs:
       - run: |
           for c in $FAULTS_IN; do
               echo "== $c"
-              for i in $(seq 0 9); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
+              for i in $(seq 0 $((SHARDS - 1))); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
               echo "tried $(cat faults/faults-$c-*/tried.txt | paste -sd+ | bc)"
               echo "out of time:"; cat faults/faults-$c-*/timeout.txt | sort
               echo "not noticed: $(cat faults/faults-$c-*/missed.txt | wc -l)"; cat faults/faults-$c-*/missed.txt | sort

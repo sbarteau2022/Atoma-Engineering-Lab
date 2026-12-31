@@ -207,7 +207,8 @@
 //! whose number is one less, so a path that leads back to the attempt
 //! itself is refused); and it runs the merge again from the submissions and
 //! requires the recorded merged digest, merge text and seams, and the
-//! manifest of OUT/merged. Every failure names the slice or file. It
+//! manifest of OUT/merged. The record must also hold one entry for each
+//! slice of the plan, and the plan each slice of the decomposition. It
 //! starts no child and asks no model.
 //!
 //! The merged tree is written with each file's permission bits taken from
@@ -326,6 +327,7 @@ use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
 };
+use crate::tree::{read_named, read_record, read_record_text, read_what};
 use crate::workspace::DirWorkspace;
 use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
@@ -557,6 +559,50 @@ pub fn check_template_args(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The value a run of these template arguments takes for `option`: the last
+/// one given, as the command line reads it.
+pub(crate) fn template_value<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
+    let mut rest = args.iter();
+    let mut value = None;
+    while let Some(a) = rest.next() {
+        if VALUE_OPTIONS.contains(&a.as_str()) {
+            let given = rest.next();
+            if a == option {
+                value = given.map(String::as_str);
+            }
+        }
+    }
+    value
+}
+
+/// The arguments of the child that runs slice `name`, up to what only its
+/// dispatch knows: the template's settings, its own folders and its scope.
+/// `code` says that the decomposition needs the code graph. `template check`
+/// reads a coordinated plan by the same list.
+fn child_args(template: &[String], scope: &Scope, name: &str, code: bool) -> Vec<String> {
+    let has = |flag: &str| template.iter().any(|a| a == flag);
+    let mut args = template.to_vec();
+    let work = format!("slices/{name}/run/work");
+    args.extend(["--out".to_string(), format!("slices/{name}/run")]);
+    args.extend(["--workspace".to_string(), work.clone()]);
+    // Packet DISPATCH-ID: the child's shell executor is named by its scratch
+    // directory's path under OUT, not by where OUT is.
+    if !has("--no-executor") {
+        args.extend(["--executor-label".to_string(), work]);
+    }
+    args.extend(scope.flags());
+    args.extend([
+        "--slice".to_string(),
+        "plan/decomposition.txt".to_string(),
+        "--slice-name".to_string(),
+        name.to_string(),
+    ]);
+    if code && !has("--code") {
+        args.push("--code".to_string());
+    }
+    args
 }
 
 /// Reads a run template (the module docs).
@@ -814,7 +860,7 @@ fn agree(
 
 // -------------------------------------------------------------------- record
 
-pub(crate) fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
     let mut b = Vec::with_capacity(body.len() + 96);
     put_bytes(&mut b, domain);
     b.extend_from_slice(&n.to_le_bytes());
@@ -832,19 +878,16 @@ pub fn record_text(bodies: &[String]) -> (String, Digest32) {
 /// The record's text and its head: version 3 when `coordinated` (packet
 /// COORD-3), version 2 otherwise.
 pub fn record_text_of(coordinated: bool, bodies: &[String]) -> (String, Digest32) {
-    let (header, domain) = if coordinated {
-        (RECORD_HEADER_COORD, ENTRY_DOMAIN_COORD)
-    } else {
-        (RECORD_HEADER, ENTRY_DOMAIN)
-    };
-    let mut text = format!("{header}\n");
-    let mut prev = Digest32([0; 32]);
-    for (i, body) in bodies.iter().enumerate() {
-        let n = i as u32 + 1;
-        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    let (header, domain) = layout(coordinated);
+    record_text_in(header, domain, bodies)
+}
+
+/// The header line and the digest domain of a dispatch record.
+fn layout(coordinated: bool) -> (&'static str, &'static [u8]) {
+    match coordinated {
+        true => (RECORD_HEADER_COORD, ENTRY_DOMAIN_COORD),
+        false => (RECORD_HEADER, ENTRY_DOMAIN),
     }
-    (text, prev)
 }
 
 /// Reads a record of version 2 or 3 and proves its chain: the bodies and
@@ -856,21 +899,44 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
 /// Reads a record and proves its chain: whether it is a coordinated
 /// dispatch's (version 3), the bodies and the head.
 pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), String> {
-    let fault = |what: &str, at: usize| format!("the record: {what} (offset={at})");
     if text.starts_with(format!("{RECORD_HEADER_V1}\n").as_bytes()) {
-        return Err(fault(
-            "it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing",
-            0,
-        ));
+        return Err(
+            "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing (offset=0)"
+                .to_string(),
+        );
     }
-    let (coordinated, header, domain) =
-        if text.starts_with(format!("{RECORD_HEADER_COORD}\n").as_bytes()) {
-            (true, format!("{RECORD_HEADER_COORD}\n"), ENTRY_DOMAIN_COORD)
-        } else if text.starts_with(format!("{RECORD_HEADER}\n").as_bytes()) {
-            (false, format!("{RECORD_HEADER}\n"), ENTRY_DOMAIN)
-        } else {
-            return Err(fault("it does not begin with its header line", 0));
-        };
+    let coordinated = text.starts_with(format!("{RECORD_HEADER_COORD}\n").as_bytes());
+    let (header, domain) = layout(coordinated);
+    let (bodies, head) = parse_record_in(header, domain, "the record", text)?;
+    Ok((coordinated, bodies, head))
+}
+
+/// A record of this layout under its own header line and digest domain
+/// (`om-loop kit` keeps its ledger in it too).
+pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
+    let mut text = format!("{header}\n");
+    let mut prev = Digest32([0; 32]);
+    for (i, body) in bodies.iter().enumerate() {
+        let n = i as u32 + 1;
+        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    }
+    (text, prev)
+}
+
+/// Reads a record of this layout and proves its chain; `what` names it in
+/// a refusal.
+pub(crate) fn parse_record_in(
+    header: &str,
+    domain: &[u8],
+    what: &str,
+    text: &[u8],
+) -> Result<(Vec<String>, Digest32), String> {
+    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
+    let header = format!("{header}\n");
+    if !text.starts_with(header.as_bytes()) {
+        return Err(fault("it does not begin with its header line", 0));
+    }
     let mut at = header.len();
     let mut prev = Digest32([0; 32]);
     let mut bodies = Vec::new();
@@ -898,7 +964,7 @@ pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), Str
             return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
         };
         let start = at + len + 1;
-        let end = start + l as usize;
+        let end = start.saturating_add(l as usize);
         if end >= text.len() || text[end] != b'\n' {
             return Err(fault(
                 &format!("entry {n}'s body is cut short or not followed by a line feed"),
@@ -914,7 +980,7 @@ pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), Str
     if bodies.is_empty() {
         return Err(fault("it holds no entry", at));
     }
-    Ok((coordinated, bodies, prev))
+    Ok((bodies, prev))
 }
 
 /// The `key value` lines of an entry body.
@@ -1243,6 +1309,23 @@ fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
 
 // --------------------------------------------------------------- the copies
 
+/// Puts `bytes` at `to`, its folders made, with the permission bits of
+/// `like`.
+pub(crate) fn put_as(to: &Path, bytes: &[u8], like: Option<&Path>) -> Result<(), String> {
+    let cannot =
+        |what: &str, at: &Path, e: std::io::Error| format!("cannot {what} {}: {e}", at.display());
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| cannot("create", parent, e))?;
+    }
+    fs::write(to, bytes).map_err(|e| cannot("write", to, e))?;
+    if let Some(like) = like {
+        let meta = fs::metadata(like).map_err(|e| cannot("read the permissions of", like, e))?;
+        fs::set_permissions(to, meta.permissions())
+            .map_err(|e| cannot("set the permissions of", to, e))?;
+    }
+    Ok(())
+}
+
 /// Copies the files `m` lists from `from` to `to` (which must not hold
 /// anything yet), reading each through the workspace port, and proves the
 /// copy: its manifest under `scope` must be `m`.
@@ -1253,18 +1336,7 @@ fn copy_tree(from: &Path, m: &Manifest, to: &Path, scope: &Scope) -> Result<Dige
         let bytes = src
             .read(&e.path, READ_LIMIT)
             .map_err(|f| format!("cannot copy {rel}: {f:?}"))?;
-        let target = to.join(&rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        fs::write(&target, &bytes)
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        let mode = fs::symlink_metadata(src.root().join(&rel))
-            .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
-            .permissions();
-        fs::set_permissions(&target, mode)
-            .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
+        put_as(&to.join(&rel), &bytes, Some(&src.root().join(&rel)))?;
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let copy = scope.manifest(to)?;
@@ -1319,20 +1391,7 @@ fn write_merged(
                 (bytes, Some(trees[i].1.join(&rel)))
             }
         };
-        let target = to.join(&rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        fs::write(&target, &bytes)
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        if let Some(from) = from {
-            let mode = fs::metadata(&from)
-                .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
-                .permissions();
-            fs::set_permissions(&target, mode)
-                .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
-        }
+        put_as(&to.join(&rel), &bytes, from.as_deref())?;
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let written = scope.manifest(to)?;
@@ -1350,7 +1409,7 @@ fn write_merged(
 
 /// What a finished child's `run.txt` says.
 fn run_txt_line(dir: &Path, key: &str) -> Option<String> {
-    let text = fs::read_to_string(dir.join("run.txt")).ok()?;
+    let text = read_record_text(&dir.join("run.txt")).ok()?;
     text.lines()
         .find_map(|l| l.strip_prefix(&format!("{key}: ")))
         .map(str::to_string)
@@ -1364,7 +1423,7 @@ pub const SAID_AT_START: [&str; 2] = ["shell-network: ", "control-files: "];
 /// program as the speaker (a refused option is said before the usage text),
 /// or its last line.
 fn last_line(path: &Path) -> String {
-    fs::read_to_string(path)
+    read_record_text(path)
         .ok()
         .and_then(|t| {
             let mut lines = t.lines().rev().filter(|l| !l.trim().is_empty());
@@ -1405,7 +1464,7 @@ pub fn run_content(log: &LoopLog) -> Digest32 {
 
 /// The child's log head, read back and verified, and its run content.
 fn child_head(run: &Path) -> Result<(Digest32, Digest32), String> {
-    let text = fs::read_to_string(run.join("loop.head"))
+    let text = read_record_text(&run.join("loop.head"))
         .map_err(|e| format!("the child left no loop.head: {e}"))?;
     let head = digest_from_hex(text.trim())
         .ok_or_else(|| "the child's loop.head is not a digest".to_string())?;
@@ -1482,7 +1541,7 @@ impl Judge<'_> {
                 Some((head, content)),
             );
         }
-        let plan = match fs::read(run.join("plan.bin")) {
+        let plan = match read_record(&run.join("plan.bin")) {
             Ok(b) => sha256(&b),
             Err(e) => {
                 return fail(
@@ -1896,18 +1955,6 @@ fn names_of(path: &Path) -> Vec<PathBuf> {
     std::iter::once(name).chain(real).collect()
 }
 
-fn empty_out(out: &Path) -> Result<(), String> {
-    if let Ok(mut entries) = fs::read_dir(out) {
-        if entries.next().is_some() {
-            return Err(format!(
-                "{} already holds files; a dispatch writes to a new or empty directory",
-                out.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -1946,7 +1993,6 @@ fn dispatch_in(
         governed_template(&template, &req.workspace, &req.out)?;
     }
     agree(&d, &template, req.coord.as_ref().map(|(_, dc)| dc))?;
-    empty_out(&req.out)?;
     if let Some(again) = &start.again {
         again.outside(&req.out)?;
     }
@@ -2032,27 +2078,8 @@ fn dispatch_in(
             }
         }
         let n = String::from_utf8_lossy(name).into_owned();
-        let mut args = template.args.clone();
-        args.extend([
-            "--out".to_string(),
-            format!("slices/{n}/run"),
-            "--workspace".to_string(),
-            format!("slices/{n}/run/work"),
-            // Packet DISPATCH-ID: the child's shell executor is named by
-            // its scratch directory's path under OUT, not by where OUT is.
-            "--executor-label".to_string(),
-            format!("slices/{n}/run/work"),
-        ]);
-        args.extend(start.scope.flags());
-        args.extend([
-            "--slice".to_string(),
-            "plan/decomposition.txt".to_string(),
-            "--slice-name".to_string(),
-            n.clone(),
-        ]);
-        if d.code.is_some() && !template.args.iter().any(|a| a == "--code") {
-            args.push("--code".to_string());
-        }
+        let code = d.code.is_some();
+        let mut args = child_args(&template.args, &start.scope, &n, code);
         // Packet COORD-3: the child is the agent of its slice's name on the
         // spool under OUT.
         if let Some((_, dc)) = &req.coord {
@@ -2596,7 +2623,7 @@ fn carried_tree(
     submission: Digest32,
 ) -> Result<(Vec<u8>, Manifest, PathBuf), String> {
     let (bodies, _) = parse_record(
-        &fs::read(dir.join("dispatch.record"))
+        &read_record(&dir.join("dispatch.record"))
             .map_err(|e| format!("cannot read the earlier attempt's record: {e}"))?,
     )?;
     let plan = Body::parse(&bodies[0]);
@@ -2667,7 +2694,7 @@ fn relative_from(from: &Path, target: &Path) -> PathBuf {
 /// The earlier attempt of the attempt at `dir`: its `previous.path`, a
 /// path relative to the directory that holds `dir` (record version 2).
 fn previous_dir(dir: &Path) -> Result<PathBuf, String> {
-    let bytes = fs::read(dir.join("previous.path")).map_err(|e| {
+    let bytes = read_record(&dir.join("previous.path")).map_err(|e| {
         format!(
             "the attempt at {} names an earlier attempt and has no previous.path: {e}",
             dir.display()
@@ -2719,10 +2746,10 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
 /// ends, even when a `previous.path` leads back to a later attempt or to
 /// itself.
 fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
-    let text = fs::read(dir.join("dispatch.record"))
+    let text = read_record(&dir.join("dispatch.record"))
         .map_err(|e| format!("cannot read dispatch.record: {e}"))?;
     let (coordinated, bodies, head) = parse_record_of(&text)?;
-    let head_text = fs::read_to_string(dir.join("dispatch.head"))
+    let head_text = read_record_text(&dir.join("dispatch.head"))
         .map_err(|e| format!("cannot read dispatch.head: {e}"))?;
     if digest_from_hex(head_text.trim()) != Some(head) {
         return Err(format!(
@@ -2745,21 +2772,21 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         }
     }
     // The plan files.
-    let d_bytes = fs::read(dir.join("plan/decomposition.txt"))
+    let d_bytes = read_record(&dir.join("plan/decomposition.txt"))
         .map_err(|e| format!("cannot read plan/decomposition.txt: {e}"))?;
     let d = Decomposition::parse(&d_bytes).map_err(|e| e.to_string())?;
     if d.digest() != plan.digest("decomposition")? {
         return Err("plan/decomposition.txt is not the plan's decomposition".to_string());
     }
     let base = Manifest::parse(
-        &fs::read(dir.join("plan/base.manifest"))
+        &read_record(&dir.join("plan/base.manifest"))
             .map_err(|e| format!("cannot read plan/base.manifest: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
     if base.digest() != plan.digest("base")? {
         return Err("plan/base.manifest is not the plan's base".to_string());
     }
-    let t_bytes = fs::read(dir.join("plan/template.txt"))
+    let t_bytes = read_record(&dir.join("plan/template.txt"))
         .map_err(|e| format!("cannot read plan/template.txt: {e}"))?;
     if sha256(&t_bytes) != plan.digest("template")? {
         return Err("plan/template.txt is not the plan's template".to_string());
@@ -2809,8 +2836,8 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
             )
         }
     };
-    let slices_end = if coordinated { last - 1 } else { last };
-    if slices_end < 1 {
+    let slices_end = last.saturating_sub(usize::from(coordinated));
+    if slices_end < 2 {
         return Err("the record holds no slice entry".to_string());
     }
     let mut report = Vec::new();
@@ -2830,13 +2857,13 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
                 if !run.is_dir() {
                     return Err(at("the child's run directory is missing".to_string()));
                 }
-                let held = fs::read_to_string(run.join("loop.head"))
+                let held = read_record_text(&run.join("loop.head"))
                     .map_err(|e| at(format!("cannot read loop.head: {e}")))?;
                 let head = digest_from_hex(held.trim())
                     .ok_or_else(|| at("the child's loop.head is not a digest".to_string()))?;
                 let log = LoopLog::read_verified(&run.join("loop.log"), head)
                     .map_err(|e| at(format!("the child's record does not verify: {e}")))?;
-                let plan_bytes = fs::read(run.join("plan.bin"))
+                let plan_bytes = read_record(&run.join("plan.bin"))
                     .map_err(|e| at(format!("cannot read plan.bin: {e}")))?;
                 if sha256(&plan_bytes) != b.digest("plan").map_err(at)? {
                     return Err(at(
@@ -2933,6 +2960,17 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
             ));
         }
     }
+    // One entry for each slice, none missing and none twice, and the plan
+    // lists the same: every slice of a dispatch is recorded, started or not.
+    let mut all = names.clone();
+    all.sort_unstable();
+    let listed = plan.all("slice");
+    let listed = listed.iter().map(|l| l.split(' ').next().unwrap_or(l));
+    let entered = report.iter().map(|(n, _)| n.as_bytes());
+    let listed = listed.map(str::as_bytes);
+    if !entered.eq(all.iter().copied()) || !listed.eq(all.iter().copied()) {
+        return Err("the record does not hold one entry for each slice of its plan".to_string());
+    }
     Ok(Verified {
         head,
         attempt,
@@ -2964,8 +3002,8 @@ fn verify_coordinator(
             "the entry before the merge of a version 3 record is not the coordinator".to_string(),
         );
     }
-    let bytes =
-        fs::read(dir.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let bytes = read_record(&dir.join(COORD_FILE))
+        .map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     if sha256(&bytes) != file || entry.digest("file").map_err(at)? != file {
         return Err(at(format!("{COORD_FILE} is not the plan's policy file")));
     }
@@ -2981,7 +3019,7 @@ fn verify_coordinator(
         ));
     }
     let head = entry.digest("head").map_err(at)?;
-    let held = fs::read_to_string(dir.join(COORD_HEAD))
+    let held = read_record_text(&dir.join(COORD_HEAD))
         .map_err(|e| at(format!("cannot read {COORD_HEAD}: {e}")))?;
     if digest_from_hex(held.trim()) != Some(head) {
         return Err(at(format!("{COORD_HEAD} is not the recorded head {head}")));
@@ -3092,15 +3130,11 @@ fn usage(why: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
-}
-
 /// The earlier attempt's facts for `--retry-failed`.
 fn earlier(prev: &Path) -> Result<Start, String> {
     let verified = verify(prev)
         .map_err(|e| format!("--retry-failed: {} does not verify: {e}", prev.display()))?;
-    let (bodies, _) = parse_record(&read(&prev.join("dispatch.record"), "record")?)?;
+    let (bodies, _) = parse_record(&read_what(&prev.join("dispatch.record"), "record")?)?;
     let plan = Body::parse(&bodies[0]);
     let scope = Scope::from_body(&plan)?;
     let mut approaches: Vec<(String, Digest32)> = Vec::new();
@@ -3116,7 +3150,7 @@ fn earlier(prev: &Path) -> Result<Start, String> {
         approaches.push((name.to_string(), a));
     }
     let mut fates = Vec::new();
-    for body in &bodies[1..bodies.len() - 1] {
+    for body in &bodies[1..] {
         let b = Body::parse(body);
         // Packet COORD-3: a coordinated attempt's coordinator entry is not a
         // slice.
@@ -3170,8 +3204,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
     Ok(Start {
         attempt: verified.attempt + 1,
         previous: Some((verified.head, prev_canon)),
-        decomposition_bytes: read(&prev.join("plan/decomposition.txt"), "decomposition")?,
-        template_bytes: read(&prev.join("plan/template.txt"), "template")?,
+        decomposition_bytes: read_what(&prev.join("plan/decomposition.txt"), "decomposition")?,
+        template_bytes: read_what(&prev.join("plan/template.txt"), "template")?,
         scope,
         earlier: fates,
         again: None,
@@ -3197,8 +3231,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// 10 s it is refused too, before the journal is cut or written.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
-    let bytes =
-        fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let bytes = read_record(&out.join(COORD_FILE))
+        .map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     let mut dc = parse_dispatch_coord(&bytes).map_err(at)?;
     if dc.needs_past_runs() {
         dc.bind_past_runs(coord_sources::read_kept(out).map_err(at)?)
@@ -3507,8 +3541,8 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 Ok(Start {
                     attempt: 1,
                     previous: None,
-                    decomposition_bytes: read(&decomposition, "decomposition")?,
-                    template_bytes: read(&template, "run template")?,
+                    decomposition_bytes: read_named(&decomposition, "decomposition")?,
+                    template_bytes: read_named(&template, "run template")?,
                     scope: Scope::new(commit, declared, no_defaults)?,
                     earlier: Vec::new(),
                     again: None,
@@ -3523,7 +3557,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             }
             earlier(prev).and_then(|mut s| {
                 if let Some(t) = &template {
-                    s.template_bytes = read(t, "run template")?;
+                    s.template_bytes = read_named(t, "run template")?;
                 }
                 Ok(s)
             })
@@ -3543,12 +3577,12 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     }
     let coord = match coord {
         None => policy,
-        Some(path) => match read(&path, "coordinator policy file")
+        Some(path) => match read_named(&path, "coordinator policy file")
             .and_then(|b| parse_dispatch_coord(&b).map(|dc| (b, dc)))
             .and_then(|(b, mut dc)| {
                 // Finding 4: the past runs of `envelope past`.
                 match (&past_runs, dc.envelope_from.is_some()) {
-                    (Some(p), true) => dc.bind_past_runs(read(p, "past-runs file")?)?,
+                    (Some(p), true) => dc.bind_past_runs(read_named(p, "past-runs file")?)?,
                     (None, true) => {
                         return Err("the coordinator policy's envelope is `past`: give the file with --past-runs FILE".to_string())
                     }
@@ -3635,10 +3669,13 @@ pub(crate) struct Landing {
 /// Verifies OUT (the whole of [`verify`]) and reads what integration needs.
 pub(crate) fn landing(out: &Path) -> Result<Landing, String> {
     let v = verify(out)?;
-    let (bodies, _) = parse_record(&read(&out.join("dispatch.record"), "record")?)?;
+    let (bodies, _) = parse_record(&read_what(&out.join("dispatch.record"), "record")?)?;
     let scope = Scope::from_body(&Body::parse(&bodies[0]))?;
-    let base = Manifest::parse(&read(&out.join("plan/base.manifest"), "base manifest")?)
-        .map_err(|e| e.to_string())?;
+    let base = Manifest::parse(&read_what(
+        &out.join("plan/base.manifest"),
+        "base manifest",
+    )?)
+    .map_err(|e| e.to_string())?;
     let merged = if v.merge == "merged" {
         Some(scope.manifest(&out.join("merged"))?)
     } else {
@@ -3674,6 +3711,37 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The dispatcher's own check of a handback: a slice it issued no
+    /// contract for is refused, and so is a run folder with no sealed record.
+    #[test]
+    fn a_handback_is_checked_against_its_own_contract_and_run() {
+        let dir = scratch("governing");
+        let (work, commit) = (dir.join("work"), [7; 20]);
+        fs::create_dir(&work).unwrap();
+        let contract = Contract {
+            packet: "P/s".into(),
+            base: "c0".into(),
+            graph: om_ir::digest::Digest32([1; 32]),
+            may_leave: 0,
+            unresolved: 0,
+            untied: 0,
+            touched: vec![],
+            places: vec![],
+            context: vec![],
+        };
+        let checker = Governing {
+            base: HeldTree::now(&work, &commit, &[]).unwrap(),
+            issued: vec![("a".into(), contract)],
+        };
+        let mut port = crate::workspace::DirWorkspace::open(&work).unwrap();
+        let sent = crate::slice_command::manifest_of(&mut port, &commit, &[]).unwrap();
+        let other = checker.check("b", &dir, &sent).unwrap_err();
+        assert!(other.contains("no contract was issued"), "{other}");
+        let unsealed = checker.check("a", &dir, &sent).unwrap_err();
+        assert!(!unsealed.contains("no contract"), "{unsealed}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The one reader of a plain number, which the template, the task set, the
@@ -4139,6 +4207,14 @@ mod tests {
         assert_ne!(other, head);
         let (_, one) = record_text(&bodies[..1]);
         assert_ne!(one, head);
+        // A length is a plain decimal: the same number written another way
+        // is refused, though the chain it gives is the same.
+        for other in ["+", "0"] {
+            let line = format!(" {}\n", bodies[0].len());
+            let written = text.replacen(&line, &format!(" {other}{}\n", bodies[0].len()), 1);
+            assert_ne!(written, text);
+            assert!(parse_record(written.as_bytes()).is_err(), "{other}");
+        }
         // Packet COORD-3: the same bodies as version 3 read back as version
         // 3, with another head.
         let (v3, v3_head) = record_text_of(true, &bodies);
@@ -4277,10 +4353,10 @@ mod tests {
     #[test]
     fn a_cause_is_one_line_of_at_most_512_bytes() {
         assert_eq!(cause_line(" a\nb\tc "), "a b c");
-        let long = "é".repeat(400);
+        let long = format!("a{}", "é".repeat(400));
         let c = cause_line(&long);
         assert!(c.len() <= MAX_CAUSE_BYTES && c.len() >= MAX_CAUSE_BYTES - 1);
-        assert!(c.chars().all(|x| x == 'é'));
+        assert!(c.chars().skip(1).all(|x| x == 'é'));
     }
 
     #[test]

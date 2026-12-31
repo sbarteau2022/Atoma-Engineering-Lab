@@ -13,7 +13,7 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::ModelError;
 use om_harness_model::wire;
-use om_harness_model::wire::{parse_arguments, render_request, status_failure, Asked, Reading};
+use om_harness_model::wire::{render_request, status_failure, Asked, Reading};
 use serde_json::{json, Value};
 
 /// The reply as the plans of before read it, and with its reasoning.
@@ -27,6 +27,23 @@ fn parse_reply_reasoned(body: &[u8]) -> Result<ModelReply, ModelError> {
         ..Reading::default()
     };
     wire::parse_reply(body, how)
+}
+
+/// The arguments of one call as a reply to a request with no typed parameter
+/// gives them.
+fn parse_arguments(text: &[u8]) -> CallArgs {
+    // Bytes that are no UTF-8 cannot stand in a reply; the fault is the same
+    // whichever way the arguments are read.
+    let Ok(text) = std::str::from_utf8(text) else {
+        return wire::parse_arguments_typed(text);
+    };
+    let call = json!({"id": "c", "type": "function",
+        "function": {"name": "lookup", "arguments": text}});
+    let body = json!({"choices": [{"index": 0, "finish_reason": "tool_calls",
+        "message": {"role": "assistant", "content": null, "tool_calls": [call]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}});
+    let reply = parse_reply(body.to_string().as_bytes()).unwrap();
+    reply.calls[0].args.clone()
 }
 
 fn offer() -> ToolOffer {
@@ -833,6 +850,14 @@ fn an_account_of_a_refused_call_is_read_strictly() {
             "at=om.tool_calls, member=id",
         ),
         (
+            r#"{"refused":"why","at":3,"id":"","name":null}"#,
+            "at=om.tool_calls.id",
+        ),
+        (
+            r#"{"refused":"why","at":3,"id":"c","name":""}"#,
+            "at=om.tool_calls.name",
+        ),
+        (
             r#"{"refused":"why","at":3,"id":"c","name":7}"#,
             "at=om.tool_calls.name",
         ),
@@ -884,6 +909,8 @@ fn a_refused_call_of_any_length_has_an_encoding() {
         let body = format!("{open},\"om\":{{\"tool_calls\":{om}}}}}");
         wire::parse_reply(body.as_bytes(), TYPED).unwrap()
     };
+    let r = reply(&"a".repeat(256), "x");
+    assert_eq!(r.calls[0].call.name.len(), 256);
     let r = reply(&"a".repeat(257), "x");
     assert_eq!(&r.calls[0].call.name[..], b"<tool_call>");
     r.encode().unwrap();

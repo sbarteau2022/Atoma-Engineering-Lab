@@ -1283,10 +1283,22 @@ fn a_plan_that_no_run_could_be_made_of_is_refused_before_it_is_served() {
             assert!(!passed && said.contains("--keep-out"), "{flag} {d}: {said}");
         }
     }
-    // What every command may read is closed to none of them.
-    for keep in ["/etc/om-ares/principals", "/usr/share/x", "/proc", "/"] {
+    // What every command may read is closed to none of them. No jail on
+    // macOS reads /proc, which is not there: a plan passes that closes it.
+    let proc_is_read = !MAC;
+    for (keep, read) in [
+        ("/etc/om-ares/principals", true),
+        ("/usr/share/x", true),
+        ("/proc", proc_is_read),
+        ("/", true),
+    ] {
         let (passed, said) = of(&base, &[], &[keep.as_ref()]);
-        assert!(!passed && said.contains("what every jail reads"), "{said}");
+        assert_eq!(passed, !read, "{keep}: {said}");
+        assert_eq!(
+            said.contains("what every jail reads"),
+            read,
+            "{keep}: {said}"
+        );
     }
     // The edge closes each of its own files and folders.
     let serve = |grant: &str| {

@@ -26,19 +26,7 @@ use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan, ModelFailureKind,
     ToolTarget, TurnSource,
 };
-use om_harness_model::turns_file::write_turns;
 use std::path::{Path, PathBuf};
-
-/// The names of the tools a recorded request offers, in order.
-fn offered(peer: &Peer, n: usize) -> Vec<String> {
-    let body: serde_json::Value = serde_json::from_slice(&peer.request_body(n)).unwrap();
-    body["tools"].as_array().map_or(Vec::new(), |tools| {
-        tools
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
-            .collect()
-    })
-}
 
 /// The messages of a recorded request with the given role, as their text.
 fn messages(peer: &Peer, n: usize, role: &str) -> Vec<String> {
@@ -655,4 +643,19 @@ fn a_command_line_without_the_option_writes_the_plan_of_the_build_before() {
         assert!(plan.tool(b"finish").is_some() && plan.tool(b"shell").is_some());
         assert!(!run_txt(&out).contains("builtin_tools:"), "{name}");
     }
+}
+
+/// Work plans take the shell's place; the MCP server's tools stay.
+#[test]
+fn the_mcp_tools_answer_beside_work_plans() {
+    let peer = Peer::start(&["call\tc1\techo\t{\"text\":\"beside\"}", "finish-call"]);
+    let dir = TempDir::new("mcp-work-plans");
+    let task = task_file(&dir);
+    let server = server();
+    let mut flags = mcp_flags(&server);
+    flags.extend(["--mcp-tool", "echo", "--work-plans"].map(String::from));
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task, &strs(&flags)));
+    let told = messages(&peer, 2, "tool");
+    assert!(told.len() == 1 && told[0].contains("beside"), "{told:?}");
 }

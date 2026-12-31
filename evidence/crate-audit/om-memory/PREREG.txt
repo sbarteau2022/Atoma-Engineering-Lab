@@ -20,3 +20,23 @@ B1  A widely used agent framework checks a signed record of origin on every memo
     Taken here: no entry without a receipt digest, and recall checks each entry against its id.
     The step not taken: a keyed tag, so that a writer of the directory cannot make an entry.
     Wrong if no such framework documents it by 31 Dec 2028.
+
+SECOND PART, 2026-12-29: the ledger (finding MEM-1; the owner decided to change the folder's format).
+Written on 3f469c5d before the code and before any cost was measured.
+
+Seen already, on the old code, so not predictions: the sweep of 2,000 entries (22 files, 88 damages) gives 2 silent losses,
+both on mutable_id_tracker.versions; one flipped bit in the stored BM25 vectors (vector_storage-text/store) can change a
+recall while every entry, the count and `verify` stay as they were; one flipped bit in mutable_id_tracker.mappings or
+deleted/status.dat can make the engine abort the process on a failed allocation.
+
+C1  The same 88 damages: every one is answered as the whole folder answered or refused by name; 0 silent losses.
+    Wrong with one.
+C2  Flips of single bits in the stored vectors, about 600 of them: 0 recalls that differ without a refusal. Wrong with one.
+C3  A SIGKILL between any two steps of a commit and of a withdrawal: the folder opens every time, with the batch wholly in
+    or wholly out. Wrong with one refusal or one part of a batch.
+C4  A durable commit (the old commit with its flush, against the new commit) takes under three times as long, median, on
+    this machine at 1,000 entries. Wrong at three times or over.
+C5  The check at open adds under 50 microseconds an entry in a release build: under 5 s at 100,000 entries.
+    Wrong at 50 microseconds or over at any of 1,000, 10,000 and 100,000.
+C6  A folder of the old version is migrated with every entry id, content digest and recall digest as before.
+    Wrong with one difference.

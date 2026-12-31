@@ -70,7 +70,7 @@ use om_harness::ir::harness_loop::{
 use om_harness::{sha256, DeliverableStore, LoopLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -522,13 +522,10 @@ impl PastRuns {
     }
 
     /// Writes the file, which must be new: nothing that stands at the name,
-    /// a link to a file not there included, is written through.
+    /// a link to a file not there included, is written through. The file is for
+    /// this account alone.
     pub fn write_new(&self, path: &Path) -> Result<(), String> {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .and_then(|mut f| f.write_all(self.encode().as_bytes()))
+        om_private::write_new_own(path, self.encode().as_bytes())
             .map_err(|e| format!("past runs: {e} (file={})", path.display()))
     }
 }
@@ -1038,18 +1035,8 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
 
 /// The subcommand.
 pub fn past_runs_command(rest: &[String]) -> ExitCode {
-    match run(rest) {
-        Ok(lines) => {
-            for l in lines {
-                println!("{l}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("om-loop past-runs: {e}");
-            ExitCode::from(1)
-        }
-    }
+    let said = run(rest).map(|lines| lines.iter().map(|l| format!("{l}\n")).collect());
+    crate::slice_command::finish_as("om-loop past-runs", said)
 }
 
 #[cfg(test)]

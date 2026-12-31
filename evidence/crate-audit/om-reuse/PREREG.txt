@@ -1,0 +1,27 @@
+om-reuse: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2. A5 and A6 written later the same day.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (REU-1 to REU-8 and the runs named there, so not predictions): crates/om-reuse/.10x/notes/SITREP.md.
+If this layer fails, a decision about the memory is taken on a number the corpus does not give.
+
+LIST A. Checked before the fixes are merged.
+
+A1  The c1 arms of memory-audit/mem7-sched.txt (--decoded and --replies, --no-think) print every line as recorded on this code.
+    Wrong with one differing line.
+A2  100,000 changed corpus files given to mem4, mem1 and pieces: no panic other than the one of REU-3. Wrong with one.
+A3  mem1 on corpus c1 with the recorded seeds prints the same lines on aarch64 as on x86_64. Wrong with one.
+A4  Read line by line, the arms not yet read hold at least one fault that changes a printed number on some input. Wrong with none.
+Added after every line was read, before the next measurements:
+A5  The relay's own check (om_server::relay::verify) accepts every recorded session of c1, c2 and c3, and the calls it says were answered
+    with status 200 are exactly the replies the tools read today. Wrong with one session refused or one reply more or less.
+A6  After the fixes, every recorded command that runs on this main prints the same bytes as before them. Wrong with one byte.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  Cache and memory rules for coding agents are judged on recorded agent traces that are published with the program that reads them,
+    so another party gets the same numbers.                                                              (60 %, end of 2028)
+    Pattern: trace studies of coding agent reuse are appearing (arXiv 2606.16824, 2611.10178, 2612.11419).
+    Taken here: corpus, program and record are in one tree and four of the programs give the recorded lines again.
+    The step not taken: a public trace of this repository's kind that others can run without our tokenizer and code.
+    Wrong if no widely cited public benchmark of agent cache reuse ships traces and a reference program by 31 Dec 2028.

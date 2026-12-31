@@ -60,6 +60,7 @@ use om_fixed::cordic::{mul, sin_cos_pi};
 use om_ir::q32::Q32_31;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 /// The shortest exact match recall reads from (LIT-A-SPEC-08): the store's
 /// typed link is the last three tokens. [`Rule::Scope`]'s fallback reads from
@@ -91,8 +92,7 @@ pub const VERSION_PIECES: u32 = 2;
 
 /// The file version of a store that carries the byte table and a 32-byte
 /// name for each stream (packet CIRC-3: the digest of the atom the stream
-/// was read from). A read of a named store binds the name of the stream it
-/// recalled from into its receipt ([`Chain::record`]).
+/// was read from).
 pub const VERSION_NAMED: u32 = 3;
 
 /// Why a call was refused. The name is the cause.
@@ -377,7 +377,7 @@ pub struct Store {
     /// Last three tokens -> positions of the third, oldest first.
     index: HashMap<[u32; 3], Vec<u32>>,
     /// `((1 + cos πa) / 2)^n` at the top 16 bits of the signed angle.
-    table: Vec<i64>,
+    table: &'static [i64],
     digest: [u8; 32],
     /// The tokenizer's byte table, when the store was built with one.
     pieces: Option<Pieces>,
@@ -414,6 +414,13 @@ pub fn address(p: &Params, ctx: &[u32], out: &mut [u32]) {
         }
         *slot = theta;
     }
+}
+
+/// The table of a degree, built once in the process.
+fn table_of(degree: u32) -> &'static [i64] {
+    const DEGREES: usize = crate::kernel::MAX_DEGREE as usize + 1;
+    static TABLES: [OnceLock<Vec<i64>>; DEGREES] = [const { OnceLock::new() }; DEGREES];
+    TABLES[degree as usize].get_or_init(|| kernel_table(degree))
 }
 
 fn kernel_table(degree: u32) -> Vec<i64> {
@@ -453,8 +460,7 @@ impl Store {
 
     /// [`Store::build_with_pieces`] with one 32-byte name per stream (packet
     /// CIRC-3): the digest of the atom each stream was read from. The names
-    /// are part of the store's bytes and so of its digest, and a read that
-    /// recalls from a stream binds that stream's name into its receipt.
+    /// are part of the store's bytes and so of its digest.
     pub fn build_named(
         params: Params,
         streams: &[Vec<u32>],
@@ -537,7 +543,7 @@ impl Store {
         }
         let digest = digest_of(&params, streams, pieces.as_ref(), names.as_deref());
         Ok(Store {
-            table: kernel_table(params.degree),
+            table: table_of(params.degree),
             params,
             tokens,
             stream,
@@ -552,7 +558,7 @@ impl Store {
         })
     }
 
-    /// Index used by the leave-one-stream-out read of this store.
+    /// The stream position `pos` belongs to, as the leave-one-stream-out read counts them; `None` past the end.
     pub fn stream_of(&self, pos: u32) -> Option<u32> {
         self.stream.get(pos as usize).copied()
     }
@@ -799,9 +805,8 @@ impl Store {
     /// Token by token, the next token with the most weight among the voters
     /// that agree so far, while it holds at least half of their weight.
     /// Voters are most recent first; a tie on weight goes to the token whose
-    /// most recent voter is the latest. Voters are store positions; public so a
-    /// caller that chose voters by another address votes the same way.
-    pub fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
+    /// most recent voter is the latest. Voters are store positions.
+    fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
         let mut out = Vec::new();
         let mut from = voters.first().map(|v| v.0).unwrap_or(0);
         for k in 0..MAX_DRAFT {
@@ -1002,55 +1007,19 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The receipt chain of one asker: each read binds the store, the rule, the
-/// length of the context it was asked about and that context's last
-/// [`Params::window`] tokens (not the earlier ones), the verdict and, for a
-/// recall, its position, tokens and stream name (named stores). It chains
-/// from the previous read's digest (32 zero bytes first).
-#[derive(Clone, Debug, Default)]
-pub struct Chain {
-    prev: [u8; 32],
-    index: u64,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Chain {
-    pub fn head(&self) -> [u8; 32] {
-        self.prev
-    }
-
-    pub fn count(&self) -> u64 {
-        self.index
-    }
-
-    /// Chains one read and returns its digest.
-    pub fn record(&mut self, store: &Store, rule: Rule, ctx: &[u32], v: &Verdict) -> [u8; 32] {
-        let mut h = Sha256::new();
-        h.update(b"om-torus-recall-store 1");
-        h.update(self.prev);
-        h.update(self.index.to_le_bytes());
-        h.update(store.digest());
-        h.update([rule.tag(), v.tag()]);
-        h.update((ctx.len() as u64).to_le_bytes());
-        let tail = &ctx[ctx.len().saturating_sub(store.params().window as usize)..];
-        for t in tail {
-            h.update(t.to_le_bytes());
+    #[test]
+    fn each_degree_has_its_own_table() {
+        for degree in [2, 7] {
+            let params = Params {
+                degree,
+                ..CARD_PARAMS
+            };
+            let store = Store::build(params, &[vec![1, 2, 3, 4]]).unwrap();
+            assert!(store.table == kernel_table(degree), "degree {degree}");
         }
-        if let Verdict::Recall { tokens, from } = v {
-            h.update(from.to_le_bytes());
-            h.update((tokens.len() as u32).to_le_bytes());
-            for t in tokens {
-                h.update(t.to_le_bytes());
-            }
-            // Packet CIRC-3: a named store's read names the atom it recalled
-            // from. An unnamed store's receipts keep their bytes.
-            if let Some(name) = store.name_of(*from) {
-                h.update(name);
-            }
-        }
-        let mut out = [0u8; 32];
-        out.copy_from_slice(&h.finalize());
-        self.prev = out;
-        self.index += 1;
-        out
     }
 }

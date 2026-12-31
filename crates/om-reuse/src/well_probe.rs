@@ -2,9 +2,9 @@
 //! Offline experiment only. One upper-half-space chart, no Whitehead face gluings.
 //! Compare like-for-like top ten on a frozen H3 fit, using file paths from
 //! c2 and c3 as query seeds. No changes to preregistered arms.
-use crate::memory_tile::Well;
-use crate::{corpus::bad, mem2::code_pairs, mem2c::embed_dim};
+use crate::{corpus::bad, corpus::read_text, mem2::code_pairs, mem2c::embed_dim};
 use om_ir::OmError;
+use om_tile::Well;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -15,7 +15,7 @@ pub fn run(args: &[String]) -> Result<(), OmError> {
     let [commit, paths] = args else {
         return Err(bad("well-probe COMMIT PATHS".into()));
     };
-    let paths = std::fs::read_to_string(paths).map_err(|e| bad(e.to_string()))?;
+    let paths = read_text(paths)?;
     if commit == "--recall" {
         let (bank, queries): (Vec<Point>, Vec<Point>) =
             serde_json::from_str(&paths).map_err(|e| bad(e.to_string()))?;
@@ -105,6 +105,10 @@ fn chart(v: &[f64]) -> Point {
         1. / (t - v[2])
     };
     [v[0] * h, v[1] * h, h]
+}
+/// Outside the range the index is measured in.
+fn outside(p: Point) -> bool {
+    p.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || p[2] < 1e-30
 }
 fn score(q: Point, p: Point) -> f64 {
     let [x, y, z] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
@@ -230,9 +234,7 @@ fn bench(
     }
     let v: Vec<_> = rows.values().collect();
     let p: Vec<_> = v.iter().map(|r| chart(r)).collect();
-    if p.iter()
-        .any(|r| r[2] <= 0. || r.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || r[2] < 1e-30)
-    {
+    if p.iter().copied().any(outside) {
         return Err(bad("chart outside benchmark range".into()));
     }
     let start = Instant::now();
@@ -336,7 +338,7 @@ fn recall(bank: &[Point], queries: &[Point]) -> Result<Vec<Neighbors>, OmError> 
         return Err(bad("need at least ten memories".into()));
     }
     let decode = |p: Point| {
-        if p.iter().any(|x| !x.is_finite() || x.abs() > 1e30) || p[2] < 1e-30 {
+        if outside(p) {
             return Err(bad("invalid trajectory chart".into()));
         }
         Well::encode(0, p)
@@ -378,6 +380,7 @@ mod tests {
         assert_eq!(rows[0].0, (0..K).collect::<Vec<_>>());
         assert!(recall(&bank, &[[0., 0., 0.]]).is_err());
         assert!(recall(&bank[..K - 1], &[q]).is_err());
+        assert_eq!(recall(&bank[..K], &[q]).unwrap()[0].0.len(), K);
     }
     #[test]
     fn octaves_boundaries_and_ties() {
@@ -392,5 +395,96 @@ mod tests {
                 search(&points, q, Some(&cells)).0
             );
         }
+    }
+
+    #[test]
+    fn the_chart_and_the_score_by_hand() {
+        assert_eq!(chart(&[0., 0., 0.]), [0., 0., 1.]);
+        let t = 15f64.sqrt();
+        let up = (t + 3.) / 6.;
+        assert_eq!(chart(&[1., 2., 3.]), [up, 2. * up, up]);
+        let down = 1. / (t + 3.);
+        assert_eq!(chart(&[1., 2., -3.]), [down, 2. * down, down]);
+        assert_eq!(score([1., 2., 3.], [4., 6., 5.]), 29. / 5.);
+    }
+
+    #[test]
+    fn the_range_holds_its_ends() {
+        for p in [[1e30, -1e30, 1e30], [0., 0., 1e-30]] {
+            assert!(!outside(p), "{p:?}");
+        }
+        for p in [
+            [2e30, 0., 1.],
+            [0., -2e30, 1.],
+            [0., 0., 9e-31],
+            [f64::NAN, 0., 1.],
+            [0., 0., -1.],
+        ] {
+            assert!(outside(p), "{p:?}");
+        }
+    }
+
+    /// Twelve points are a leaf; thirteen are split by the unit squares of the
+    /// sheet, and the bound of a box takes its nearest point and its top.
+    #[test]
+    fn a_cell_splits_past_twelve_points_and_bounds_from_below() {
+        let points: Vec<Point> = (0..13).map(|i| [f64::from(i) * 0.25, 0., 1.5]).collect();
+        let leaf = Cell::make(&points, (0..12).collect(), 0);
+        assert_eq!((leaf.ids.len(), leaf.children.len()), (12, 0));
+        let split = Cell::make(&points, (0..13).collect(), 0);
+        let sizes: Vec<usize> = split.children.iter().map(|c| c.ids.len()).collect();
+        assert_eq!(sizes, [4, 4, 4, 1]);
+        let two = Cell::make(&points, (0..13).collect(), 1);
+        assert_eq!(two.children.len(), 2, "squares of side 2");
+        let cell = Cell {
+            lo: [0., 0., 1.],
+            hi: [1., 1., 2.],
+            ids: Vec::with_capacity(3),
+            children: Vec::new(),
+        };
+        assert_eq!(cell.bound([4., -4., 5.]), 34. / 2.);
+        assert_eq!(cell.bytes(), 3 * size_of::<usize>());
+        let mut over = Cell::make(&points, Vec::new(), 0);
+        over.children = Vec::with_capacity(2);
+        over.children.push(cell);
+        assert_eq!(over.bytes(), 2 * size_of::<Cell>() + 3 * size_of::<usize>());
+    }
+
+    /// The split is by both sides of the square, and stops below level -32.
+    #[test]
+    fn a_cell_splits_by_both_sides_down_to_its_last_level() {
+        let column: Vec<Point> = (0..13).map(|i| [0., f64::from(i) * 0.25, 1.5]).collect();
+        let split = Cell::make(&column, (0..13).collect(), 0);
+        assert_eq!(split.children.len(), 4);
+        let two = Cell::make(&column, (0..13).collect(), 1);
+        assert_eq!(two.children.len(), 2);
+        let same = vec![[0., 0., 1.]; 13];
+        let last = Cell::make(&same, (0..13).collect(), -32);
+        assert_eq!(last.children.len(), 1);
+        assert_eq!(last.children[0].ids.len(), 13);
+        let below = Cell::make(&same, (0..13).collect(), -33);
+        assert_eq!((below.ids.len(), below.children.len()), (13, 0));
+    }
+
+    /// Points on a ring are as far from one another in pairs, so rounding the
+    /// coordinates, or the other form of the distance, puts some pairs the
+    /// other way round, and each such query is counted.
+    #[test]
+    fn a_ring_of_ties_counts_both_kinds_of_reordering() {
+        // The cosine and sine of a 48th of a turn, written out: each library
+        // rounds its own, and the counts are of the last bits.
+        let (c, s) = (0.991_444_861_373_810_4, 0.130_526_192_220_051_6);
+        let mut at = [1., 0.];
+        let mut rows: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        for i in 0..48 {
+            rows.insert(format!("p{i:02}"), vec![at[0], at[1], 0.5]);
+            at = [at[0] * c - at[1] * s, at[0] * s + at[1] * c];
+        }
+        let mut stats: [Stats; 3] = Default::default();
+        bench(&rows, &BTreeSet::new(), "c2 p00\nc3 p01\n", &mut stats).unwrap();
+        let all = &stats[2];
+        assert_eq!((all.count, all.quantized), (48, 46));
+        // The other form takes the library's logarithm: 43 with glibc.
+        assert!((24..=48).contains(&all.disagreements));
     }
 }

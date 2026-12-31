@@ -12,6 +12,7 @@
 //! added. `ρ = 0` is the exact sum the check script computes; it is an
 //! argument, not a default.
 
+use crate::checked;
 use om_fixed::cordic::{cos, sin};
 use om_ir::q32::Q32_31;
 
@@ -25,6 +26,9 @@ pub enum Refuse {
     Floor,
     /// `ρ` was not finite and inside `[0, 1)`.
     Leak,
+    /// `ρ` is above zero and `1 − ρ` rounds to 1 in Q32.31: no leak would be
+    /// applied.
+    LeakBelowUnit,
     /// A phase, a weight or a value was not finite, or a weight was negative.
     Input,
     /// No positive weight has been stored, so there is no readout.
@@ -141,7 +145,7 @@ impl Running {
         }
         self.w *= keep;
         self.wv *= keep;
-        let f = phi(self.n, phase);
+        let f = phi(self.n, phase)?;
         for ((z, s), fi) in self.z.iter_mut().zip(self.s.iter_mut()).zip(&f) {
             *z += weight * fi;
             *s += weight * fi * value;
@@ -162,7 +166,7 @@ impl Running {
         if self.w <= 0.0 {
             return Err(Refuse::Empty);
         }
-        let q = phi(self.n, phase);
+        let q = phi(self.n, phase)?;
         let mut z = kernel.eps * self.w;
         let mut num = kernel.eps * self.wv;
         for ((qi, zi), si) in q.iter().zip(&self.z).zip(&self.s) {
@@ -244,6 +248,9 @@ impl RunningQ {
             return Err(Refuse::Input);
         }
         let keep = q(1.0 - kernel.leak)?;
+        if kernel.leak > 0.0 && keep == Q32_31::ONE {
+            return Err(Refuse::LeakBelowUnit);
+        }
         let wq = q(weight)?;
         let vq = q(value)?;
         let f = phi_q(self.n, phase)?;
@@ -299,27 +306,21 @@ impl RunningQ {
 
 /// Q32.31 holds magnitudes below `2^32`. Outside that is a refusal, not a clamp.
 pub(crate) fn q(x: f64) -> Result<Q32_31, Refuse> {
-    if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
-        return Err(Refuse::Overflow);
-    }
-    Ok(om_fixed::cordic::from_f64(x))
+    checked::q(x).ok_or(Refuse::Overflow)
 }
 
 fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Overflow)
+    checked::add(a, b).ok_or(Refuse::Overflow)
 }
 
 /// The product, shifted by 31 bits as [`om_fixed::cordic::mul`] does, checked.
 fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
-    i64::try_from(wide)
-        .map(Q32_31)
-        .map_err(|_| Refuse::Overflow)
+    checked::mul(a, b).ok_or(Refuse::Overflow)
 }
 
-/// `C(n, k)` by the multiplicative formula. Exact for `n ≤ 64`.
+/// `C(n, k)`, `k ≤ n`, by the multiplicative formula. Exact for `n ≤ 64`, which is the
+/// `2n` of the greatest degree.
 fn binom(n: u32, k: u32) -> u64 {
-    let k = k.min(n - k);
     let mut c = 1u128;
     for i in 0..k {
         c = c * (u128::from(n - i)) / u128::from(i + 1);
@@ -329,14 +330,18 @@ fn binom(n: u32, k: u32) -> u64 {
 }
 
 /// `c_0 .. c_n` of K1. `c_0 = C(2n,n) / 2^n`, `c_m = 2 C(2n, n−m) / 2^n`.
-pub fn coeffs(n: u32) -> Vec<f64> {
+/// Refused above [`MAX_DEGREE`], where the binomials leave a `u64`.
+pub fn coeffs(n: u32) -> Result<Vec<f64>, Refuse> {
+    if n > MAX_DEGREE {
+        return Err(Refuse::Degree);
+    }
     let scale = (1u64 << n) as f64;
     let mut c = Vec::with_capacity(n as usize + 1);
     c.push(binom(2 * n, n) as f64 / scale);
     for m in 1..=n {
         c.push(2.0 * binom(2 * n, n - m) as f64 / scale);
     }
-    c
+    Ok(c)
 }
 
 /// `(1 + cos Δ)^n`.
@@ -344,9 +349,9 @@ pub fn kernel_value(n: u32, delta: f64) -> f64 {
     (1.0 + delta.cos()).powi(n as i32)
 }
 
-/// Feature map of length `2n + 1`.
-pub fn phi(n: u32, theta: f64) -> Vec<f64> {
-    let c = coeffs(n);
+/// Feature map of length `2n + 1`. Refused as [`coeffs`] is.
+pub fn phi(n: u32, theta: f64) -> Result<Vec<f64>, Refuse> {
+    let c = coeffs(n)?;
     let mut f = Vec::with_capacity(2 * n as usize + 1);
     f.push(c[0].sqrt());
     for (m, coeff) in c.iter().enumerate().skip(1) {
@@ -355,11 +360,11 @@ pub fn phi(n: u32, theta: f64) -> Vec<f64> {
         f.push(s * mt.cos());
         f.push(s * mt.sin());
     }
-    f
+    Ok(f)
 }
 
 fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
-    let c = coeffs(n);
+    let c = coeffs(n)?;
     let t = q(theta)?;
     let mut f = Vec::with_capacity(2 * n as usize + 1);
     f.push(q(c[0].sqrt())?);
@@ -435,10 +440,10 @@ mod tests {
             let peak = (1u64 << n) as f64;
             let sum = binom(2 * n, n) + 2 * (1..=n).map(|m| binom(2 * n, n - m)).sum::<u64>();
             assert_eq!(sum, 1u64 << (2 * n), "integer sum is 4^n");
-            assert!(coeffs(n).iter().all(|c| *c > 0.0));
+            assert!(coeffs(n).unwrap().iter().all(|c| *c > 0.0));
             for i in 0..2001 {
                 let d = -std::f64::consts::PI + 2.0 * std::f64::consts::PI * (i as f64) / 2000.0;
-                let got = dot(&phi(n, 0.0), &phi(n, d));
+                let got = dot(&phi(n, 0.0).unwrap(), &phi(n, d).unwrap());
                 let want = kernel_value(n, d);
                 worst = worst.max((got - want).abs() / peak);
             }
@@ -481,7 +486,7 @@ mod tests {
                     let out = state.readout(k, phases[t]).unwrap();
                     let (zd, nd) =
                         direct(n, eps, &phases[..=t], &weights[..=t], &values[..=t]).unwrap();
-                    let q = phi(n, phases[t]);
+                    let q = phi(n, phases[t]).unwrap();
                     let z = eps * state.w + dot(&q, &state.z);
                     let num = eps * state.wv + dot(&q, &state.s);
                     worst_state = worst_state.max((z - zd).abs() / zd.max(1e-300));
@@ -668,7 +673,7 @@ mod tests {
     fn degree_is_bounded_and_the_state_belongs_to_one_kernel() {
         assert_eq!(Kernel::new(MAX_DEGREE + 1, 1e-3, 0.0), Err(Refuse::Degree));
         let top = Kernel::new(MAX_DEGREE, 1e-3, 0.0).unwrap();
-        let c = coeffs(top.degree());
+        let c = coeffs(top.degree()).unwrap();
         let total: f64 = c.iter().sum();
         assert!((total / 2f64.powi(32) - 1.0).abs() < 1e-12, "sum {total}");
         let a = Kernel::new(2, 1e-3, 0.0).unwrap();
@@ -787,7 +792,7 @@ mod tests {
             let mut q = k.start_q();
             let count_at_start = q.slots();
             // Stated T3 bound from the RunningQ doc comment.
-            let c_max = coeffs(n).into_iter().fold(0.0_f64, f64::max);
+            let c_max = coeffs(n).unwrap().into_iter().fold(0.0_f64, f64::max);
             let sqrt_c = c_max.sqrt();
             // These are loose Q32.31-representable bounds; actual values are
             // much smaller because the phases mix and the sums partly cancel.
@@ -876,7 +881,7 @@ mod tests {
             for m in 1..=n {
                 want.push(2.0 * binom(2 * n, n - m) / scale);
             }
-            let got = coeffs(n);
+            let got = coeffs(n).unwrap();
             for (g, w) in got.iter().zip(want.iter()) {
                 assert!((g - w).abs() < 1e-9, "coeffs differ for n={n}");
             }

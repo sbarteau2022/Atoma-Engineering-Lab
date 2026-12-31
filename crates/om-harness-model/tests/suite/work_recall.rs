@@ -203,6 +203,15 @@ fn only_a_check_that_ended_by_itself_and_alone_is_a_result() {
         assert_eq!(report.matches("(not run: ").count(), 2, "{report}");
         assert_eq!(ran(&b), 12, "{order}");
     }
+    // One solution runs beside no other, whatever the order says.
+    for _ in 0..2 {
+        b.call(plan(
+            "parallel",
+            &[],
+            vec![vec![check(&says("echo c"), &[])]],
+        ));
+        assert_eq!(ran(&b), 13);
+    }
 }
 
 /// RC4, for the scope: what a check changed is held to the scope of the plan
@@ -288,7 +297,7 @@ fn a_look_with_checks_keeps_nothing_and_shows_everything() {
         "{report}"
     );
     assert_eq!(b.tree(), before);
-    let (_, whole) = b.call(look(vec![read("wc -l < ../plan/1/0.1.out")]));
+    let (_, whole) = b.call(look(vec![read("wc -l < ../plan/1/0.1.out | tr -d ' '")]));
     assert!(whole.ends_with("\n9000\n"), "{whole}");
     let cut = look(vec![check("seq 1 9000 | tail -3", &[])]);
     let refused = typecheck(cut.to_string().as_bytes())
@@ -375,4 +384,28 @@ fn the_outcome_is_the_one_without_the_store() {
     assert_eq!(with, without);
     assert_eq!((some + used, none), (all, 0));
     assert!(used >= 5, "{used}");
+}
+
+/// Which checks on the untouched workspace ran alone, and so are a result:
+/// every one of a plan whose solutions run in turn, and of solutions beside
+/// each other only a list all of them share.
+#[test]
+fn an_untouched_check_is_a_result_where_it_ran_alone() {
+    for (name, order, lists, alone) in [
+        ("turn-two", "one_at_a_time", ["a", "b"], true),
+        ("beside-one", "parallel", ["a", "a"], true),
+        ("beside-two", "parallel", ["a", "b"], false),
+    ] {
+        let mut b = Bench::new(&format!("recall-untouched-{name}"));
+        let of = |said: &str| check(&says(&format!("echo {said}")), &["z"]);
+        let solutions = ["1", "2"]
+            .iter()
+            .zip(lists)
+            .map(|(n, said)| vec![edit("n.txt", "two", n), of(said)])
+            .collect();
+        let (passed, report) = b.call(plan(order, &["n.txt"], solutions));
+        assert!(!passed, "{name}: {report}");
+        let (_, report) = b.call(look(vec![check(&says("echo a"), &[])]));
+        assert_eq!(report.contains("(not run: "), alone, "{name}: {report}");
+    }
 }

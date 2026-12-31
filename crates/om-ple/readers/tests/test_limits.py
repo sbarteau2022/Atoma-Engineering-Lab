@@ -1,4 +1,7 @@
-"""Adversarial cases for the PLE survey's unverified limit suggestions."""
+"""Adversarial cases for the PLE survey's unverified limit suggestions.
+
+Provenance: written in this repository (PLE readers, 2026-12-30).
+"""
 import sys
 import tempfile
 import unittest

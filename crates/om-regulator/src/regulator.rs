@@ -939,10 +939,9 @@ impl Regulator {
         let terms = &terms[..options.len()];
         self.bind_to_belief(subject, decision)?;
         let mode = self.policy.mode();
-        if mode == Mode::Acting
-            && decision.beta().is_some()
-            && uncalibrated(self.policy.weights(), decision.beta())
-        {
+        // No weight or beta can be anything but uncalibrated
+        // ([`Calibration`] has no other variant), so every beta is refused.
+        if mode == Mode::Acting && decision.beta().is_some() {
             return Err(refuse(
                 "regulator.decide",
                 "acting refuses an uncalibrated weight or beta",
@@ -1093,7 +1092,7 @@ impl Regulator {
             .state_of(seq, key)
             .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
         let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
-        let acceptance = crate::cordic::from_f64(mu);
+        let acceptance = om_fixed::cordic::from_f64(mu);
         let caps = self
             .throttle_record(seq, key, state)
             .map_err(BenefitRefusal::Refused)?
@@ -1265,18 +1264,6 @@ impl Regulator {
     }
 }
 
-/// Acting on a version-2 decision is closed while the weights or β are
-/// uncalibrated. `Calibration` has no measured variant, so this is closed
-/// today; a measured variant has to be named in this match.
-fn uncalibrated(
-    weights: Calibration<crate::ir::regulator::Weights>,
-    beta: Option<Calibration<om_ir::q32::Q32_31>>,
-) -> bool {
-    let weights_closed = matches!(weights, Calibration::Uncalibrated { .. });
-    let beta_closed = matches!(beta, Some(Calibration::Uncalibrated { .. }));
-    weights_closed || beta_closed
-}
-
 /// Rebuilds a regulator from a verified log by running every recorded event
 /// again under the log's policy and requiring each minted receipt to equal
 /// the logged one. The result is bit-identical to the regulator that wrote the
@@ -1293,17 +1280,9 @@ pub fn replay_with(
     learning: Learning,
     seed: &BTreeMap<ProposerKey, KeyLearning>,
 ) -> Result<Regulator, OmError> {
+    let log = log.whole()?;
     let mut regulator = Regulator::with_learning(*log.policy(), learning, seed)?;
     for (index, logged) in log.receipts().iter().enumerate() {
-        if let crate::ir::regulator::EventBody::Observe(b) = &logged.body().event {
-            if b.surprise == om_ir::surprise::Surprise::Absent {
-                return Err(refuse(
-                    "regulator.replay",
-                    "the receipt has no surprise field",
-                    format!("receipt={index}"),
-                ));
-            }
-        }
         let minted = regulator.apply(&logged.body().event).map_err(|cause| {
             refuse(
                 "regulator.replay",

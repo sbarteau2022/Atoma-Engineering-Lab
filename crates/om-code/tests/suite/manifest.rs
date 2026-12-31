@@ -261,3 +261,106 @@ fn the_package_at_the_root_does_not_take_another_crates_files() {
     // As before the root could be a package: a member has what is under it.
     assert_eq!(of("a/fuzz/x.rs"), Some("a"));
 }
+
+#[test]
+fn a_key_is_dotted_words_and_a_truth_value_is_a_whole_word() {
+    assert!(read_toml("x", "a.b = 1\n").is_ok());
+    for text in [".a = 1\n", "a. = 1\n", "a..b = 1\n", "= 1\n"] {
+        let (line, _) = refused(text);
+        assert_eq!(line, 1, "{text}");
+    }
+    // The word is not taken for a truth value with text after it: the
+    // refusal is of the whole value.
+    let (_, unknown) = refused("x = yes\n");
+    for text in ["x = truex\n", "x = true_\n", "x = false1\n"] {
+        let (line, what) = refused(text);
+        assert_eq!(line, 1, "{text}");
+        assert!(!what.contains("after a value"), "{text}: {what}");
+        assert_eq!(what.split(':').next(), unknown.split(':').next(), "{text}");
+    }
+}
+
+#[test]
+fn a_root_manifest_without_members_needs_a_package() {
+    let e = ws(&[("Cargo.toml", "[workspace]\n")], &[]).expect_err("no members");
+    assert!(e.contains("has no members array"), "{e}");
+    let alone = ws(
+        &[("Cargo.toml", "[package]\nname = \"a\"\n[workspace]\n")],
+        &["src/lib.rs"],
+    )
+    .expect("a package is a workspace");
+    assert_eq!(alone.packages.len(), 1);
+}
+
+#[test]
+fn a_value_of_the_wrong_kind_is_named_with_its_own_line() {
+    let e = ws(
+        &[("Cargo.toml", "[package]\nedition = \"2021\"\nname = 3\n")],
+        &["src/lib.rs"],
+    )
+    .expect_err("name is no string");
+    assert!(e.contains("Cargo.toml:3"), "{e}");
+    assert!(e.contains("[package] name is not a string"), "{e}");
+}
+
+/// The targets of one package over `paths`, as `(kind, name, root)`.
+fn targets(manifest: &str, paths: &[&str]) -> Vec<(TargetKind, String, String)> {
+    let w = ws(&[("Cargo.toml", manifest)], paths).expect("reads");
+    let mut out: Vec<_> = w.packages[0]
+        .targets
+        .iter()
+        .map(|t| (t.kind, t.name.clone(), t.root.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn an_array_named_package_is_no_package_and_a_switch_turns_targets_off() {
+    let paths = ["src/lib.rs", "src/main.rs", "src/bin/t.rs", "examples/e.rs"];
+    let t = |kind, name: &str, root: &str| (kind, name.to_string(), root.to_string());
+    let on = targets(
+        "[[package]]\nname = \"no\"\n[package]\nname = \"a\"\n",
+        &paths,
+    );
+    let mut want = vec![
+        t(TargetKind::Lib, "a", "src/lib.rs"),
+        t(TargetKind::Bin, "a", "src/main.rs"),
+        t(TargetKind::Bin, "t", "src/bin/t.rs"),
+        t(TargetKind::Example, "e", "examples/e.rs"),
+    ];
+    want.sort();
+    assert_eq!(on, want);
+    let off = targets(
+        "[package]\nname = \"a\"\nautobins = false\nautoexamples = true\n",
+        &paths,
+    );
+    want.retain(|w| w.0 != TargetKind::Bin);
+    assert_eq!(off, want);
+}
+
+#[test]
+fn a_named_target_takes_the_file_cargo_would_and_replaces_the_inferred_one() {
+    let paths = [
+        "src/main.rs",
+        "src/bin/a.rs",
+        "src/bin/t.rs",
+        "src/bin/u.rs",
+        "examples/a.rs",
+    ];
+    let t = |kind, name: &str, root: &str| (kind, name.to_string(), root.to_string());
+    // The binary of the package's name is src/main.rs; an example of that
+    // name is not; a path given under another name takes the file.
+    let got = targets(
+        "[package]\nname = \"a\"\n[[bin]]\nname = \"a\"\n[[bin]]\nname = \"v\"\npath = \"src/bin/u.rs\"\n[[example]]\nname = \"a\"\n",
+        &paths[..],
+    );
+    let mut want = vec![
+        t(TargetKind::Bin, "a", "src/main.rs"),
+        t(TargetKind::Bin, "t", "src/bin/t.rs"),
+        t(TargetKind::Bin, "v", "src/bin/u.rs"),
+        t(TargetKind::Example, "a", "examples/a.rs"),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+}

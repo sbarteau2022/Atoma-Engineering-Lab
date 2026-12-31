@@ -7,6 +7,7 @@
 //! No code from other repositories; every file below is written by the
 //! test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use super::dispatch::{
     code, decomposition, dispatch, repo, s, shell, shown, two_packets, write, RoutedPeer, ALPHA,
@@ -16,7 +17,7 @@ use super::handbacks::{finish, Work};
 use om_harness_model::govern::{parse_governed_block, parse_record, record_text, verify_governed};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const ID: &str = "PR-GOV-T";
 
@@ -46,17 +47,6 @@ fn prereg_root(dir: &Path, block: &str, frozen: bool) -> PathBuf {
     };
     std::fs::write(root.join("preregistrations.freeze"), line).unwrap();
     root
-}
-
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 /// A review file and its evidence files in `dir`.
@@ -94,13 +84,6 @@ fn review(
     let path = d.join("review.txt");
     std::fs::write(&path, text).unwrap();
     path
-}
-
-fn head_of(out: &Path) -> String {
-    std::fs::read_to_string(out.join("dispatch.head"))
-        .unwrap()
-        .trim()
-        .to_string()
 }
 
 /// G1 (no run without frozen predictions), G2 (claim before any child),
@@ -149,13 +132,12 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         let text = work.answers(&last).render();
         vec![shell("c1", script), finish("c2", &text)]
     };
-    // One child's command opens OUT to the other accounts of the machine (no
-    // jail governs a mode): the dispatcher closes it, says so in the summary,
-    // and the governed record holds that summary like any other.
-    let opens = format!(
-        "chmod 755 {} && {B_SCRIPT}",
-        s(&dir.path().join("governed"))
-    );
+    // One child's command opens OUT to the other accounts of the machine
+    // (Linux's jail governs no mode): the dispatcher closes it, says so in
+    // the summary, and the governed record holds that summary like any other.
+    // A Mac's jail refuses that change, and a governed child is given nothing
+    // that reaches OUT: there the folder never stood open.
+    let opens = format!("chmod 755 {}; {B_SCRIPT}", s(&dir.path().join("governed")));
     let peer = RoutedPeer::start(&[
         (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
         (BRAVO, replies("packet-b", &opens, &after_b)),
@@ -213,7 +195,7 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let o = call(&out, &gov(&plan));
     assert_eq!(code(&o), 0, "{}", shown(&o));
     let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
-    assert!(summary.contains("\nrun-folder: "), "{summary}");
+    assert_eq!(summary.contains("\nrun-folder: "), !MAC, "{summary}");
     let mode = std::fs::metadata(&out).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     let head = head_of(&out);
@@ -299,8 +281,34 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     );
     let o = om_loop(&["govern", "review", s(&out), s(&f)]);
     assert!(o.status.success(), "{}", shown(&o));
+    // The reply names the entry the review became.
+    let said = shown(&o);
+    assert!(
+        said.contains("review recorded: entry 3, reject by challenger"),
+        "{said}"
+    );
+    // The record states each prediction's outcome in its own word.
+    let record = std::fs::read_to_string(out.join("govern/govern.record")).unwrap();
+    for line in ["prediction P1 held ", "prediction P2 untested "] {
+        assert!(record.contains(line), "{record}");
+    }
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(err(&o).contains("rejects the work"), "{}", shown(&o));
+    // A name that the record could not hold is refused before it is written.
+    let f = review(
+        &revs,
+        "odd-name",
+        "two\twords",
+        "judge-model",
+        &head,
+        "accept",
+        "held",
+    );
+    let said = err(&om_loop(&["govern", "review", s(&out), s(&f)]));
+    assert!(
+        said.contains("the reviewer \"two\\twords\" is not"),
+        "{said}"
+    );
     assert_eq!(
         std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
         before
@@ -380,6 +388,14 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(o.status.success(), "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
+    // The entry after an integration's intent is its integrated entry, and
+    // names the same review.
+    refuses_altered(
+        &out,
+        "kind integrated\n",
+        "review ",
+        "followed by something other",
+    );
 
     // A command stopped after its entry and before the head file: `verify`
     // says it, and the next command sets the head right though it refuses.
@@ -400,6 +416,7 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(err(&o).contains("already integrated"), "{}", shown(&o));
     assert_eq!(std::fs::read_to_string(&head).unwrap(), right);
+    refuses_unfinished_over_a_foreign_tree(&out, &root);
     let o = om_loop(&["govern", "verify", s(&out)]);
     assert!(
         !String::from_utf8_lossy(&o.stdout).contains("behind"),
@@ -528,6 +545,19 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert_eq!(rolled["by"], "owner");
     assert_eq!(rolled["cause"], "regression");
     assert_eq!(rolled["finished"], true);
+    refuses_altered(
+        &out,
+        "kind rolled-back\n",
+        "rolling-back ",
+        "followed by something other than its rolled-back entry",
+    );
+    // A rollback names the integration right before it.
+    refuses_altered(
+        &out,
+        "kind rolling-back\n",
+        "integrated ",
+        "goes on after the integration with something other",
+    );
     assert!(!back.to_string().contains("broke the build"));
     for again in [
         &["govern", "rollback", s(&out), s(&file), "--into", s(&root)][..],
@@ -606,6 +636,63 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         before,
         std::fs::read_to_string(root.join("src/a.rs")).unwrap()
     );
+}
+
+/// An integration that was interrupted is finished only over a tree that is
+/// part base and part merge: not over a file of neither, and not where a file
+/// both have is gone.
+fn refuses_unfinished_over_a_foreign_tree(out: &Path, root: &Path) {
+    let gdir = out.join("govern");
+    let files = [gdir.join("govern.record"), gdir.join("govern.head")];
+    let was = files.clone().map(|f| std::fs::read(f).unwrap());
+    let bodies = parse_record(&was[0]).unwrap().0;
+    let (text, head) = record_text(&bodies[..bodies.len() - 1]);
+    std::fs::write(&files[0], text).unwrap();
+    std::fs::write(&files[1], format!("{head}\n")).unwrap();
+    let b = root.join("src/b.rs");
+    let merged = std::fs::read(&b).unwrap();
+    for foreign in [Some("neither\n"), None] {
+        match foreign {
+            Some(text) => std::fs::write(&b, text).unwrap(),
+            None => std::fs::remove_file(&b).unwrap(),
+        }
+        let o = om_loop(&["govern", "integrate", s(out), "--into", s(root)]);
+        assert_eq!(code(&o), 1, "{foreign:?}: {}", shown(&o));
+        assert!(
+            std::fs::read(&b).ok() != Some(merged.clone()),
+            "{foreign:?}"
+        );
+        std::fs::write(&b, &merged).unwrap();
+    }
+    for (file, bytes) in files.iter().zip(&was) {
+        std::fs::write(file, bytes).unwrap();
+    }
+}
+
+/// `verify_governed` refuses, with `why`, the record whose entry of `kind`
+/// names one more on its `key` line, chained again; the record is put back.
+fn refuses_altered(out: &Path, kind: &str, key: &str, why: &str) {
+    let gdir = out.join("govern");
+    let was = [
+        std::fs::read(gdir.join("govern.record")).unwrap(),
+        std::fs::read(gdir.join("govern.head")).unwrap(),
+    ];
+    let mut bodies = parse_record(&was[0]).unwrap().0;
+    let body = bodies.iter_mut().find(|b| b.starts_with(kind)).unwrap();
+    let line = body
+        .lines()
+        .find(|l| l.starts_with(key))
+        .unwrap()
+        .to_string();
+    let n: usize = line[key.len()..].parse().unwrap();
+    *body = body.replace(&line, &format!("{key}{}", n + 1));
+    let (text, head) = record_text(&bodies);
+    std::fs::write(gdir.join("govern.record"), text).unwrap();
+    std::fs::write(gdir.join("govern.head"), format!("{head}\n")).unwrap();
+    let e = verify_governed(out, None).unwrap_err();
+    assert!(e.contains(why), "{e}");
+    std::fs::write(gdir.join("govern.record"), &was[0]).unwrap();
+    std::fs::write(gdir.join("govern.head"), &was[1]).unwrap();
 }
 
 fn copy_tree(from: &Path, to: &Path) {

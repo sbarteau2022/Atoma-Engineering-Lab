@@ -35,10 +35,6 @@ fn task_file(dir: &TempDir, text: &str) -> PathBuf {
     path
 }
 
-fn run_txt(out: &Path) -> String {
-    std::fs::read_to_string(out.join("run.txt")).unwrap()
-}
-
 /// `{"summary": <text>}` as the arguments string of a finish call.
 fn finish_args(summary: &[u8]) -> String {
     serde_json::json!({ "summary": std::str::from_utf8(summary).unwrap() }).to_string()
@@ -369,6 +365,25 @@ fn the_verifier_option_refuses_a_bad_manifest_shows_the_findings_and_passes_a_cl
             pass: Some(sha(&report)),
         }
     );
+    // The campaign receipt counts the one refused finish.
+    let receipt =
+        om_harness_model::campaign::campaign_receipt(&om_harness_model::campaign::RunFacts {
+            plan: &plan,
+            log: &log,
+            outcome: om_harness::ir::harness_loop::LoopOutcome::Finished,
+            tool_calls: 2,
+            campaign: None,
+            model: "m",
+            endpoint_host: "127.0.0.1",
+            window: None,
+            task: b"t",
+            seed: None,
+            harness_digest: None,
+            ok_bodies: Vec::new(),
+            started: std::time::SystemTime::UNIX_EPOCH,
+            ended: std::time::SystemTime::UNIX_EPOCH,
+        });
+    assert_eq!(receipt.exit.finish_refusals, Some(1));
     // The model was shown the findings of the first finish.
     let second = String::from_utf8(peer.request_body(2)).unwrap();
     assert!(second.contains("box_overlap"), "{second}");
@@ -435,7 +450,10 @@ fn the_mcp_options_offer_a_listed_tool_and_the_call_goes_to_the_server() {
         "{text}"
     );
     assert!(
-        text.contains("shell-confinement: plan-arguments=unconfined os=landlock-jail-2 "),
+        text.contains(&format!(
+            "shell-confinement: plan-arguments=unconfined {}",
+            jail_words("")
+        )),
         "{text}"
     );
 

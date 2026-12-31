@@ -152,6 +152,7 @@ fn the_command_writes_the_atoms_and_refuses_an_old_directory() {
     let said = String::from_utf8(first.stdout).unwrap();
     assert!(said.ends_with(&format!("receipt {}\n", sha256(&receipt))));
     assert_eq!(fs::read_dir(&out).unwrap().count(), 4);
+    assert!(out.join("000-verified-result.atom").is_file());
     assert!(!ask().status.success());
 
     // Second review, finding HV2-12: the atoms are a run's own content, and
@@ -215,4 +216,52 @@ fn the_shell_tool_reports_a_failure_through_a_pipe() {
     assert_eq!(run("(echo no; exit 101) | tail -1"), Some(101));
     assert_eq!(run("(echo yes; exit 0) | tail -1"), Some(0));
     assert_eq!(run("exit 101 | tail -1; echo done"), Some(0));
+}
+
+/// What counts as work between two calls of a check, and what the receipt
+/// says was left out. The `cargo` is a script of the run's own that passes
+/// once `ok` stands.
+#[test]
+fn a_check_is_an_invariant_or_an_answer_only_with_work_between() {
+    use super::common::*;
+    let dir = TempDir::new("enrol-between");
+    let cargo = "printf '#!/bin/sh\\ntest -f ok || { echo \"test result: FAILED\"; exit 1; }\\n' > cargo; chmod +x cargo";
+    // `x` is piped: its status is the check's only under the shell's
+    // `pipefail`. The last script holds `y`'s words only as part of others.
+    let (x, y) = ("./cargo test -p x | cat", "cd . && ./cargo test -p y");
+    let last = "./cargo test -p yz";
+    let scripts = [
+        cargo,
+        x,
+        x,
+        "touch ok",
+        x,
+        "touch more",
+        x,
+        y,
+        x,
+        y,
+        "touch z",
+        last,
+    ];
+    let mut lines: Vec<String> = (scripts.iter().enumerate())
+        .map(|(i, script)| super::report::shell(&format!("c{i}"), script))
+        .collect();
+    lines.push("finish-call".to_string());
+    let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let peer = Peer::start(&fixtures);
+    let out = dir.path().join("run");
+    ok_stdout(&om_loop_unlimited(&peer, &out, &task_file(&dir), &[]));
+    let record = b"PASS cargo test -p x\nPASS cargo test -p y\n";
+    let e = enrol(&out, Some(record)).unwrap();
+    let receipt = String::from_utf8(e.receipt).unwrap();
+    // `x` passed with work between: an invariant. `y` passed twice with only
+    // a check between: not one. The first of `x`'s two failures is left out.
+    for line in [
+        "scripts_passed_once_or_with_nothing_between 1 failures_followed_by_a_failure 1 failures_without_an_answer 0",
+        "invariant 1",
+        "failure-with-reason 1",
+    ] {
+        assert!(receipt.contains(line), "{line:?} not in {receipt}");
+    }
 }

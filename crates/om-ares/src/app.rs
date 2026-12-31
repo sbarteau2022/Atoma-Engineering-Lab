@@ -14,8 +14,9 @@
 use std::path::Path;
 
 use hyper::body::Bytes;
+use om_ir::digest::unhex;
 
-use crate::view::{from_json, Digest};
+use crate::view::Digest;
 
 /// The page itself, among its files.
 pub const INDEX: &str = "index.html";
@@ -72,8 +73,7 @@ fn media(name: &str) -> Option<&'static str> {
 }
 
 fn digest(text: &str) -> Option<Digest> {
-    let hex = text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
-    hex.then(|| from_json(format!("\"{text}\"").as_bytes()).ok())?
+    unhex(text).map(Digest)
 }
 
 impl App {
@@ -255,6 +255,11 @@ mod tests {
         assert!(App::read(&d.0).unwrap_err().contains("too long"));
         d.put("main.js", b"export {};");
         App::read(&d.0).unwrap();
+        // The most bytes of one file: 524288.
+        let most = d.put("most.js", &vec![b' '; 524_288]);
+        d.put(MANIFEST, format!("{good}{most}").as_bytes());
+        App::read(&d.0).unwrap();
+        d.put(MANIFEST, good.as_bytes());
         // A link is its owner's to point somewhere else at the next start.
         let link = d.0.with_extension("link");
         let _ = std::fs::remove_file(&link);

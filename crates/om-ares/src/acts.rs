@@ -1115,4 +1115,44 @@ mod tests {
             assert_eq!(decode(&body, 0, &genesis), Err("an unknown end"));
         }
     }
+
+    /// A body is 107 bytes at least and 712 at most, which is worked out from
+    /// its fields: one length on each side is refused, and at each bound a
+    /// frame that is not all there is only one cut short.
+    #[test]
+    fn an_entry_has_a_length_between_two_bounds() {
+        let framed = |len: u32| [header(), len.to_le_bytes().to_vec()].concat();
+        for len in [107, 712] {
+            assert_eq!(verify(&framed(len)).unwrap().entries, 0, "{len}");
+        }
+        for len in [106, 713] {
+            let e = verify(&framed(len)).unwrap_err();
+            assert!(e.contains("of a length none has"), "{len}: {e}");
+        }
+    }
+
+    /// Either name alone that the log does not take refuses a run, and a log
+    /// that is whole is not written at all when it is opened.
+    #[test]
+    fn each_name_is_checked_and_a_whole_log_is_not_written() {
+        let p = log("names");
+        let mut acts = Acts::open(&p).unwrap();
+        let person = NewRun {
+            name: "a b".into(),
+            ..new(1)
+        };
+        let folder = NewRun {
+            folder: "a/b".into(),
+            ..new(1)
+        };
+        for bad in [person, folder] {
+            assert!(acts.add(bad).unwrap_err().contains("does not take"));
+        }
+        drop(acts);
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let file = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        file.set_modified(then).unwrap();
+        Acts::open(&p).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), then);
+    }
 }

@@ -124,7 +124,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-/// First bytes of a selection-ledger file.
+/// First bytes of what the digests of a selection ledger are taken over. No
+/// ledger is written to a file.
 pub const SELECTION_MAGIC: &[u8] = b"om-regulator-selection";
 /// The selection-ledger version this build writes. It stands for the rule in
 /// the module text; every number the rule reads is in [`Tuning`].
@@ -1008,10 +1009,6 @@ impl Controller {
                 Vocabulary::Kernel if c.receipt == LosslessReceipt::RowInvariant => {
                     Some("a row-invariant receipt names a width, not a kernel variant")
                 }
-                Vocabulary::Width if c.variant.0 == 0 => Some("a width of zero is no width"),
-                Vocabulary::Width if c.receipt != LosslessReceipt::RowInvariant => {
-                    Some("a width candidate's receipt is not row-invariant")
-                }
                 _ => None,
             };
             if let Some(what) = wrong {
@@ -1369,11 +1366,6 @@ impl SelectionTable {
             ))
         })
     }
-
-    /// In site order.
-    pub fn controllers(&self) -> impl Iterator<Item = &Controller> {
-        self.sites.values()
-    }
 }
 
 #[cfg(test)]
@@ -1423,6 +1415,14 @@ mod tests {
             c.record(if dear { 2_000 } else { 1_000 }).unwrap();
         }
         c
+    }
+
+    #[test]
+    fn a_refused_controller_is_not_added_to_the_table() {
+        let mut table = SelectionTable::default();
+        table.insert(ran(0)).unwrap();
+        assert!(table.insert(ran(1)).is_err());
+        assert_eq!(table.sites.len(), 1);
     }
 
     #[test]

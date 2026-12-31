@@ -229,3 +229,16 @@ fn the_longest_seat_text_fits_an_event_however_json_writes_it() {
         1
     );
 }
+
+#[test]
+fn a_seat_entry_is_of_the_act_that_has_its_agent_and_its_number() {
+    let act = om_coord::SeatAct {
+        principal: Digest32([1; 32]),
+        seq: 2,
+        agent: b"a".to_vec(),
+        kind: om_coord::SeatKind::Cancel,
+    };
+    assert!(is_its_act(&act, b"a", 2));
+    assert!(!is_its_act(&act, b"b", 2));
+    assert!(!is_its_act(&act, b"a", 3));
+}

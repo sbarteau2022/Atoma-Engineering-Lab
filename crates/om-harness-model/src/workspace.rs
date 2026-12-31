@@ -38,9 +38,8 @@
 //! resolved once at [`DirWorkspace::open`]; and a hard link inside the
 //! root to a file outside it, which is the same file by device and inode
 //! and is read (a hard link is not a symbolic link and cannot be told from
-//! the file's own name). `O_NOFOLLOW` is not used: it would need the `libc`
-//! crate as a direct dependency of this crate, and the identity check
-//! above refuses the same swaps.
+//! the file's own name). The open is `om_harness::open_to_read`, so a pipe
+//! put at the name after the first walk is not waited at.
 //!
 //! The declared commit is not checked against the directory: nothing here
 //! can prove which commit its files are at.
@@ -93,21 +92,18 @@ impl DirWorkspace {
         let mut at = self.root.clone();
         let parts: Vec<&str> = text.split('/').collect();
         let mut last = None;
-        for (i, part) in parts.iter().enumerate() {
+        for part in &parts {
             at.push(part);
             let meta = match fs::symlink_metadata(&at) {
                 Ok(m) => m,
-                Err(e) if e.kind() == ErrorKind::NotFound => return Err(WorkspaceFault::Missing),
-                Err(e) if e.kind() == ErrorKind::NotADirectory => {
+                // `NotADirectory`: a file stands where the path has a folder.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                     return Err(WorkspaceFault::Missing)
                 }
                 Err(e) => return Err(WorkspaceFault::Unreadable(e.to_string())),
             };
             if meta.file_type().is_symlink() {
                 return Err(WorkspaceFault::SymlinkComponent);
-            }
-            if i + 1 < parts.len() && !meta.is_dir() {
-                return Err(WorkspaceFault::Missing);
             }
             last = Some(meta);
         }
@@ -160,10 +156,14 @@ impl DirWorkspace {
             return Err(WorkspaceFault::TooLarge);
         }
         between();
-        let file = match fs::File::open(self.root.join(text)) {
+        let file = match om_harness::open_to_read(&self.root.join(text), u64::MAX) {
             Ok(f) => f,
             Err(e) if e.kind() == ErrorKind::NotFound => return Err(WorkspaceFault::Missing),
-            Err(e) => return Err(WorkspaceFault::Unreadable(e.to_string())),
+            Err(e) => {
+                // The walk says what stands there now, a link by its own name.
+                self.walk(text)?;
+                return Err(WorkspaceFault::Unreadable(e.to_string()));
+            }
         };
         let held = file
             .metadata()

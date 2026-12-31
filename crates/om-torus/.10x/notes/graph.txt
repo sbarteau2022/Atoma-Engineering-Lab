@@ -1,0 +1,853 @@
+Scoped call graph (typed IR DAG) for om-torus at e5ce33f2, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-torus::block::Refuse
+crates/om-torus/src/block.rs from block::<impl From<kernel::Refuse> for Refuse>
+crates/om-torus/src/block.rs from block::<impl From<kernel::Refuse> for Refuse>::from x7
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::new x8
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::start_q x3
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::check_phases x3
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::features_q x2
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::push x5
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::readout x5
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::push x5
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::sums x4
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::readout_q x5
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::readout
+crates/om-torus/src/block.rs from block::head_value
+crates/om-torus/src/block.rs from block::direct x3
+## om-torus::block::MAX_WIDTH
+crates/om-torus/src/block.rs from block::width_of
+## om-torus::block::MAX_PAIRS
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::new
+## om-torus::block::F64_GUARD_BITS
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::new
+## om-torus::block::Q_GUARD_BITS
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::q_line
+## om-torus::block::F64_MIN_WEIGHT
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::push
+## om-torus::block::SUM_BITS
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::push
+## om-torus::block::GAIN_BITS
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::start_q
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::push x5
+## om-torus::block::BlockKernel
+crates/om-torus/src/block.rs from block::<impl BlockKernel>
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::new x2
+crates/om-torus/src/block.rs from block::BlockRunning
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::push
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::readout
+crates/om-torus/src/block.rs from block::BlockRunningQ
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::push
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::sums
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::readout_q
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::readout
+crates/om-torus/src/block.rs from block::head_value
+crates/om-torus/src/block.rs from block::direct
+## om-torus::block::<impl BlockKernel>::new  (none)
+## om-torus::block::<impl BlockKernel>::degree  (none)
+## om-torus::block::<impl BlockKernel>::order  (none)
+## om-torus::block::<impl BlockKernel>::pairs  (none)
+## om-torus::block::<impl BlockKernel>::floor  (none)
+## om-torus::block::<impl BlockKernel>::leak  (none)
+## om-torus::block::<impl BlockKernel>::blocks  (none)
+## om-torus::block::<impl BlockKernel>::width  (none)
+## om-torus::block::<impl BlockKernel>::slots  (none)
+## om-torus::block::<impl BlockKernel>::state_bytes  (none)
+## om-torus::block::<impl BlockKernel>::start  (none)
+## om-torus::block::<impl BlockKernel>::start_q  (none)
+## om-torus::block::BlockRunning
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::start x2
+crates/om-torus/src/block.rs from block::<impl BlockRunning>
+crates/om-torus/src/block.rs from block::<impl BlockRunning>::push
+## om-torus::block::<impl BlockRunning>::slots  (none)
+## om-torus::block::<impl BlockRunning>::weight_sum  (none)
+## om-torus::block::<impl BlockRunning>::push  (none)
+## om-torus::block::<impl BlockRunning>::readout  (none)
+## om-torus::block::BlockRunningQ
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::start_q x2
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>
+crates/om-torus/src/block.rs from block::<impl BlockRunningQ>::push
+## om-torus::block::<impl BlockRunningQ>::slots  (none)
+## om-torus::block::<impl BlockRunningQ>::z  (none)
+## om-torus::block::<impl BlockRunningQ>::s  (none)
+## om-torus::block::<impl BlockRunningQ>::floor_sums  (none)
+## om-torus::block::<impl BlockRunningQ>::gain  (none)
+## om-torus::block::<impl BlockRunningQ>::leaked  (none)
+## om-torus::block::<impl BlockRunningQ>::weight_sum  (none)
+## om-torus::block::<impl BlockRunningQ>::value_sum  (none)
+## om-torus::block::<impl BlockRunningQ>::push  (none)
+## om-torus::block::<impl BlockRunningQ>::readout_q  (none)
+## om-torus::block::<impl BlockRunningQ>::readout  (none)
+## om-torus::block::block_value
+crates/om-torus/src/block.rs from block::head_value
+## om-torus::block::head_value
+crates/om-torus/src/block.rs from block::direct
+## om-torus::block::direct  (none)
+## om-torus::clock::LOCK
+crates/om-torus/src/clock.rs from clock::<impl State>::offset x2
+crates/om-torus/src/clock.rs from clock::<impl State>::advance x2
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::offset_raw
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance
+## om-torus::clock::Refuse
+crates/om-server/src/d2.rs from d2::clock_replay
+crates/om-torus/src/clock.rs from clock::<impl Clock>::new x5
+crates/om-torus/src/clock.rs from clock::<impl Clock>::contraction x3
+crates/om-torus/src/clock.rs from clock::<impl Clock>::hover_width
+crates/om-torus/src/clock.rs from clock::<impl Clock>::fixed_offset x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_at x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked_q
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_at_q x2
+crates/om-torus/src/clock.rs from clock::<impl Phase>::add x7
+crates/om-torus/src/clock.rs from clock::<impl State>::lock_turn x2
+crates/om-torus/src/clock.rs from clock::<impl State>::advance x7
+crates/om-torus/src/clock.rs from clock::<impl PhaseQ>::add x7
+crates/om-torus/src/clock.rs from clock::q_add x2
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::lock_turn x2
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::offset_raw x5
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::offset
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::offset_q
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance x7
+crates/om-torus/src/flux.rs from flux::Refuse::Clock
+## om-torus::clock::Advance
+crates/om-torus/src/clock.rs from clock::<impl Advance>
+crates/om-torus/src/clock.rs from clock::<impl Advance>::position x4
+crates/om-torus/src/clock.rs from clock::<impl Advance>::fast_step x4
+crates/om-torus/src/clock.rs from clock::<impl Advance>::slow_step x4
+crates/om-torus/src/clock.rs from clock::<impl Advance>::slipped x2
+crates/om-torus/src/clock.rs from clock::<impl Advance>::lock_slipped x2
+crates/om-torus/src/clock.rs from clock::<impl State>::advance x4
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance x4
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step x4
+## om-torus::clock::<impl Advance>::position  (none)
+## om-torus::clock::<impl Advance>::fast_step  (none)
+## om-torus::clock::<impl Advance>::slow_step  (none)
+## om-torus::clock::<impl Advance>::slipped  (none)
+## om-torus::clock::<impl Advance>::lock_slipped  (none)
+## om-torus::clock::Clock
+crates/om-server/src/d2.rs from d2
+crates/om-torus/src/clock.rs from clock::<impl Clock>
+crates/om-torus/src/clock.rs from clock::<impl Clock>::new x2
+crates/om-torus/src/clock.rs from clock::State
+crates/om-torus/src/clock.rs from clock::<impl State>::advance
+crates/om-torus/src/clock.rs from clock::StateQ
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::Flux
+## om-torus::clock::<impl Clock>::new
+crates/om-server/src/d2.rs from d2::clock_replay
+crates/om-server/src/d2.rs from d2::clock_lock_slip
+crates/om-server/src/d2.rs from d2::clock_offset
+crates/om-server/src/d2.rs from d2::clock_width
+crates/om-torus/src/flux.rs from flux::<impl Flux>::new
+## om-torus::clock::<impl Clock>::step  (none)
+## om-torus::clock::<impl Clock>::coupling  (none)
+## om-torus::clock::<impl Clock>::detuning  (none)
+## om-torus::clock::<impl Clock>::sigma  (none)
+## om-torus::clock::<impl Clock>::contraction  (none)
+## om-torus::clock::<impl Clock>::hover_width  (none)
+## om-torus::clock::<impl Clock>::fixed_offset  (none)
+## om-torus::clock::<impl Clock>::start  (none)
+## om-torus::clock::<impl Clock>::start_locked  (none)
+## om-torus::clock::<impl Clock>::start_at  (none)
+## om-torus::clock::<impl Clock>::start_q  (none)
+## om-torus::clock::<impl Clock>::start_locked_q  (none)
+## om-torus::clock::<impl Clock>::start_at_q  (none)
+## om-torus::clock::two_oscillator_weight  (none)
+## om-torus::clock::State
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_at x2
+crates/om-torus/src/clock.rs from clock::<impl State>
+## om-torus::clock::<impl State>::position  (none)
+## om-torus::clock::<impl State>::slips  (none)
+## om-torus::clock::<impl State>::lock_slips  (none)
+## om-torus::clock::<impl State>::lock_turn  (none)
+## om-torus::clock::<impl State>::offset  (none)
+## om-torus::clock::<impl State>::fast  (none)
+## om-torus::clock::<impl State>::slow  (none)
+## om-torus::clock::<impl State>::wind_fast  (none)
+## om-torus::clock::<impl State>::wind_slow  (none)
+## om-torus::clock::<impl State>::fast_unwrapped  (none)
+## om-torus::clock::<impl State>::slow_unwrapped  (none)
+## om-torus::clock::<impl State>::advance  (none)
+## om-torus::clock::StateQ
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_q x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked_q x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_at_q x2
+crates/om-torus/src/clock.rs from clock::<impl StateQ>
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::FluxState
+## om-torus::clock::<impl StateQ>::position  (none)
+## om-torus::clock::<impl StateQ>::slips  (none)
+## om-torus::clock::<impl StateQ>::lock_slips  (none)
+## om-torus::clock::<impl StateQ>::lock_turn  (none)
+## om-torus::clock::<impl StateQ>::offset  (none)
+## om-torus::clock::<impl StateQ>::offset_q  (none)
+## om-torus::clock::<impl StateQ>::wind_fast  (none)
+## om-torus::clock::<impl StateQ>::wind_slow  (none)
+## om-torus::clock::<impl StateQ>::advance  (none)
+## om-torus::feed::gain
+crates/om-torus/src/feed.rs from feed::apply
+crates/om-torus/src/feed.rs from feed::step
+## om-torus::feed::apply
+crates/om-torus/src/feed.rs from feed::step
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::from_regulator
+## om-torus::feed::Taken
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::<impl StreamLedger>::ratio_steps x2
+crates/om-drive/src/ledger.rs from ledger::feed_digest x3
+crates/om-torus/src/feed.rs from feed::FeedReceipt
+crates/om-torus/src/feed.rs from feed::step x2
+## om-torus::feed::FeedReceipt
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::StreamLedger
+crates/om-torus/src/feed.rs from feed::step x2
+## om-torus::feed::Feed
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::StreamLedger
+crates/om-torus/src/feed.rs from feed::<impl Feed>
+crates/om-torus/src/feed.rs from feed::<impl Feed>::new x2
+crates/om-torus/src/feed.rs from feed::step
+## om-torus::feed::<impl Feed>::new
+crates/om-drive/src/ledger.rs from ledger::feed_log
+## om-torus::feed::<impl Feed>::ledger  (none)
+## om-torus::feed::<impl Feed>::steps  (none)
+## om-torus::feed::step
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::feed_log
+## om-torus::ff_read::Refuse
+crates/om-torus/src/ff_read.rs from ff_read::finite x2
+crates/om-torus/src/ff_read.rs from ff_read::rows_fit x3
+crates/om-torus/src/ff_read.rs from ff_read::checked x2
+crates/om-torus/src/ff_read.rs from ff_read::read_gated x4
+crates/om-torus/src/ff_read.rs from ff_read::read_keyed x5
+crates/om-torus/src/ff_read.rs from ff_read::<impl RowCost>::row_bytes x5
+crates/om-torus/src/ff_read.rs from ff_read::<impl Touched>::bytes x2
+crates/om-torus/src/ff_read.rs from ff_read::block_bytes x5
+crates/om-torus/src/ff_read.rs from ff_read::break_even_width x7
+## om-torus::ff_read::Gated
+crates/om-torus/src/ff_read.rs from ff_read::read_gated
+## om-torus::ff_read::Keyed
+crates/om-torus/src/ff_read.rs from ff_read::read_keyed
+## om-torus::ff_read::Select
+crates/om-torus/src/ff_read.rs from ff_read::read_gated x9
+## om-torus::ff_read::Touched
+crates/om-torus/src/ff_read.rs from ff_read::Meter
+crates/om-torus/src/ff_read.rs from ff_read::checked x2
+crates/om-torus/src/ff_read.rs from ff_read::read_gated
+crates/om-torus/src/ff_read.rs from ff_read::read_keyed
+crates/om-torus/src/ff_read.rs from ff_read::<impl Touched>
+## om-torus::ff_read::RowCost
+crates/om-torus/src/ff_read.rs from ff_read::<impl RowCost>
+crates/om-torus/src/ff_read.rs from ff_read::<impl Touched>::bytes x2
+crates/om-torus/src/ff_read.rs from ff_read::block_bytes
+crates/om-torus/src/ff_read.rs from ff_read::break_even_width x2
+## om-torus::ff_read::read_gated  (none)
+## om-torus::ff_read::read_keyed  (none)
+## om-torus::ff_read::<impl RowCost>::row_bytes  (none)
+## om-torus::ff_read::<impl Touched>::bytes  (none)
+## om-torus::ff_read::block_bytes  (none)
+## om-torus::ff_read::break_even_width  (none)
+## om-torus::flux::MIN_WINDOW
+crates/om-torus/src/flux.rs from flux::<impl Window>::new
+## om-torus::flux::MAX_WINDOW
+crates/om-torus/src/flux.rs from flux::<impl Window>::new
+## om-torus::flux::MAX_SAMPLE
+crates/om-torus/src/flux.rs from flux::<impl Window>::push
+## om-torus::flux::Refuse
+crates/om-torus/src/flux.rs from flux::<impl Flux>::new x9
+crates/om-torus/src/flux.rs from flux::<impl Flux>::retired x5
+crates/om-torus/src/flux.rs from flux::admit x2
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step x8
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::offset x2
+crates/om-torus/src/flux.rs from flux::<impl Window>::new x2
+crates/om-torus/src/flux.rs from flux::<impl Window>::push x2
+## om-torus::flux::Flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>
+crates/om-torus/src/flux.rs from flux::<impl Flux>::new x2
+crates/om-torus/src/flux.rs from flux::FluxState
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step
+## om-torus::flux::<impl Flux>::new  (none)
+## om-torus::flux::<impl Flux>::bound  (none)
+## om-torus::flux::<impl Flux>::retired
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step
+## om-torus::flux::<impl Flux>::push  (none)
+## om-torus::flux::<impl Flux>::start  (none)
+## om-torus::flux::Pushed
+crates/om-torus/src/flux.rs from flux::FluxReceipt
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step x2
+## om-torus::flux::FluxReceipt
+crates/om-torus/src/flux.rs from flux::<impl FluxState>::step x3
+## om-torus::flux::FluxState
+crates/om-torus/src/flux.rs from flux::<impl Flux>::start x2
+crates/om-torus/src/flux.rs from flux::<impl FluxState>
+## om-torus::flux::<impl FluxState>::step  (none)
+## om-torus::flux::<impl FluxState>::steps  (none)
+## om-torus::flux::<impl FluxState>::ratio_steps  (none)
+## om-torus::flux::<impl FluxState>::offset  (none)
+## om-torus::flux::Ac1
+crates/om-torus/src/flux.rs from flux::WindowStats
+crates/om-torus/src/flux.rs from flux::<impl Window>::stats x2
+## om-torus::flux::WindowStats
+crates/om-torus/src/flux.rs from flux::<impl Window>::stats x2
+## om-torus::flux::Window
+crates/om-torus/src/flux.rs from flux::<impl Window>
+crates/om-torus/src/flux.rs from flux::<impl Window>::new x2
+## om-torus::flux::<impl Window>::new  (none)
+## om-torus::flux::<impl Window>::push  (none)
+## om-torus::flux::<impl Window>::len  (none)
+## om-torus::flux::<impl Window>::is_empty  (none)
+## om-torus::flux::<impl Window>::stats  (none)
+## om-torus::hold::Refuse
+crates/om-torus/src/hold.rs from hold::<impl fmt::Display for Refuse>
+crates/om-torus/src/hold.rs from hold::<impl fmt::Display for Refuse>::fmt x8
+crates/om-torus/src/hold.rs from hold::<impl Hold>::new x3
+crates/om-torus/src/hold.rs from hold::<impl Hold>::insert x3
+crates/om-torus/src/hold.rs from hold::<impl Hold>::query
+crates/om-torus/src/hold.rs from hold::<impl Hold>::recall x3
+crates/om-torus/src/hold.rs from hold::<impl Hold>::remeasure x2
+crates/om-torus/src/hold.rs from hold::<impl Hold>::locate x3
+crates/om-torus/src/hold.rs from hold::pumped x3
+crates/om-torus/src/hold.rs from hold::fits x2
+## om-torus::hold::Hold
+crates/om-server/src/d2.rs from d2
+crates/om-torus/src/hold.rs from hold::<impl Hold>
+crates/om-torus/src/hold.rs from hold::<impl Hold>::new x2
+## om-torus::hold::<impl Hold>::new
+crates/om-server/src/d2.rs from d2::hold_q_tail
+crates/om-server/src/d2.rs from d2::hold_recall
+crates/om-server/src/d2.rs from d2::hold_mismatch
+crates/om-server/src/d2.rs from d2::hold_remeasure
+crates/om-server/src/d2.rs from d2::hold_amplitude
+## om-torus::hold::<impl Hold>::leak  (none)
+## om-torus::hold::<impl Hold>::floor  (none)
+## om-torus::hold::<impl Hold>::insert  (none)
+## om-torus::hold::<impl Hold>::len  (none)
+## om-torus::hold::<impl Hold>::is_empty  (none)
+## om-torus::hold::<impl Hold>::sweep  (none)
+## om-torus::hold::<impl Hold>::query  (none)
+## om-torus::hold::<impl Hold>::recall  (none)
+## om-torus::hold::<impl Hold>::remeasure  (none)
+## om-torus::hold::<impl Hold>::leak_eager  (none)
+## om-torus::hold::<impl Hold>::leak_lazy  (none)
+## om-torus::hold::MAX_SURPRISE
+crates/om-torus/src/hold.rs from hold::pumped
+## om-torus::kernel::Refuse
+crates/om-server/src/d2.rs from d2::kernel_replay
+crates/om-torus/src/block.rs from block::<impl From<kernel::Refuse> for Refuse>
+crates/om-torus/src/block.rs from block::<impl From<kernel::Refuse> for Refuse>::from x8
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>::new x4
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::push x3
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::readout x4
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::push x3
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::readout_q x5
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::readout
+crates/om-torus/src/kernel.rs from kernel::q x2
+crates/om-torus/src/kernel.rs from kernel::add x2
+crates/om-torus/src/kernel.rs from kernel::mul x2
+crates/om-torus/src/kernel.rs from kernel::phi_q
+crates/om-torus/src/kernel.rs from kernel::direct x3
+crates/om-torus/src/recall.rs from recall
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::push
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::read x3
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer
+## om-torus::kernel::MAX_DEGREE
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::new
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>::new
+crates/om-torus/src/recall_store.rs from recall_store::<impl Params>::check
+## om-torus::kernel::Kernel
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::verify_text
+crates/om-server/src/d2.rs from d2::handle_krun
+crates/om-server/src/d2.rs from d2::replay_lines
+crates/om-server/src/d2.rs from d2::replay_one_line
+crates/om-server/src/d2.rs from d2::replay_krun_line
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>::new x2
+crates/om-torus/src/kernel.rs from kernel::Running
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::push
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::readout
+crates/om-torus/src/kernel.rs from kernel::RunningQ
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::push
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::readout_q
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::readout
+crates/om-torus/src/recall.rs from recall
+crates/om-torus/src/recall.rs from recall::Sequence
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::new
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::kernel
+## om-torus::kernel::<impl Kernel>::new
+crates/om-server/src/d2.rs from d2::handle_krun
+crates/om-server/src/d2.rs from d2::replay_krun_line
+crates/om-server/src/d2.rs from d2::kernel_replay
+## om-torus::kernel::<impl Kernel>::degree  (none)
+## om-torus::kernel::<impl Kernel>::floor  (none)
+## om-torus::kernel::<impl Kernel>::leak  (none)
+## om-torus::kernel::<impl Kernel>::start  (none)
+## om-torus::kernel::<impl Kernel>::start_q  (none)
+## om-torus::kernel::Running
+crates/om-server/src/d2.rs from d2::verify_text
+crates/om-server/src/d2.rs from d2::handle_krun
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>::start x2
+crates/om-torus/src/kernel.rs from kernel::<impl Running>
+## om-torus::kernel::<impl Running>::slots  (none)
+## om-torus::kernel::<impl Running>::push  (none)
+## om-torus::kernel::<impl Running>::readout  (none)
+## om-torus::kernel::RunningQ
+crates/om-server/src/d2.rs from d2::verify_text
+crates/om-server/src/d2.rs from d2::handle_krun
+crates/om-server/src/d2.rs from d2::replay_lines
+crates/om-server/src/d2.rs from d2::replay_one_line
+crates/om-server/src/d2.rs from d2::replay_krun_line
+crates/om-torus/src/kernel.rs from kernel::<impl Kernel>::start_q x2
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>
+crates/om-torus/src/recall.rs from recall
+crates/om-torus/src/recall.rs from recall::Sequence
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::state
+crates/om-torus/src/recall.rs from recall::state_digest
+## om-torus::kernel::<impl RunningQ>::slots  (none)
+## om-torus::kernel::<impl RunningQ>::z  (none)
+## om-torus::kernel::<impl RunningQ>::s  (none)
+## om-torus::kernel::<impl RunningQ>::weight_sum  (none)
+## om-torus::kernel::<impl RunningQ>::value_sum  (none)
+## om-torus::kernel::<impl RunningQ>::push  (none)
+## om-torus::kernel::<impl RunningQ>::readout_q  (none)
+## om-torus::kernel::<impl RunningQ>::readout  (none)
+## om-torus::kernel::coeffs
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::features_q
+crates/om-torus/src/kernel.rs from kernel::phi
+crates/om-torus/src/kernel.rs from kernel::phi_q
+## om-torus::kernel::kernel_value
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::<impl Default for Ops>::default
+crates/om-torus/src/block.rs from block::block_value
+crates/om-torus/src/kernel.rs from kernel::direct
+## om-torus::kernel::phi
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::handle_k1 x2
+crates/om-torus/src/block.rs from block
+crates/om-torus/src/block.rs from block::<impl BlockKernel>::features
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::push
+crates/om-torus/src/kernel.rs from kernel::<impl Running>::readout
+## om-torus::kernel::direct  (none)
+## om-torus::ledger::Refuse
+crates/om-server/src/d2.rs from d2::ledger_replay
+crates/om-torus/src/feed.rs from feed
+crates/om-torus/src/feed.rs from feed::apply x2
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>::new x6
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>::step x8
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>::decay_limit x2
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::new x4
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::step x7
+crates/om-torus/src/ledger.rs from ledger::fixed x2
+crates/om-torus/src/ledger.rs from ledger::product x2
+## om-torus::ledger::RESOLUTION
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>::step
+## om-torus::ledger::Ledger
+crates/om-server/src/d2.rs from d2
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>
+crates/om-torus/src/ledger.rs from ledger::<impl Ledger>::new x2
+## om-torus::ledger::<impl Ledger>::new
+crates/om-server/src/d2.rs from d2::ledger_cross
+crates/om-server/src/d2.rs from d2::ledger_final
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::new
+## om-torus::ledger::<impl Ledger>::step  (none)
+## om-torus::ledger::<impl Ledger>::carried_log  (none)
+## om-torus::ledger::<impl Ledger>::decay_limit  (none)
+## om-torus::ledger::<impl Ledger>::log_amplitude  (none)
+## om-torus::ledger::<impl Ledger>::amplitude  (none)
+## om-torus::ledger::<impl Ledger>::lift_ratio  (none)
+## om-torus::ledger::<impl Ledger>::flat  (none)
+## om-torus::ledger::<impl Ledger>::crossings  (none)
+## om-torus::ledger::<impl Ledger>::unshifted_log  (none)
+## om-torus::ledger::<impl Ledger>::last_shifts  (none)
+## om-torus::ledger::LedgerQ
+crates/om-drive/src/ledger.rs from ledger
+crates/om-drive/src/ledger.rs from ledger::<impl LedgerParams>::ledger
+crates/om-server/src/d2.rs from d2
+crates/om-torus/src/feed.rs from feed
+crates/om-torus/src/feed.rs from feed::apply
+crates/om-torus/src/feed.rs from feed::Feed
+crates/om-torus/src/feed.rs from feed::<impl Feed>::new
+crates/om-torus/src/feed.rs from feed::<impl Feed>::ledger
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::new x2
+## om-torus::ledger::MAX_SHIFTS
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::step
+## om-torus::ledger::<impl LedgerQ>::new
+crates/om-drive/src/ledger.rs from ledger::<impl LedgerParams>::ledger
+crates/om-server/src/d2.rs from d2::ledger_replay
+## om-torus::ledger::<impl LedgerQ>::step  (none)
+## om-torus::ledger::<impl LedgerQ>::raw  (none)
+## om-torus::ledger::<impl LedgerQ>::amplitude  (none)
+## om-torus::ledger::<impl LedgerQ>::crossings  (none)
+## om-torus::ledger::<impl LedgerQ>::from_regulator  (none)
+## om-torus::memory::Fingerprint
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::hold_q_tail
+crates/om-server/src/d2.rs from d2::hold_recall
+crates/om-server/src/d2.rs from d2::hold_mismatch
+crates/om-server/src/d2.rs from d2::hold_remeasure
+crates/om-server/src/d2.rs from d2::hold_amplitude x2
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::<impl Hold>::query
+crates/om-torus/src/hold.rs from hold::<impl Hold>::recall
+crates/om-torus/src/hold.rs from hold::<impl Hold>::locate
+crates/om-torus/src/memory.rs from memory::Record
+crates/om-torus/src/memory.rs from memory::<impl Record>::new
+crates/om-torus/src/memory.rs from memory::<impl Record>::fingerprint
+## om-torus::memory::PredictorVersion
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::hold_q_tail
+crates/om-server/src/d2.rs from d2::hold_recall
+crates/om-server/src/d2.rs from d2::hold_mismatch x2
+crates/om-server/src/d2.rs from d2::hold_remeasure x3
+crates/om-server/src/d2.rs from d2::hold_amplitude x2
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::Refuse::Predictor x2
+crates/om-torus/src/hold.rs from hold::<impl Hold>::query
+crates/om-torus/src/hold.rs from hold::<impl Hold>::recall
+crates/om-torus/src/hold.rs from hold::<impl Hold>::locate
+crates/om-torus/src/memory.rs from memory::<impl fmt::Display for PredictorVersion>
+crates/om-torus/src/memory.rs from memory::Record
+crates/om-torus/src/memory.rs from memory::<impl Record>::new
+crates/om-torus/src/memory.rs from memory::<impl Record>::predictor
+## om-torus::memory::Record
+crates/om-server/src/d2.rs from d2
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::Hold
+crates/om-torus/src/hold.rs from hold::<impl Hold>::insert
+crates/om-torus/src/hold.rs from hold::<impl Hold>::sweep
+crates/om-torus/src/hold.rs from hold::<impl Hold>::remeasure
+crates/om-torus/src/memory.rs from memory::<impl Record>
+crates/om-torus/src/memory.rs from memory::<impl Record>::new x2
+crates/om-torus/src/memory.rs from memory::<impl Record>::with_amplitude
+## om-torus::memory::<impl Record>::new
+crates/om-server/src/d2.rs from d2::hold_q_tail
+crates/om-server/src/d2.rs from d2::hold_recall
+crates/om-server/src/d2.rs from d2::hold_mismatch
+crates/om-server/src/d2.rs from d2::hold_remeasure x2
+crates/om-server/src/d2.rs from d2::hold_amplitude
+crates/om-torus/src/memory.rs from memory::<impl Record>::with_amplitude
+## om-torus::memory::<impl Record>::fingerprint  (none)
+## om-torus::memory::<impl Record>::amplitude  (none)
+## om-torus::memory::<impl Record>::predictor  (none)
+## om-torus::memory::<impl Record>::touched  (none)
+## om-torus::memory::<impl Record>::with_amplitude  (none)
+## om-torus::mind_read::Refuse
+crates/om-torus/src/mind_read.rs from mind_read::read_f64 x11
+## om-torus::mind_read::read_f64  (none)
+## om-torus::mind_read::bytes_read_per_token_full_search  (none)
+## om-torus::mind_read::bytes_read_per_token_indexed  (none)
+## om-torus::mind_read::bytes_read_per_token_ff  (none)
+## om-torus::mind_read_scaled::Refuse
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::quantize x3
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::scaled_by x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::decompose x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint x8
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::keys_scaled_by
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::values_scaled_by
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::scores_in_order x3
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::check x3
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::read x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Read>::to_scaled x4
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::shl x2
+## om-torus::mind_read_scaled::MIN_BITS
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::quantize
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint
+## om-torus::mind_read_scaled::MAX_BITS
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::quantize
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint
+## om-torus::mind_read_scaled::MAX_D
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint
+## om-torus::mind_read_scaled::MAX_TOP_K
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::read
+## om-torus::mind_read_scaled::MAX_EXP
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::scaled_by
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Read>::to_scaled
+## om-torus::mind_read_scaled::Scaled
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::quantize x3
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Scaled>::scaled_by x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::Table x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::key
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::value
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::scores_in_order
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::check
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::read
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Read>::to_scaled x3
+## om-torus::mind_read_scaled::<impl Scaled>::quantize
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint
+## om-torus::mind_read_scaled::<impl Scaled>::exp  (none)
+## om-torus::mind_read_scaled::<impl Scaled>::bits  (none)
+## om-torus::mind_read_scaled::<impl Scaled>::mantissas  (none)
+## om-torus::mind_read_scaled::<impl Scaled>::scaled_by  (none)
+## om-torus::mind_read_scaled::Table
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::mint x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::keys_scaled_by x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::values_scaled_by x2
+## om-torus::mind_read_scaled::<impl Table>::mint  (none)
+## om-torus::mind_read_scaled::<impl Table>::d  (none)
+## om-torus::mind_read_scaled::<impl Table>::atoms  (none)
+## om-torus::mind_read_scaled::<impl Table>::bits  (none)
+## om-torus::mind_read_scaled::<impl Table>::key  (none)
+## om-torus::mind_read_scaled::<impl Table>::value  (none)
+## om-torus::mind_read_scaled::<impl Table>::keys_scaled_by  (none)
+## om-torus::mind_read_scaled::<impl Table>::values_scaled_by  (none)
+## om-torus::mind_read_scaled::<impl Table>::scores_in_order  (none)
+## om-torus::mind_read_scaled::<impl Table>::read  (none)
+## om-torus::mind_read_scaled::Read
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::read x2
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Read>
+## om-torus::mind_read_scaled::<impl Read>::to_scaled  (none)
+## om-torus::mind_read_scaled::<impl Read>::to_f64  (none)
+## om-torus::mind_read_scaled::bytes_read_per_token  (none)
+## om-torus::mind_read_scaled::bytes_read_per_token_indexed  (none)
+## om-torus::recall::Read
+crates/om-torus/src/recall.rs from recall::<impl Hold>::of x4
+crates/om-torus/src/recall.rs from recall::Answer
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::read x3
+crates/om-torus/src/recall.rs from recall::tags x7
+## om-torus::recall::Hold
+crates/om-torus/src/recall.rs from recall::<impl Hold>
+crates/om-torus/src/recall.rs from recall::<impl Hold>::of x3
+crates/om-torus/src/recall.rs from recall::Answer
+crates/om-torus/src/recall.rs from recall::tags x4
+## om-torus::recall::<impl Hold>::of
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer
+## om-torus::recall::Answer
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer x2
+## om-torus::recall::Receipt
+crates/om-torus/src/recall.rs from recall::Answer
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer
+crates/om-torus/src/recall.rs from recall::chain
+## om-torus::recall::Sequence
+crates/om-torus/src/recall.rs from recall::<impl Sequence>
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::new x2
+## om-torus::recall::<impl Sequence>::new  (none)
+## om-torus::recall::<impl Sequence>::kernel  (none)
+## om-torus::recall::<impl Sequence>::state  (none)
+## om-torus::recall::<impl Sequence>::push  (none)
+## om-torus::recall::<impl Sequence>::read  (none)
+## om-torus::recall::<impl Sequence>::answer  (none)
+## om-torus::recall::state_digest
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer
+## om-torus::recall::chain
+crates/om-torus/src/recall.rs from recall::<impl Sequence>::answer
+## om-torus::recall_store::MIN_MATCH
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::candidates
+## om-torus::recall_store::MAX_DRAFT
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::consensus
+## om-torus::recall_store::MAX_COMPARE
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::match_len
+## om-torus::recall_store::SCOPE_VOTERS
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_scoped
+## om-torus::recall_store::SCOPE_SEED_XOR
+crates/om-torus/src/recall_store.rs from recall_store::scope_address
+## om-torus::recall_store::MAGIC
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode
+crates/om-torus/src/recall_store.rs from recall_store::encode
+## om-torus::recall_store::VERSION
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode
+crates/om-torus/src/recall_store.rs from recall_store::encode
+## om-torus::recall_store::VERSION_PIECES
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode x2
+crates/om-torus/src/recall_store.rs from recall_store::encode
+## om-torus::recall_store::VERSION_NAMED
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode x3
+crates/om-torus/src/recall_store.rs from recall_store::encode
+## om-torus::recall_store::Refuse
+crates/om-torus/src/recall_store.rs from recall_store::<impl std::fmt::Display for Refuse>
+crates/om-torus/src/recall_store.rs from recall_store::<impl std::fmt::Display for Refuse>::fmt x5
+crates/om-torus/src/recall_store.rs from recall_store::<impl Params>::check x5
+crates/om-torus/src/recall_store.rs from recall_store::<impl Pieces>::from_fn x4
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_with_pieces
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_named
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner x4
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode x6
+crates/om-torus/src/recall_store.rs from recall_store::<impl Reader<'a>>::take x3
+crates/om-torus/src/recall_store.rs from recall_store::<impl Reader<'a>>::u32
+crates/om-torus/src/recall_store.rs from recall_store::<impl Reader<'a>>::u64
+## om-torus::recall_store::Params
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/atom_store.rs from atom_store::build
+crates/om-torus/src/recall_store.rs from recall_store::CARD_PARAMS x2
+crates/om-torus/src/recall_store.rs from recall_store::<impl Params>
+crates/om-torus/src/recall_store.rs from recall_store::scope_address
+crates/om-torus/src/recall_store.rs from recall_store::Store
+crates/om-torus/src/recall_store.rs from recall_store::address
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_with_pieces
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_named
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::params
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode
+crates/om-torus/src/recall_store.rs from recall_store::encode
+crates/om-torus/src/recall_store.rs from recall_store::digest_of
+## om-torus::recall_store::CARD_PARAMS
+crates/om-server/src/main.rs from recall_store_build x4
+## om-torus::recall_store::<impl Params>::check  (none)
+## om-torus::recall_store::Rule
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::RecallLane
+crates/om-drive/src/lane.rs from lane::<impl DraftLane>::check
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources x2
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/atom_store.rs from atom_store::sources
+crates/om-server/src/draft_walk.rs from draft_walk
+crates/om-server/src/draft_walk.rs from draft_walk::store_offers
+crates/om-server/src/main.rs from Command::RelayReport
+crates/om-server/src/main.rs from RECALL_DEFAULT_RULE x2
+crates/om-server/src/main.rs from <impl DraftFlags>::lane
+crates/om-server/src/main.rs from parse_args
+crates/om-server/src/main.rs from relay_report x2
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::Inputs
+crates/om-server/src/relay_report.rs from relay_report::recall_walk x2
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>::ALL x6
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>::name x6
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>::parse
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>::tag x6
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read x9
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_scoped
+crates/om-torus/src/recall_store.rs from recall_store::<impl Chain>::record
+## om-torus::recall_store::<impl Rule>::ALL
+crates/om-torus/src/recall_store.rs from recall_store::<impl Rule>::parse
+## om-torus::recall_store::<impl Rule>::name  (none)
+## om-torus::recall_store::<impl Rule>::parse
+crates/om-server/src/main.rs from <impl DraftFlags>::lane
+crates/om-server/src/main.rs from parse_relay_report
+## om-torus::recall_store::<impl Rule>::tag  (none)
+## om-torus::recall_store::Behind
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_freq x2
+## om-torus::recall_store::Verdict
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::<impl LaneState>::propose_recall
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-server/src/draft_walk.rs from draft_walk
+crates/om-server/src/draft_walk.rs from draft_walk::store_offers x2
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::recall_walk
+crates/om-torus/src/recall_store.rs from recall_store::<impl Verdict>
+crates/om-torus/src/recall_store.rs from recall_store::<impl Verdict>::tag x4
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read x3
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_freq x6
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_scoped x4
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::consensus x3
+crates/om-torus/src/recall_store.rs from recall_store::<impl Chain>::record x2
+## om-torus::recall_store::<impl Verdict>::tag  (none)
+## om-torus::recall_store::Pieces
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/main.rs from recall_store_build
+crates/om-torus/src/recall_store.rs from recall_store::<impl Pieces>
+crates/om-torus/src/recall_store.rs from recall_store::<impl Pieces>::from_fn x2
+crates/om-torus/src/recall_store.rs from recall_store::Store
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_with_pieces
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_named
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::pieces
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode
+crates/om-torus/src/recall_store.rs from recall_store::encode
+crates/om-torus/src/recall_store.rs from recall_store::digest_of
+## om-torus::recall_store::<impl Pieces>::from_fn
+crates/om-server/src/atom_store.rs from atom_store::build
+crates/om-server/src/main.rs from recall_store_build
+## om-torus::recall_store::<impl Pieces>::get  (none)
+## om-torus::recall_store::<impl Pieces>::len  (none)
+## om-torus::recall_store::<impl Pieces>::is_empty  (none)
+## om-torus::recall_store::scope_address
+crates/om-torus/src/recall_store.rs from recall_store::<impl ScopeCursor>::advance
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner
+## om-torus::recall_store::ScopeCursor
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-torus/src/recall_store.rs from recall_store::<impl ScopeCursor>
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::scope_cursor x2
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read_scoped
+## om-torus::recall_store::<impl ScopeCursor>::advance  (none)
+## om-torus::recall_store::<impl ScopeCursor>::fed  (none)
+## om-torus::recall_store::Store
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::RecallLane
+crates/om-drive/src/recall_source.rs from recall_source
+crates/om-drive/src/recall_source.rs from recall_source::recall_sources
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/atom_store.rs from atom_store::build
+crates/om-server/src/atom_store.rs from atom_store::sources
+crates/om-server/src/draft_walk.rs from draft_walk
+crates/om-server/src/draft_walk.rs from draft_walk::store_offers
+crates/om-server/src/draft_walk.rs from draft_walk::report
+crates/om-server/src/main.rs from scope_table_matches
+crates/om-server/src/main.rs from recall_store_build
+crates/om-server/src/main.rs from write_store
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::Inputs
+crates/om-server/src/relay_report.rs from relay_report::recall_walk
+crates/om-torus/src/recall_store.rs from recall_store::<impl ScopeCursor>::advance
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_with_pieces
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_named
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner x2
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::decode
+crates/om-torus/src/recall_store.rs from recall_store::<impl Chain>::record
+## om-torus::recall_store::unit
+crates/om-torus/src/recall_store.rs from recall_store::scope_address
+crates/om-torus/src/recall_store.rs from recall_store::address
+## om-torus::recall_store::address
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::build_inner
+crates/om-torus/src/recall_store.rs from recall_store::<impl Store>::read
+## om-torus::recall_store::<impl Store>::build
+crates/om-server/src/main.rs from recall_store_build
+## om-torus::recall_store::<impl Store>::build_with_pieces
+crates/om-server/src/main.rs from recall_store_build
+## om-torus::recall_store::<impl Store>::build_named
+crates/om-server/src/atom_store.rs from atom_store::build
+## om-torus::recall_store::<impl Store>::name_of  (none)
+## om-torus::recall_store::<impl Store>::names  (none)
+## om-torus::recall_store::<impl Store>::params  (none)
+## om-torus::recall_store::<impl Store>::pieces  (none)
+## om-torus::recall_store::<impl Store>::scope_cursor  (none)
+## om-torus::recall_store::<impl Store>::digest  (none)
+## om-torus::recall_store::<impl Store>::len  (none)
+## om-torus::recall_store::<impl Store>::is_empty  (none)
+## om-torus::recall_store::<impl Store>::streams  (none)
+## om-torus::recall_store::<impl Store>::stream_tokens  (none)
+## om-torus::recall_store::<impl Store>::score  (none)
+## om-torus::recall_store::<impl Store>::kernel  (none)
+## om-torus::recall_store::<impl Store>::candidates  (none)
+## om-torus::recall_store::<impl Store>::read  (none)
+## om-torus::recall_store::<impl Store>::read_freq  (none)
+## om-torus::recall_store::<impl Store>::read_scoped  (none)
+## om-torus::recall_store::<impl Store>::consensus  (none)
+## om-torus::recall_store::<impl Store>::encode  (none)
+## om-torus::recall_store::<impl Store>::decode
+crates/om-server/src/main.rs from <impl DraftFlags>::lane
+crates/om-server/src/main.rs from relay_draft
+crates/om-server/src/main.rs from relay_report
+## om-torus::recall_store::Chain
+crates/om-drive/src/lane.rs from lane
+crates/om-drive/src/lane.rs from lane::LaneState
+crates/om-torus/src/recall_store.rs from recall_store::<impl Chain>
+## om-torus::recall_store::<impl Chain>::head  (none)
+## om-torus::recall_store::<impl Chain>::count  (none)
+## om-torus::recall_store::<impl Chain>::record  (none)
+## om-torus::scope::Tracker
+crates/om-torus/src/recall_store.rs from recall_store::ScopeCursor
+crates/om-torus/src/scope.rs from scope::<impl Default for Tracker>
+crates/om-torus/src/scope.rs from scope::<impl Default for Tracker>::default x2
+crates/om-torus/src/scope.rs from scope::<impl Tracker>
+## om-torus::scope::<impl Tracker>::push  (none)
+## om-torus::scope::<impl Tracker>::path  (none)

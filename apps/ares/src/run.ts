@@ -4,7 +4,7 @@
 // Provenance: written in this repository (packet EDGE-7, 2026-12-25). No
 // source file is carried.
 
-import { button, digest, el, field, keep, quote } from "./dom.js";
+import { button, digest, el, field, keep, plain, quote } from "./dom.js";
 import { receiptLink } from "./receipt.js";
 import type {
   AgentStatus, OpenProposal, RunEvent, RunId, RunStatus, SeatAct, SeatVerdict, SentNudge,
@@ -133,7 +133,7 @@ function replayPart(id: RunId): HTMLElement {
     wire.replay(id).then((v) => {
       const rows = v.legs.map((l) => el("li", l.verdict,
         el("strong", "", spaced(l.name)), ` ${spaced(l.verdict)}`,
-        l.first_fault === null ? "" : `: ${l.first_fault}`));
+        l.first_fault === null ? "" : `: ${plain(l.first_fault)}`));
       out.replaceChildren(
         el("p", v.verdict, `Verdict: ${spaced(v.verdict)}`), el("ul", "", ...rows));
     }, (e: unknown) => out.replaceChildren(el("p", "fault", fault(e))))

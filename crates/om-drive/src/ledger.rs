@@ -32,7 +32,7 @@ use crate::policy::refuse;
 use crate::run::{RunManifest, FILE_MANIFEST, FILE_REGULATOR};
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
-use om_ir::surprise::{NoSurprise, Surprise};
+use om_ir::surprise::NoSurprise;
 use om_ir::OmError;
 use om_regulator::ir::regulator::{EventBody, ProposerKey, SeqId};
 use om_regulator::{Regulator, RegulatorLog};
@@ -118,8 +118,7 @@ impl StreamLedger {
 
 /// The ledgers of every stream of `log`, in the order their sequences were
 /// admitted, keys ascending within one admission. A stream observed before
-/// it was admitted, or a receipt whose surprise field is absent, is a
-/// refusal naming the receipt.
+/// it was admitted is a refusal naming the receipt.
 pub fn feed_log(log: &RegulatorLog, params: LedgerParams) -> Result<Vec<StreamLedger>, OmError> {
     let fresh = params.ledger()?;
     let mut live: BTreeMap<(SeqId, ProposerKey), usize> = BTreeMap::new();
@@ -145,13 +144,6 @@ pub fn feed_log(log: &RegulatorLog, params: LedgerParams) -> Result<Vec<StreamLe
                         format!("receipt={index}, seq={}", b.seq.0),
                     )
                 })?;
-                if b.surprise == Surprise::Absent {
-                    return Err(refuse(
-                        "drive.ledger",
-                        "an observation has no surprise field; it predates P7-01 and is not read as zero",
-                        format!("receipt={index}, seq={}", b.seq.0),
-                    ));
-                }
                 let s = &mut out[at];
                 let r = step(&mut s.feed, b.surprise).map_err(|e| {
                     refuse(

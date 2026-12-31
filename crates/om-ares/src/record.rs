@@ -48,11 +48,11 @@ use om_harness::agent::{LoopLog, LoopReceipt};
 use om_harness::ir::harness_loop::bus::{CoordKind, Verdict};
 use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind};
 use om_harness::{DeliverableStore, DirStore};
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 
 use crate::events::{verify, EventsLog, Verified};
 use crate::view::{
-    from_json, AgentStatus, Digest, EventBody, EventSource, LogName, RunEvent, SeatAct, SeatVerdict,
+    AgentStatus, Digest, EventBody, EventSource, LogName, RunEvent, SeatAct, SeatVerdict,
 };
 
 /// The events log of a run, inside its folder.
@@ -119,19 +119,21 @@ fn head_file(path: &Path) -> Result<Digest, String> {
         )
     })?;
     let hex = text.strip_suffix('\n').unwrap_or(&text);
-    // The one hex reader of the crate; the length first, so that nothing
-    // JSON would unescape comes through.
-    match from_json(format!("\"{hex}\"").as_bytes()) {
-        Ok(d) if hex.len() == 64 => Ok(d),
-        _ => Err(at(
+    unhex(hex).map(Digest).ok_or_else(|| {
+        at(
             "a head file is not 64 lowercase hex digits",
             format!("file={}", path.display()),
-        )),
-    }
+        )
+    })
 }
 
 fn text(bytes: &[u8], what: &str) -> Result<String, String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| at("a text is not UTF-8", what))
+}
+
+/// Whether a coordinator's entry for `agent` and number `seq` is of `act`.
+fn is_its_act(act: &om_coord::SeatAct, agent: &[u8], seq: u32) -> bool {
+    act.agent == agent && act.seq == seq
 }
 
 fn seat_view(act: &om_coord::SeatAct) -> Result<SeatAct, String> {
@@ -303,15 +305,7 @@ struct Walk {
 /// entry of a tap only after it stands there, so the taps then hold all that
 /// `log` names.
 fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
-    // `DirStore::open` makes a folder that is missing; reading makes nothing.
-    let store_dir = run.join("coord/store");
-    if !store_dir.is_dir() {
-        return Err(at(
-            "the coordinator's store is not there",
-            format!("dir={}", store_dir.display()),
-        ));
-    }
-    let store = DirStore::open(store_dir).map_err(|e| e.to_string())?;
+    let store = DirStore::open_recorded(run.join("coord/store")).map_err(|e| e.to_string())?;
     let spool = run.join("spool");
     let mut taps: BTreeMap<Vec<u8>, (LoopLog, usize)> = BTreeMap::new();
     let mut agents: Vec<Vec<u8>> = Vec::new();
@@ -377,7 +371,7 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
                     )
                 })?;
                 let a = om_coord::SeatAct::decode(&bytes).map_err(|e| e.to_string())?;
-                if a.agent != *agent || a.seq != *seq {
+                if !is_its_act(&a, agent, *seq) {
                     return Err(at(
                         "a seat entry names another agent or number than its act",
                         format!("entry={i}, act={act}"),

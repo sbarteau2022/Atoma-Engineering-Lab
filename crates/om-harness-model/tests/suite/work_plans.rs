@@ -18,9 +18,8 @@ use super::dispatch as d;
 use super::gate_runs::{attempt, gate_text};
 use om_harness::ir::harness_loop::Disposition;
 use om_harness_model::task_set::tree_digest;
+use om_harness_model::work_run::MAX_COPY;
 use serde_json::{json, Value};
-
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// A `work` call with `args`.
 fn work(id: &str, args: Value) -> String {
@@ -142,7 +141,8 @@ fn a_run_works_by_typed_plans_and_replays() {
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     let confined = format!(
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        "work_plans: work=offered (no shell) call_seconds=60 confinement={}{} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        jail_words("network=internet (--offline-shell closes it)").trim_start_matches("os="),
         closes_word(om_harness::jail::Network::Internet)
     );
     for line in [
@@ -169,8 +169,17 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
+    // What a step can see of its jail. Linux's kernel says it of the process;
+    // a Mac has no such file, and there the jail is seen by what it refuses.
+    let (state, states): (&str, &[&str]) = match MAC {
+        true => ("ls /Users >/dev/null 2>&1; echo users=$?", &["users=1\n"]),
+        false => (
+            "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status",
+            &["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"],
+        ),
+    };
     let probe = format!(
-        "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status; if (echo hi > /dev/tcp/127.0.0.1/{port}) 2>/dev/null; then echo network=open; else echo network=closed; fi"
+        "{state}; if (echo hi > /dev/tcp/127.0.0.1/{port}) 2>/dev/null; then echo network=open; else echo network=closed; fi"
     );
     let plan = json!({"order": "parallel", "scope": [], "solutions": [
         {"steps": [{"kind": "read", "run": probe}]},
@@ -210,7 +219,7 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
         assert!(report.contains("read: passed"), "{jail:?}: {report}");
         // The filter is on, and the jail drops every capability, whoever
         // runs it.
-        for state in ["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"] {
+        for state in states {
             assert!(
                 report.contains(state),
                 "{jail:?}: wants {state:?}\n{report}"
@@ -319,7 +328,7 @@ fn the_trial_against_the_shell_runs_the_cells_it_names() {
         {"kind": "edit", "path": "src/a.rs", "find": "    1\n", "put": "    10\n"},
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": ["10"]},
     ]}]});
-    let shell = json!({"script": "sed -i s/1/10/ src/a.rs"});
+    let shell = json!({"script": "sed -i.was s/1/10/ src/a.rs && rm src/a.rs.was"});
     let again = json!({"order": "one_at_a_time", "scope": [], "solutions": [{"steps": [
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": []},
     ]}]});
@@ -387,4 +396,93 @@ fn the_trial_against_the_shell_runs_the_cells_it_names() {
         assert_eq!(made, start.replace('1', "10"));
     }
     assert!(!out.join("C1-off").exists());
+}
+
+/// A step's script can leave a file of any length, sparse and at no cost. The
+/// harness, which has no jail, must not read it whole: the step fails by the
+/// limit a copy of the workspace has.
+#[test]
+fn a_step_that_grows_the_copy_past_its_limit_fails_by_that_limit() {
+    let grow = json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [{"steps": [
+        {"kind": "change", "run": "truncate -s 600M n.txt"},
+        {"kind": "check", "run": "stat -c %s n.txt", "expect": ["629145600"]},
+    ]}]});
+    let peer = Peer::start(&[&work("c1", grow), "finish-call"]);
+    let dir = TempDir::new("work-grown");
+    let out = dir.path().join("run");
+    let tree = out.join("work");
+    write(&tree, "n.txt", "one\n");
+    let flags = [
+        "--work-plans",
+        "--work-seconds",
+        "60",
+        "--workspace",
+        d::s(&tree),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &flags));
+    let sent = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
+    assert!(
+        sent.contains("holds 629145600 bytes; the most is 536870912"),
+        "{sent}"
+    );
+    assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"one\n");
+}
+
+/// A run whose workspace is past a copy's limit is refused at its start; one
+/// that holds the limit is not.
+#[test]
+fn a_workspace_past_the_limit_of_a_copy_is_refused_before_the_run() {
+    let dir = TempDir::new("work-too-large");
+    for (over, len) in [(false, MAX_COPY), (true, MAX_COPY + 1)] {
+        let out = dir.path().join(format!("run-{over}"));
+        let tree = out.join("work");
+        std::fs::create_dir_all(&tree).unwrap();
+        let big = std::fs::File::create(tree.join("big")).unwrap();
+        big.set_len(len).unwrap();
+        let flags = [
+            "--work-plans",
+            "--workspace",
+            d::s(&tree),
+            "--workspace-commit",
+            COMMIT,
+        ];
+        let peer = Peer::start(&["finish-call"]);
+        let o = om_loop_unlimited(&peer, &out, &task_file(&dir), &flags);
+        match over {
+            true => {
+                let why = refused(&o, 1);
+                assert!(why.contains("the workspace holds"), "{why}");
+            }
+            false => ok(&o),
+        };
+    }
+}
+
+/// What a step builds outside scope is not read back: a large output, hard
+/// linked, does not fail the step or lose what it printed.
+#[test]
+fn a_large_hard_linked_output_outside_scope_does_not_fail_a_step() {
+    let build = "head -c 314572800 /dev/zero > out.bin && ln out.bin same.bin && echo built";
+    let plan = json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [{"steps": [
+        {"kind": "change", "run": format!("{build} && echo two > n.txt")},
+        {"kind": "check", "run": format!("grep two n.txt && {build}"), "expect": ["built"]},
+    ]}]});
+    let peer = Peer::start(&[&work("c1", plan), "finish-call"]);
+    let dir = TempDir::new("work-built");
+    let out = dir.path().join("run");
+    let tree = out.join("work");
+    write(&tree, "n.txt", "one\n");
+    let flags = [
+        "--work-plans",
+        "--work-seconds",
+        "60",
+        "--workspace",
+        d::s(&tree),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &flags));
+    assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"two\n");
 }

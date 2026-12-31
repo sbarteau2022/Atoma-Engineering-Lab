@@ -16,16 +16,11 @@ use super::common::*;
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LoopOutcome, ToolTarget, TurnFrom, TurnSource, YieldNext,
 };
-use om_harness_model::turns_file::write_turns;
 use std::path::PathBuf;
 
 const TASK: &str = "Say what the pump does.";
 const SECOND: &str = "Now say what the valve does.";
 const THIRD: &str = "And last, the gauge.\nOne line is enough.";
-
-fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
-    format!("call\t{id}\t{tool}\t{args}")
-}
 
 fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
     let task = dir.path().join("task.txt");

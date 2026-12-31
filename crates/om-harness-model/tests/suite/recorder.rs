@@ -17,15 +17,6 @@ fn task_file(dir: &TempDir) -> std::path::PathBuf {
     path
 }
 
-fn hex(text: &str) -> Digest32 {
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
 /// Packet HARDEN-1: the run's folder holds its prompts, replies and tool
 /// output, so the recorder closes it to every other account, whether it made
 /// the folder or was given an empty one that others could enter.
@@ -53,6 +44,12 @@ fn the_run_folder_is_closed_to_other_accounts() {
         assert_eq!(mode, 0o700, "{}", out.display());
         // The run inside it is whole: the folder is closed, not the run.
         assert!(out.join("loop.head").is_file());
+        let run = std::fs::metadata(out.join("run.txt")).unwrap();
+        assert_eq!(
+            run.permissions().mode() & 0o077,
+            0,
+            "run.txt is its owner's"
+        );
     }
 }
 
@@ -208,6 +205,8 @@ fn a_run_that_ends_in_an_error_leaves_its_transcript_its_faults_and_its_partial_
     assert!(run_txt.contains("\nerror: harness.store:"), "{run_txt}");
     assert!(run_txt.contains("\nhttp_exchanges: 2\n"), "{run_txt}");
     assert!(run_txt.contains("\nfaults: 1\n"), "{run_txt}");
+    // This run names no judge, so none is said to be left unasked.
+    assert!(!run_txt.contains("judges:"), "{run_txt}");
     assert!(
         run_txt.contains("fault: turn=1 site=ModelCall { attempt: 1 } text=")
             && run_txt.contains("503"),
@@ -373,6 +372,10 @@ fn a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal() {
         ),
         "{run_txt}"
     );
+    // The loop stopped it, but no attempt failed: not a stop on its own
+    // failing work.
+    let m = om_harness_model::arms::measure(&read_run(&out).1).unwrap();
+    assert!(!m.passed && !m.own_stop_failing, "{m:?}");
 }
 
 /// `--shell-seconds` (2026-12-21, for agent sessions that build and test in a

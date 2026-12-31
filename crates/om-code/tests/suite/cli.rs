@@ -779,3 +779,48 @@ fn edges_prints_the_file_that_names_and_then_the_file_named() {
     let calls: Vec<&str> = out.lines().filter(|l| l.contains("\tcalls\t")).collect();
     assert_eq!(calls, ["a/src/user.rs\ta/src/used.rs\tcalls\t2"], "{out}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_listed_path_that_is_no_plain_file_of_the_tree_is_refused() {
+    let dir = scratch("listed_link");
+    let tree = dir.join("tree");
+    std::fs::create_dir_all(tree.join("src")).unwrap();
+    std::fs::write(dir.join("outside.rs"), "pub fn f() {}\n").unwrap();
+    std::os::unix::fs::symlink(dir.join("outside.rs"), tree.join("src/lib.rs")).unwrap();
+    std::fs::write(
+        tree.join("Cargo.toml"),
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let list = dir.join("list");
+    std::fs::write(&list, "Cargo.toml\nsrc/lib.rs\n").unwrap();
+    let (tree, list) = (tree.to_str().unwrap(), list.to_str().unwrap());
+    let out = dir.join("out");
+    let out = out.to_str().unwrap();
+    let contract = [
+        "contract",
+        "issue",
+        tree,
+        "--list",
+        list,
+        "--packet",
+        "P-1",
+        "--touch",
+        "src/lib.rs#f",
+        "--out",
+        out,
+    ];
+    let index = ["index", tree, "--list", list, "--out", out];
+    let link = ["link", tree, "--list", list, "--out", out];
+    for args in [&contract[..], &index[..], &link[..]] {
+        let run = Command::new(env!("CARGO_BIN_EXE_om-code"))
+            .args(args)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(1), "{args:?}: {said}");
+        assert!(said.contains("is a link"), "{args:?}: {said}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -205,15 +205,6 @@ impl UnitStanding {
             UnitStanding::Floored => 0x04,
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            UnitStanding::Placed => "placed",
-            UnitStanding::Unplaced => "unplaced",
-            UnitStanding::Refused => "refused",
-            UnitStanding::Floored => "floored",
-        }
-    }
 }
 
 /// One file of the manifest: a `.rs` file that lies in a workspace member,
@@ -1334,26 +1325,28 @@ fn check_symbols(g: &CodeGraph) -> Result<(), Broken> {
 }
 
 fn check_parent_chains(g: &CodeGraph) -> Result<(), Broken> {
-    // Parent chains end: each walk is cut at a symbol already known to end.
-    let mut ends = vec![false; g.symbols.len()];
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        Unwalked,
+        OnThisWalk,
+        Ends,
+    }
+    // Parent chains end. Each symbol is walked once: a walk is cut at one
+    // already known to end, and one that meets itself is a cycle.
+    let mut marks = vec![Mark::Unwalked; g.symbols.len()];
+    let mut walk = Vec::new();
     for i in 0..g.symbols.len() {
-        let mut path = Vec::new();
-        let mut at = i;
-        loop {
-            if ends[at] {
-                break;
-            }
-            if path.contains(&at) || path.len() > g.symbols.len() {
+        let mut at = Some(i);
+        while let Some(s) = at.filter(|&s| marks[s] != Mark::Ends) {
+            if marks[s] == Mark::OnThisWalk {
                 return Err(broken("a parent chain has a cycle", format!("symbol={i}")));
             }
-            path.push(at);
-            match g.symbols[at].parent {
-                None => break,
-                Some(p) => at = p as usize,
-            }
+            marks[s] = Mark::OnThisWalk;
+            walk.push(s);
+            at = g.symbols[s].parent.map(|p| p as usize);
         }
-        for p in path {
-            ends[p] = true;
+        for s in walk.drain(..) {
+            marks[s] = Mark::Ends;
         }
     }
     Ok(())
