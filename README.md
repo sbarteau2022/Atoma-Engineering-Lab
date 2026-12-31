@@ -99,7 +99,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 45 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 44 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
