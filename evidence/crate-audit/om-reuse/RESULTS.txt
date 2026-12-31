@@ -133,3 +133,9 @@ mem2d, and well-probe's two fits in the sixteenth digit); every count, recall, g
 figure of these commands is no exact number across machines, and a record that prints one is reproduced byte for byte only on a processor
 of the same kind. The tests hold everything but the losses to the byte, and the losses to 2 parts in 100. The code was not changed: with
 other mathematics the recorded figures would move.
+
+SECOND RUN OF THE FAULTS, GitHub run 52886849504 on 166807f3 (2026-12-31): 965 tried, 55 unnoticed, every one of them in the lists
+above (27 equivalent, 28 left); 4 more ended by the time limit. Of the 59 named above two are in om-tile now and two are noticed.
+GITHUB'S M1, same run: 173 tests of om-reuse, one failed. The test of a ring of ties built its ring with the platform's sin and cos, so
+the count of queries that rounding reorders was 40 there and 41 here. The ring is made with add and multiply from two written numbers
+now, and only the count that goes through the library's logarithm is held in a range. The program itself is unchanged.
