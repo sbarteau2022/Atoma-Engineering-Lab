@@ -349,6 +349,16 @@ RT_TEST(rejects_emit_logits_past_the_hidden_state_value) {
     validate(drafted);
     REJECTS(f.seqs[0].emit_logits = 2; f.drafts.assign(1, 3); f.seqs[0].draft_count = 1);
     REJECTS(f.seqs[0].emit_logits = 0xFFFFFFFFu);
+    // Nor with a relayed token (nightly review 2026-12-31: this half of the
+    // refusal had no test). Sequence 1 is one decode row with context, so it
+    // relays once its slot holds the placeholder 0.
+    Fixture relayed = base_recurrent();
+    relayed.seqs[1].flags = RT_SEQ_RELAY;
+    relayed.tokens[3] = 0;
+    relayed.seqs[1].emit_logits = 1;
+    validate(relayed);
+    REJECTS(f.seqs[1].flags = RT_SEQ_RELAY; f.tokens[3] = 0; f.seqs[1].emit_logits = 2);
+    REJECTS(f.seqs[1].flags = RT_SEQ_RELAY; f.tokens[3] = 0; f.seqs[1].emit_logits = 3);
 }
 
 RT_TEST(rejects_draft_count_above_max) {
