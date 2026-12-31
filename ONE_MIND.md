@@ -12122,6 +12122,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | AtomaIntelligence probes nearby context lengths and widths with the existing verification and serving planners. Explicit pool units must account for all required storage without overflow. | Show reproducible alternatives and adjacent refusals under the same budget without changing the requested activation or claiming measured throughput. |
 | 2026-12-31 | HyperCore tracks bound decode routes across requests. The scheduler enforces the first query budget and reuses validated order. The ABI checks packed tokens, snapshots and accepted drafts. | Measure delivered cost and tails without altering dispatch. Reject impossible policy and engine answers before committing them. See evidence/hypercore/runtime. |
 | 2026-12-31 | Freeze the paired HyperCore writer performance gate in scripts/bench/writer_gate.py. | Require delivered throughput and tail checks alongside reduced handoff time. |
+| 2026-12-31 | Add the manual HyperCore Metal twin crossover probe and preregister its decision rule. | Compare the two row implementations by matrix shape while preserving single-row output bits. |
 
 ---
 
