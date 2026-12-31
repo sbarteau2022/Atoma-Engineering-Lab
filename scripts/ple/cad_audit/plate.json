@@ -1,0 +1,28 @@
+{
+  "schema": "ple-cad-audit/1",
+  "name": "Synthetic pump adapter plate with pocket and dowel, unrated concept",
+  "units": "mm",
+  "axes": {"x": "length", "y": "width", "z": "thickness, the pocket opens on the +z face"},
+  "datum": {"origin": "envelope_centre", "tolerance": 0.05},
+  "envelope": {
+    "x": {"nominal": 320, "minus": 0.2, "plus": 0.2},
+    "y": {"nominal": 220, "minus": 0.2, "plus": 0.2},
+    "z": {"nominal": 16, "minus": 0.1, "plus": 0.1}
+  },
+  "corner_radius": {"nominal": 16, "minus": 0.2, "plus": 0.2},
+  "holes": [
+    {"id": "BORE", "kind": "through", "centre": [0, 0], "diameter": {"nominal": 80, "minus": 0.05, "plus": 0.05}, "position_tolerance_diameter": 0.2},
+    {"id": "M1", "kind": "through", "centre": [135, 85], "diameter": {"nominal": 18, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "M2", "kind": "through", "centre": [-135, 85], "diameter": {"nominal": 18, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "M3", "kind": "through", "centre": [-135, -85], "diameter": {"nominal": 18, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "M4", "kind": "through", "centre": [135, -85], "diameter": {"nominal": 18, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "B1", "kind": "through", "centre": [70, 55], "diameter": {"nominal": 13, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "B2", "kind": "through", "centre": [-70, 55], "diameter": {"nominal": 13, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "B3", "kind": "through", "centre": [-70, -55], "diameter": {"nominal": 13, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "B4", "kind": "through", "centre": [70, -55], "diameter": {"nominal": 13, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2},
+    {"id": "DOWEL", "kind": "through", "centre": [105, 30], "diameter": {"nominal": 10, "minus": 0.02, "plus": 0.02}, "position_tolerance_diameter": 0.1},
+    {"id": "POCKET", "kind": "blind", "face": "+z", "centre": [-105, 0], "diameter": {"nominal": 24, "minus": 0.1, "plus": 0.1}, "depth": {"nominal": 6, "minus": 0.1, "plus": 0.1}, "position_tolerance_diameter": 0.2}
+  ],
+  "solids": 1,
+  "mesh": {"units": "mm", "max_chord_error": 0.05, "max_step_difference": 0.01}
+}
