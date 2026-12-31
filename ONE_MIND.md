@@ -12125,6 +12125,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | HyperCore tracks bound decode routes across requests. The scheduler enforces the first query budget and reuses validated order. The ABI checks packed tokens, snapshots and accepted drafts. | Measure delivered cost and tails without altering dispatch. Reject impossible policy and engine answers before committing them. See evidence/hypercore/runtime. |
 | 2026-12-31 | Freeze the paired HyperCore writer performance gate in scripts/bench/writer_gate.py. | Require delivered throughput and tail checks alongside reduced handoff time. |
 | 2026-12-31 | Add the manual HyperCore Metal twin crossover probe and preregister its decision rule. | Compare the two row implementations by matrix shape while preserving single-row output bits. |
+| 2026-12-31 | Trace HyperCore multi-row graph producers and Metal matrix shapes, and audit the crossover against the profile. | Separate queued work from consumed work and distinguish invalidation from reuse without changing dispatch. |
 
 ---
 
