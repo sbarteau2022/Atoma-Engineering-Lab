@@ -1,0 +1,71 @@
+Issue 348: the receipt writer's hand-over. Result, 2026-12-31: the gate FAILS and main's writer stays.
+Provenance: written in this repository. Traces: m1/ (GitHub's hosted M1, run 53030841913, commit d0cc9c5f) and cpu/ (a 2-core cloud CPU).
+
+Answer
+  At 8 streams the best candidate cuts the mean hand-over 34 % (4-bit) and 35 % (8-bit). Throughput rises 0.6 % and 0.3 %. The gate asks 5 %.
+  It cannot be reached from the writer on this machine: the whole hand-over is 1.7 % and 1.6 % of the wall, so a writer whose hand-over cost
+  nothing would gain at most 1.7 % and 1.6 %. PR 333 (packet STATE-ADD) had already taken what the issue measured.
+
+The frozen gate, 12 pairs a cell, median of the paired ratios (m1/gate.txt, m1/results.csv)
+                      throughput  wins   hand-over  gap p99  first-token p99  memory   verdict
+  4-bit, 4 streams    1.014        8/12  0.600      1.0015   0.915            1.0005   FAIL  gap p99 over 1
+  4-bit, 8 streams    1.006        9/12  0.664      0.994    0.968            1.0004   FAIL  throughput under 1.05, wins under 10
+  8-bit, 4 streams    1.007        7/12  0.893      1.0094   0.966            0.9995   FAIL  gap p99 over 1
+  8-bit, 8 streams    1.003        9/12  0.648      0.990    0.976            1.0009   FAIL  throughput under 1.05, wins under 10
+  Every process of a cell gave the same tokens and the same receipt digests, times aside. No sample is left out.
+  The 4-stream speed ratios are larger than the hand-over there could give (0.2 % of the wall), so they are noise: single pairs run from
+  0.917 to 1.112. At 8 streams single pairs run from 0.984 to 1.034.
+
+Strongest counterexample to the candidate
+  Part of its saving is moved, not saved. Mean ms a wave of 64 steps at 8 streams (scripts/bench/writer_waves.py):
+                      step with the prompts   the 63 after it   both
+    4-bit base        20.5                    33.3              53.8
+    4-bit candidate   33.0                     2.2              35.2
+    8-bit base        21.4                    32.7              54.1
+    8-bit candidate   32.4                     2.8              35.1
+  The one-token steps give back 31 and 30 ms, and the prompt step takes 12 and 11 of them. Likely cause, read from the code and not tested:
+  the candidate counts four whole states as its room, in the queue and in the digest threads together, where main holds four waiting besides
+  those being digested. More room would recover some of it and would not lift the bound above.
+  First-token p99 did not get worse for it: 0.968 and 0.976.
+
+The designs
+  1  CANDIDATE.patch            room counted in bytes, one checkpoint at most on its way to the disk. Near the best on the CPU, and
+                                bounded in bytes. Run on the M1; fails as above.
+  2  LOST-plan-batch.patch      one operation a plan. CPU only: 0.042 ms at 8 streams against 0.045 for design 1 and 1.741 for main.
+  3  LOST-writer-digests.patch  the writer thread digests too. CPU only: 1.850 ms, worse than main.
+  Designs 2 and 3 were NOT run on Metal. The bound is on the hand-over itself, so it holds for any design that only makes the hand-over
+  cheaper. It does not cover a design that speeds the engine some other way, such as taking fewer CPU cores from it.
+
+Baseline, plans 18 and 19
+  The issue's stalls are not the writer's. In times/step-ledger `record` at those plans is its usual 22 to 25 ms; the engine's `exec` is 168
+  and 271 ms against about 33 later. That ledger is older than PR 333.
+
+Predictions (PREREG.txt)
+  W1  hand-over at 8 streams falls at least 20 %            TRUE, 34 and 35 %
+  W2  throughput there rises under 5 %, nearer 0 to 2.5 %   TRUE, 0.6 and 0.3 %
+  W3  same tokens and receipt digests (Amendment 1)         TRUE, 96 processes of 96
+  W4  at least one of eight p99 medians over 1              TRUE, two
+  W5  base hand-over under 3 % of the wall at 8 streams     TRUE, 1.7 and 1.6 %
+
+Correctness of the candidate, before it was run
+  The om-drive and om-server suites the issue names pass with it. Its four fault tests (a stalled digester, a digester that panics, a stalled
+  disk, a journal that fails while the driver waits) were checked by planting four bugs: no cap on checkpoints, room not enforced, a
+  checkpoint's place given back before the write, room never given back. The first three fail a test; the last hangs the suite.
+  On the CPU with the real 4-bit weights, both arms gave the same tokens and receipt digests at 4 and 8 streams (cpu/real-4bit-*).
+
+Not shown, and risks
+  The owner's M1 (8 cores, real GPU) was not reached. The hosted one has 3 cores and a virtual GPU. The bound is a share of the wall, so a
+  faster engine would raise it: run the commands below there before closing the question for that machine.
+  The candidate's torn checkpoints rest on the journal tests there already; no new one was written.
+  om-server's HTTP path and prompts over a page were not timed.
+  Two equal arms read a p99 over 1 about half the time, so eight at or under 1 is a hard thing for any change to show in twelve pairs.
+  On the loaded 2-core CPU one candidate step waited 7.74 ms in an earlier run (cpu/ at d0cc9c5f). Not explained.
+
+Reproduce, from the repository root
+  OM_MLX_ROOT=<mlx> bash scripts/bench/writer_m1.sh 4 <checkpoint dir> <out dir>      on an M1, and again with 8
+  mkdir t && for b in 4 8; do tar xJf evidence/hypercore/writer/m1/traces-${b}bit.tar.xz -C t; done
+  python3 -IB scripts/bench/writer_pairs.py read t results.csv
+  python3 -IB scripts/bench/writer_pairs.py bound t
+  python3 -IB scripts/bench/writer_waves.py t
+  git show 5b24d106360caa10331c04f741aee7d11ac7d11a3873c17f1803d082978bfbdd:scripts/bench/writer_gate.py > /tmp/atoma-writer-gate.py
+  python3 -IB /tmp/atoma-writer-gate.py results.csv

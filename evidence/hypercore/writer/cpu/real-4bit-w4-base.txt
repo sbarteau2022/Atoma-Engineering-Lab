@@ -2,19 +2,18 @@
 running 1 test
 
 test writer_stream has been running for over 60 seconds
-TTFT wave=0 id=1 ns=15921077633
-TTFT wave=0 id=2 ns=15921057196
-TTFT wave=0 id=3 ns=15921049350
-TTFT wave=0 id=4 ns=15921043963
-STEP wave=0 at_ns=15921094051 tokens=4 handoff_ns=26873
-STEP wave=0 at_ns=23396145819 tokens=4 handoff_ns=31390
-STEP wave=0 at_ns=27130502705 tokens=4 handoff_ns=330102
-STEP wave=0 at_ns=30893322292 tokens=4 handoff_ns=35843
-STEP wave=0 at_ns=34685617838 tokens=4 handoff_ns=22107
-STEP wave=0 at_ns=38346200223 tokens=4 handoff_ns=20154
-DONE width=4 waves=1 completions=4 tokens=24 wall_ns=38388213424 tokens_sha256=786921d4f058320a40b0f0761c3cef7c5b878118cfae18a586892a1ec60634c6 core_head=8a6279d3454cd7a7c2216c670d55a23c39df71bb9c3437ba29d6c0e37aa9b3aa manifest=4f204ab8b586353c427da02332aa33288d03ee08cd446b2345b7f98fe8e800e2
-VERIFIED manifest=4f204ab8b586353c427da02332aa33288d03ee08cd446b2345b7f98fe8e800e2
+TTFT wave=0 id=1 ns=20834137747
+TTFT wave=0 id=2 ns=20834115908
+TTFT wave=0 id=3 ns=20834105209
+TTFT wave=0 id=4 ns=20834099543
+STEP wave=0 at_ns=20834151185 tokens=4 handoff_ns=52844
+STEP wave=0 at_ns=30596541216 tokens=4 handoff_ns=41699
+STEP wave=0 at_ns=35426645162 tokens=4 handoff_ns=40044
+STEP wave=0 at_ns=39940612581 tokens=4 handoff_ns=38779
+STEP wave=0 at_ns=44768318462 tokens=4 handoff_ns=38922
+STEP wave=0 at_ns=49943270536 tokens=4 handoff_ns=25434
+DONE width=4 waves=1 completions=4 tokens=24 wall_ns=50000591966 tokens_sha256=786921d4f058320a40b0f0761c3cef7c5b878118cfae18a586892a1ec60634c6 receipts=28 receipts_sha256=b7b1fe90a1832498d5c53ed75476db3c123423572debb433b785fe0512919e48 manifest=d7dc81847fda92211950e379135244f06689af6530634a231ce7a69de37b3f43
 test writer_stream ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 165.72s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 129.56s
 

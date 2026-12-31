@@ -1,0 +1,22 @@
+4-bit at 4: every process gave the same tokens and the same receipts, times aside
+4-bit at 8: every process gave the same tokens and the same receipts, times aside
+8-bit at 4: every process gave the same tokens and the same receipts, times aside
+8-bit at 8: every process gave the same tokens and the same receipts, times aside
+4-bit at 4: hand-over is 0.212% of the wall; without it throughput rises at most 0.213%
+4-bit at 8: hand-over is 1.678% of the wall; without it throughput rises at most 1.707%
+8-bit at 4: hand-over is 0.153% of the wall; without it throughput rises at most 0.153%
+8-bit at 8: hand-over is 1.586% of the wall; without it throughput rises at most 1.612%
+mean ms a wave: bits width arm waves first-step later-steps both
+4 4 base      384 0.057 3.681 3.738
+4 4 candidate 384 0.266 2.120 2.387
+4 8 base      192 20.494 33.333 53.827
+4 8 candidate 192 32.958 2.215 35.173
+8 4 base      384 0.272 3.304 3.576
+8 4 candidate 384 0.309 2.750 3.059
+8 8 base      192 21.357 32.732 54.088
+8 8 candidate 192 32.388 2.761 35.149
+4 4 {'tokens_s': 1.0142852846647905, 'handoff_ms': 0.5999157732603908, 'gap_p99_ms': 1.001454198649237, 'ttft_p99_ms': 0.9151493342911737, 'peak_bytes': 1.0005071333778042} wins 8 FAIL
+4 8 {'tokens_s': 1.0056455871713745, 'handoff_ms': 0.6638624973879366, 'gap_p99_ms': 0.9937466927298575, 'ttft_p99_ms': 0.9683655305183199, 'peak_bytes': 1.0004413229390074} wins 9 FAIL
+8 4 {'tokens_s': 1.007180287444177, 'handoff_ms': 0.8929990489859645, 'gap_p99_ms': 1.009417975219018, 'ttft_p99_ms': 0.9655109356715135, 'peak_bytes': 0.999488433898295} wins 7 FAIL
+8 8 {'tokens_s': 1.0030303533670168, 'handoff_ms': 0.6478468663395982, 'gap_p99_ms': 0.9895316020997074, 'ttft_p99_ms': 0.9761151578420235, 'peak_bytes': 1.000885033374359} wins 9 FAIL
+gate exit 1
