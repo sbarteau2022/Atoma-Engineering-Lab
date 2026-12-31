@@ -124,3 +124,12 @@ mem2d's c2 development run.
 Found on the way: no recorded number changed. Test time: the crate's tests take about 40 s here (the aim for the new ones was 20 s).
 After main moved memory_tile.rs into a crate of its own (om-tile, 379 lines with the tests written here), src is 12,087 lines; the
 word `memory_tile` above means that file. 145 unit tests, tests/cli.rs 334 lines (12 tests), tests/outputs.rs 870 (16 tests).
+
+THE SAME C LIBRARY, ANOTHER PROCESSOR (2026-12-31). The first run of the new tests on GitHub's machines (run 52885389797) failed in the
+fits of mem2c and mem2d: one printed loss was 0.000466 where this machine and the records' method give 0.000464. Cause, shown here with
+GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4,-AVX512F: glibc 2.39 has one exp, ln and cos for processors with FMA and one for those
+without, and they differ in the last bit; the run without FMA prints GitHub's bytes. Of the 16 whole-output tests only losses differ (mem2c,
+mem2d, and well-probe's two fits in the sixteenth digit); every count, recall, gap and reading is the same. So a loss
+figure of these commands is no exact number across machines, and a record that prints one is reproduced byte for byte only on a processor
+of the same kind. The tests hold everything but the losses to the byte, and the losses to 2 parts in 100. The code was not changed: with
+other mathematics the recorded figures would move.

@@ -82,27 +82,36 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// `got` is the pinned bytes; `lines` are lines of them, for the reader.
+/// How well a fit went, as a fit prints it. It hangs on the last bit of the
+/// platform's `exp`, `ln` and `cos`, and glibc has one of each for processors with FMA
+/// and one for those without (0.000464 and 0.000466 for the first here).
+const LOSSES: [f64; 10] = [
+    0.000464, 0.011359, 0.000459, 0.018707, 0.066785, 0.000491, 0.015372, 0.000436, 0.007083,
+    0.003811,
+];
+
+/// `got` is the pinned bytes, but for the losses, each written `~` and near
+/// one of [`LOSSES`]; `lines` are lines of them, for the reader.
 #[track_caller]
 fn pinned(got: &str, sha: &str, lines: &[&str]) {
-    if std::env::var("OM_PIN").is_ok() {
-        let at = std::panic::Location::caller().line();
-        eprintln!("PIN {at} {}", hex(got.as_bytes()));
-        std::fs::write(
-            format!(
-                "{}/{at}-{}",
-                std::env::var("OM_PIN").unwrap(),
-                &hex(got.as_bytes())[..8]
-            ),
-            got,
-        )
-        .unwrap();
-        return;
-    }
     for l in lines {
         assert!(got.lines().any(|g| g == *l), "no line `{l}` in\n{got}");
     }
-    assert_eq!(hex(got.as_bytes()), sha, "\n{got}");
+    let mut parts = got.split_inclusive("loss");
+    let mut kept = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let (sign, rest) = part.split_at(1);
+        let end = rest.find([' ', '\n']).unwrap_or(rest.len());
+        match rest[..end].parse::<f64>() {
+            Ok(loss) => {
+                let near = |want: &f64| (loss / want - 1.0).abs() < 0.02;
+                assert!(LOSSES.iter().any(near), "loss {loss} in\n{got}");
+                kept.extend([sign, "~", &rest[end..]]);
+            }
+            Err(_) => kept.push_str(part),
+        }
+    }
+    assert_eq!(hex(kept.as_bytes()), sha, "\n{got}");
 }
 
 // ---------------------------------------------------------------------------
@@ -309,7 +318,7 @@ fn well_probe_of_three_crates() {
     let said = String::from_utf8(o.stderr).unwrap();
     pinned(
         &format!("{said}{out}"),
-        "29ad46268122cf34a4d7d05a1fe72c57c4bb2eb3aff7057b8cfa50675ccb95ee",
+        "fea6ea382567f98f761981ee1b787ebe84316b6c5d8b5fda566635d541e548bb",
         &["linked_files=36 edges=50 largest=18"],
     );
 }
@@ -609,12 +618,12 @@ fn mem2c_and_mem2p_of_two_sessions() {
     let c = l.run("mem2c", &[]);
     pinned(
         &c,
-        "daaa770bdc0a23197647c1aa5d0fba9df42aaa032b29382d6f49428aedaf9b11",
+        "2c708146c302d454830fb51ac9783bfbe2bf99daebb4965079c5fbd598a18571",
         &[],
     );
     pinned(
         &l.run("mem2c", &["--budget-ids", "ruled"]),
-        "86ec0d71f61b297e54519d6e972ed9c282cd2a245ab1b8562089ba6249f634b6",
+        "fd0b0693a4dabc8694f96d9978f9abe362583c48fd2e1d543617d21a77ec6b9c",
         &[],
     );
     let lookup = l.d.file("lookup.txt", &c);
@@ -652,12 +661,12 @@ fn mem2d_of_two_sessions() {
     let ruled = l.d.path("ruled.txt");
     pinned(
         &l.run("mem2d", &["--ruled-out", &ruled]),
-        "343b8eca55f660df1511e2ec8a451db2328451c2c839e6e2298df9c1418e34c6",
+        "cd66beac0b0f87059b74661d7ef9ce48c89eae9a5e49ac2c79dc90d77235e60b",
         &[],
     );
     pinned(
         &text_of(&ruled),
-        "7e6f2a15391f3b8adfe636017b0f39874515f4268c3c4613ebd5b5fa4d086301",
+        "2ad2c3578e5b838104d37104d66f3122266a740bb00f0acf79c24eefc2235c32",
         &[],
     );
     // With a shell root the work budget, and with `--timing` how many lookups
@@ -683,7 +692,7 @@ fn mem2d_of_two_sessions() {
         .collect();
     pinned(
         &kept,
-        "a57a078fba21127aa6be9873e7844052829b043956732a4acb1f9baafa82496c",
+        "d2c9ca0c4e75f1f056d5d8bd8968267e27ebc115eb26bf63e3128a8a638e7916",
         &[],
     );
     let timed: Vec<&str> = said.lines().filter(|l| l.starts_with("timing ")).collect();
