@@ -1,1 +1,0 @@
-| 2026-12-31 | Count off-Metal products where library_rows chooses its implementation. | Preserve the single-launch source contract checked by qmv_rows_call and avoid evaluating CUDA eligibility twice. |

@@ -12126,6 +12126,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | Freeze the paired HyperCore writer performance gate in scripts/bench/writer_gate.py. | Require delivered throughput and tail checks alongside reduced handoff time. |
 | 2026-12-31 | Add the manual HyperCore Metal twin crossover probe and preregister its decision rule. | Compare the two row implementations by matrix shape while preserving single-row output bits. |
 | 2026-12-31 | Trace HyperCore multi-row graph producers and Metal matrix shapes, and audit the crossover against the profile. | Separate queued work from consumed work and distinguish invalidation from reuse without changing dispatch. |
+| 2026-12-31 | Count off-Metal products where library_rows chooses its implementation. | Preserve the single-launch source contract checked by qmv_rows_call and avoid evaluating CUDA eligibility twice. |
 
 ---
 
