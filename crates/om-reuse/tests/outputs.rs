@@ -686,14 +686,13 @@ fn mem2d_of_two_sessions() {
         "a57a078fba21127aa6be9873e7844052829b043956732a4acb1f9baafa82496c",
         &[],
     );
-    let timed: Vec<&str> = said
-        .lines()
-        .filter(|l| l.starts_with("timing TH "))
-        .collect();
-    assert!(
-        timed.len() == 1 && !timed[0].contains("lookups 0 "),
+    let timed: Vec<&str> = said.lines().filter(|l| l.starts_with("timing ")).collect();
+    assert_eq!(
+        timed.iter().filter(|l| l.starts_with("timing TH ")).count(),
+        1,
         "{said}"
     );
+    assert!(timed.iter().all(|l| !l.contains("lookups 0 ")), "{said}");
 }
 
 #[test]
@@ -720,7 +719,8 @@ fn helix0_of_four_sessions() {
 fn a_session_the_loader_refuses() {
     let l = Load::new("tolerant", &["s02", "s10", "s20"]);
     std::fs::create_dir_all(l.d.0.join("sessions/x/record")).unwrap();
-    let split = std::fs::read_to_string(&l.args[7]).unwrap() + "x held\n";
+    // A comment and an empty line of the split file name no session.
+    let split = std::fs::read_to_string(&l.args[7]).unwrap() + "# x\n\nx held\n";
     std::fs::write(&l.args[7], split).unwrap();
     let none = l.d.file("excluded.txt", "");
     let out = l.run("helix0", &["--excluded", &none]);

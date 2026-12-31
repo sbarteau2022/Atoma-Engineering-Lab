@@ -523,5 +523,10 @@ mod tests {
     fn a_line_too_short_to_hold_a_count_is_passed_over() {
         let short = "session\nsession s1 held\nsession s1 held lookups\nsession s1 held lookups 1";
         assert!(recorded(short).unwrap().is_empty());
+        // Six words hold one count.
+        assert_eq!(
+            recorded("session s1 held lookups 1 TH=1/2").unwrap().len(),
+            1
+        );
     }
 }
