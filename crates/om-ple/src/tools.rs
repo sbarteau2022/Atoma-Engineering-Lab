@@ -503,7 +503,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Survey => (
             "survey",
-            "Set every value, date, revision and code edition that the task's instructions state beside what the project's files say of it, by a script. Call it once, before the first sitrep. It shows first what the files speak against; each such claim must be answered by a given of the report. It ties things together by their words, so go to the places it names before you decide; it does not see what stands in a picture.",
+            "Set every value, date, revision and code edition that the task's instructions state beside what the project's files say of it, by a script. Call it once, before the first sitrep. Answer each contradicted claim with a given. Review candidate limits against governing documents before declaring checks. Candidates alone are never certified. It ties things together by their words, so go to the places it names before you decide; it does not see what stands in a picture.",
             vec![param("also", list(text(4096), "A file.", 60), false, "Documents outside the working directory that the task names.")],
         ),
         Kind::CertifyGivens => (

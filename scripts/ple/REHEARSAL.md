@@ -154,6 +154,31 @@ The observer now counts untimed readback events separately. It checks the
 turn, call index, disposition and zero placeholder against the report.
 The challenged runs still require review for the two intentional refusals.
 
+## Candidate limits in the PLE survey
+
+The lead's existing `survey` call extracts candidate limits while the
+readers have each source open. Contradicted claims appear first. The
+response previews up to six limits. Query `graph(of="context", about="limit-2")`
+for a candidate's original line, quotation, location, source and proposed
+comparison. Ordinals belong to one survey. Use the content id to check
+that the same evidence still exists after a fresh survey.
+
+Check which revision and conditions apply. For a governing limit, file
+a quoted given, have it independently certified and reference its name in
+a requirement. Extraction alone never changes acceptance, creates a
+given or supplies a blind reader with an answer.
+
+The scan considers reader text lines up to 512 characters. It retains
+up to 16 candidates per document and 96 overall. It handles explicit
+comparisons, selected phrases, inclusive ranges and absolute tolerances
+with recognized units. Check tables, images, split clauses, ratios,
+conditional rules and percentage tolerances manually. Missing candidates
+give no assurance that the design meets all requirements.
+
+Run `python3 -IB crates/om-ple/readers/tests/test_limits.py` and
+`cargo test --offline --locked -p om-ple --lib candidate_bounds` to
+check wording, bounded extraction, source lookup and replacement.
+
 ## Executable acceptance checks
 
 Declare one expression per SITREP requirement in its `check` field. Keep

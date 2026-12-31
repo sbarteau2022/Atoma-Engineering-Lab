@@ -244,11 +244,19 @@ def _meet(a: set[str], b: set[str], weight) -> float:
     return sum(weight(x) for x in a if any(one(x, y) for y in b))
 
 
-def survey(brief: Path, files: list[Path]) -> list[dict]:
+def survey(brief: Path, files: list[Path], limits: list[dict] | None = None) -> list[dict]:
     """Each claim of the brief, in the brief's order, with the statements of
     the files that say the same and those that say another."""
     told = read(brief)
-    every = [s for f in files for s in statements(read(f))]
+    from .limits import collect
+    if limits is not None:
+        collect(told, limits)
+    every = []
+    for path in files:
+        reading = read(path)
+        every.extend(statements(reading))
+        if limits is not None:
+            collect(reading, limits)
     for s in every:
         s["w"] = _words(s["near"]), _words(s["far"]), _words(s["title"])
         s["items"] = _items(f"{s['near']} ; {s['far']}") or _items(s["title"])

@@ -41,7 +41,9 @@ def main() -> int:
         return 0
     if a.against is not None:
         from .claims import survey
-        found = {"reader_version": READER_VERSION, "claims": survey(Path(a.file), [Path(f) for f in a.against])}
+        limits = []
+        claims = survey(Path(a.file), [Path(f) for f in a.against], limits)
+        found = {"reader_version": READER_VERSION, "claims": claims, "limits": limits}
         sys.stdout.write(json.dumps(found, ensure_ascii=False) + "\n")
         return 0
     r = read(a.file, a.render_dir)

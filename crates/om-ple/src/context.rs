@@ -46,6 +46,7 @@ pub enum Kind {
     Failed,
     Deliverable,
     Brief,
+    Limit,
 }
 
 impl Kind {
@@ -64,6 +65,7 @@ impl Kind {
             Kind::Finding => "finding",
             Kind::Claim => "unverified claim",
             Kind::Open => "open",
+            Kind::Limit => "unverified limit",
             Kind::Brief => "unverified brief excerpt",
             Kind::Deliverable => "requested output",
             Kind::Failed => "failed",
@@ -257,6 +259,27 @@ impl Graph {
                 vec![(Edge::Serves, 0)],
             );
             excerpts.push((i, text));
+        }
+        for (n, limit) in board.limits().iter().enumerate() {
+            let edges = if limit.document == crate::givens::BRIEF {
+                excerpts
+                    .iter()
+                    .filter(|(_, text)| text.trim() == limit.text.trim())
+                    .map(|(i, _)| (Edge::Reads, *i))
+                    .collect()
+            } else {
+                inputs
+                    .get(&limit.document)
+                    .map(|&i| (Edge::Reads, i))
+                    .into_iter()
+                    .collect()
+            };
+            graph.add(
+                Kind::Limit,
+                &format!("limit-{}", n + 1),
+                &limit.render(),
+                edges,
+            );
         }
         let report = board.sitrep();
         for claim in board.claims().unwrap_or_default() {

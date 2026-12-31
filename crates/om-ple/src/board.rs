@@ -386,6 +386,7 @@ struct Held {
     worked: usize,
     /// What the task's instructions state, once surveyed.
     claims: Option<Vec<Claim>>,
+    limits: Vec<crate::documents::Limit>,
     /// The files the survey read.
     surveyed: Vec<String>,
     /// The givens the auditor is reading now.
@@ -593,6 +594,31 @@ impl Board {
 
     /// Keeps what the task's instructions state, as surveyed in `files`.
     pub fn survey(&self, claims: Vec<Claim>, files: Vec<String>) -> Result<(), String> {
+        self.record_survey(claims, files, Vec::new())
+    }
+
+    pub(crate) fn limits(&self) -> Vec<crate::documents::Limit> {
+        self.held().limits.clone()
+    }
+
+    pub(crate) fn record_survey(
+        &self,
+        claims: Vec<Claim>,
+        files: Vec<String>,
+        limits: Vec<crate::documents::Limit>,
+    ) -> Result<(), String> {
+        for limit in &limits {
+            self.note(
+                "limit_candidate",
+                &[
+                    ("document", &limit.document),
+                    ("place", &limit.place),
+                    ("text", &limit.text),
+                    ("quote", &limit.quote),
+                    ("rule", &limit.rule),
+                ],
+            )?;
+        }
         for claim in &claims {
             self.note(
                 "claim",
@@ -613,6 +639,7 @@ impl Board {
         }
         let mut held = self.held();
         held.claims = Some(claims);
+        held.limits = limits;
         held.surveyed = files;
         Ok(())
     }

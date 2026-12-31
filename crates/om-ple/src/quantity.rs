@@ -241,6 +241,20 @@ fn origin<'a>(
     Ok(document)
 }
 
+/// A reader may only suggest a literal predicate, never a field binding.
+pub(crate) fn candidate(rule: &str) -> bool {
+    let text = format!("value {rule}");
+    Check::parse(&text).is_some_and(|c| {
+        c.line.is_none()
+            && c.operands().all(|s| Rat::parse(s).is_ok())
+            && match c.rule {
+                Rule::Band(_, width) => Rat::parse(width).is_ok_and(|n| n >= Rat::int(0)),
+                Rule::Range(lo, hi) => Rat::parse(lo).ok() <= Rat::parse(hi).ok(),
+                Rule::Compare(..) => true,
+            }
+    })
+}
+
 /// The same named thresholds drive the graph and the packet's dependencies.
 pub(crate) fn dependencies(check: &str) -> Vec<String> {
     let Some(parsed) = Check::parse(check) else {

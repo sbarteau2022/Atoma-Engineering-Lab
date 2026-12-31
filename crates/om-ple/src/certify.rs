@@ -96,7 +96,7 @@ pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String,
     }
     // The lead is not held up for good by a script that fails: the check of
     // each given still stands.
-    let claims = match claims {
+    let crate::documents::Survey { claims, limits } = match claims {
         Ok(claims) => claims,
         Err(why) => {
             desk.board.note("unsurveyed", &[("why", &why)])?;
@@ -110,14 +110,24 @@ pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String,
         claims.len(),
         against.len()
     );
-    for claim in against.into_iter().chain(rest) {
+    for claim in against {
+        out.push_str(&claim.render());
+    }
+    if !limits.is_empty() {
+        out.push_str("Candidate bounds only (bounded scan). Verify applicability, revision and units before binding a SITREP check. Use graph context about limit-N.\n");
+        for (n, limit) in limits.iter().take(6).enumerate() {
+            let _ = writeln!(out, "limit-{} {}", n + 1, limit.render());
+        }
+        let _ = writeln!(out, "{} candidates in the graph.", limits.len());
+    }
+    for claim in rest {
         out.push_str(&claim.render());
     }
     let read = paths_of(&files);
     out.push_str(&list("Read", &read));
     out.push_str(&list("Not read by the survey", &left));
     out.push_str(&list("Written in this run, so no source", &made));
-    desk.board.survey(claims, read)?;
+    desk.board.record_survey(claims, read, limits)?;
     desk.session
         .write_file(SURVEY_KEPT, out.as_bytes())
         .map_err(|e| e.to_string())?;
@@ -567,6 +577,29 @@ mod tests {
     use crate::workspace::Opening;
     use std::os::unix::fs::PermissionsExt as _;
     use std::time::Duration;
+
+    #[test]
+    fn candidate_bounds_are_scoped_and_replaceable() {
+        let mut lab = stand::desk("Gap must not exceed 5 mm.");
+        stand::with_readers(&mut lab);
+        let path = lab.file("release.md", b"Gap shall not exceed 4 mm.\n");
+        let run = || survey(&lab.desk, &[], Instant::now() + Duration::from_secs(30)).unwrap();
+        let result = run();
+        assert!(
+            result.contains("<= 5 mm") && result.contains("<= 4 mm"),
+            "{result}"
+        );
+        let graph = crate::context::Graph::lead(&lab.desk);
+        let hit = graph.about(&graph.slice(""), "limit-2");
+        assert!(
+            hit.contains(&path) && hit.contains("unverified limit") && hit.contains("line=1"),
+            "{hit}"
+        );
+        assert!(lab.desk.board.sitrep().is_none());
+        lab.file("release.md", b"Review manually.\n");
+        run();
+        assert_eq!(lab.desk.board.limits().len(), 1);
+    }
 
     /// Readers that print `said` whatever they are given.
     fn readers(stand: &mut Stand, said: &str) {
