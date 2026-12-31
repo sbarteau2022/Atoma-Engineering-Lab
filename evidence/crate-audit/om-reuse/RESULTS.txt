@@ -2,7 +2,7 @@ om-reuse: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs with other
 work running.
 
-STATUS: built by one author, read by an independent reviewer (no changed number on any recorded input), one fix round made. Planted faults are left to GitHub (the crate is over 3,000 lines).
+STATUS: built by one author, read by an independent reviewer (no changed number on any recorded input), one fix round made. Planted faults ran on GitHub and were worked through (section PLANTED FAULTS).
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS: the c1 arms of mem7-sched.txt, and its c3 arms, print every line as recorded (all 18 blocks).
@@ -86,3 +86,40 @@ tests/cli.rs 324 lines (12 tests).
 LIMITS, stated: the chain digests of a relay record are not recomputed (om-server keeps that function to itself), so a log rewritten
 together with its head is taken. The f64 of the arms uses the platform's ln, log2, powi and cos; x86_64 and aarch64 Linux agree on mem1,
 another C library was not tried.
+
+PLANTED FAULTS. GitHub listed 994 unnoticed of about 2,700 (the joined tree at 016d3f52). Worked on branch reuse-faults and checked
+here with cargo-mutants on the listed faults only, never the whole crate.
+  noticed now                     837
+  no longer in the code            98   the line is gone: deleted as redundant, or moved into a small function whose faults are noticed
+  equivalent                       29   no output can differ
+  left                             30   a difference exists and no test pins it
+The tests: the whole output of every command on a slice of corpus c1 or a committed record (tests/outputs.rs), one of them on two
+session records written by the test (shell reads), and hand-worked and boundary tests beside the code. The session commands read under
+a tokenizer of bytes made by the test with the checkpoint's chat template (tests/fixtures/chat_template.jinja, 7,755 bytes, a Qwen file),
+so their counts are byte counts, not the records'.
+Removed as redundant: range checks of the well probe that the callers hold; two fields of the simulator's outcome nothing read; a second
+arm test in mem2's ranking; a clamp in the statistics; a sum in helix0 and one in mem2d that another line gave; in mem2x a test on the
+walk's share and one on a positive's request; in the loader a division by a count that is 1 where the value is used, and a check of
+track lengths that hold by construction.
+Equivalent (29):
+  args 1: `<` or `<=` in the count of words past the most.   pieces 4: the sum of deviations is 0; the two bounds of the fit.
+  helix0 6: a track clause no loaded session can break; distinct bits (| or ^); a scale that cancels (2); an empty tally; a chance of 0.
+  mem2 3: no self loop; a walk over zero mass (2).           mem2c 1: a tenth of 1.
+  mem2p 1: a line of 3 words holds no count.                 mem4-sched 6: made-up reply ids need only differ from prompt ids.
+  well 2: indices are distinct; both chart forms agree at 0. memory_tile 2: h is normal, so never 0; disjoint bits.
+  report 1, sim 1, stats 1: a factor of 1; recording nothing moves no order; a bound never met with equality.
+Left (30):
+  mem2 power_line 12: the text table of a bootstrap of 2,000 by 1,000 at six sizes, over 30 s a call in a test build.
+  helix0 6: need a held session whose scored lookups have no cell (4), or a positive read again at the asking request (1), or a tie at
+    the pass gap (1).
+  well 5: four change only the timed figures; one needs a linked file outside crates/.
+  mem4-sched 4: the token budget changes the step count and not what is resumed; a pool that never stalls; a bound above which a pool
+    would need more memory than the machine; the disk rows of the test corpus write nothing.
+  mem2d 2: change only the times printed to standard error under --timing, or when they are printed.
+  corpus 1: the last reply's tool time, absent or 0 in every recorded session.
+Records, run again with a release build of the last commit: corpus (c1, c3 twice), mem1 --power, mem4, pieces (3), mem2 (--budget,
+--arms, --diag), mem2x (both), mem2c (c1 and c2, both budgets), mem2p (c2, c3), mem2d on c3, ktrace, ktrace2 (c1, c2), helix0 c2 and
+sig2 (controls, run, read): all exit 0 and the same bytes as the earlier runs. Not run again: ktrace2 c3, the mem4-sched blocks and
+mem2d's c2 development run.
+Found on the way: no recorded number changed. Test time: the crate's tests take about 40 s here (the aim for the new ones was 20 s).
+
