@@ -153,3 +153,43 @@ competition score follows from the scripted call count.
 The observer now counts untimed readback events separately. It checks the
 turn, call index, disposition and zero placeholder against the report.
 The challenged runs still require review for the two intentional refusals.
+
+## Claude handoff — independent CAD acceptance tests
+
+Work on branch `claude/ple-cad-audit` in a separate worktree from main.
+Own only new files under `scripts/ple/cad_audit/`. Leave the Rust harness,
+existing scripts, entry, dependencies, CI, shared docs and competition data
+untouched. Use synthetic inputs and local tools. No keys, paid calls, uploads
+or merges. Commit the branch and return its SHA, run command and findings.
+Codex owns integration into the live gates.
+
+1. **Generate a controlled drawing and reference parts.** Start with the
+   plate exercise from `scripts/ple/rehearse.sh`. Make fresh synthetic
+   STEP and STL parts with known dimensions, through holes, a blind pocket
+   and an asymmetric feature. Specify axes, datum, units and tolerances
+   in a machine-readable drawing. Include a valid near-boundary part.
+2. **Measure the delivered geometry independently.** Reopen STEP with OCP
+   and inspect the mesh separately. Derive bounding dimensions, solid count,
+   volume, hole diameters, centres and depth from actual geometry. Document
+   tessellation error and unit assumptions. Keep expected measurements
+   independent of the generator. Never run submitted code or trust its JSON.
+3. **Try to fool the checker.** Include an unchanged correct report beside a
+   wrong part, swapped axes, inch/mm scale, mirrored hole pattern, partial
+   bore, missing hole, extra body, off-by-one tolerance increment, open mesh,
+   stale STL beside correct STEP, corrupt files and missing files. Add
+   positive controls for alternate face ordering and mesh densities.
+4. **Expose an offline CLI.** From the repo root run
+   `python3 -B scripts/ple/cad_audit/run.py --self-test --out NEW_DIR`.
+   Also support `--drawing FILE --step FILE --stl FILE --out NEW_DIR`.
+   Write `result.json` with status (pass, fail or review), measured values,
+   units, allowed ranges, evidence, reason codes, runtime and dependency
+   versions. Unsupported or indeterminate measurements must produce review.
+   Bound parsing time and memory for corrupt inputs. Keep output outside git.
+5. **Report measured coverage.** Provide one row per case with expected and
+   observed verdict, false accepts, false rejects, reviews and runtime. The
+   self-test exits nonzero on any unexpected verdict. Re-run twice and check
+   deterministic verdicts. Document all unmeasured geometry and dependency
+   gaps. Do not weaken thresholds to make a fixture pass.
+
+Start with one good plate and one wrong hole that preserves the bounding
+box. Get that pair working end to end before expanding the matrix.
