@@ -248,6 +248,9 @@ struct Shared {
     cancelled: AtomicBool,
     closed: AtomicBool,
     ids: AtomicU64,
+    reported: AtomicU64,
+    lead_prompt: AtomicU64,
+    engineering: AtomicBool,
     last_words: Mutex<String>,
 }
 
@@ -635,11 +638,34 @@ impl Session {
         }
     }
 
+    /// Shared by lead, coordinator and children, scoped to this task.
+    pub fn reported(&self) -> u64 {
+        self.shared.reported.load(Ordering::Relaxed)
+    }
+
+    pub fn lead_prompt(&self) -> u64 {
+        self.shared.lead_prompt.load(Ordering::Relaxed)
+    }
+
+    pub fn start_engineering(&self) {
+        self.shared.engineering.store(true, Ordering::Release);
+    }
+
+    pub fn engineering(&self) -> bool {
+        self.shared.engineering.load(Ordering::Acquire)
+    }
+
     /// The tokens of one model call, as the endpoint reported them.
     pub fn usage(&self, model: &str, input: u64, output: u64, cached: u64) {
         if let Some(meter) = self.meter() {
             meter.reply(output);
         }
+        if self.child.is_none() {
+            self.shared.lead_prompt.store(input, Ordering::Relaxed);
+        }
+        self.shared
+            .reported
+            .fetch_add(input.saturating_add(output), Ordering::Relaxed);
         let mut f = Frame::new("usage");
         f.text("model", model)
             .raw("input_tokens", &input.to_string())

@@ -10,6 +10,7 @@ description = "The PLE edge of the harness: a WebSocket server that speaks versi
 workspace = true
 
 [dependencies]
+om-tile = { path = "../om-tile" }
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 om-json = { path = "../om-json" }

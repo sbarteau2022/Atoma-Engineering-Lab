@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=57 prereg=26 crates=42 -->
+<!-- readme-facts: ledger=58 prereg=27 crates=43 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -41,6 +41,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Phase address for memory (helix) | Offline tool only: `om-reuse helix0` counts what a phase key (step of the session, act of the call) could add to recency, popularity and text before any phase arm exists. One development run. Its independent review found the deciding statistic biased by how densely a cell is read, so the tool now prints its counts and takes no decision; PR-MEM-2E is a draft that is not fit to freeze, and a corrected statistic and the run that decides are owed. | ONE_MIND §3.5.7 |
 | Clock as an instrument | Built, not wired: a content-driven push on the clock's offset and window readings of any series. The early-warning reading of it is closed by a bound (the offset cannot beat the best reading of the series it is computed from); that it loses to a plain level detector is predicted, not proved. No run log read. | ONE_MIND §3.7.14 |
 | Feed-forward byte meter | Built, not wired: the gated feed-forward block as rows per unit, linear top-k reads over it, and a count of the rows each read touched. By the arithmetic it pins, a dense key scan of a fitted table 32 times the hidden width reads three times the block; at 8 times the width it reads 77% of it, so that and routed tables stay open. Nothing trained, no block tapped. | ONE_MIND §3.7.15 |
+| Reading a few feed-forward units in place of the block | **No gain** on Qwen3.5-0.8B 8-bit: with half, a quarter or an eighth of its units picked by its own gate, no layer of 24 meets the 0.10 error bound (best 0.225). The 4-bit block is closer (0.105 to 0.180) at fewer bytes, and misses the bound too. Second teacher owed. | R-058 |
 | Atlas cryptography | Test bench only, not for use: the Atlas paper's envelope was built and run. It is not framing, so it cannot take HTTP/2's place, and as written it is not fit to protect a connection. A redesign mends two of its faults and has no review. What protects the edge is the sign-in gate and TLS 1.3, in the rows above. | ONE_MIND §3.4.2.2 |
 | Contract for subagents | Built: a contract listing the places the code graph ties to a change, a handback held against both trees place by place, and a bound report that must say why a limit holds and what the redesign is. `om-loop dispatch --prereg` gives every subagent one and lands no work without its handback and a reviewer's ruling on what it leaves open (GOVERN-2). Its first version was rejected by its review; the third is reviewed, and what the review found is mended. Whether agents do better work under it is unmeasured. | ONE_MIND §3.6.5, §8.4.69 |
 
@@ -99,7 +100,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 42 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 43 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -148,6 +149,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-task` | harness | a finished task's logs, page and digests, from its closed record |
 | `om-telemetry` | harness | SQLite projection of run folders' receipt chains |
 | `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
+| `om-ffread` | tools | captured feed-forward rows of a real checkpoint and the reads scored on them (T-6) |
 | `om-freeze` | tools | preregistration freezer and the document and code gates |
 | `om-report` | tools | the report of a finished run, checked byte for byte |
 | `om-reuse` | tools | memory reuse, lookup and geometry analyses over recorded sessions |

@@ -8,7 +8,8 @@
 Runs, side by side and each in a fresh container of the task's image:
 
     rust-solo   om-ple with no subagents
-    rust-team   om-ple as the entry runs it, with the brigade of entry/submission.yaml
+    rust-adaptive   om-ple with task-dependent worker limits
+    rust-team   om-ple with a fixed brigade at the entry worker ceiling
     google      the kit's own reference harness, sample_submissions/custom-openai
 
 Every one meets the same evaluator (crates/om-ple/examples/one_task.rs), the
@@ -74,10 +75,11 @@ def sh(*argv, **kw):
 
 
 def brigade():
-    """The number of engineers at once that the entry itself states."""
+    """The number of engineers at once that the entry itself states; 3 where
+    the entry runs the lead alone, so that the arm still measures a brigade."""
     text = (LAB / "crates" / "om-ple" / "entry" / "submission.yaml").read_text()
     [n] = re.findall(r'(?m)^  OM_PLE_SUBAGENTS: "(\d+)"$', text)
-    return n
+    return "3" if n == "0" else n
 
 
 def wanted(task, grader):
@@ -269,7 +271,9 @@ def main():
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--minutes", type=int, default=45)
     ap.add_argument("--effort", default="high")
-    ap.add_argument("--arms", default="rust-solo,rust-team,google")
+    ap.add_argument("--verified-reset", action=argparse.BooleanOptionalAction, default=True,
+                    help="require a checked context readback for all Rust arms")
+    ap.add_argument("--arms", default="rust-solo,rust-adaptive,google")
     ap.add_argument("--cache", type=pathlib.Path, help="where the dataset's tasks are kept, outside git")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
@@ -316,7 +320,7 @@ def main():
     tag = image(a.task, folder, out, a.plain_image)
 
     ours = [target / "om-ple"]
-    commands = {"rust-solo": (ours, "0"), "rust-team": (ours, brigade()),
+    commands = {"rust-solo": (ours, "0"), "rust-team": (ours, brigade()), "rust-adaptive": (ours, brigade()),
                 "google": ([venv / "bin" / "python", sample / "serve.py"], "0")}
     table, began = {}, time.time()
 
@@ -335,6 +339,8 @@ def main():
                        "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
                        "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
                        "OM_PLE_SUBAGENTS": subagents,
+                       "OM_PLE_VERIFIED_RESET": str(a.verified_reset).lower(),
+                       "OM_PLE_ADAPTIVE": str(name.partition(".")[0] == "rust-adaptive").lower(),
                        "OM_PLE_PYTHON": str(out / "readers-venv" / "bin" / "python"),
                        "OM_PLE_READERS": str(READERS), "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
                 log = open(d / "serve.log", "wb")
@@ -367,7 +373,8 @@ def main():
             for box, _, _ in running.values():
                 subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
         (out / "results.json").write_text(json.dumps(
-            {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes, "arms": table}, indent=1))
+            {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes,
+             "rust_verified_reset": a.verified_reset, "arms": table}, indent=1))
 
     print("harness", *COLUMNS, sep=" | ", flush=True)
     if not graded(folder, a.no_grader):

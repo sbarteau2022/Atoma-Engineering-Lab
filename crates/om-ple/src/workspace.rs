@@ -159,6 +159,12 @@ pub struct Opening {
 }
 
 impl Opening {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter_map(|line| line.split_once('\t').map(|(path, _)| path))
+    }
+
     pub fn read(session: &Session, workdir: &str) -> Result<Opening, String> {
         let at = must(session, "date +%s.%N", 60)?.trim().to_string();
         if om_calc::Rat::parse(&at).is_err() {
@@ -232,6 +238,20 @@ pub fn present(session: &Session, paths: &[String]) -> Result<Vec<String>, Strin
     let list = words(paths.iter().cloned());
     let command =
         format!("for f in {list}; do if [ -e \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done");
+    Ok(listed(session, &command, 60)?
+        .lines()
+        .map(str::to_string)
+        .collect())
+}
+
+/// Those of `paths` that are files, and not folders.
+pub fn files_among(session: &Session, paths: &[String]) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = words(paths.iter().cloned());
+    let command =
+        format!("for f in {list}; do if [ -f \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done");
     Ok(listed(session, &command, 60)?
         .lines()
         .map(str::to_string)
@@ -819,7 +839,14 @@ mod tests {
         ran(&stand, &packet, "false", None);
         count("(1 failed, 0 of them out of time)");
         // A few seconds of the minute are left: the reason asked with is not why.
-        meter.program(Duration::from_secs(56), How::Passed, "");
+        // Both commands above have already used real time, especially on busy CI.
+        let remaining = meter.seconds(60).unwrap();
+        meter.program(
+            Duration::from_secs(remaining.saturating_sub(2)),
+            How::Passed,
+            "",
+        );
+        assert_eq!(meter.seconds(30), Some(2));
         let got = ran(&stand, &packet, "sleep 9", Some((30, ": because X")));
         assert!(
             got.said.starts_with("It was stopped after "),

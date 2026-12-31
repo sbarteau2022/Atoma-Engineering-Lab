@@ -66,7 +66,7 @@ pub struct Settings {
     /// own: every turn pays for the whole history again.
     pub window: u32,
     /// `OM_PLE_MAX_OUTPUT_TOKENS`, or else the lesser of 32,000 and a quarter
-    /// of the window.
+    /// of the window, or what the model gives at most where that is less.
     pub max_output: u32,
     pub images: bool,
     /// Sent as `reasoning_effort` when stated.
@@ -75,6 +75,11 @@ pub struct Settings {
     pub cache_marks: bool,
     /// The most subagents at once; 0 offers no `delegate` tool.
     pub subagents: u32,
+    /// Enable context-based delegation. The entry selects this explicitly.
+    pub adaptive: bool,
+    pub verified_reset: bool,
+    /// Stop launching calls after this many reported task tokens.
+    pub token_limit: Option<u32>,
     /// `OM_PLE_BLIND_CHECK`: whether each answer is worked a second time by an
     /// agent that sees nothing of the first ([`crate::second`]). Off when not
     /// stated: its gain is not measured yet, and it costs time and tokens.
@@ -100,8 +105,9 @@ impl Settings {
         let model = need("MODEL_NAME")?;
         let base = need("MODEL_BASE_URL")?;
         let name = model.to_ascii_lowercase();
-        // (part of the name, window planned for, takes images)
-        const KNOWN: [(&str, u32, bool); 7] = [
+        // (part of the name, window planned for, takes images). The last two from
+        // Google Cloud's pages of the models, read 2026-12-30.
+        const KNOWN: [(&str, u32, bool); 9] = [
             ("claude", 200_000, true),
             ("gemini", 262_144, true),
             ("beam", 262_144, false),
@@ -109,6 +115,9 @@ impl Settings {
             ("gpt-oss", 131_072, false),
             ("glm", 131_072, false),
             ("kimi", 262_144, false),
+            ("gemma-4", 262_144, true),
+            // It reads three pictures a request at most, under MAX_IMAGES.
+            ("llama-4-maverick", 524_288, false),
         ];
         let known = KNOWN.iter().find(|(part, _, _)| name.contains(part));
         let number = |key: &str| {
@@ -130,6 +139,12 @@ impl Settings {
                     "the context window of {model:?} is not known here; state OM_PLE_CONTEXT_WINDOW"
                 ))
             }
+        };
+        // The one known model that gives less in a reply than is asked for here.
+        let most = if name.contains("llama-4-maverick") {
+            8_192
+        } else {
+            32_000.min(window / 4)
         };
         let flag = |key: &str| match get(key).as_deref().map(str::trim) {
             Some("true") => Ok(Some(true)),
@@ -153,11 +168,14 @@ impl Settings {
         Ok(Settings {
             endpoint: format!("{}/chat/completions", base.trim().trim_end_matches('/')),
             window,
-            max_output: number("OM_PLE_MAX_OUTPUT_TOKENS")?.unwrap_or(32_000.min(window / 4)),
+            max_output: number("OM_PLE_MAX_OUTPUT_TOKENS")?.unwrap_or(most),
             images,
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            verified_reset: flag("OM_PLE_VERIFIED_RESET")?.unwrap_or(false),
+            adaptive: flag("OM_PLE_ADAPTIVE")?.unwrap_or(false),
+            token_limit: number("OM_PLE_TASK_TOKENS")?,
             blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),
             first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
@@ -639,6 +657,17 @@ impl StreamPort {
         if wall.is_zero() || !may || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
         }
+        if self
+            .settings
+            .token_limit
+            .is_some_and(|cap| self.session.reported() >= u64::from(cap))
+        {
+            self.session
+                .log("om-ple: task token stop reached before model call");
+            return Err(
+                ModelError::new(ModelFailureKind::Unsupported, "task token stop reached").into(),
+            );
+        }
         // An endpoint may quote the key it was sent back in its refusal.
         let withheld = |text: &str| om_json::withhold(text, &self.key, "[key withheld]");
         let failed = |mut e: ModelError| {
@@ -711,8 +740,11 @@ impl StreamPort {
             got.cached,
         );
         self.session.log(&format!(
-            "om-ple: a model call took {} tokens in and {} out",
-            reply.usage.prompt_tokens, reply.usage.completion_tokens
+            "om-ple: a model call took {} tokens in and {} out; cached={}, task_total={}",
+            reply.usage.prompt_tokens,
+            reply.usage.completion_tokens,
+            got.cached,
+            self.session.reported()
         ));
         if got.empty {
             let e = ModelError::new(
@@ -910,6 +942,11 @@ mod tests {
             ("OM_PLE_CONTEXT_WINDOW", "64000"),
         ]);
         assert_eq!(stated.unwrap().max_output, 16_000);
+        let gemma = read(&[("MODEL_NAME", "gemma-4-26b"), base]).unwrap();
+        assert_eq!((gemma.window, gemma.max_output), (262_144, 32_000));
+        let llama = read(&[("MODEL_NAME", "llama-4-maverick"), base]).unwrap();
+        assert_eq!((llama.window, llama.max_output), (524_288, 8_192));
+        assert!(gemma.images && !llama.images);
         let blind = |v| read(&[("MODEL_NAME", "claude-x"), base, ("OM_PLE_BLIND_CHECK", v)]);
         assert!(!beam.blind_check && blind("true").unwrap().blind_check);
         assert!(blind("yes").unwrap_err().contains("OM_PLE_BLIND_CHECK"));

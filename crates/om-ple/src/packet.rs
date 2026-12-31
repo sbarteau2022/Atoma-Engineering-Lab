@@ -453,11 +453,25 @@ pub fn read(
         let orders: Vec<&str> = of
             .flat_map(|r| [r.text.as_str(), r.check.as_str()])
             .collect();
-        let givens = texts(packet, "givens");
+        let mut givens = texts(packet, "givens");
+        for r in report
+            .requirements
+            .iter()
+            .filter(|r| requirements.contains(&r.id))
+        {
+            for limit in crate::quantity::dependencies(&r.check) {
+                if !givens.contains(&limit) {
+                    givens.push(limit);
+                }
+            }
+        }
         may_rest(&givens, &said, &orders, &report.givens, &claims)
             .map_err(|why| format!("the packet {name:?} {why}"))?;
         let needs = texts(packet, "needs");
         for before in &needs {
+            if before == name {
+                return Err(format!("the packet {name:?} cannot depend on itself"));
+            }
             let done = board.package(before).is_some_and(|p| match p.state {
                 State::Integrated(_) => true,
                 // Work that only reports has nothing to integrate.
@@ -520,6 +534,29 @@ pub fn read(
             owns,
             state: State::Working,
         };
+        // A copied output is a dependency even if its producer owns a directory.
+        for (producer, prior) in board.packages() {
+            if producer == name {
+                continue;
+            }
+            if let Some(path) = overlap(&prior.owns, &package.reads) {
+                if !matches!(prior.state, State::Integrated(_))
+                    || !package.needs.contains(&producer)
+                {
+                    return Err(format!("{name} reads {path} from {producer}. Integrate {producer} first and include it in needs."));
+                }
+            }
+        }
+        for (other, theirs) in &out {
+            if let Some(path) = overlap(&package.owns, &theirs.reads)
+                .or_else(|| overlap(&theirs.owns, &package.reads))
+            {
+                return Err(format!("{name} and {other} would read and write {path} concurrently. Integrate the producer first and declare it in needs."));
+            }
+            if package.needs.contains(other) || theirs.needs.iter().any(|n| n == name) {
+                return Err(format!("{name} and {other} depend on work being revised in this batch. Dispatch them in dependency order."));
+            }
+        }
         out.push((name.to_string(), package));
     }
     Ok(out)
@@ -651,6 +688,38 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_output_requires_a_dependency_edge() {
+        let board = board("copy");
+        let mut producer = list(&board, &[packet("source", r#"["out"]"#, "")])
+            .unwrap()
+            .remove(0);
+        producer.state = State::Integrated("a".into());
+        board.put("source", producer).unwrap();
+        assert!(
+            list(&board, &[packet("sink", "[]", r#","reads":["out/t.csv"]"#)])
+                .unwrap_err()
+                .contains("needs")
+        );
+        let sink = packet("sink", "[]", r#","reads":["out/t.csv"],"needs":["source"]"#);
+        assert!(list(&board, &[sink]).is_ok());
+    }
+
+    #[test]
+    fn parallel_reads_require_stable_inputs() {
+        let board = board("inputs");
+        let reader = packet("reader", "[]", r#","reads":["out/t.csv"]"#);
+        let writer = packet("writer", r#"["out"]"#, "");
+        for batch in [[reader.clone(), writer.clone()], [writer, reader.clone()]] {
+            assert!(list(&board, &batch).unwrap_err().contains("concurrently"));
+        }
+        assert!(list(
+            &board,
+            &[reader, packet("another", "[]", r#","reads":["out"]"#)]
+        )
+        .is_ok());
+    }
+
+    #[test]
     fn packets_that_would_write_the_same_file_are_refused() {
         let board = board("same");
         let why = list(
@@ -715,6 +784,30 @@ mod tests {
             let why = list(&board, &[bad]).unwrap_err();
             assert!(why.contains(says), "{why}");
         }
+    }
+
+    #[test]
+    fn referenced_threshold_is_a_real_package_dependency() {
+        let board = board("limit");
+        let mut report = board.sitrep().unwrap();
+        report.requirements[0].check = "pressure <- result <= $q kPa".into();
+        board.report(report.clone()).unwrap();
+        let request = packet("a", "[]", "");
+        let mut package = list(&board, std::slice::from_ref(&request))
+            .unwrap()
+            .remove(0);
+        assert_eq!(package.givens, ["q"]);
+        package.state = State::Integrated("a".into());
+        board.put("a", package).unwrap();
+        report.givens[0].place = "revision B".into();
+        board.report(report).unwrap();
+        assert!(matches!(
+            board.package("a").unwrap().state,
+            State::Returned(_)
+        ));
+        assert!(list(&board, &[packet("b", "[]", "")])
+            .unwrap_err()
+            .contains("not certified"));
     }
 
     #[test]

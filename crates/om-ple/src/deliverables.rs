@@ -13,6 +13,12 @@
 //! not a deliverable, and is dropped. And a finish is refused for a missing
 //! path [`REFUSALS`] times, not for ever ([`crate::gate`]).
 //!
+//! A name given with no folder (`report.xlsx`) says nothing of where the file
+//! lies: in a document store it stands in some subfolder ([`loose`]). Such a
+//! name is looked for in the whole working directory. Found when the run
+//! opens, it is an input; found at the finish, it is the file asked for
+//! ([`placed`]).
+//!
 //! At a quarter, half and three quarters of the work time the lead's next tool
 //! result carries a notice naming each deliverable still missing or empty.
 //! When the run ends with no final answer, the state of each deliverable is
@@ -62,7 +68,11 @@ const FILE_TYPES: [&str; 33] = [
 /// into it. A relative name that ends an absolute one is the same file.
 pub fn named(instruction: &str, workdir: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
-    for block in blocks(instruction) {
+    let mut listed_zip = false;
+    let top = crate::delivery::inventory(instruction, |owner, _| {
+        listed_zip |= owner.to_ascii_lowercase().ends_with(".zip");
+    });
+    for block in blocks(&top) {
         for sentence in sentences(&block.text) {
             if block.asked || asks(sentence) {
                 tokens.extend(candidates(sentence));
@@ -70,7 +80,7 @@ pub fn named(instruction: &str, workdir: &str) -> Vec<String> {
         }
     }
     let archive = |t: &str| t.to_ascii_lowercase().ends_with(".zip");
-    let packed = tokens.iter().any(|t| archive(t));
+    let packed = !listed_zip && tokens.iter().any(|t| archive(t));
     let mut paths = Vec::new();
     for token in &tokens {
         let path = if token.starts_with('/') {
@@ -91,6 +101,19 @@ pub fn named(instruction: &str, workdir: &str) -> Vec<String> {
         }
     }
     paths
+}
+
+/// Those of `paths` that the task's words give by a bare name, with no folder:
+/// where they belong the path does not say.
+pub fn loose(instruction: &str, workdir: &str, paths: &[String]) -> Vec<String> {
+    let root = workdir.trim_end_matches('/');
+    let bare = |p: &&String| {
+        let name = p.strip_prefix(root).and_then(|p| p.strip_prefix('/'));
+        !root.is_empty()
+            && name.is_some_and(|n| !n.contains('/'))
+            && !instruction.contains(p.as_str())
+    };
+    paths.iter().filter(bare).cloned().collect()
 }
 
 /// A paragraph or a list item, its lines joined.
@@ -321,20 +344,92 @@ pub fn missing(session: &Session, paths: &[String]) -> Result<Vec<String>, Strin
         .collect())
 }
 
+/// For each of `loose`, the files of its name that hold something anywhere
+/// below its folder, the newest first. What lies in a hidden folder is left out.
+pub fn strewn(session: &Session, loose: &[String]) -> Result<Vec<Vec<String>>, String> {
+    let mut command = String::new();
+    for (i, path) in loose.iter().enumerate() {
+        let (root, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let literal: String = name
+            .chars()
+            .flat_map(|c| {
+                let mark = "*?[]\\".contains(c).then_some('\\');
+                mark.into_iter().chain([c])
+            })
+            .collect();
+        command.push_str(&format!(
+            "echo '#{i}'; (cd {} && find . -name '.?*' -prune -o -type f -size +0 -name {} -exec ls -1t {{}} +); ",
+            quoted(if root.is_empty() { "/" } else { root }),
+            quoted(&literal),
+        ));
+    }
+    if command.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ran = session
+        .exec(&command, CHECK_SEC)
+        .map_err(|f| f.to_string())?;
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for line in ran.output.lines() {
+        if line == format!("#{}", out.len()) {
+            out.push(Vec::new());
+        } else if let (Some(at), Some(rest)) = (out.len().checked_sub(1), line.strip_prefix("./")) {
+            let root = loose[at].rsplit_once('/').map_or("", |(root, _)| root);
+            out[at].push(format!("{root}/{rest}"));
+        }
+    }
+    if out.len() != loose.len() {
+        return Err(format!(
+            "the search for the files named without a folder gave {:?} (exit_code={})",
+            ran.output, ran.exit_code
+        ));
+    }
+    Ok(out)
+}
+
+/// `paths`, with each of `loose` that is missing where the working directory
+/// begins given as the newest file of its name below it, if there is one.
+pub fn placed(
+    session: &Session,
+    paths: &[String],
+    loose: &[String],
+) -> Result<Vec<String>, String> {
+    let named: Vec<String> = paths
+        .iter()
+        .filter(|p| loose.contains(p))
+        .cloned()
+        .collect();
+    let gone = missing(session, &named)?;
+    let found = strewn(session, &gone)?;
+    Ok(paths
+        .iter()
+        .map(|path| {
+            let at = gone.iter().position(|g| g == path);
+            at.and_then(|at| found[at].first()).unwrap_or(path).clone()
+        })
+        .collect())
+}
+
 /// Notices at set shares of the work time, each given once.
 pub struct Watch {
     pub paths: Vec<String>,
+    /// Those of `paths` named without a folder.
+    loose: Vec<String>,
     marks: Vec<(Instant, u32)>,
 }
 
 impl Watch {
     /// A watch over `paths` for work that runs from `started` for `work`.
-    pub fn new(paths: Vec<String>, started: Instant, work: Duration) -> Watch {
+    pub fn new(paths: Vec<String>, loose: Vec<String>, started: Instant, work: Duration) -> Watch {
         let marks = [25, 50, 75]
             .into_iter()
             .map(|pct| (started + work * pct / 100, pct))
             .collect();
-        Watch { paths, marks }
+        Watch {
+            paths,
+            loose,
+            marks,
+        }
     }
 
     /// The notice due now, if a mark has passed and a deliverable is missing
@@ -347,7 +442,8 @@ impl Watch {
         }
         let pct = self.marks[passed - 1].1;
         self.marks.drain(..passed);
-        let missing = match missing(session, &self.paths) {
+        let looked = placed(session, &self.paths, &self.loose).and_then(|p| missing(session, &p));
+        let missing = match looked {
             Ok(missing) => missing,
             Err(e) => {
                 session.log(&format!("om-ple: {e}"));
@@ -451,6 +547,14 @@ mod tests {
 
     #[test]
     fn what_goes_into_an_archive_is_not_asked_for_beside_it() {
+        for owner in ["out/", "pack.zip"] {
+            let task =
+                format!("## Deliverables\n\n`{owner}` holding:\n- `result.json`\n\nSave `log.md`.");
+            assert_eq!(
+                named(&task, "/app"),
+                vec![format!("/app/{owner}"), "/app/log.md".into()]
+            );
+        }
         let task = "## Deliverables\n\n`out/pack.zip` holding:\n\n- `loads.csv`\n- `sheets/`\n\nSave your log to `/app/log.md`.";
         assert_eq!(
             named(task, "/app"),
@@ -492,7 +596,12 @@ mod tests {
     #[test]
     fn marks_fall_at_quarters() {
         let t = Instant::now();
-        let w = Watch::new(vec!["/a.json".into()], t, Duration::from_secs(400));
+        let w = Watch::new(
+            vec!["/a.json".into()],
+            Vec::new(),
+            t,
+            Duration::from_secs(400),
+        );
         let at: Vec<u64> = w.marks.iter().map(|(i, _)| (*i - t).as_secs()).collect();
         assert_eq!(at, vec![100, 200, 300]);
     }
@@ -540,6 +649,42 @@ mod tests {
             let task = format!("Write `{name}.csv`.");
             assert_eq!(named(&task, "/app").len(), taken, "{length}");
         }
+    }
+
+    #[test]
+    fn a_name_without_a_folder_is_found_where_it_lies() {
+        let task = "Write `a.csv`, `out/b.csv` and `/app/c.csv`. Save c.csv too.";
+        let paths = named(task, "/app/");
+        assert_eq!(paths, ["/app/a.csv", "/app/out/b.csv", "/app/c.csv"]);
+        assert_eq!(loose(task, "/app/", &paths), ["/app/a.csv"]);
+        assert!(loose("Write a.csv.", "/", &["/a.csv".into()]).is_empty());
+
+        let stand = crate::stand::desk("x");
+        let session = &stand.desk.session;
+        let at = |name: &str| format!("{}/{name}", stand.app());
+        let all = [at("a.csv"), at("it's [1].csv"), at("none.csv")];
+        assert_eq!(placed(session, &all, &all).unwrap(), all);
+        // An empty one, one in a hidden folder and a longer name are not it.
+        stand.file("x/a.csv", b"");
+        stand.file(".old/a.csv", b"1");
+        stand.file("x/aa.csv", b"1");
+        assert_eq!(placed(session, &all, &all).unwrap(), all);
+        let first = stand.file("Cost files/1/a.csv", b"1");
+        let second = stand.file("it/it's [1].csv", b"1");
+        assert_eq!(
+            placed(session, &all, &all).unwrap(),
+            [first.clone(), second, at("none.csv")]
+        );
+        // Named by its whole path, a file counts only there.
+        assert_eq!(placed(session, &all, &[]).unwrap(), all);
+        std::thread::sleep(Duration::from_millis(20));
+        let newer = stand.file("z/a.csv", b"2");
+        assert_eq!(
+            strewn(session, &all[..1]).unwrap(),
+            [vec![newer, first.clone()]]
+        );
+        let root = stand.file("a.csv", b"3");
+        assert_eq!(placed(session, &all[..1], &all).unwrap(), [root]);
     }
 
     #[test]

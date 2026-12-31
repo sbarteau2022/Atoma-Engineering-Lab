@@ -1,0 +1,32 @@
+# Starts a run again whose only trouble was that GitHub had no Mac for one of its jobs (scripts/ci/no_machine.py says
+# when, at most twice, and never beside a job that failed). It runs from main for runs of every branch, so its token,
+# which may start runs, only ever meets main's own script. scripts/ci/tests/test_no_machine.py holds the list to the
+# workflows that ask for a Mac.
+name: no-machine
+
+on:
+  workflow_run:
+    workflows: [ahead-drop, crate-heavy, draft-m1, energy-m1, gate, gdn-one, metal-out, metal-piece-wait, metal-rows,
+      metal-share, metal-splitkv, metal-tile, paged-suite, piece-edges, piece-parity-256, piece-parity, piece-serve,
+      pool-elastic, step-floor, step-gdn, step-ledger, step-parts, step-pass, step-record]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Start it again if it only wanted a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: python3 -I -B scripts/ci/no_machine.py "$RUN" --again

@@ -46,7 +46,6 @@ mod mem2p;
 mod mem2x;
 mod mem4;
 mod mem4_sched;
-pub mod memory_tile;
 mod pieces;
 mod reads;
 mod report;

@@ -33,6 +33,30 @@ pub struct Readers {
     pub folder: PathBuf,
 }
 
+/// Review leads only. They carry no certification or execution authority.
+#[derive(Clone, Debug)]
+pub struct Limit {
+    pub document: String,
+    pub place: String,
+    pub rule: String,
+    pub text: String,
+    pub quote: String,
+}
+
+impl Limit {
+    pub fn render(&self) -> String {
+        format!(
+            "{} from {:?} [{} {}] in {:?}",
+            self.rule, self.quote, self.document, self.place, self.text
+        )
+    }
+}
+
+pub struct Survey {
+    pub claims: Vec<Claim>,
+    pub limits: Vec<Limit>,
+}
+
 /// A document as text, and the pictures made of what has no text.
 pub struct Reading {
     pub text: String,
@@ -41,6 +65,9 @@ pub struct Reading {
     /// The rows of its tables, as [`rows`] gives them.
     pub rows: String,
     pub pictures: Vec<(String, Vec<u8>)>,
+    /// The files an archive holds, by the names it gives them; none for a
+    /// document that is no archive.
+    pub members: Vec<String>,
 }
 
 /// What a survey of the task's instructions may take: it reads every file.
@@ -138,7 +165,34 @@ impl Readers {
                 .map(str::to_string),
             rows: rows(&node),
             pictures,
+            members: members(&node),
         })
+    }
+
+    /// Every value of the data file `bytes`, called `name`, under a name of
+    /// its own, worked in the empty folder `dir`.
+    pub fn values(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Vec<(String, String)>, String> {
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let file = dir.join(format!("in-{name}"));
+        std::fs::write(&file, bytes).map_err(io)?;
+        let args = [file.as_os_str(), "--values".as_ref()];
+        let ends = deadline.min(Instant::now() + READ_WALL);
+        let (node, _) = self.run(name, dir, &args, ends)?;
+        if let Some(why) = node.get("broken").and_then(|m| m.value.as_str()) {
+            return Err(why.to_string());
+        }
+        let values = node.get("values").and_then(|m| m.value.as_object());
+        let values = values.ok_or("the reader gave no values")?;
+        Ok(values
+            .iter()
+            .filter_map(|m| Some((m.key.to_string(), m.value.as_str()?.to_string())))
+            .collect())
     }
 
     /// What the task's instructions `brief` state, each beside what `files`
@@ -149,7 +203,7 @@ impl Readers {
         brief: &str,
         files: &[(String, Vec<u8>)],
         deadline: Instant,
-    ) -> Result<Vec<Claim>, String> {
+    ) -> Result<Survey, String> {
         let input = dir.join("in");
         std::fs::create_dir_all(&input).map_err(io)?;
         let said = input.join("brief.md");
@@ -173,7 +227,35 @@ impl Readers {
         );
         let (node, json) = self.run(&what, dir, &args, ends)?;
         let path = |name: &str| names.get(name).cloned().unwrap_or(name.to_string());
-        Ok(givens::claims(&node, &json, path))
+        let limits = node
+            .get("limits")
+            .and_then(|m| m.value.as_array())
+            .unwrap_or_default()
+            .iter()
+            .take(96)
+            .filter_map(|item| {
+                let get = |key: &str| item.get(key)?.value.as_str();
+                let document = match get("document")? {
+                    "brief.md" => givens::BRIEF.to_owned(),
+                    key => names.get(key)?.clone(),
+                };
+                let (text, quote, rule) = (get("text")?, get("quote")?, get("rule")?);
+                if quote.is_empty() || !text.contains(quote) || !crate::quantity::candidate(rule) {
+                    return None;
+                }
+                Some(Limit {
+                    document,
+                    place: place(item, &json),
+                    text: text.to_owned(),
+                    quote: quote.to_owned(),
+                    rule: rule.to_owned(),
+                })
+            })
+            .collect();
+        Ok(Survey {
+            claims: givens::claims(&node, &json, path),
+            limits,
+        })
     }
 }
 
@@ -210,6 +292,16 @@ pub fn place(node: &Node, json: &[u8]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The names of the files an archive holds: the place of each of its lines.
+fn members(node: &Node) -> Vec<String> {
+    let lines = node.get("lines").and_then(|m| m.value.as_array());
+    let name = |line: &Node| {
+        let place = line.get("place")?;
+        Some(place.value.get("member")?.value.as_str()?.to_string())
+    };
+    lines.unwrap_or(&[]).iter().filter_map(name).collect()
 }
 
 /// Every row of the tables of a reading, twice: as it stands, and with the

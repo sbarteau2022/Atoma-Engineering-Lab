@@ -25,11 +25,11 @@ permissions:
   actions: read # the results of an earlier run (AGAIN_OF)
 
 env:
-  CRATES: om-harness-model om-code om-ares
-  FAULTS_IN: om-code om-ares
+  CRATES: om-reuse om-tile om-torus om-regulator om-memory om-private om-code om-ares om-harness-model
+  FAULTS_IN: om-reuse
   # An earlier run whose unnoticed faults alone are tried again, as CRATE=RUN (empty; every fault).
-  AGAIN_OF: om-code=52699330547 om-ares=52699330547
-  SHARDS: 4 # as many as the matrix below lists; 20 machines run at a time
+  AGAIN_OF: om-reuse=52699330547
+  SHARDS: 16 # as many as the matrix below lists; 20 machines run at a time
   # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
   # MEMORY_KB unlimited (and prlimit below at 11000000000), OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
   FEATURES: om-memory/edge om-code/c-family
@@ -37,7 +37,7 @@ env:
   MEMORY_KB: 5000000 # om-memory/edge needs 9000000 (and prlimit below) and JOBS 2: on a damaged file its engine asks for 4 GiB
   OPT_LEVEL: 3
   TIMEOUT: 240
-  SLOW: "what_is_made_from_two_small_numbers_is_refused_by_the_budget|the_repositorys_|h_parse_|the_encoded_graph_reads_back_through_the_strict_decoder|one_declaration_of_many_names_ends_in_time|hostile_huge_files_are_refused_at_the_bound"
+  SLOW: ""
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=5000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 18 # of the 20 machines the account gets
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-code","om-ares"],"shard":[0,1,2,3]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-reuse"],"shard":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:

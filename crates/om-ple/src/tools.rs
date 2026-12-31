@@ -271,9 +271,7 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     if apps {
         out.extend([Kind::McpFind, Kind::McpCall]);
     }
-    if role.is_some() || team {
-        out.push(Kind::Graph);
-    }
+    out.push(Kind::Graph);
     if role.is_none() && team {
         out.extend(readers.then_some(Kind::Survey));
         out.extend([
@@ -457,7 +455,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Document => (
             "read_document",
-            "Read a document (pdf, xlsx, xlsm, docx, dxf, ifc, csv, eml, md, txt) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
+            "Read a document (pdf, xlsx, xlsm, docx, pptx, dxf, ifc, FCStd, csv, eml, md, txt; of a zip, the files it holds and whether each opens) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
             vec![param("path", text(4096), true, PATH)],
         ),
         Kind::Engineering => (
@@ -497,7 +495,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("objective", text(8192), false, "The full scope: what is to be delivered and for what."),
                 param("open", list(text(2048), "One question.", 64), false, "What is not settled."),
                 param("requirements", list(ParamType::Object { props: vec![
-                    param("check", text(1024), true, "How it is checked."),
+                    param("check", text(1024), true, "How it is checked. For JSON with numeric FIELD, unit, source and Boolean accepted, use FIELD <- LINE >= LIMIT UNIT (also <=, <, >, ==). Prefix FIELD with FILE.json:: for multiple files. Inclusive intervals use between LOW HIGH or == CENTER +/- WIDTH. Use $given for a certified limit in the same unit. All checks on a file must hold for accepted=true. LINE must be a rechecked calc formula. Use one document path as the source for all formula inputs. Match governing input names and paths in calc and SITREP."),
                     param("id", text(64), true, "A short id, for example R1."),
                     param("text", text(2048), true, "What the result must meet."),
                 ]}, "One requirement.", 200), false, "Every requirement of the task: each result asked for with its unit and tolerance, deliverables, formats, limits, criteria."),
@@ -505,7 +503,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Survey => (
             "survey",
-            "Set every value, date, revision and code edition that the task's instructions state beside what the project's files say of it, by a script. Call it once, before the first sitrep. It shows first what the files speak against; each such claim must be answered by a given of the report. It ties things together by their words, so go to the places it names before you decide; it does not see what stands in a picture.",
+            "Set every value, date, revision and code edition that the task's instructions state beside what the project's files say of it, by a script. Call it once, before the first sitrep. Answer each contradicted claim with a given. Review candidate limits against governing documents before declaring checks. Candidates alone are never certified. It ties things together by their words, so go to the places it names before you decide; it does not see what stands in a picture.",
             vec![param("also", list(text(4096), "A file.", 60), false, "Documents outside the working directory that the task names.")],
         ),
         Kind::CertifyGivens => (
@@ -515,7 +513,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::SecondRoute => (
             "second_route",
-            "Have the whole task worked again by an engineer who gets the task and its files and sees nothing of your work, and wait for it. A script then compares its values with those in your JSON files and lists what differs, with its report of the inputs it used. It can be used once: call it when a first complete version stands, with time left to settle what differs.",
+            "Have the whole task worked again by an engineer who gets the task and its files and sees nothing of your work, and wait for it. A script then compares its values with those in your JSON files, including explicitly listed JSON members of ZIPs, and lists what differs, with its report of the inputs it used. It can be used once: call it when a first complete version stands, with time left to settle what differs.",
             vec![minutes("The time it may take. At most three fifths of your own time left is given.")],
         ),
         Kind::FileGivens => (
@@ -549,7 +547,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             "graph",
             "Show how the work hangs together. context: the objective, givens, requirements, packages, files, calculated lines and findings, each with an id and what it rests on. code: the functions and classes of the program files, what each calls and is called by (proven, or only by name), and the files they read and write.",
             vec![
-                param("about", text(256), false, "Only what has this in its name (or a context id), in full, with what rests on it or calls it."),
+                param("about", text(256), false, "Code name, or context %id, @structural tile, name or words. Text matches are leads only. Follow dependencies up to four hops."),
                 param("of", one_of(&["code", "context"]), true, "Which graph."),
             ],
         ),
@@ -615,7 +613,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             props.extend([
                 param("givens", list(text(128), "A given's name.", 200), false, "The givens of the master report it rests on. One that is not there, or not certified, is refused; so is a brief that repeats a value of the task's instructions that none of these covers."),
                 param("name", text(40), true, "A short name: letters, digits, - and _. A returned package is given out again under its name."),
-                param("needs", list(text(40), "A package's name.", 32), false, "Packages that must be integrated before this one starts."),
+                param("needs", list(text(40), "A package's name.", 32), false, "Packages that must be integrated before this one starts. Include every producer of a copied input. Never schedule a reader alongside its writer."),
                 param("owns", list(text(4096), "A file, or a directory with all it holds.", 64), true, "The only paths it may write. No two packets may share one. Empty for work that only reports."),
                 param("quality_gates", list(text(1024), "One gate.", 32), false, "What those who sign must find true besides the check, for example a tolerance, a drawing standard, a second method that agrees."),
                 param("reads", list(text(4096), "A file or folder.", 64), true, "The inputs it rests on, which must exist. Its workspace holds a copy of the working directory; an input elsewhere is there only if named here."),
@@ -686,6 +684,7 @@ pub struct PleTools {
     sent_out: u32,
     /// Commands the lead ran with nothing given out, and how often it was
     /// told so.
+    invited: bool,
     alone: u32,
     told: u32,
     started: Instant,
@@ -739,6 +738,7 @@ impl PleTools {
             checked: None,
             calls: 0,
             sent_out: 0,
+            invited: false,
             alone: 0,
             told: 0,
             started: Instant::now(),
@@ -802,7 +802,7 @@ impl PleTools {
         let mut why = "one command may take a quarter of the time left";
         let late = left < (self.ends - self.started) / 2;
         if late && self.packet.is_none() {
-            let missing = missing(&self.desk.session, &self.desk.deliverables);
+            let missing = missing(&self.desk.session, &self.desk.standing());
             if missing.is_ok_and(|m| !m.is_empty()) {
                 most = most.min(MISSING_EXEC_SEC);
                 why = "half the time is used and a file the task asks for is still missing. Write its first complete version now; after that commands get more time";
@@ -1194,7 +1194,11 @@ impl PleTools {
         let board = &self.desk.board;
         let scope = self.packet.as_ref().map(|p| p.scope.as_str());
         let out = if of == "context" {
-            let graph = Graph::of(board);
+            let graph = if scope.is_none() {
+                Graph::lead(&self.desk)
+            } else {
+                Graph::of(board)
+            };
             let slice = graph.slice(scope.unwrap_or_default());
             match about {
                 "" => graph.render(&slice, true),
@@ -1392,6 +1396,16 @@ impl PleTools {
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
         }
+        if !self.desk.brigade() {
+            let left = self.ends.saturating_duration_since(Instant::now());
+            return match call {
+                Call::Delegate(..) | Call::CertifyGivens(..) if !self.desk.can_expand(left) =>
+                    Some("Work solo. The latest lead prompt still fits or too little budget remains to delegate.".into()),
+                Call::SignOff(..) | Call::Integrate(..) | Call::Team(..) =>
+                    Some("Work solo until an engineer has started.".into()),
+                _ => None,
+            };
+        }
         if let Some(names) = team::at_work(&self.desk) {
             let reads = matches!(
                 call,
@@ -1561,6 +1575,7 @@ impl PleTools {
             Call::Sitrep(report) => {
                 let mut said = match report {
                     Some(report) => {
+                        crate::quantity::validate(&report)?;
                         let mut said = self.desk.board.report(*report)?;
                         said.extend(certify::owed(&self.desk));
                         said.join("\n")
@@ -1570,7 +1585,7 @@ impl PleTools {
                 if !said.is_empty() {
                     said.push_str("\n\n");
                 }
-                Ok(said + &self.desk.board.render())
+                Ok(said + &crate::context::live(&self.desk))
             }
             Call::Survey(also) => certify::survey(
                 &self.desk,
@@ -1624,6 +1639,10 @@ impl ToolTransport for PleTools {
         put(&self.limits.max_write_bytes.to_le_bytes());
         put(format!("{:?}", self.packet).as_bytes());
         put(format!("{:?}", self.desk.settings.subagents).as_bytes());
+        if self.desk.settings.adaptive {
+            put(b"context-routing-v1");
+            put(&self.desk.trigger().to_le_bytes());
+        }
         for client in &self.mcp {
             put(client.server.name.as_bytes());
             put(client.server.url.as_bytes());
@@ -1680,6 +1699,24 @@ impl ToolTransport for PleTools {
         if let Some(notice) = self.watch.as_mut().and_then(|w| w.notice(&self.session)) {
             text.push_str(&notice);
         }
+        if self.packet.is_none() && self.desk.settings.adaptive && !self.desk.brigade() {
+            let ready = self
+                .desk
+                .can_expand(self.ends.saturating_duration_since(Instant::now()));
+            if ready && !self.invited {
+                let notice = crate::plan::expansion_notice();
+                if (text.len() + notice.len()) as u64 <= limits.max_output_bytes {
+                    text.push_str(notice);
+                    self.invited = true;
+                    self.session.log(&format!(
+                        "om-ple: delegation available, lead prompt={}",
+                        self.session.lead_prompt()
+                    ));
+                }
+            } else if !ready {
+                self.invited = false;
+            }
+        }
         if text.len() as u64 > limits.max_output_bytes {
             return Ok(TransportReply::OutputLimit);
         }
@@ -1699,12 +1736,11 @@ mod tests {
     use crate::stand::{self, Stand};
     use std::time::Duration;
 
-    /// The graph of the run is offered to a subagent and to a root that has a
-    /// team, to no one alone.
     #[test]
-    fn the_graph_is_offered_where_there_is_a_team() {
+    fn solo_and_team_can_query_the_graph_but_the_blind_reader_cannot() {
         for (role, team, offered) in [
-            (None, false, false),
+            (None, false, true),
+            (Some(Role::Reader), true, false),
             (None, true, true),
             (Some(Role::Engineer), false, true),
             (Some(Role::Engineer), true, true),
@@ -1750,7 +1786,7 @@ mod tests {
         let solo = kinds(None, false, false, false, false);
         assert!(
             !solo.contains(&Kind::Sitrep)
-                && !solo.contains(&Kind::Graph)
+                && solo.contains(&Kind::Graph)
                 && solo.contains(&Kind::Bash)
         );
     }
@@ -1771,6 +1807,25 @@ mod tests {
     }
 
     const HOUR: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn adaptive_locks_child_calls_but_never_blocks_solo_writes() {
+        let mut lab = stand::desk("Write `out.zip` and `report.md`.");
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let mut lead = tools(&lab, None, HOUR);
+        let delegate = Call::Delegate(Vec::new(), 10);
+        for _ in 0..20 {
+            assert_eq!(lead.hold(&Call::Write("out.zip", "data")), None);
+        }
+        assert!(lead.hold(&delegate).is_some());
+        assert!(lead.hold(&Call::CertifyGivens(10)).is_some());
+        assert!(lead.hold(&Call::SignOff(vec![], 10)).is_some());
+        lab.desk.session.usage("test", lab.desk.trigger(), 0, 0);
+        assert_eq!(lead.hold(&delegate), None);
+        lab.desk.session.start_engineering();
+        assert!(lead.hold(&Call::Write("out.zip", "data")).is_some());
+    }
 
     /// What the lead of a brigade is refused, and how often.
     #[test]

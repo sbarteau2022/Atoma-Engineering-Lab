@@ -122,4 +122,5 @@ Records, run again with a release build of the last commit: corpus (c1, c3 twice
 sig2 (controls, run, read): all exit 0 and the same bytes as the earlier runs. Not run again: ktrace2 c3, the mem4-sched blocks and
 mem2d's c2 development run.
 Found on the way: no recorded number changed. Test time: the crate's tests take about 40 s here (the aim for the new ones was 20 s).
-
+After main moved memory_tile.rs into a crate of its own (om-tile, 379 lines with the tests written here), src is 12,087 lines; the
+word `memory_tile` above means that file. 145 unit tests, tests/cli.rs 334 lines (12 tests), tests/outputs.rs 870 (16 tests).

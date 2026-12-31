@@ -190,6 +190,7 @@ fn a_model_with_no_eyes_is_offered_none() {
             "calc",
             "find_files",
             "engineering_verify",
+            "graph",
             "recall"
         ]
     );

@@ -95,7 +95,7 @@ _PAIR = re.compile(
 )
 
 # A limit or slope as a ratio: "L/360", "3:1".
-_RATIO = re.compile(r"(?<![\w/:.])(?P<ratio>[LHhl]/\d+(?:\.\d+)?|\d+(?:\.\d+)?\s?:\s?\d+(?:\.\d+)?)(?![\w/:])")
+_RATIO = re.compile(r"(?<![\w/:.])(?<![A-Z]-)(?P<ratio>[LHhl]/\d+(?:\.\d+)?|\d+(?:\.\d+)?\s?:\s?\d+(?:\.\d+)?)(?![\w/:])")
 _MONTH = "January|February|March|April|May|June|July|August|September|October|November|December"
 _DATE = re.compile(
     rf"\b(?:(?P<d>\d{{1,2}})\s(?P<m>{_MONTH}|(?:{'|'.join(x[:3] for x in _MONTH.split('|'))})\.?),?\s(?P<y>\d{{4}})"

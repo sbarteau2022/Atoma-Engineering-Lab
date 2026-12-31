@@ -311,6 +311,12 @@ pub struct Filed {
     pub findings: Vec<Finding>,
 }
 
+impl Filed {
+    pub fn revoked(&self) -> bool {
+        self.sums.starts_with("void:")
+    }
+}
+
 /// A fault a signer found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
@@ -380,6 +386,7 @@ struct Held {
     worked: usize,
     /// What the task's instructions state, once surveyed.
     claims: Option<Vec<Claim>>,
+    limits: Vec<crate::documents::Limit>,
     /// The files the survey read.
     surveyed: Vec<String>,
     /// The givens the auditor is reading now.
@@ -388,8 +395,6 @@ struct Held {
     readings: BTreeMap<String, Vec<Reading>>,
     /// Givens filed anew since the auditor last read them.
     refiled: BTreeSet<String>,
-    /// Givens read afresh because other words now say what is meant.
-    reworded: BTreeSet<String>,
     /// How often the auditor was sent to read givens.
     sent: u32,
 }
@@ -465,9 +470,29 @@ impl Board {
     /// changed go back, and what was signed on them counts no more: returned
     /// are the words that say so.
     pub fn report(&self, mut sitrep: Sitrep) -> Result<Vec<String>, String> {
-        let old = self.sitrep().unwrap_or_default().givens;
+        let previous = self.sitrep().unwrap_or_default();
+        let global = previous.objective != sitrep.objective
+            || previous.environment != sitrep.environment
+            || previous.conflicts != sitrep.conflicts
+            || previous.decisions != sitrep.decisions;
+        let revised: Vec<_> = previous
+            .requirements
+            .iter()
+            .filter(|r| !sitrep.requirements.contains(r))
+            .map(|r| r.id.clone())
+            .collect();
+        let added = sitrep
+            .givens
+            .iter()
+            .any(|g| !previous.givens.iter().any(|o| o.name == g.name))
+            || sitrep
+                .requirements
+                .iter()
+                .any(|r| !previous.requirements.contains(r));
+        let old = previous.givens;
         let mut changed: Vec<(String, String)> = Vec::new();
         for given in &mut sitrep.givens {
+            given.standing = Standing::Claimed;
             let before = old.iter().find(|o| o.name == given.name);
             if let Some(before) = before {
                 let as_filed = Given {
@@ -478,16 +503,24 @@ impl Board {
                     given.standing = before.standing.clone();
                     continue;
                 }
-                if !before.same_value(given) {
+                if before.same_value(given) {
+                    changed.push((given.name.clone(), "has revised evidence or meaning".into()));
+                } else {
                     let how = format!("was {} and is {}", before.amount(), given.amount());
                     changed.push((given.name.clone(), how));
                 }
             }
             let mut held = self.held();
             held.refiled.insert(given.name.clone());
-            // Once: a report reworded each time would be read without end.
-            let other = before.is_some_and(|b| b.what != given.what);
-            if other && held.reworded.insert(given.name.clone()) {
+            // Independent observations can settle a corrected amount or explanation.
+            // They cannot establish a different quantity or source.
+            if before.is_some_and(|b| {
+                b.what != given.what
+                    || b.document != given.document
+                    || b.place != given.place
+                    || b.quote != given.quote
+                    || b.claim != given.claim
+            }) {
                 held.readings.remove(&given.name);
             }
         }
@@ -499,12 +532,18 @@ impl Board {
         }
         self.note("sitrep", &[("text", &sitrep.render())])?;
         self.held().sitrep = Some(sitrep);
-        self.take_back(&changed)
+        self.take_back(&changed, &revised, global, added)
     }
 
     /// Sends back every package that rests on a changed given, or on such a
     /// package.
-    fn take_back(&self, changed: &[(String, String)]) -> Result<Vec<String>, String> {
+    fn take_back(
+        &self,
+        changed: &[(String, String)],
+        revised: &[String],
+        global: bool,
+        added: bool,
+    ) -> Result<Vec<String>, String> {
         let packages = self.packages();
         let mut back: BTreeMap<String, String> = BTreeMap::new();
         loop {
@@ -522,6 +561,10 @@ impl Board {
                 let why = match (given, needed) {
                     (Some((given, how)), _) => format!("the given {given} it rests on {how}"),
                     (_, Some(needed)) => format!("the package {needed} it rests on goes back"),
+                    _ if global => "the governing instructions changed".into(),
+                    _ if package.requirements.iter().any(|r| revised.contains(r)) => {
+                        "a requirement or its check changed".into()
+                    }
                     _ => continue,
                 };
                 back.insert(name.clone(), why);
@@ -533,10 +576,13 @@ impl Board {
         for (name, why) in &back {
             self.move_to(name, State::Returned(vec![why.clone()]))?;
         }
-        if !back.is_empty() {
+        if global || added || !revised.is_empty() || !changed.is_empty() {
+            if self.held().filed.keys().any(|(scope, _)| scope == RESULT) {
+                self.note("invalidate_result", &[("reason", "the report changed")])?;
+            }
             for ((scope, _), filed) in &mut self.held().filed {
                 if scope == RESULT || back.contains_key(scope) {
-                    filed.sums = "void: a given changed".to_string();
+                    filed.sums = "void: the report changed".to_string();
                 }
             }
         }
@@ -548,6 +594,31 @@ impl Board {
 
     /// Keeps what the task's instructions state, as surveyed in `files`.
     pub fn survey(&self, claims: Vec<Claim>, files: Vec<String>) -> Result<(), String> {
+        self.record_survey(claims, files, Vec::new())
+    }
+
+    pub(crate) fn limits(&self) -> Vec<crate::documents::Limit> {
+        self.held().limits.clone()
+    }
+
+    pub(crate) fn record_survey(
+        &self,
+        claims: Vec<Claim>,
+        files: Vec<String>,
+        limits: Vec<crate::documents::Limit>,
+    ) -> Result<(), String> {
+        for limit in &limits {
+            self.note(
+                "limit_candidate",
+                &[
+                    ("document", &limit.document),
+                    ("place", &limit.place),
+                    ("text", &limit.text),
+                    ("quote", &limit.quote),
+                    ("rule", &limit.rule),
+                ],
+            )?;
+        }
         for claim in &claims {
             self.note(
                 "claim",
@@ -568,6 +639,7 @@ impl Board {
         }
         let mut held = self.held();
         held.claims = Some(claims);
+        held.limits = limits;
         held.surveyed = files;
         Ok(())
     }
@@ -633,14 +705,23 @@ impl Board {
 
     /// Sets where a given stands.
     pub fn stand(&self, name: &str, standing: Standing) -> Result<(), String> {
-        let given = {
+        let (given, lost) = {
             let mut held = self.held();
             let givens = held.sitrep.as_mut().map(|s| &mut s.givens);
             let given = givens.and_then(|g| g.iter_mut().find(|g| g.name == name));
             let given = given.ok_or_else(|| format!("there is no given {name:?}"))?;
+            let lost = given.standing.certified() && !standing.certified();
             given.standing = standing;
-            given.clone()
+            (given.clone(), lost)
         };
+        if lost {
+            self.take_back(
+                &[(name.into(), "lost certification".into())],
+                &[],
+                false,
+                false,
+            )?;
+        }
         self.note(
             "given",
             &[
@@ -689,6 +770,9 @@ impl Board {
                 ("state", package.state.word()),
                 ("owns", &package.owns.join(", ")),
                 ("reads", &package.reads.join(", ")),
+                ("needs", &package.needs.join(", ")),
+                ("requirements", &package.requirements.join(", ")),
+                ("givens", &package.givens.join(", ")),
                 ("check", &package.check),
                 ("signoffs", &seats.join(", ")),
                 ("signoffs_why", &package.excused),
@@ -981,10 +1065,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
     }
 
-    /// Other words for what is meant are read afresh once. After that the
-    /// readings stay, or a report could be reworded and read without end.
     #[test]
-    fn a_given_is_read_afresh_for_new_words_once() {
+    fn every_revision_of_the_quantity_requires_fresh_readings() {
         let board = board("reworded");
         let report = |what: &str| {
             let text = format!(
@@ -1010,7 +1092,17 @@ mod tests {
         assert_eq!(read_twice(), 2);
         report("imposed load of the roof");
         let (readings, anew) = board.readings("q");
-        assert_eq!((readings.len(), anew), (2, true));
+        assert_eq!((readings.len(), anew), (0, true));
+        assert_eq!(read_twice(), 2);
+        report("imposed load of the roof");
+        assert_eq!(board.readings("q").0.len(), 2);
+        for source in ["b.csv", "c.csv"] {
+            let mut changed = board.sitrep().unwrap();
+            changed.givens[0].document = source.into();
+            board.report(changed).unwrap();
+            assert!(board.readings("q").0.is_empty());
+            assert_eq!(read_twice(), 2);
+        }
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
     }
 
@@ -1065,9 +1157,14 @@ mod tests {
         // Filed again as it was: nothing moves.
         assert!(report("5", "7").unwrap().is_empty());
         assert!(board.sitrep().unwrap().givens[0].standing.certified());
-        let said = report("6", "7").unwrap().join("\n");
+        let mut changed = board.sitrep().unwrap();
+        changed.givens[0].place = "line 3".into();
+        for g in &mut changed.givens {
+            g.standing = Standing::Claimed;
+        }
+        let said = board.report(changed).unwrap().join("\n");
         assert!(said.contains("roof") && said.contains("total"), "{said}");
-        assert!(!said.contains("wall") && said.contains("was 5 kPa and is 6 kPa"));
+        assert!(!said.contains("wall") && said.contains("revised evidence"));
         let givens = board.sitrep().unwrap().givens;
         assert_eq!(givens[0].standing, Standing::Claimed);
         assert_eq!(givens[1].standing, Standing::Confirmed);
@@ -1080,6 +1177,30 @@ mod tests {
             assert_eq!(left.none(), signed, "{scope}");
         }
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    #[test]
+    fn requirements_revoke_only_affected_signatures_and_the_result() {
+        let lab = crate::stand::desk("check");
+        let board = &lab.desk.board;
+        lab.report(r#"{"objective":"check","environment":"site","open":["no givens"],"requirements":[{"id":"R1","text":"a","check":"first"},{"id":"R2","text":"b","check":"second"}]}"#);
+        for (name, id) in [("roof", "R1"), ("wall", "R2")] {
+            lab.package(name, &[], &[id], State::Integrated("a".into()));
+            board.sign(name, Seat::Qa, "a", vec![]).unwrap();
+        }
+        board.sign(RESULT, Seat::Qa, "a", vec![]).unwrap();
+        let mut report = board.sitrep().unwrap();
+        report.requirements.reverse();
+        assert!(board.report(report.clone()).unwrap().is_empty());
+        assert!(board.unsigned(RESULT, &[Seat::Qa], "a").none());
+        report.requirements[0].check = "test again".into();
+        assert_eq!(board.report(report).unwrap().len(), 1);
+        assert!(board.unsigned("roof", &[Seat::Qa], "a").none());
+        let live = crate::context::live(&lab.desk);
+        assert!(live.contains("revoked") && live.contains("Recheck wall"));
+        for scope in ["wall", RESULT] {
+            assert!(!board.unsigned(scope, &[Seat::Qa], "a").none());
+        }
     }
 
     #[test]

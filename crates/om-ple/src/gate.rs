@@ -4,18 +4,24 @@
 //! BRIGADE-PLE, 2026-12-27). No source file is carried.
 //!
 //! - The lead: every deliverable is there, and the reader of its format opens
-//!   it as it is now ([`OPENED`]); then, for a lead with a brigade,
+//!   it as it is now ([`OPENED`]), an archive with each file in it, and the
+//!   lead has seen what the archive holds; a file the task names that stood
+//!   before the run is held to the same once the run has changed it
+//!   ([`Desk::templates`]); then, for a lead with a brigade,
 //!   there is a master report, every deliverable came from a package of the
 //!   brigade, nothing certified is left out of the real folder, and the
 //!   auditor and QA have signed the files as they are now; and some number was
-//!   worked in the calculator.
+//!   worked in the calculator, for as long as the files hold numbers, what they
+//!   hold of it was rechecked, and the lead has seen which of their numbers
+//!   are in no line of it ([`crate::traced`]).
 //! - An engineer: the package's check passes in its workspace, what it owns is
 //!   written, and its workbook's open lines were pointed out to it. Or it hands
 //!   the package back as BLOCKED.
 //! - A signer: it filed what it found on the files it was given, or that there
 //!   is nothing.
 //!
-//! The lead is refused [`REFUSALS`] times for each reason and not for ever: a
+//! A declared scalar delivery check must pass before finish. For the other
+//! rules the lead is refused [`REFUSALS`] times for each reason and not for ever: a
 //! run that cannot satisfy a rule must still be able to end. What is waived
 //! is a line of the board's record and of the log.
 
@@ -28,6 +34,7 @@ use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
 use crate::second;
 use crate::session::Session;
+use crate::traced::Numbers;
 use crate::workspace;
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::OmError;
@@ -44,7 +51,24 @@ pub const REFUSALS: u32 = 3;
 /// opened it, and said done. The grader could use none of the three, and the
 /// reader that stood beside the harness all the while opens none of them
 /// (ONE_MIND §8.4.82).
-const OPENED: [&str; 7] = ["csv", "docx", "dxf", "ifc", "pdf", "xlsm", "xlsx"];
+///
+/// An archive is opened too, and each file in it of one of these formats: of
+/// the 29 briefs of the dev set, 12 ask for one archive and nothing beside it,
+/// and its end mark was all that was looked at (audit of 2026-12-30).
+const OPENED: [&str; 10] = [
+    "csv", "docx", "dxf", "fcstd", "ifc", "pdf", "pptx", "xlsm", "xlsx", "zip",
+];
+/// How many of an archive's files are named to the lead.
+const MOST_NAMED: usize = 60;
+
+/// What the reader of its format said of one version of a file.
+#[derive(Clone, Default)]
+struct Opened {
+    /// Why it could not open it, if it could not.
+    broken: Option<String>,
+    /// The files in it, if it is an archive.
+    members: Vec<String>,
+}
 
 /// Reopen final bytes on every check. A truncated transfer says nothing
 /// about the original file. Never treat a signature as a full parse.
@@ -101,6 +125,7 @@ fn formats(session: &Session, paths: &[String]) -> (Vec<String>, Vec<String>) {
 pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
     let files = result_files(desk);
     let mut findings = Vec::new();
+    findings.extend(crate::quantity::issue(desk, session, &desk.standing()));
     match missing(session, &files) {
         Err(e) => findings.push(format!("File inventory unavailable: {e}")),
         Ok(absent) => {
@@ -112,6 +137,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
             findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
             let (broken, unknown) = formats(session, &present);
             findings.extend(broken);
+            let (bad, skipped) = crate::delivery::review(desk, session, &present, false);
+            findings.extend(bad);
+            findings.extend(
+                skipped
+                    .into_iter()
+                    .map(|why| format!("Inspection incomplete: {why}")),
+            );
             findings.extend(
                 unknown
                     .into_iter()
@@ -161,7 +193,7 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
                 .map(|s| format!("Open decision: {s}")),
         );
     }
-    let mut text = format!("{} tracked paths, {} findings. File checks cover sizes, JSON syntax and PDF/ZIP markers only. Verify contents and hard constraints independently.", files.len(), findings.len());
+    let mut text = format!("{} tracked paths, {} findings. Checks include ZIP member integrity, directory inventories and selected syntax checks. Verify contents and hard constraints independently.", files.len(), findings.len());
     for finding in findings.iter().take(24) {
         text.push_str("\n- ");
         text.extend(finding.chars().take(400));
@@ -180,9 +212,9 @@ pub struct FinishGate {
     refused: BTreeMap<&'static str, u32>,
     /// What [`FinishGate::waive`] has said.
     waived: BTreeSet<String>,
-    /// What the reader said of each version of a deliverable it was run on:
-    /// path and SHA-256, and why it could not open it, if it could not.
-    opened: BTreeMap<String, Option<String>>,
+    /// What the reader said of each version of a deliverable it was run on,
+    /// by path and SHA-256.
+    opened: BTreeMap<String, Opened>,
     /// The lines already logged about a deliverable no reader was run on.
     told: BTreeSet<String>,
 }
@@ -200,10 +232,9 @@ impl FinishGate {
         }
     }
 
-    /// Why the reader of its format cannot open `path` as it is now, if it
-    /// cannot. An `Err` is a check that could not be made, and says nothing of
-    /// the file.
-    fn open(&mut self, desk: &Desk, path: &str) -> Result<Option<String>, String> {
+    /// What the reader of its format says of `path` as it is now. An `Err` is
+    /// a check that could not be made, and says nothing of the file.
+    fn open(&mut self, desk: &Desk, path: &str) -> Result<Opened, String> {
         let installed = desk.settings.readers.as_ref();
         let readers = installed.ok_or("the document readers are not installed")?;
         let file = desk.session.read_whole(path).map_err(|e| e.to_string())?;
@@ -224,23 +255,39 @@ impl FinishGate {
         if let Err(e) = std::fs::remove_dir_all(&dir) {
             desk.session.log(&format!("om-ple: {}: {e}", dir.display()));
         }
-        let broken = read?.broken;
-        self.opened.insert(key, broken.clone());
-        Ok(broken)
+        let read = read?;
+        let said = Opened {
+            broken: read.broken,
+            members: read.members,
+        };
+        self.opened.insert(key, said.clone());
+        Ok(said)
     }
 
-    /// The deliverables that the reader of their format cannot open, each with
-    /// the reader's words. What could not be checked is said in the log.
-    fn unopened(&mut self, desk: &Desk) -> Vec<String> {
+    /// Those of `paths` that the reader of their format cannot open, each with
+    /// the reader's words, and what each archive among them holds. What could
+    /// not be checked is said in the log.
+    fn unopened(&mut self, desk: &Desk, paths: &[String]) -> (Vec<String>, Vec<String>) {
         let mut broken = Vec::new();
-        for path in &desk.deliverables {
+        let mut archives = Vec::new();
+        for path in paths {
             let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
             if !OPENED.contains(&ext.as_str()) {
                 continue;
             }
             match self.open(desk, path) {
-                Ok(None) => {}
-                Ok(Some(why)) => broken.push(format!("{path}: {why}")),
+                Ok(Opened {
+                    broken: Some(why), ..
+                }) => broken.push(format!("{path}: {why}")),
+                Ok(Opened { members, .. }) if members.is_empty() => {}
+                Ok(Opened { members, .. }) => {
+                    let more = members.len().saturating_sub(MOST_NAMED);
+                    let mut names = members[..members.len() - more].join(", ");
+                    if more > 0 {
+                        names.push_str(&format!(" (and {more} more)"));
+                    }
+                    archives.push(format!("{path} holds {} files: {names}", members.len()));
+                }
                 Err(e) => {
                     let line = format!("om-ple: {path} was not opened with its reader: {e}");
                     if self.told.insert(line.clone()) {
@@ -249,7 +296,27 @@ impl FinishGate {
                 }
             }
         }
-        broken
+        (broken, archives)
+    }
+
+    /// The files the task names that stood before the run and that the run
+    /// has written since. What could not be told is said in the log.
+    fn remade(&mut self, desk: &Desk) -> Vec<String> {
+        match desk.made(&desk.templates) {
+            Ok(made) => made
+                .into_iter()
+                .filter(|p| desk.templates.contains(p))
+                .collect(),
+            Err(e) => {
+                let line = format!(
+                    "om-ple: whether the run changed a file it was given is not known: {e}"
+                );
+                if self.told.insert(line.clone()) {
+                    desk.session.log(&line);
+                }
+                Vec::new()
+            }
+        }
     }
 
     /// Says in the log and the record that a rule was let go, once for each
@@ -276,10 +343,39 @@ impl FinishGate {
     /// Why the lead may not finish, if it may not.
     fn lead(&mut self) -> Option<String> {
         let desk = self.desk.clone();
-        match missing(&desk.session, &desk.deliverables) {
+        let asked = desk.standing();
+        if let Some(why) = crate::quantity::issue(&desk, &desk.session, &asked) {
+            return Some(why);
+        }
+        let (issues, skipped) = crate::delivery::review(&desk, &desk.session, &asked, true);
+        for note in skipped {
+            if self.told.insert(note.clone()) {
+                desk.session
+                    .log(&format!("om-ple: inspection incomplete: {note}"));
+            }
+        }
+        if !issues.is_empty() {
+            let mut why = issues.join("; ");
+            // Retain the document reader's member-level diagnosis alongside
+            // the structural failure or recovery notice.
+            let (unopened, _) = self.unopened(&desk, &asked);
+            if !unopened.is_empty() {
+                why.push_str(&format!(" The reader cannot open {}", unopened.join("; ")));
+            }
+            if self.may("contents", REFUSALS) {
+                return Some(format!(
+                    "Check the delivered contents before finishing: {why}"
+                ));
+            }
+            self.waive(&format!("with unresolved delivery findings: {why}"));
+        }
+        match missing(&desk.session, &asked) {
             Err(e) => self.waive(&format!("with the deliverables unchecked: {e}")),
             Ok(missing) if missing.is_empty() => {
-                let (broken, unknown) = formats(&desk.session, &desk.deliverables);
+                // A file the run was given and has written since is its work too.
+                let remade = self.remade(&desk);
+                let files = [asked.as_slice(), remade.as_slice()].concat();
+                let (broken, unknown) = formats(&desk.session, &files);
                 if !unknown.is_empty() {
                     desk.session.log(&format!(
                         "om-ple: format unchecked for {}",
@@ -300,7 +396,7 @@ impl FinishGate {
                     }
                     self.waive(&format!("with unresolved format findings: {why}"));
                 }
-                let unopened = self.unopened(&desk);
+                let (unopened, archives) = self.unopened(&desk, &files);
                 if !unopened.is_empty() {
                     let why = unopened
                         .iter()
@@ -312,6 +408,19 @@ impl FinishGate {
                         return Some(format!("The task is not finished: the reader of its format cannot open {why}. A file that cannot be opened is likely to score nothing, whatever it holds. Read it with read_document, mend what the reader names, and call finish again. If another program you ran opens the file without fault, call finish again and say so in the summary."));
                     }
                     self.waive(&format!("though its reader cannot open {why}"));
+                } else if !archives.is_empty() && self.may("archive", 1) {
+                    return Some(format!("Before the task is finished, look at what is handed in: {}. Only what is in the archive scores. Compare this with every file the task asks to be in it, by exact name and folder. If one is missing, misnamed or in the wrong folder, mend it, make the archive again and call finish again. If it is complete, call finish again.", archives.join("; ")));
+                }
+                let strewn: Vec<&str> = asked
+                    .iter()
+                    .filter(|p| !desk.deliverables.contains(p))
+                    .map(String::as_str)
+                    .collect();
+                if !strewn.is_empty() && self.may("folder", 1) {
+                    return Some(format!("Before the task is finished: the task names these files without a folder, and they were found here: {}. If that is where the task or the project's own rules want them, call finish again. If not, move them and call finish again.", strewn.join(", ")));
+                }
+                if files.is_empty() && !desk.templates.is_empty() && self.may("unchanged", 1) {
+                    return Some(format!("Before the task is finished: the task names these files, which stood before the run began and stand as they were: {}. No other file it asks for was found. If the task asks you to complete or change one of them, that work is not in the file: do it and call finish again. If they are only inputs and your work is elsewhere, call finish again.", desk.templates.join(", ")));
                 }
             }
             Ok(missing) => {
@@ -322,7 +431,7 @@ impl FinishGate {
                 self.waive(&format!("with {missing} missing or empty"));
             }
         }
-        if desk.settings.subagents > 0 {
+        if desk.brigade() {
             for (reason, least, rule) in [
                 ("team", Duration::ZERO, unwaited as Rule),
                 ("report", LEAST_LEFT, unreported),
@@ -350,15 +459,57 @@ impl FinishGate {
         if let Some(why) = self.second(&desk) {
             return Some(why);
         }
-        let pending = open_lines(&desk, LEAD);
+        self.worked(&desk)
+    }
+
+    /// What the calculator still has to do with the files handed in: the
+    /// model works no number in its head ([`crate::traced`]).
+    fn worked(&mut self, desk: &Desk) -> Option<String> {
+        let files = [desk.standing(), self.remade(desk)].concat();
+        let numbers = Numbers::of(desk, &files);
+        for why in &numbers.unread {
+            let line = format!("om-ple: the numbers of {why} were not looked at");
+            if self.told.insert(line.clone()) {
+                desk.session.log(&line);
+            }
+        }
+        let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+        let pending = open_lines(desk, LEAD);
         if !pending.is_empty() && self.may("open calculations", 1) {
             return Some(format!("These calculations have no grounded second route: {}. Recheck the ones used in the answer from independent inputs. Exclude unused lines.", pending.join(", ")));
         }
+        let resting = numbers.resting(desk, pending);
+        if !resting.is_empty() {
+            let resting = resting.join(", ");
+            if !late && self.may("resting", REFUSALS - 1) {
+                return Some(format!("The task is not finished: the files hold the values of these calculations, and none has a second route that stands on checked inputs: {resting}. Recheck each in calc by another route from values read in the sources, and correct the files where it differs."));
+            }
+            self.waive(&format!(
+                "with values handed in and not rechecked: {resting}"
+            ));
+        }
         if desk.board.worked() == 0 {
-            if self.may("calculator", 1) {
+            // A task that asks for no number must be able to end.
+            let most = if numbers.is_empty() || late {
+                1
+            } else {
+                REFUSALS
+            };
+            if self.may("calculator", most) {
                 return Some("Not one number of this task was worked in the calc tool. Enter the values you read as givens with their sources, work every engineering quantity you hand in there, recheck it by a second route, and correct the files where they differ. If the task asks for no number, call finish again.".to_string());
             }
-            self.waive("with no line worked in the calculator");
+            self.waive(&format!(
+                "with no line worked in the calculator and {} numbers in the files",
+                numbers.len()
+            ));
+        } else if let Some((count, named)) = numbers.untraced(desk) {
+            if !late && self.may("untraced", 1) {
+                return Some(format!("Before the task is finished: {count} of the {} numbers in the files handed in are in no line of your workbook and not in the task's words: {named}. Each must be read from a source or worked by a program, never in your head. Work in calc those you cannot name the source or the program of, correct the files where they differ, and call finish again. If all of them have one, call finish again.", numbers.len()));
+            }
+            self.waive(&format!(
+                "with {count} of {} numbers in no line of the workbook",
+                numbers.len()
+            ));
         }
         None
     }
@@ -412,6 +563,10 @@ impl FinishGate {
                         unfit.join("; ")
                     ));
                 }
+                let issues = crate::delivery::package(&desk, packet);
+                if !issues.is_empty() {
+                    return Err(format!("Check package contents: {}", issues.join("; ")));
+                }
                 let sums = workspace::sums(&desk.session, &packet.root, &packet.owns)?;
                 let (_, stale) = spreadsheets(&desk, &sums)?;
                 if !stale.is_empty() {
@@ -438,7 +593,9 @@ impl FinishGate {
                 let unfit = workspace::unfit(&desk.session, packet)?;
                 let placed: Vec<String> = packet.owns.iter().map(|p| packet.place(p)).collect();
                 let broken = if unfit.is_empty() {
-                    formats(&desk.session, &placed).0
+                    let mut issues = formats(&desk.session, &placed).0;
+                    issues.extend(crate::delivery::package(&desk, packet));
+                    issues
                 } else {
                     unfit
                 };
@@ -547,7 +704,7 @@ mod tests {
     use super::*;
     use crate::board::Seat;
     use crate::givens::Standing;
-    use crate::stand::{self, Stand};
+    use crate::stand::{self, archive, with_readers, Stand};
 
     fn gate(stand: &Stand, ends: Instant) -> FinishGate {
         FinishGate::new(stand.desk.clone(), None, ends)
@@ -654,6 +811,124 @@ mod tests {
         assert!(why.contains("master report"), "{why}");
     }
 
+    /// Twelve of the 29 briefs of the dev set ask for one archive. Its end
+    /// mark says nothing of what is in it: each file in it is opened, and the
+    /// lead is shown once what it holds.
+    #[test]
+    fn an_archive_is_opened_with_every_file_in_it() {
+        let mut stand = stand::desk("t");
+        with_readers(&mut stand);
+        let table: &[u8] = b"member,kN\nB1,12.5\n";
+        let out = stand.file(
+            "out/pack.zip",
+            &archive(&[("pack/loads.csv", table), ("pack/result.json", b"{\"a\": ")]),
+        );
+        stand.change().deliverables = vec![out.clone()];
+        let mut gate = gate(&stand, later());
+        let why = gate.lead().unwrap();
+        for part in [
+            "cannot open",
+            "1 of its 2 files",
+            "pack/result.json: it is not JSON",
+        ] {
+            assert!(why.contains(part), "{part:?} is not in {why}");
+        }
+        // Mended: now the lead is shown what is handed in, once.
+        stand.file(
+            "out/pack.zip",
+            &archive(&[
+                ("pack/loads.csv", table),
+                ("pack/result.json", b"{\"a\": 1}"),
+            ]),
+        );
+        let why = gate.lead().unwrap();
+        let holds = format!("{out} holds 2 files: pack/loads.csv, pack/result.json");
+        assert!(why.contains(&holds), "{why}");
+        assert!(gate.lead().unwrap().contains("calc tool"));
+        // A file cut short is no archive.
+        let whole = archive(&[("a.csv", table)]);
+        stand.file(
+            "out/pack.zip",
+            &[&whole[..whole.len() - 30], &whole[whole.len() - 22..]].concat(),
+        );
+        let why = FinishGate::new(stand.desk.clone(), None, later())
+            .lead()
+            .unwrap();
+        assert!(
+            why.contains("restored prior archive") && why.contains("pack.zip"),
+            "{why}"
+        );
+    }
+
+    /// An archive of more files than the lead is shown names the first
+    /// [`MOST_NAMED`] and counts the rest.
+    #[test]
+    fn a_large_archive_names_its_first_files_and_counts_the_rest() {
+        let mut stand = stand::desk("t");
+        with_readers(&mut stand);
+        let names: Vec<String> = (0..=MOST_NAMED)
+            .map(|i| format!("pack/n{i:02}.md"))
+            .collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"# n\n"[..])).collect();
+        let out = stand.file("out/pack.zip", &archive(&files));
+        stand.change().deliverables = vec![out.clone()];
+        let why = gate(&stand, later()).lead().unwrap();
+        let shown = names[..MOST_NAMED].join(", ");
+        let holds = format!("{out} holds {} files: {shown} (and 1 more)", MOST_NAMED + 1);
+        assert!(why.contains(&holds), "{why}");
+        assert!(!why.contains(&names[MOST_NAMED]), "{why}");
+    }
+
+    /// A file the task names that stood before the run is an input or a form
+    /// to fill in. Unchanged, with nothing else asked for, it is put to the
+    /// lead once; written by the run, it is held to what a new file is.
+    #[test]
+    fn a_file_the_task_gave_is_looked_at_once_the_run_has_written_it() {
+        let mut stand = stand::desk("t");
+        let form = stand.file("model.json", b"{\"walls\": []}");
+        let opening = workspace::Opening::read(&stand.desk.session, &stand.app()).unwrap();
+        stand.change().opening = opening;
+        stand.change().templates = vec![form.clone()];
+        let mut gate = gate(&stand, later());
+        let why = gate.lead().unwrap();
+        assert!(
+            why.contains("stand as they were") && why.contains(&form),
+            "{why}"
+        );
+        // Said once: an input is no reason to hold the run.
+        assert!(gate.lead().unwrap().contains("calc tool"));
+
+        std::thread::sleep(Duration::from_millis(20));
+        stand.file("model.json", b"{\"walls\": [");
+        let mut gate = FinishGate::new(stand.desk.clone(), None, later());
+        for _ in 0..REFUSALS {
+            let why = gate.lead().unwrap();
+            assert!(why.contains("model.json: JSON decode failed"), "{why}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        stand.file("model.json", b"{\"walls\": [1]}");
+        let mut gate = FinishGate::new(stand.desk.clone(), None, later());
+        assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
+    /// A file named without a folder is handed in wherever the working
+    /// directory holds it, and is read there; the lead is told once where.
+    #[test]
+    fn a_file_named_without_a_folder_may_lie_in_one() {
+        let mut stand = stand::desk("t");
+        let out = format!("{}/out.json", stand.app());
+        stand.change().deliverables = vec![out.clone()];
+        stand.change().loose = vec![out];
+        let mut gate = gate(&stand, later());
+        assert!(gate.lead().unwrap().contains("missing or empty"));
+        stand.file("Estimates/out.json", b"{");
+        assert!(gate.lead().unwrap().contains("JSON decode failed"));
+        let there = stand.file("Estimates/out.json", b"{}");
+        let why = gate.lead().unwrap();
+        assert!(why.contains("without a folder") && why.contains(&there));
+        assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
     #[test]
     fn a_missing_deliverable_refuses_three_times() {
         let mut stand = stand::desk("t");
@@ -664,6 +939,68 @@ mod tests {
             assert!(gate.lead().unwrap().contains("missing or empty"));
         }
         assert!(gate.lead().unwrap().contains("calc tool"));
+    }
+
+    /// The model works no number in its head: as long as the files hold
+    /// numbers the calculator is asked for again, then the lines they rest on
+    /// need a second route, and the numbers of no line are named once.
+    #[test]
+    fn the_numbers_of_the_files_are_set_beside_the_workbook() {
+        let mut stand = stand::desk("Use a snow load of 1.35 kPa.");
+        let out = stand.file(
+            "out.json",
+            br#"{"load_kPa": 1.35, "moment_kNm": 62.5, "shear_kN": 88.8, "bolts": 4}"#,
+        );
+        stand.change().deliverables = vec![out];
+        let mut unworked = gate(&stand, later());
+        for _ in 0..REFUSALS {
+            assert!(unworked.lead().unwrap().contains("calc tool"));
+        }
+        assert_eq!(unworked.lead(), None);
+        let waived = stand.record("waived").join("");
+        assert!(waived.contains("no line worked in the calculator and 4 numbers"));
+
+        let mut book = om_calc::Book::new();
+        let mut text = String::new();
+        for json in [
+            r#"{"given": "w", "value": "5", "unit": "kN/m", "source": "s"}"#,
+            r#"{"given": "l", "value": "10", "unit": "m", "source": "s"}"#,
+            r#"{"given": "k", "value": "8", "source": "s"}"#,
+            r#"{"line": "m", "formula": "w*l*l/k", "unit": "kN*m", "why": "beam"}"#,
+        ] {
+            let node = om_json::parse(json.as_bytes()).unwrap();
+            let entry = om_calc::Entry::from_json(&node, json.as_bytes()).unwrap();
+            let shown = book.add(&entry).unwrap();
+            text.push_str(&format!("{}\n", entry.to_json(&shown)));
+        }
+        stand.desk.board.book(LEAD, "/b.jsonl", &text);
+        stand.desk.board.add_worked(4);
+        let mut open = gate(&stand, later());
+        let why = open.lead().unwrap();
+        assert!(why.contains("no grounded second route: m"), "{why}");
+        for _ in 1..REFUSALS {
+            let why = open.lead().unwrap();
+            assert!(
+                why.contains("the files hold the values") && why.contains(": m."),
+                "{why}"
+            );
+        }
+        // The load stands in the task's words, the moment in the workbook,
+        // and four is a count.
+        let why = open.lead().unwrap();
+        assert!(
+            why.contains("1 of the 4 numbers") && why.contains("shear_kN = 88.8"),
+            "{why}"
+        );
+        assert!(
+            !why.contains("moment") && !why.contains("load_kPa"),
+            "{why}"
+        );
+        assert_eq!(open.lead(), None);
+        assert!(stand
+            .record("waived")
+            .join("")
+            .contains("1 of 4 numbers in no line"));
     }
 
     /// The second route is asked for while there is time for it, and what it

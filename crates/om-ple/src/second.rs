@@ -8,7 +8,7 @@
 //! it checks, so it finds a slip in the working and never one in the reading.
 //!
 //! [`work`] starts one agent with a context of its own. It gets the task's
-//! words and the project's files, writes the task's JSON files again in its
+//! words and the project's files, writes the task's data files again in its
 //! own workspace, and reports the inputs it used. It is not told that a first
 //! answer says anything, and what this run wrote is not in its workspace.
 //! Where the container allows it, those files are also closed to its programs
@@ -17,11 +17,13 @@
 //! What still differs at the end is said in the final answer.
 //!
 //! What this cannot find: a mistake both make, which one model asked twice
-//! does make, and anything handed in that is not JSON. For the rest the lead
-//! has the second's report and compares by eye.
+//! does make, and anything handed in that is no JSON, CSV or Excel file and
+//! no archive of these ([`values`]; the last three since 2026-12-30, gap G7).
+//! For the rest the lead has the second's report and compares by eye.
 
 use crate::coordinate::watched;
 use crate::delegate::{green, list, readable, run};
+use crate::deliverables::quoted;
 use crate::meter::Allocation;
 use crate::packet::{absolute, clip, within, Packet, Role};
 use crate::plan::Desk;
@@ -76,10 +78,10 @@ impl Second {
     }
 }
 
-/// The results of a JSON file by their place in it: numbers as written, texts
+/// The results of a file by their place in it: numbers as written, texts
 /// of one word, a number with its unit; `None` for a text of another kind,
 /// which is not compared.
-type Leaves = BTreeMap<String, Option<String>>;
+pub(crate) type Leaves = BTreeMap<String, Option<String>>;
 
 /// Two answers side by side.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -222,8 +224,73 @@ fn shown(value: &str) -> String {
     Rat::parse(value).map_or_else(|_| value.to_string(), |v| written(&v, 9))
 }
 
-fn json(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with(".json")
+/// Whether a script can take the values of the file `path` ([`values`]).
+pub(crate) fn comparable(desk: &Desk, path: &str) -> bool {
+    let ending = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    ending == "json"
+        || desk.settings.readers.is_some()
+            && ["csv", "xlsx", "xlsm", "zip"].contains(&ending.as_str())
+}
+
+/// The values of a file handed in, each under its name: those of a JSON file,
+/// of the tables of a CSV or Excel file, and of each such file in an archive.
+pub(crate) fn values(desk: &Desk, path: &str, bytes: &[u8]) -> Result<Leaves, String> {
+    if path.to_ascii_lowercase().ends_with(".json") {
+        return leaves(bytes);
+    }
+    let readers = desk.settings.readers.as_ref();
+    let readers = readers.ok_or("the document readers are not installed")?;
+    let number = desk
+        .documents
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = desk.records.join(format!("values-{number}"));
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ends = desk.session.deadline.unwrap_or(Instant::now() + LEAST);
+    let read = readers.values(&dir, name, bytes, ends);
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
+        desk.session.log(&format!("om-ple: {}: {e}", dir.display()));
+    }
+    let read = read?.into_iter();
+    Ok(read.map(|(name, text)| (name, word(text.trim()))).collect())
+}
+
+fn members<'a>(desk: &'a Desk, path: &str) -> Vec<&'a str> {
+    if !path.to_ascii_lowercase().ends_with(".zip") {
+        return Vec::new();
+    }
+    crate::delivery::required(&desk.task.instruction, path)
+        .into_iter()
+        .filter(|name| name.to_ascii_lowercase().ends_with(".json"))
+        .collect()
+}
+
+/// Use the logical output name for inventory lookup in either workspace.
+fn read_values(desk: &Desk, session: &Session, path: &str, place: &str) -> Result<Leaves, String> {
+    if comparable(desk, path) {
+        let file = session.read_whole(place).map_err(|e| e.to_string())?;
+        if file.truncated {
+            return Err("too long to compare".into());
+        }
+        return values(desk, path, &file.bytes);
+    }
+    let names = members(desk, path);
+    if names.is_empty() {
+        return Err("no explicit JSON inventory".into());
+    }
+    let mut cmd = format!(
+        "python3 -I -S -c {} results {}",
+        quoted(crate::delivery::CHECK),
+        quoted(place)
+    );
+    for name in names {
+        cmd.push(' ');
+        cmd.push_str(&quoted(name));
+    }
+    let run = session.exec(&cmd, 30).map_err(|e| e.to_string())?;
+    if run.timed_out || run.truncated || run.exit_code != 0 || !run.output.starts_with('{') {
+        return Err("could not read complete ZIP results".into());
+    }
+    leaves(run.output.as_bytes())
 }
 
 /// Whether the entry has each answer worked again.
@@ -242,13 +309,7 @@ fn kept(desk: &Desk) -> Option<Second> {
 fn against(desk: &Desk, session: &Session, second: &Second) -> Result<Compared, String> {
     let mut out = Compared::default();
     for (path, theirs) in &second.files {
-        let file = session
-            .read_whole(path)
-            .map_err(|e| format!("{path}: {e}"))?;
-        if file.truncated {
-            return Err(format!("{path} is too long to compare"));
-        }
-        let mine = leaves(&file.bytes).map_err(|e| format!("{path}: {e}"))?;
+        let mine = read_values(desk, session, path, path).map_err(|e| format!("{path}: {e}"))?;
         let one = compare(&mine, theirs);
         // The file's name only where it tells two apart.
         let named = |name: String| match second.files.len() {
@@ -324,10 +385,9 @@ pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, Str
     let limit = Duration::from_secs(minutes.saturating_mul(60)).min(left * 3 / 5);
     let session = &desk.session;
     let owns: Vec<String> = desk
-        .deliverables
-        .iter()
-        .filter(|p| json(p))
-        .cloned()
+        .standing()
+        .into_iter()
+        .filter(|p| comparable(desk, p) || !members(desk, p).is_empty())
         .collect();
     let mut packet = Packet {
         scope: SECOND.to_string(),
@@ -400,8 +460,7 @@ pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, Str
     };
     for path in &packet.owns {
         let place = packet.place(path);
-        let read = session.read_whole(&place).map_err(|e| e.to_string());
-        match read.and_then(|file| leaves(&file.bytes)) {
+        match read_values(desk, session, path, &place) {
             Ok(values) => drop(second.files.insert(path.clone(), values)),
             // Its finish was taken with every one of them whole.
             Err(e) if second.broke.is_none() => return Err(format!("its {path}: {e}")),
@@ -431,7 +490,7 @@ fn told(
     }
     out.push('\n');
     match compared {
-        _ if packet.owns.is_empty() => out.push_str("None of the files the task asks for is JSON, so nothing was compared for you. Compare each result in its report below with yours.\n"),
+        _ if packet.owns.is_empty() => out.push_str("None of the files the task asks for is of a kind a script can compare, so nothing was compared for you. Compare each result in its report below with yours.\n"),
         Err(e) => {
             let _ = writeln!(out, "Your files could not be compared yet: {e}. They are compared when you finish.");
         }
@@ -649,7 +708,11 @@ mod tests {
         ] {
             assert_eq!(word(text).as_deref(), word_, "{text:?}");
         }
-        assert!(json("/app/a.JSON") && !json("/app/a.csv"));
+        let mut stand = stand::desk("t");
+        let taken = |s: &stand::Stand, path: &str| comparable(&s.desk, path);
+        assert!(taken(&stand, "/app/a.JSON") && !taken(&stand, "/app/a.csv"));
+        stand::with_readers(&mut stand);
+        assert!(taken(&stand, "/app/a.csv") && !taken(&stand, "/app/a.pdf"));
         // Where one gives a value and the other parts of it, nothing is lost
         // and nothing is only the second's.
         let c = compared(r#"{"a": 1}"#, r#"{"a": {"b": 1}}"#);
@@ -657,6 +720,31 @@ mod tests {
             (c.unread.len(), c.alone.len(), c.only_second.len()),
             (1, 0, 1)
         );
+    }
+
+    /// A table is set side by side by the names of its rows and columns, not
+    /// by where they stand, and so is one that lies in an archive.
+    #[test]
+    fn tables_and_what_an_archive_holds_are_compared_by_name() {
+        let mut stand = stand::desk("t");
+        stand::with_readers(&mut stand);
+        let mine: &[u8] = b"member,load_kN,grade\nB1,12.5,S275\nB2,40,S355\n";
+        let theirs: &[u8] = b"member,grade,load_kN\nB2,S355,55.0\nB1,S275,12.46\n";
+        let pack =
+            |table| stand::archive(&[("out/loads.csv", table), ("out/a.json", b"{\"n\": 3}")]);
+        for (path, first, second, agree) in [
+            ("/x/loads.csv", mine.to_vec(), theirs.to_vec(), 3),
+            ("/x/pack.zip", pack(mine), pack(theirs), 4),
+        ] {
+            let of = |bytes: &[u8]| values(&stand.desk, path, bytes).unwrap();
+            let c = compare(&of(&first), &of(&second));
+            assert_eq!((c.agree, c.differ.len(), c.alone.len()), (agree, 1, 0));
+            let (name, a, b) = &c.differ[0];
+            assert!(name.ends_with("B2.load_kN"), "{name}");
+            assert_eq!((a.as_str(), b.as_str()), ("40", "55.0"));
+        }
+        let why = values(&stand.desk, "/x/cut.zip", b"PK").unwrap_err();
+        assert!(why.contains("BadZipFile"), "{why}");
     }
 
     #[test]
@@ -676,7 +764,7 @@ mod tests {
         let mut stand = stand::desk("t");
         let mut packet = stand.packet(SECOND, Role::Second, &[], "");
         let said = told(&packet, Ok(Compared::default()), "r", &[]);
-        assert!(said.contains("is JSON, so nothing was compared"), "{said}");
+        assert!(said.contains("so nothing was compared"), "{said}");
         packet.owns = vec!["/app/a.json".to_string()];
         let said = told(&packet, Ok(Compared::default()), "r", &[]);
         assert!(!said.contains("It did not give"), "{said}");
@@ -773,5 +861,39 @@ mod tests {
         assert!(why.contains("nothing to compare"), "{why}");
         assert!(stand.desk.second.lock().unwrap().is_none());
         let _ = std::fs::remove_dir_all(Packet::root_of(SECOND));
+    }
+
+    #[test]
+    fn valid_zip_with_a_wrong_motor_differs_from_blind_result() {
+        let lab =
+            crate::stand::desk("Required members of `design.zip`:\n- `result.json`\n- `basis.csv`");
+        let path = format!("{}/design.zip", lab.app());
+        let s = &lab.desk.session;
+        let write = |power: &str| {
+            let code = format!(
+                r#"import zipfile,json
+with zipfile.ZipFile('design.zip','w') as z:
+    z.writestr('result.json',json.dumps(dict(motor_kW={power})))
+    z.writestr('basis.csv','rev,C')"#
+            );
+            assert_eq!(
+                s.exec(&format!("python3 -I -c {}", quoted(&code)), 10)
+                    .unwrap()
+                    .exit_code,
+                0
+            );
+        };
+        write("5.5");
+        let mut second = Second::default();
+        second.files.insert(
+            path.clone(),
+            read_values(&lab.desk, s, &path, &path).unwrap(),
+        );
+        write("4.0");
+        let (bad, unknown) = crate::delivery::review(&lab.desk, s, &[path], true);
+        assert!(bad.is_empty() && unknown.is_empty());
+        let diff = against(&lab.desk, s, &second).unwrap();
+        assert_eq!(diff.differ.len(), 1);
+        assert_eq!(diff.differ[0].0, "result.json.motor_kW");
     }
 }

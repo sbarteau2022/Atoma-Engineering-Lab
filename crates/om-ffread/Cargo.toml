@@ -1,0 +1,28 @@
+[package]
+name = "om-ffread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "PR-DECOUPLE-1 stage (a) (packet T-6): captures held-out feed-forward rows of a real checkpoint and scores the reads of its blocks against them."
+
+[lints]
+workspace = true
+
+[features]
+# `om-ffread capture`: the MLX executor. Off by default; needs OM_MLX_ROOT.
+mlx = ["dep:om-core", "dep:om-transduce", "om-core/mlx", "om-engine-sys/mlx"]
+
+[[bin]]
+name = "om-ffread"
+path = "src/main.rs"
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
+om-engine-sys = { path = "../om-engine-sys" }
+om-core = { path = "../om-core", optional = true }
+om-discover = { path = "../om-discover" }
+om-transduce = { path = "../om-transduce", optional = true }
+om-torus = { path = "../om-torus" }
+sha2 = "0.10.9"

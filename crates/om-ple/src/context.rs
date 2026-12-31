@@ -15,7 +15,7 @@
 //! digest of its kind, its words and the ids it points at, so the same id is
 //! the same thing resting on the same things.
 //!
-//! The graph is made from the board alone: no word of an engineer's own
+//! The lead also sees the opening inventory and survey. For packages, no word of an engineer's own
 //! report is in it.
 
 use crate::board::{Board, Finding, Package, Seat, Sitrep, State, LEAD, RESULT};
@@ -41,6 +41,12 @@ pub enum Kind {
     Line,
     Finding,
     Signature,
+    Claim,
+    Open,
+    Failed,
+    Deliverable,
+    Brief,
+    Limit,
 }
 
 impl Kind {
@@ -57,6 +63,12 @@ impl Kind {
             Kind::File => "file",
             Kind::Line => "line",
             Kind::Finding => "finding",
+            Kind::Claim => "unverified claim",
+            Kind::Open => "open",
+            Kind::Limit => "unverified limit",
+            Kind::Brief => "unverified brief excerpt",
+            Kind::Deliverable => "requested output",
+            Kind::Failed => "failed",
             Kind::Signature => "signature",
         }
     }
@@ -107,6 +119,7 @@ pub struct Node {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Graph {
     pub nodes: Vec<Node>,
+    pub(crate) addresses: BTreeMap<String, Vec<usize>>,
 }
 
 impl Graph {
@@ -130,7 +143,12 @@ impl Graph {
             text: text.to_string(),
             edges,
         });
-        self.nodes.len() - 1
+        let at = self.nodes.len() - 1;
+        let node = &self.nodes[at];
+        for key in [format!("%{}", node.id), crate::recall::tile(node)] {
+            self.addresses.entry(key).or_default().push(at);
+        }
+        at
     }
 
     /// The last node of a kind and name: of a package, its latest round.
@@ -179,6 +197,134 @@ impl Graph {
         graph
     }
 
+    /// Lead-only evidence. Keep raw survey results out of package reports
+    /// and the independent reader's blind certification pass.
+    pub(crate) fn lead(desk: &crate::plan::Desk) -> Self {
+        let board = &desk.board;
+        let mut graph = Self::of(board);
+        if graph.nodes.is_empty() {
+            graph.add(Kind::Objective, "task", &desk.task.instruction, vec![]);
+            for ((agent, _), text) in board.books() {
+                if agent == LEAD {
+                    graph.lines(&agent, &text);
+                }
+            }
+        }
+        for path in &desk.deliverables {
+            graph.add(
+                Kind::Deliverable,
+                path,
+                "requested",
+                vec![(Edge::Serves, 0)],
+            );
+        }
+        let mut inputs: BTreeMap<_, _> = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == Kind::Input)
+            .map(|(i, n)| (n.name.clone(), i))
+            .collect();
+        for path in desk
+            .opening
+            .paths()
+            .take(200)
+            .map(str::to_owned)
+            .chain(board.surveyed())
+        {
+            inputs.entry(path.clone()).or_insert_with(|| {
+                graph.add(
+                    Kind::Input,
+                    &path,
+                    "source candidate",
+                    vec![(Edge::Serves, 0)],
+                )
+            });
+        }
+        // Keep the original wording, units and comparators. A numeric line
+        // can be a date, an order or an obsolete claim. Never infer a given.
+        let mut excerpts = Vec::new();
+        for (line, text) in desk
+            .task
+            .instruction
+            .lines()
+            .enumerate()
+            .filter(|(_, text)| text.bytes().any(|b| b.is_ascii_digit()))
+            .take(64)
+        {
+            let i = graph.add(
+                Kind::Brief,
+                &format!("brief-L{}", line + 1),
+                text,
+                vec![(Edge::Serves, 0)],
+            );
+            excerpts.push((i, text));
+        }
+        for (n, limit) in board.limits().iter().enumerate() {
+            let edges = if limit.document == crate::givens::BRIEF {
+                excerpts
+                    .iter()
+                    .filter(|(_, text)| text.trim() == limit.text.trim())
+                    .map(|(i, _)| (Edge::Reads, *i))
+                    .collect()
+            } else {
+                inputs
+                    .get(&limit.document)
+                    .map(|&i| (Edge::Reads, i))
+                    .into_iter()
+                    .collect()
+            };
+            graph.add(
+                Kind::Limit,
+                &format!("limit-{}", n + 1),
+                &limit.render(),
+                edges,
+            );
+        }
+        let report = board.sitrep();
+        for claim in board.claims().unwrap_or_default() {
+            let mut edges: Vec<_> = claim
+                .same
+                .iter()
+                .chain(&claim.others)
+                .filter_map(|s| inputs.get(&s.document).map(|&i| (Edge::Reads, i)))
+                .collect();
+            if !claim.sentence.is_empty() {
+                edges.extend(
+                    excerpts
+                        .iter()
+                        .filter(|(_, text)| text.contains(&claim.sentence))
+                        .map(|(i, _)| (Edge::Reads, *i)),
+                );
+            }
+            edges.sort_unstable();
+            edges.dedup();
+            if let Some(r) = &report {
+                for g in &r.givens {
+                    if g.claim == claim.id {
+                        if let Some(i) = graph.at(Kind::Given, &g.name) {
+                            edges.push((Edge::About, i));
+                        }
+                    }
+                }
+            }
+            graph.add(Kind::Claim, &claim.id, &claim.render(), edges);
+        }
+        if let Some(r) = report {
+            for (kind, items) in [(Kind::Open, r.open), (Kind::Failed, r.failed)] {
+                for (i, text) in items.iter().enumerate() {
+                    graph.add(
+                        kind,
+                        &format!("{}-{}", kind.word(), i + 1),
+                        text,
+                        vec![(Edge::Serves, 0)],
+                    );
+                }
+            }
+        }
+        graph
+    }
+
     fn report(&mut self, report: &Sitrep, objective: usize) {
         let serves = vec![(Edge::Serves, objective)];
         self.add(
@@ -207,7 +353,13 @@ impl Graph {
         }
         for r in &report.requirements {
             let text = format!("{} (checked by: {})", r.text, r.check);
-            self.add(Kind::Requirement, &r.id, &text, serves.clone());
+            let mut edges = serves.clone();
+            edges.extend(self.all(
+                Edge::RestsOn,
+                Kind::Given,
+                &crate::quantity::dependencies(&r.check),
+            ));
+            self.add(Kind::Requirement, &r.id, &text, edges);
         }
     }
 
@@ -296,7 +448,13 @@ impl Graph {
                 .collect::<Vec<_>>();
             let signs = !filed.findings.iter().any(Finding::blocks);
             let name = format!("{} on {scope}", seat.word());
-            let text = if signs { "signed" } else { "not signed" };
+            let text = if filed.revoked() {
+                "revoked"
+            } else if signs {
+                "signed"
+            } else {
+                "not signed"
+            };
             self.add(Kind::Signature, &name, text, edges);
             for f in &filed.findings {
                 let name = format!("{scope}/{}", f.id);
@@ -312,7 +470,8 @@ impl Graph {
         let mut seen = BTreeSet::new();
         let mut todo: Vec<usize> = match self.at(Kind::Package, scope) {
             Some(at) => vec![at],
-            None => return (0..self.nodes.len()).collect(),
+            None if scope.is_empty() || scope == RESULT => return (0..self.nodes.len()).collect(),
+            None => return seen,
         };
         while let Some(at) = todo.pop() {
             if !seen.insert(at) {
@@ -333,7 +492,7 @@ impl Graph {
         seen
     }
 
-    fn line(&self, at: usize, whole: bool) -> String {
+    pub(crate) fn line(&self, at: usize, whole: bool, scope: &BTreeSet<usize>) -> String {
         let node = &self.nodes[at];
         let mut out = format!("%{} {} {:?}", node.id, node.kind.word(), node.name);
         if whole && !node.text.is_empty() {
@@ -341,6 +500,9 @@ impl Graph {
         }
         let mut last = None;
         for (edge, to) in &node.edges {
+            if !scope.contains(to) {
+                continue;
+            }
             let to = &self.nodes[*to];
             let _ = if last == Some(*edge) {
                 write!(out, ", %{} {:?}", to.id, to.name)
@@ -349,6 +511,7 @@ impl Graph {
             };
             last = Some(*edge);
         }
+        let _ = write!(out, " {}", crate::recall::tile(node));
         out
     }
 
@@ -356,33 +519,82 @@ impl Graph {
     /// each says too.
     pub fn render(&self, of: &BTreeSet<usize>, whole: bool) -> String {
         of.iter()
-            .map(|at| self.line(*at, whole) + "\n")
+            .map(|at| self.line(*at, whole, of) + "\n")
             .collect::<String>()
     }
 
-    /// The nodes of the slice `of` that `asked` names (by id or by a part of
-    /// the name), with all that points at them there.
+    /// Exact addresses first, then scoped text seeds and a bounded walk.
     pub fn about(&self, of: &BTreeSet<usize>, asked: &str) -> String {
-        let id = asked.trim_start_matches('%');
-        let hit: BTreeSet<usize> = of
-            .iter()
-            .copied()
-            .filter(|n| self.nodes[*n].id == id || self.nodes[*n].name.contains(asked))
-            .collect();
-        let from: BTreeSet<usize> = of
-            .iter()
-            .copied()
-            .filter(|n| {
-                !hit.contains(n) && self.nodes[*n].edges.iter().any(|(_, to)| hit.contains(to))
-            })
-            .collect();
-        let mut out = self.render(&hit, true);
-        if !from.is_empty() {
-            out.push_str("What rests on it:\n");
-            out.push_str(&self.render(&from, true));
-        }
-        out
+        crate::recall::about(self, of, asked)
     }
+}
+
+/// The same lead-only view at recovery and close. Rebuild from the board
+/// so certification, returns and integration cannot leave a stale cache.
+pub fn live(desk: &crate::plan::Desk) -> String {
+    let board = &desk.board;
+    let mut out = format!(
+        "# Engineering SITREP\nLead prompt {} tokens, delegation threshold {}, engineering started {}, reported tokens {}.\n",
+        desk.session.lead_prompt(), desk.trigger(), desk.session.engineering(), desk.session.reported()
+    );
+    for path in &desk.deliverables {
+        let _ = writeln!(out, "Deliverable requested: {path}");
+    }
+    match crate::delegate::books_of(desk, LEAD) {
+        Ok(books) => {
+            for (name, book) in books {
+                let _ = writeln!(
+                    out,
+                    "Workbook {name}, {} lines, {} awaiting independent checks.",
+                    book.names().len(),
+                    book.open().len()
+                );
+            }
+        }
+        Err(why) => {
+            let _ = writeln!(out, "Workbook unreadable: {why}");
+        }
+    }
+    let packages = board.packages();
+    if let Some(report) = board.sitrep() {
+        let unassigned: Vec<_> = report
+            .requirements
+            .iter()
+            .filter(|req| {
+                !packages.values().any(|p| {
+                    p.requirements.contains(&req.id)
+                        && !matches!(p.state, State::Returned(_) | State::Unfinished(_))
+                })
+            })
+            .map(|r| r.id.as_str())
+            .collect();
+        if !unassigned.is_empty() {
+            let _ = writeln!(
+                out,
+                "Requirements without an active package (keep local while they fit): {}",
+                unassigned.join(", ")
+            );
+        }
+        for (name, p) in &packages {
+            if let State::Returned(why) = &p.state {
+                let _ = writeln!(out, "Recheck {name}: {}", why.join(", "));
+            }
+        }
+    } else {
+        let _ = writeln!(out, "Task: {}", desk.task.instruction);
+    }
+    out.push_str(&board.render());
+    let graph = Graph::lead(desk);
+    for signature in graph.nodes.iter().filter(|n| n.kind == Kind::Signature) {
+        let _ = writeln!(out, "{}: {}", signature.name, signature.text);
+    }
+    // Keep source lists searchable without replaying the inventory at
+    // every compaction. The primary board and its gates stay in full above.
+    let links = crate::packet::clip(&graph.render(&graph.slice(""), false), 6000);
+    if !links.is_empty() {
+        let _ = write!(out, "\n## Dependencies\n{links}");
+    }
+    out
 }
 
 fn section(out: &mut String, title: &str, lines: impl IntoIterator<Item = String>) {
@@ -548,6 +760,93 @@ mod tests {
     }
 
     #[test]
+    fn intake_and_survey_agree_on_the_original_words_without_certifying_them() {
+        let lab = crate::stand::desk("Check the joint.\nThe limit is 0.35 mm.");
+        let before = Graph::lead(&lab.desk);
+        let at = before.at(Kind::Brief, "brief-L2").unwrap();
+        let id = format!("%{}", before.nodes[at].id);
+        let claim = crate::givens::Claim {
+            id: "C1".into(),
+            quote: "0.35 mm".into(),
+            sentence: "The limit is 0.35 mm.".into(),
+            value: "0.35".into(),
+            unit: "mm".into(),
+            same: vec![],
+            others: vec![crate::givens::Stated {
+                document: "drawing.pdf".into(),
+                value: "0.30".into(),
+                unit: "mm".into(),
+                text: "clearance 0.30 mm".into(),
+                revision: "B".into(),
+                place: "p2".into(),
+                loose: false,
+            }],
+        };
+        lab.desk
+            .board
+            .survey(vec![claim], vec!["drawing.pdf".into()])
+            .unwrap();
+        let after = Graph::lead(&lab.desk);
+        let hit = after.about(&after.slice(""), &id);
+        for word in [
+            "0.35 mm",
+            "0.30",
+            "drawing.pdf",
+            "THE FILES SAY OTHERWISE",
+            "hop 2",
+        ] {
+            assert!(hit.contains(word), "{hit}");
+        }
+        assert!(!after.nodes.iter().any(|n| n.kind == Kind::Given));
+        assert!(Graph::of(&lab.desk.board).nodes.is_empty());
+    }
+
+    #[test]
+    fn recall_is_scoped_and_follows_real_edges_only() {
+        let board = board("recall");
+        board
+            .put("geometry", package(1, "q", &[], State::Working))
+            .unwrap();
+        board
+            .put("hidden", package(1, "w", &[], State::Working))
+            .unwrap();
+        let graph = Graph::of(&board);
+        let mine = graph.slice("geometry");
+        let q = &graph.nodes[graph.at(Kind::Given, "q").unwrap()];
+        let w = &graph.nodes[graph.at(Kind::Given, "w").unwrap()];
+        let tile = crate::recall::tile(q);
+        assert_eq!(tile, crate::recall::tile(w));
+        let exact = graph.about(&mine, &format!("%{}", q.id));
+        assert_eq!(exact, graph.about(&mine, &tile));
+        assert!(!exact.contains("Text candidates"));
+        assert!(graph.about(&mine, &format!("%{}", w.id)).is_empty());
+        for stale in ["%q", "@q", "%loads.csv", "@kPa"] {
+            assert!(graph.about(&mine, stale).is_empty());
+        }
+        let hits = graph.about(&mine, "kPa loads");
+        assert!(
+            hits.contains("Text candidates") && hits.contains("geometry") && hits.contains("5 kPa"),
+            "{hits}"
+        );
+        assert!(!hits.contains("1 kPa") && !hits.contains("hidden"));
+        assert_eq!(hits, graph.about(&mine, "kPa loads"));
+    }
+
+    #[test]
+    fn a_revised_report_retires_the_old_address() {
+        let board = board("revision");
+        let first = Graph::of(&board);
+        let id = &first.nodes[first.at(Kind::Given, "q").unwrap()].id;
+        let changed = REPORT.replace("5", "6");
+        board
+            .report(Sitrep::read(&om_json::parse(changed.as_bytes()).unwrap()).unwrap())
+            .unwrap();
+        let now = Graph::of(&board);
+        assert!(now.about(&now.slice(""), &format!("%{id}")).is_empty());
+        assert!(now.about(&now.slice(""), "q").contains("6 kPa"));
+    }
+
+    #[test]
     fn a_package_sees_what_it_rests_on_and_no_other_packages_work() {
         let board = board("slice");
         let done = State::Integrated("ab  /app/geo.csv\n".to_string());
@@ -664,6 +963,7 @@ mod tests {
         ] {
             assert_eq!(text.matches(part).count(), 1, "{part}: {text}");
         }
+        assert!(graph.slice("unknown_worker").is_empty());
         let mine = graph.slice("geometry");
         let seen = graph.render(&mine, false);
         assert!(

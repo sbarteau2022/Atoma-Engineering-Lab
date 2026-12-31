@@ -2,9 +2,9 @@
 //! Offline experiment only. One upper-half-space chart, no Whitehead face gluings.
 //! Compare like-for-like top ten on a frozen H3 fit, using file paths from
 //! c2 and c3 as query seeds. No changes to preregistered arms.
-use crate::memory_tile::Well;
 use crate::{corpus::bad, corpus::read_text, mem2::code_pairs, mem2c::embed_dim};
 use om_ir::OmError;
+use om_tile::Well;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,

@@ -21,6 +21,7 @@ pub mod context;
 pub mod coordinate;
 pub mod delegate;
 pub mod deliverables;
+pub mod delivery;
 pub mod documents;
 pub mod egress;
 pub mod fit;
@@ -31,6 +32,8 @@ pub mod meter;
 pub mod model;
 pub mod packet;
 pub mod plan;
+mod quantity;
+mod recall;
 pub mod receipts;
 pub mod second;
 pub mod session;
@@ -39,6 +42,7 @@ mod stand;
 pub mod stream;
 pub mod team;
 pub mod tools;
+pub mod traced;
 pub mod workspace;
 
 use board::Board;
@@ -120,6 +124,9 @@ impl Server {
                 records: record.clone(),
                 board: Board::new(record.join("board.jsonl")),
                 deliverables: Vec::new(),
+                loose: Vec::new(),
+                templates: Vec::new(),
+                copies: Default::default(),
                 opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),

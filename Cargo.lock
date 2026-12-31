@@ -3678,6 +3678,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-ffread"
+version = "0.1.0"
+dependencies = [
+ "om-core",
+ "om-discover",
+ "om-engine-ir",
+ "om-engine-sys",
+ "om-ir",
+ "om-torus",
+ "om-transduce",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-fixed"
 version = "0.1.0"
 dependencies = [
@@ -3855,6 +3869,7 @@ dependencies = [
  "om-json",
  "om-private",
  "om-task",
+ "om-tile",
  "om-times",
  "rustls",
  "rustls-native-certs",
@@ -3912,6 +3927,7 @@ dependencies = [
  "om-sched",
  "om-server",
  "om-telemetry",
+ "om-tile",
  "om-transduce",
  "serde_json",
  "sha2 0.10.9",
@@ -3997,6 +4013,10 @@ dependencies = [
  "om-ir",
  "rusqlite",
 ]
+
+[[package]]
+name = "om-tile"
+version = "0.1.0"
 
 [[package]]
 name = "om-times"

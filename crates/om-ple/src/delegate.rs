@@ -724,7 +724,7 @@ fn together(
 /// The files the whole is judged by: those the task asks for and those that
 /// came from packages.
 pub fn result_files(desk: &Desk) -> Vec<String> {
-    let mut files = desk.deliverables.clone();
+    let mut files = desk.standing();
     files.extend(desk.board.integrated());
     files.sort();
     files.dedup();
@@ -734,6 +734,17 @@ pub fn result_files(desk: &Desk) -> Vec<String> {
 /// The files the task asks for that no package in the real folder made. A
 /// spreadsheet the calculator wrote is nobody's own work and is not one.
 pub fn unpackaged(desk: &Desk) -> Vec<String> {
+    // On a mid-task switch only delegated paths require package provenance.
+    // The complete delivery still goes through the whole-result signers.
+    if desk.settings.adaptive {
+        return desk
+            .board
+            .packages()
+            .into_values()
+            .filter(|p| !matches!(p.state, State::Integrated(_)))
+            .flat_map(|p| p.owns)
+            .collect();
+    }
     let mut made = desk.board.integrated();
     made.extend(desk.board.exports().into_keys());
     let of = |file: &&String| {
@@ -1087,5 +1098,14 @@ mod tests {
         let seated = seated();
         crate::team::end(&stand.desk);
         assert!(seated, "no security reviewer was asked for");
+    }
+    #[test]
+    fn switching_preserves_solo_files_and_tracks_unfinished_packages() {
+        let mut lab = crate::stand::desk("Write the files.");
+        lab.change().settings.adaptive = true;
+        lab.change().deliverables = vec!["/app/a".into(), "/app/b".into()];
+        lab.package("frame", &["/app/b"], &[], State::Working);
+        assert_eq!(unpackaged(&lab.desk), ["/app/b"]);
+        assert_eq!(result_files(&lab.desk), ["/app/a", "/app/b"]);
     }
 }
