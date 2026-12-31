@@ -50,4 +50,4 @@ test only; no public API changed, so no dependent crate is in scope)
 - Not run: mlx_real_model ff_tap (the PR's own real-model run; nothing it reads changed).
   Not measured on Metal.
 
-CERTIFIED: PR 339 at e6e8821a5b MLX-unverified (not measured on Metal)
+CERTIFIED: PR 339 at 5a08f5cef916168ecc157bb928e9281f8f906f2becda1f224ca9997b6e111889 (head; merged as e6e8821a5b) MLX-unverified (not measured on Metal)
