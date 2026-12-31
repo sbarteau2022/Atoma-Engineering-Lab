@@ -1,7 +1,7 @@
 """Read and check a machine-readable drawing. Standard library only.
 Provenance: written here for the om-ple CAD acceptance workstream, 2026-12-31.
 """
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 import json
 import math
 
@@ -38,7 +38,7 @@ def _number(value, where):
     if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         raise Unsupported(f"{where} must be a number")
     value = Decimal(value)
-    if not value.is_finite() or abs(value) > 100000:
+    if not value.is_finite() or value.copy_abs() > 100000 or (value and value.adjusted() < -300):
         raise Unsupported(f"{where} is out of range")
     return value
 
@@ -109,7 +109,7 @@ def _apart(d):
 def parse(text):
     try:
         raw = json.loads(text, parse_float=Decimal, parse_constant=_constant, object_pairs_hook=_pairs)
-    except (json.JSONDecodeError, InvalidOperation, RecursionError) as fault:
+    except (ValueError, DecimalException, RecursionError) as fault:
         raise Unsupported(f"not JSON: {fault}") from None
     _keys(raw, ("schema", "name", "units", "axes", "datum", "envelope", "holes", "solids", "mesh"),
           "drawing", ("corner_radius",))
@@ -120,6 +120,14 @@ def parse(text):
     if raw["solids"] != 1 or isinstance(raw["solids"], bool):
         raise Unsupported("only a drawing of one solid is understood")
     _keys(raw["axes"], "xyz", "axes")
+    axes = raw["axes"]
+    if (axes["x"] != "length" or axes["y"] != "width"
+            or axes["z"] not in ("height", "thickness", "thickness, the pocket opens on the +z face")):
+        raise Unsupported("expected x length, y width and z thickness or height")
+    if axes["z"].endswith("+z face") and isinstance(raw["holes"], list):
+        if any(isinstance(h, dict) and h.get("kind") == "blind" and h.get("face") != "+z"
+               for h in raw["holes"]):
+            raise Unsupported("pocket face contradicts the z axis note")
     _keys(raw["datum"], ("origin", "tolerance"), "datum")
     if raw["datum"]["origin"] != "envelope_centre":
         raise Unsupported(f"datum origin {raw['datum']['origin']!r}")

@@ -276,7 +276,8 @@ def judge(c):
         if at is None:
             row(f"{i} estimate", "review", "no_estimate", None, None, f"nothing was measured in {g['scenario']}")
             continue
-        near = qn.work(g.get("within", "0.2"), {k: q for k, q in names_of(c, {}, set()).items()}, set()).v
+        near = qn.need(qn.work(g.get("within", "0.2"), names_of(c, {}, set()), set()),
+                       "1", f"relative tolerance of {i}")
         # The coefficients of a hand formula, such as 5/384, are its own.
         want = qn.need(qn.work(g["value"], names_of(c, {}, set()), set()), at["unit"], f"estimate of {i}")
         off = abs(at["value"] - want) / max(abs(want), 1e-30)

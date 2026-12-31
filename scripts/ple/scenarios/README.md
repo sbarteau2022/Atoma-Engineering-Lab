@@ -65,4 +65,4 @@ Linux x86-64, Python 3.13.18, 2026-12-31. No speed or competition score was meas
 - `vessel` collapse is for a long tube without stiffeners. A sphere under outside pressure is review.
 - `feeder` holds no code tables: ampacity and derating are givens. It refuses current flowing back.
 - Tolerance ends find the worst case only where it lies at an end.
-- Nothing here has been wired into `om-ple`, and no model has written a case for it.
+- The offline PLE pre-submission review can run this bench. It requires a case supplied by the reviewer.

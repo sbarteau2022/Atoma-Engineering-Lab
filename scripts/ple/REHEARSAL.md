@@ -270,3 +270,55 @@ Codex owns integration into the live gates.
 
 Start with one good plate and one wrong hole that preserves the bounding
 box. Get that pair working end to end before expanding the matrix.
+
+## Independent pre-submission review
+
+Use the released drawing from the task. Keep it and the scenario basis outside
+the writer's control. Confirm the governing revision, units, events and loads
+against the original documents first. A self-consistent case can still model
+the wrong design. The two reviewers are independent. Neither extracts frame
+properties from a STEP file.
+
+Run the relevant checks locally on the final files before submission. Supply
+either the three CAD arguments, the scenario argument, or both.
+
+```sh
+python3 -IB scripts/ple/pre_submit.py --drawing issued.json --step part.step \
+  --stl part.stl --case case.json --out /tmp/ple-final-review
+```
+
+Only exit 0 qualifies for the checks requested. Exit 1 means a measured
+failure, 3 requires review and 2 indicates incorrect use. The outer report
+indexes each detailed result and checks its input hashes again before
+returning pass. Keep the reviewed files unchanged. Run again after edits.
+Use a new directory outside the repository for each run.
+
+The supported CAD family is a single plate with the features documented
+in [cad_audit](cad_audit/README.md). Unsupported axes require review.
+The [scenario solver](scenarios/README.md) covers specified physical models.
+Its estimate tolerance is dimensionless. Passing these checks does not
+establish code compliance or certify a design.
+
+### Blind delivery rehearsal
+
+Use a clean local workspace with CadQuery and OCP. The first command creates
+the fixtures and checks all verdicts twice. The second runs the PLE adapter
+with a scripted localhost endpoint and invokes the offline reviewers through
+its shell tool. No submission is sent.
+
+```sh
+out=$(mktemp -d)
+python3 -B scripts/ple/cad_audit/run.py --self-test --out "$out/parts"
+python3 -B scripts/ple/scenarios/run.py --self-test --out "$out/systems"
+OM_PLE_CAD_CASES="$out/parts/cases" OM_PLE_BLIND="$out/blind" \
+  cargo test --offline --locked -p om-ple --lib blind_delivery_review -- --ignored
+cat "$out/blind/scores.json"
+```
+
+The reviewer sees neutral filenames and a vendor report claiming pass.
+The scorer keeps the original case names and expected outcomes outside the
+task. It checks both the machine result and the final answer. The script
+already knows which drawing supersedes the draft. This tests judgment of
+submitted artifacts, not a model's ability to select sources, generate a
+design or discover the checks. The checker is local to rehearsal. It is
+not installed in the competition entry.

@@ -28,12 +28,28 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
-// Scores order candidate text only. Engineering quantities never use floats.
-#[allow(clippy::float_arithmetic)]
+// Q32 log2((N+1)/(df+1/2)). Changing log base scales all scores equally.
+// Normalize the ratio to [1, 2) in Q63. Each square fits in 128 bits.
+fn rarity(count: usize, hits: usize) -> u128 {
+    debug_assert!(hits > 0 && hits <= count);
+    let mut x = ((count as u128 + 1) << 64) / (2 * hits as u128 + 1);
+    let exponent = x.ilog2() - 63;
+    x >>= exponent;
+    let mut score = u128::from(exponent) << 32;
+    for bit in (0..32).rev() {
+        x = (x * x) >> 63;
+        if x >= 1 << 64 {
+            x >>= 1;
+            score |= 1 << bit;
+        }
+    }
+    score
+}
+
 fn bm25(graph: &Graph, scope: &BTreeSet<usize>, query: &str) -> Vec<usize> {
     let terms: BTreeSet<_> = words(query).collect();
     let mut df = BTreeMap::new();
-    let mut total = 0;
+    let mut total = 0u128;
     let mut docs = Vec::new();
     for &i in scope {
         let node = &graph.nodes[i];
@@ -53,20 +69,24 @@ fn bm25(graph: &Graph, scope: &BTreeSet<usize>, query: &str) -> Vec<usize> {
             docs.push((i, length, tf));
         }
     }
-    let count = scope.len() as f64;
+    let weights: BTreeMap<_, _> = df
+        .into_iter()
+        .map(|(term, hits)| (term, rarity(scope.len(), hits)))
+        .collect();
     let mut ranked = Vec::new();
     for (i, length, tf) in docs {
-        let norm = 1.2 * (0.25 + 0.75 * length as f64 * count / total as f64);
+        // Multiply through by ten times total words for k1=1.2 and b=0.75.
+        let norm = 3 * total + 9 * length * scope.len() as u128;
         let score = tf
             .into_iter()
             .map(|(term, freq)| {
-                let idf = ((count + 1.) / (df[&term] as f64 + 0.5)).ln();
-                idf * freq as f64 * 2.2 / (freq as f64 + norm)
+                let scaled = freq as u128 * total;
+                weights[&term] * 22 * scaled / (10 * scaled + norm)
             })
-            .sum::<f64>();
+            .sum::<u128>();
         ranked.push((score, i));
     }
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    ranked.sort_by_key(|&(score, i)| (std::cmp::Reverse(score), i));
     ranked.into_iter().take(5).map(|(_, i)| i).collect()
 }
 
@@ -150,4 +170,16 @@ pub(crate) fn about(graph: &Graph, scope: &BTreeSet<usize>, query: &str) -> Stri
         frontier = next;
     }
     out
+}
+
+#[test]
+fn rarity_tracks_frequency_and_exact_octaves() {
+    assert_eq!(rarity(2, 1), 1 << 32);
+    assert_eq!(rarity(5, 1), 2 << 32);
+    for count in 2..128 {
+        assert!(rarity(count, count) > 0);
+        for hits in 1..count {
+            assert!(rarity(count, hits) > rarity(count, hits + 1));
+        }
+    }
 }

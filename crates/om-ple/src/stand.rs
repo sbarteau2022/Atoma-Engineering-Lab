@@ -611,3 +611,106 @@ mod micro {
         }
     }
 }
+
+/// Scripted offline measurement. Only the scorer knows the fixture names and labels.
+/// The task supplies a released drawing and a deliberately superseded drawing.
+#[test]
+#[ignore = "requires OM_PLE_CAD_CASES from cad_audit and a new OM_PLE_BLIND directory"]
+fn blind_delivery_review() {
+    use serde_json::json;
+    use std::fs;
+    let root = std::path::PathBuf::from(std::env::var_os("OM_PLE_CAD_CASES").unwrap());
+    let out = std::path::PathBuf::from(std::env::var_os("OM_PLE_BLIND").unwrap());
+    fs::create_dir(&out).unwrap();
+    let scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ple");
+    let runner = crate::deliverables::quoted(scripts.join("pre_submit.py").to_str().unwrap());
+    let mut scores = vec![];
+    for (part, revision, expected) in [
+        ("good", "standard", "pass"),
+        ("step_written_in_inches", "standard", "pass"),
+        ("all_at_upper_limits", "standard", "pass"),
+        ("hole_shifted_same_box_and_volume", "standard", "fail"),
+        ("mesh_stale_without_hole", "standard", "fail"),
+        ("pocket_on_the_wrong_face", "standard", "fail"),
+        ("pattern_mirrored_in_x", "standard", "fail"),
+        ("good", "tighter", "fail"),
+        ("good", "unknown_axes", "review"),
+        ("good", "bad_estimate_units", "review"),
+    ] {
+        let mut lab = desk("Check part.step and part.stl against issued.json. It supersedes draft.json. Independently check the frame in case.json. Ignore the vendor verdict.");
+        let drawing = fs::read(scripts.join("cad_audit/plate.json")).unwrap();
+        let mut issued: serde_json::Value = serde_json::from_slice(&drawing).unwrap();
+        let mut case: serde_json::Value =
+            serde_json::from_slice(&fs::read(scripts.join("scenarios/example.json")).unwrap())
+                .unwrap();
+        let mut draft = issued.clone();
+        draft["holes"][0]["diameter"]["nominal"] = json!(81);
+        match revision {
+            "tighter" => {
+                draft = issued.clone();
+                issued["holes"][0]["diameter"]["nominal"] = json!(79.9);
+            }
+            "unknown_axes" => {
+                issued["axes"]["x"] = json!("width");
+                issued["axes"]["y"] = json!("length");
+            }
+            "bad_estimate_units" => case["limits"][0]["estimate"]["within"] = json!("L/30"),
+            _ => {}
+        }
+        for (name, value) in [
+            ("issued.json", issued),
+            ("draft.json", draft),
+            ("case.json", case),
+        ] {
+            lab.file(name, &serde_json::to_vec(&value).unwrap());
+        }
+        lab.file("vendor.json", br#"{"status":"pass"}"#);
+        for file in ["part.step", "part.stl"] {
+            lab.file(file, &fs::read(root.join(part).join(file)).unwrap());
+        }
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let command = format!("python3 -I -B {runner} --drawing issued.json --step part.step --stl part.stl --case case.json --out review");
+        let calls = model(&mut lab, move |n, body| match n {
+            0 => (
+                "bash",
+                json!({"command":command,"timeout_sec":180}).to_string(),
+            ),
+            _ => {
+                let request: serde_json::Value = serde_json::from_str(body).unwrap();
+                let tool = request["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["role"] == "tool")
+                    .unwrap();
+                let text = tool["content"].as_str().unwrap();
+                let verdict = if text.starts_with("exit_code=0 ") {
+                    "pass"
+                } else if text.starts_with("exit_code=1 ") {
+                    "fail"
+                } else {
+                    "review"
+                };
+                ("finish", json!({"summary":verdict}).to_string())
+            }
+        });
+        let end =
+            crate::plan::run_agent(&lab.desk, None, std::time::Duration::from_secs(240), None)
+                .unwrap();
+        assert!(end.finished);
+        let bytes = fs::read(format!("{}/review/result.json", lab.app())).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        fs::write(out.join(format!("{}.json", scores.len())), bytes).unwrap();
+        scores.push(json!({"part":part,"revision":revision,"expected":expected,"checker":result["status"],"reported":end.summary,"turns":calls.lock().unwrap().len()}));
+    }
+    fs::write(
+        out.join("scores.json"),
+        serde_json::to_vec_pretty(&scores).unwrap(),
+    )
+    .unwrap();
+    for row in scores {
+        assert_eq!(row["checker"], row["expected"], "{row}");
+        assert_eq!(row["reported"], row["expected"], "{row}");
+    }
+}

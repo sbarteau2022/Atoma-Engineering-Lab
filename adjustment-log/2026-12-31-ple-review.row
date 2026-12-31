@@ -1,0 +1,1 @@
+| 2026-12-31 | Integrated the PLE CAD and scenario reviewers into an offline pre-submission check. Tested masked deliveries through om-ple. Used fixed-point logarithms for BM25 ranking and deterministic ties. | A correct report can accompany a wrong part. Keep expected verdicts outside the task and require review for conflicting axes and dimensional relative tolerances. |

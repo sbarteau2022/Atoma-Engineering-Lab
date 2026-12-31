@@ -97,11 +97,14 @@ def main():
         import selftest
         return selftest.run(new_folder(a.out), assess, write)
     try:
-        data = Path(a.case).read_bytes()
+        with Path(a.case).open("rb") as source:
+            data = source.read(BYTES + 1)
     except OSError as fault:
         p.error(f"--case: {fault.strerror}")
     out = new_folder(a.out)
     r = assess(data)
+    if len(data) > BYTES:
+        r["sha256"] = None  # only a prefix was read
     write(out / "result.json", r)
     print(r["status"], *r["reasons"], *r["review_reasons"], *([f"(first to fail: {r['fails_first']})"] if r["fails_first"] else []))
     return EXIT[r["status"]]
