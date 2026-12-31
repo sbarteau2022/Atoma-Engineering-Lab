@@ -3678,20 +3678,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "om-ffread"
-version = "0.1.0"
-dependencies = [
- "om-core",
- "om-discover",
- "om-engine-ir",
- "om-engine-sys",
- "om-ir",
- "om-torus",
- "om-transduce",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "om-fixed"
 version = "0.1.0"
 dependencies = [
