@@ -28,11 +28,29 @@ def main() -> int:
     ap.add_argument("--no-lines", action="store_true", help="leave out the line-by-line text")
     ap.add_argument("--against", nargs="*", metavar="FILE", help="survey the file, a brief, against these")
     ap.add_argument("--values", action="store_true", help="every value of a data file, under a name")
+    ap.add_argument("--trace", action="store_true", help="include located prose quantities")
+    ap.add_argument("--excerpt", help="read text for delivery claims (optional ZIP member)")
+    ap.add_argument("--scenario", action="store_true", help="work a declared engineering case")
     a = ap.parse_args()
-    if a.values:
+    if a.scenario:
+        from .scenario import check
+        print(json.dumps({"text": check(Path(a.file))}, allow_nan=False))
+        return 0
+    if a.excerpt is not None:
+        from .values import excerpt
+        try:
+            text = excerpt(Path(a.file), a.excerpt)
+            if len(text.encode()) > 4 << 20:
+                raise ValueError("evidence text over 4 MiB")
+            found = {"text": text}
+        except Exception as exc:
+            found = {"broken": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(found, ensure_ascii=False))
+        return 0
+    if a.values or a.trace:
         from .values import of
         try:
-            found = {"values": of(Path(a.file))}
+            found = {"values": of(Path(a.file), trace=a.trace)}
         except ImportError:
             raise
         except Exception as exc:  # said in the answer: the caller sees why

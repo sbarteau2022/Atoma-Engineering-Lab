@@ -33,6 +33,7 @@ pub(super) enum Call<'a> {
     Integrate(&'a str),
     Team(Ask<'a>),
     Preflight,
+    Candidate(&'a str, &'a str, &'a str),
     Sitrep(Option<Box<Sitrep>>),
     Find(&'a str, Option<&'a str>),
     Document(&'a str),
@@ -169,6 +170,11 @@ impl<'a> Envelope<'a> {
                     other => return Err(format!("unknown action {other}")),
                 })
             }
+            Kind::Candidate => Call::Candidate(
+                f.text("action")?,
+                f.text("path")?,
+                f.optional_text("line")?.unwrap_or(""),
+            ),
             Kind::Preflight => Call::Preflight,
             Kind::Sitrep => Call::Sitrep(
                 f.optional_text("objective")?

@@ -260,6 +260,62 @@ fn origin<'a>(
     Ok(sources)
 }
 
+pub(crate) fn objective(desk: &Desk, rule: &str) -> Result<Rat, String> {
+    let expression = format!("value <- {rule}");
+    let check = Check::parse(&expression).ok_or("Malformed objective rule")?;
+    let books = crate::delegate::books_of(desk, crate::board::LEAD)?;
+    let (book, name) = check.resolve(&books)?;
+    book.value(name, check.unit).map_err(|e| e.to_string())
+}
+
+pub(crate) fn valid_rule(rule: &str) -> bool {
+    Check::parse(&format!("value <- {rule}")).is_some_and(|c| c.line.is_some() && !matches!(c.rule,Rule::Band(_,width) if Rat::parse(width).is_ok_and(|v|v<Rat::int(0))))
+}
+
+/// A reported failure can be correct engineering. Verify the stated disposition
+/// against the exact value, including its sign, rather than asking for a pass.
+pub(crate) fn verify_rule(
+    e: &crate::board::Evidence,
+    report: &Sitrep,
+    books: &[(String, Book)],
+    sources: &mut Sources,
+) -> Result<(), String> {
+    let expression = format!("value <- {}", e.rule);
+    let check = Check::parse(&expression).ok_or("Malformed rule")?;
+    let (book, name) = check.resolve(books)?;
+    if book.open().iter().any(|(line, _)| line == name) {
+        return Err(format!("Recheck {name} independently"));
+    }
+    origin(book, name, report, sources)?;
+    let value = book
+        .value(name, check.unit)
+        .map_err(|err| err.to_string())?;
+    let words: Vec<_> = e.quote.split_whitespace().collect();
+    if !words.windows(2).any(|pair| {
+        let n = pair[0].trim_start_matches(['(', '=']).replace('−', "-");
+        pair[1].trim_end_matches(['.', ',', ';', ':', ')']) == check.unit
+            && Rat::parse(&n).is_ok_and(|v| v == value)
+    }) {
+        return Err(format!(
+            "Quote the signed result of {name} ({} {}) from the output",
+            om_calc::num::written(&value, 12),
+            check.unit
+        ));
+    }
+    let result = if check.accepts(&value, report, sources)? {
+        "met"
+    } else {
+        "unmet"
+    };
+    if e.status != result {
+        return Err(format!(
+            "{} is {result}, reported {}. Reconcile decision and outputs.",
+            e.rule, e.status
+        ));
+    }
+    Ok(())
+}
+
 /// A reader may only suggest a literal predicate, never a field binding.
 pub(crate) fn candidate(rule: &str) -> bool {
     let text = format!("value {rule}");

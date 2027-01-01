@@ -459,7 +459,13 @@ pub fn read(
             .iter()
             .filter(|r| requirements.contains(&r.id))
         {
-            for limit in crate::quantity::dependencies(&r.check) {
+            for limit in crate::quantity::dependencies(&r.check).into_iter().chain(
+                report
+                    .evidence
+                    .iter()
+                    .filter(|e| e.requirement == r.id)
+                    .flat_map(|e| e.dependencies()),
+            ) {
                 if !givens.contains(&limit) {
                     givens.push(limit);
                 }

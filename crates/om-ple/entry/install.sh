@@ -44,6 +44,7 @@ unset UV_PYTHON_PREFERENCE
 rm -rf "$prefix/readers"
 mkdir -p "$prefix/readers"
 cp -r "$src/crates/om-ple/readers/om_read" "$prefix/readers/om_read"
+cp -r "$src/scripts/ple/scenarios" "$prefix/readers/scenarios"
 find "$prefix/readers" -name __pycache__ -prune -exec rm -rf {} +
 # The readers must import before the entry counts as installed.
 PYTHONPATH="$prefix/readers" "$prefix/venv/bin/python" -I -c \

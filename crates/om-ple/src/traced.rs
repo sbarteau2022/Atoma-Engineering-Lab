@@ -12,7 +12,8 @@
 //! task's words state it. This is a comparison of values and proves no origin:
 //! a number may match by chance, and one read from a source or written by a
 //! program of the run is not traced. So the lead is shown them and decides.
-//! The numbers of a PDF or Word file are not looked at.
+//! The lead also traces unit-bearing quantities from extractable document
+//! text, including ZIP members. This does not compare two authors' prose.
 
 use crate::plan::Desk;
 use crate::second;
@@ -98,13 +99,24 @@ impl Numbers {
     /// The numbers of those of `files` that have values a script can take.
     pub fn of(desk: &Desk, files: &[String]) -> Numbers {
         let mut out = Numbers::default();
-        for path in files.iter().filter(|p| second::comparable(desk, p)) {
+        for path in files.iter().filter(|p| {
+            second::comparable(desk, p)
+                || (desk.settings.readers.is_some()
+                    && matches!(
+                        p.rsplit('.')
+                            .next()
+                            .unwrap_or("")
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "docx" | "pdf" | "md" | "txt" | "pptx"
+                    ))
+        }) {
             let read = desk.session.read_whole(path).map_err(|e| e.to_string());
             let values = read.and_then(|file| {
                 if file.truncated {
                     return Err("it is too long to read".to_string());
                 }
-                second::values(desk, path, &file.bytes)
+                second::read_fields(desk, path, &file.bytes, true)
             });
             match values {
                 Ok(values) => {

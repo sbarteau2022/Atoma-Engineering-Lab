@@ -75,7 +75,7 @@ use om_ir::OmError;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Hashed first in the transport's identity.
 pub const TOOLS_SCHEME: &str = "om-ple-tools-v8";
@@ -185,6 +185,7 @@ enum Kind {
     Document,
     Engineering,
     Preflight,
+    Candidate,
     Sitrep,
     Integrate,
     SignOff,
@@ -460,8 +461,17 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Engineering => (
             "engineering_verify",
-            "Check an engineering manifest (a JSON file) for overlapping boxes, clearances, broken routes and flows that do not balance. It is one object: units (mm, m, in or ft); components [{id, source, box {x, y, z, dx, dy, dz}}]; connections [{id, from, to}]; and, where they apply, clearances [{a, b, axis, min}], required_routes [{from, to}], junctions [component ids], states [{time, flows {connection id: number}}] with time_unit and flow_unit. It checks what the manifest declares, not the drawing itself.",
+            "Check an engineering manifest (a JSON file) for overlapping boxes, clearances, broken routes and flows that do not balance. It is one object: units (mm, m, in or ft); components [{id, source, box {x, y, z, dx, dy, dz}}]; connections [{id, from, to}]; and, where they apply, clearances [{a, b, axis, min}], required_routes [{from, to}], junctions [component ids], states [{time, flows {connection id: number}}] with time_unit and flow_unit. Checks declared data only. Alternatively pass path example:feeder (also cooling, tank, vessel, pipe, wall, basin, frame, lateral, footing) for a synthetic ple-scenario/1 template, then pass a JSON case path with your sourced givens, systems, scenarios, required_events, limits and independent estimates. Only pass clears declared checks. Resolve fail or review before optimizing.",
             vec![param("path", text(4096), true, PATH)],
+        ),
+        Kind::Candidate => (
+            "candidate",
+            "Keep a checked ZIP before optimizing. Minimize/maximize retains strict improvements on the same calc rule after verifying declared evidence. Restore explicitly replaces the current ZIP with the retained bytes. Revalidate after restoring.",
+            vec![
+                param("action",one_of(&["minimize","maximize","restore"]),true,"How to compare, or restore the kept design."),
+                param("line",text(128),false,"Required for comparison. Rechecked objective calc line with a met evidence rule quoting a ZIP member."),
+                param("path",text(4096),true,"Exact requested ZIP path."),
+            ],
         ),
         Kind::Preflight => (
             "preflight",
@@ -480,6 +490,14 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 ]}, "Two sources that disagree.", 64), false, "Sources that disagree and which one governs: revisions, addenda, notes against tables."),
                 param("decisions", list(text(2048), "One decision with its reason.", 64), false, "What you decided."),
                 param("environment", text(4096), false, "Languages, programs and versions in the container, units and conventions."),
+                param("evidence", list(ParamType::Object { props: vec![
+                    param("given", text(128), false, "Name of the governing SITREP given. Re-read and independently certify it."),
+                    param("quote", text(1024), true, "Exact distinctive excerpt from the current output or application readback. Include the decision. For a rule include the exact signed result followed by its unit."),
+                    param("requirement", text(64), true, "Existing requirement id."),
+                    param("rule", text(512), false, "Optional rechecked calc result and bound, e.g. load <= $capacity A or gap between 3 5 mm. Its truth must agree with met or unmet."),
+                    param("status", one_of(&["met","unmet","open"]), true, "Disposition of this requirement in the delivery."),
+                    param("target", text(4096), true, "Tracked path, archive.zip!member, final for finish summary, or mcp:SERVER/TOOL for latest successful application readback on that server."),
+                ]}, "One requirement linked to delivered evidence.", 200), false, "Link each requirement to evidence after drafting. Claims are checked against current outputs. Include all links on each refile."),
                 param("failed", list(text(2048), "One approach and why it failed.", 64), false, "Approaches that did not work."),
                 param("givens", list(ParamType::Object { props: vec![
                     param("because", text(1024), false, "Why this value and source, where another document or the task's instructions say something else. Needed there, and to settle one the auditor reads another way."),
@@ -719,7 +737,17 @@ impl PleTools {
             desk.settings.readers.is_some(),
             !mcp.is_empty(),
         );
-        if packet.is_none() && crate::second::wanted(&desk) {
+        if packet.is_none()
+            && subagents > 0
+            && desk.settings.readers.is_some()
+            && desk
+                .deliverables
+                .iter()
+                .any(|p| p.to_ascii_lowercase().ends_with(".zip"))
+        {
+            kinds.push(Kind::Candidate);
+        }
+        if packet.is_none() && (crate::second::wanted(&desk) || crate::second::adaptive(&desk)) {
             kinds.push(Kind::SecondRoute);
         }
         let mut offers = Vec::new();
@@ -1190,7 +1218,40 @@ impl PleTools {
     }
 
     fn engineering(&self, path: &str) -> Result<String, String> {
-        let text = self.text_file(path)?;
+        let text = if let Some(kind) = path.strip_prefix("example:") {
+            if !kind.chars().all(|c| c.is_ascii_lowercase()) {
+                return Err("Use example:KIND".into());
+            }
+            format!(r#"{{"example":"{kind}"}}"#)
+        } else {
+            self.text_file(path)?
+        };
+        let scenario = path.starts_with("example:")
+            || om_json::parse(text.as_bytes()).is_ok_and(|n| {
+                n.get("schema").and_then(|v| v.value.as_str()) == Some("ple-scenario/1")
+            });
+        if scenario {
+            let readers = self
+                .desk
+                .settings
+                .readers
+                .as_ref()
+                .ok_or("Scenario reader unavailable")?;
+            let n = self
+                .desk
+                .documents
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = self.desk.records.join(format!("scenario-{n}"));
+            let result = readers.inspect(
+                &dir,
+                "case.json",
+                text.as_bytes(),
+                "--scenario",
+                self.ends.min(Instant::now() + Duration::from_secs(45)),
+            );
+            let _ = std::fs::remove_dir_all(dir);
+            return result;
+        }
         om_harness_mcp::engineering::verify_manifest_json(text.as_bytes())
             .map(|report| String::from_utf8_lossy(&report).into_owned())
     }
@@ -1427,7 +1488,7 @@ impl PleTools {
             return match call {
                 Call::CertifyGivens(..) if self.desk.needs_limit_reader()=>None,
                 Call::Delegate(..) | Call::CertifyGivens(..) if !self.desk.can_expand(left) =>
-                    Some("Work solo. File a named limit before requesting certification. Delegation needs context pressure and sufficient budget.".into()),
+                    Some("Work solo. File conflicting sources, delivery givens or a named limit before requesting certification. Delegation needs context pressure and sufficient budget.".into()),
                 Call::Team(..) if team::at_work(&self.desk).is_some()=>None,
                 Call::SignOff(..) | Call::Integrate(..) | Call::Team(..) =>
                     Some("Work solo until an engineer has started.".into()),
@@ -1539,6 +1600,9 @@ impl PleTools {
                 "the server {server:?} has no tool {tool:?}; use mcp_find"
             ));
         }
+        if self.packet.is_none() {
+            self.desk.readbacks.clear(server);
+        }
         let called = client.call(tool, arguments, timeout).map_err(words)?;
         let mut out = Vec::new();
         for part in called.parts {
@@ -1556,6 +1620,9 @@ impl PleTools {
         if called.is_error {
             Err(out)
         } else {
+            if self.packet.is_none() {
+                self.desk.readbacks.record(server, tool, &out);
+            }
             Ok(out)
         }
     }
@@ -1579,6 +1646,9 @@ impl PleTools {
             Call::Graph(of, about) => self.graph(of, about),
             Call::Integrate(package) => workspace::integrate(&self.desk, package),
             Call::Team(ask) => team::order(&self.desk, ask),
+            Call::Candidate(action, path, line) => {
+                crate::delivery::candidate(&self.desk, action, path, line, self.ends)
+            }
             Call::Preflight => Ok(crate::gate::preflight(&self.desk, &self.session)),
             Call::Sitrep(report) => {
                 let mut said = match report {
@@ -1601,7 +1671,17 @@ impl PleTools {
                 self.session.deadline.unwrap_or(self.ends),
             ),
             Call::CertifyGivens(minutes) => certify::certify(&self.desk, minutes, self.ends),
-            Call::SecondRoute(minutes) => crate::second::work(&self.desk, minutes, self.ends),
+            Call::SecondRoute(minutes) => {
+                if !crate::second::wanted(&self.desk)
+                    && !crate::second::risk_offer(
+                        &self.desk,
+                        self.ends.saturating_duration_since(Instant::now()),
+                    )
+                {
+                    return Err("No risk review available at this time.".into());
+                }
+                crate::second::work(&self.desk, minutes, self.ends)
+            }
             Call::FileGivens(readings) => self.file_givens(readings),
             Call::Find(path, contains) => self.find(path, contains),
             Call::Document(path) => self.document(path),
@@ -1800,6 +1880,28 @@ mod tests {
     }
 
     /// The tools of one agent over a stand: the lead's where `packet` is none.
+    #[test]
+    fn installed_solver_checks_feeder_and_cooling_cases() {
+        let mut lab = crate::stand::desk("Assess a design");
+        crate::stand::with_readers(&mut lab);
+        let port = tools(&lab, None, Duration::from_secs(90));
+        for kind in ["feeder", "cooling"] {
+            let sample = port.engineering(&format!("example:{kind}")).unwrap();
+            let (_, json) = sample.split_once('\n').unwrap();
+            let mut case: serde_json::Value = serde_json::from_str(json).unwrap();
+            let run = |value: &serde_json::Value| {
+                let path = lab.file("case.json", value.to_string().as_bytes());
+                let report = port.engineering(&path).unwrap();
+                serde_json::from_str::<serde_json::Value>(&report).unwrap()
+            };
+            assert_eq!(run(&case)["status"], "pass");
+            case["givens"]["bound"]["value"] = serde_json::json!(0.01);
+            assert_eq!(run(&case)["status"], "fail");
+            case["givens"]["bound"]["source"] = serde_json::Value::Null;
+            assert_ne!(run(&case)["status"], "pass");
+        }
+    }
+
     fn tools(stand: &Stand, packet: Option<Packet>, ends: Duration) -> PleTools {
         let desk = stand.desk.clone();
         let session = desk.session.clone();

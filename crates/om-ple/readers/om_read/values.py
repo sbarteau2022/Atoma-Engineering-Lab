@@ -27,7 +27,12 @@ MOST_BYTES = 512 << 20
 _NAMES = ("id", "name", "label", "tag", "mark", "case")
 
 
-def of(path: Path) -> dict[str, str]:
+# Prose has no stable field names across independently written answers.
+# Read it only for the lead's trace, never for blind table comparison.
+PROSE = {".pdf", ".docx", ".md", ".txt", ".pptx"}
+
+
+def of(path: Path, *, trace=False) -> dict[str, str]:
     """The values of one file. A file with none gives none; a file that cannot
     be opened raises."""
     suffix = path.suffix.lower()
@@ -36,7 +41,18 @@ def of(path: Path) -> dict[str, str]:
         _json(json.loads(path.read_bytes().decode("utf-8-sig"), parse_float=_Raw, parse_int=_Raw), "", out)
         return out
     if suffix == ".zip":
-        return _archive(path)
+        return _archive(path, trace)
+    if trace and suffix in PROSE:
+        reading = read(path)
+        if reading.broken:
+            raise Malformed(reading.broken)
+        if not reading.lines and not reading.facts:
+            raise Malformed("no extractable text; inspect the rendered pages")
+        return {
+            f"{json.dumps(f.place, sort_keys=True, ensure_ascii=False)} #{i} ({f.unit})":
+            f"{f.value} {f.unit}"
+            for i, f in enumerate(reading.facts) if f.kind == "quantity" and f.unit
+        }
     if suffix not in FORMATS:
         raise Malformed(f"no values are taken from {suffix or 'a file without an ending'}")
     reading = read(path)
@@ -45,25 +61,49 @@ def of(path: Path) -> dict[str, str]:
     return _table(reading)
 
 
+def excerpt(path: Path, member: str = "") -> str:
+    """Read a bounded snapshot. Member names never become filesystem paths."""
+    if member:
+        if path.suffix.lower() != ".zip":
+            raise Malformed("expected a ZIP")
+        with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory() as tmp:
+            matches = [m for m in z.infolist() if m.filename == member and not m.is_dir()]
+            if len(matches) != 1 or matches[0].file_size > 48 << 20:
+                raise Malformed("missing, duplicate or oversized member")
+            p = Path(tmp) / ("item" + PurePosixPath(member).suffix)
+            p.write_bytes(z.read(matches[0]))
+            return excerpt(p)
+    if path.suffix.lower() in {".json", ".csv", ".txt", ".md", ".py"}:
+        return path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() not in PROSE | {".xlsx", ".xlsm"}:
+        raise Malformed("unsupported evidence format")
+    r = read(path)
+    if r.broken:
+        raise Malformed(r.broken)
+    # Only original text and displayed values. Avoid diagnostics and metadata.
+    return "\n".join(dict.fromkeys([line["text"] for line in r.lines] +
+                                   [f.source_text for f in r.facts if f.source_text]))
+
+
 class _Raw(str):
     """A number of a JSON file with its digits as written."""
 
 
-def _archive(path: Path) -> dict[str, str]:
+def _archive(path: Path, trace: bool) -> dict[str, str]:
     out: dict[str, str] = {}
     taken = 0
     with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
         for n, m in enumerate(archive.infolist()):
             suffix = PurePosixPath(m.filename).suffix.lower()
             # An archive in an archive is listed by the ZIP reader, not opened.
-            if m.is_dir() or suffix not in FORMATS - {".zip"}:
+            if m.is_dir() or suffix == ".zip" or not (suffix in FORMATS or trace and suffix in PROSE):
                 continue
             taken += m.file_size
             if taken > MOST_BYTES:
                 raise Malformed("the archive holds more than 512 MiB")
             one = Path(tmp) / f"{n}{suffix}"
             one.write_bytes(archive.read(m))
-            for name, value in of(one).items():
+            for name, value in of(one, trace=trace).items():
                 out[f"{m.filename}: {name}"] = value
             one.unlink()
     return out

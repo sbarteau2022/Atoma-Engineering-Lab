@@ -70,7 +70,9 @@ Long commands: give bash a timeout, or start them in the background with their o
 Long tasks: older messages may leave context, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
-Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+For multi-part work, use sitrep to track each requirement and governing evidence. Compare issue status, approval, effective date and scope before deciding which revision controls. Distinguish designed from installed conditions. Record disagreements under conflicts. Seek the strongest contrary evidence for safety decisions and near-limit calculations. If offered, use second_route for a material discrepancy or marginal design when time allows. Optional risk review is capped at 15 minutes. Recheck using independent inputs and the worst applicable case.
+After drafting, attach sitrep evidence across requirements using actual excerpts. Include an evidence rule for exact unit-bearing results where possible. For application actions read back the saved state through the task tools. For a memo give the disposition, governing sources and locations, results and margins with units, exceptions and next actions. Make the final answer agree with the delivered files. Never modify a required output schema to suit a harness check.
+Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Use candidate where available to keep a checked ZIP before optimizing, restore if a revision is worse and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
@@ -168,7 +170,7 @@ Call finish on its own. Its summary is your report, under 700 words: for each re
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
         let lead = if desk.settings.adaptive && desk.settings.subagents > 0 {
-            "\nWork solo. Use survey, calc, source files and preflight yourself. For a named $given limit, file its check and call certify_givens for an independent reading. Engineering delegation stays locked until context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
+            "\nWork solo. Use survey, calc, source files and preflight yourself. For conflicting sources, a named $given limit or linked delivery givens, file sitrep and call certify_givens for an independent reading before relying on them. Engineering delegation stays locked until context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
         } else if desk.settings.subagents > 0 {
             LEAD
         } else {
@@ -488,6 +490,7 @@ pub struct Desk {
     /// the words do not say; the finish gate looks at one the run has written.
     pub templates: Vec<String>,
     pub copies: crate::delivery::Copies,
+    pub(crate) readbacks: crate::evidence::Readbacks,
     /// The working directory as the task was given.
     pub opening: workspace::Opening,
     /// Runs opened so far.
@@ -879,7 +882,11 @@ pub fn run_agent(
     let summary = run.summary.map(|(_, bytes)| bytes).unwrap_or_default();
     let mut summary = String::from_utf8_lossy(&summary).into_owned();
     let mut how = format!("{:?}", run.outcome);
-    if let Some(why) = &gate.unresolved_delivery {
+    let unresolved = gate
+        .unresolved_delivery
+        .as_ref()
+        .or(gate.unresolved_evidence.as_ref());
+    if let Some(why) = unresolved {
         how.push_str(" with unresolved delivery check");
         if !summary.is_empty() {
             summary.push_str(&format!(
@@ -889,7 +896,7 @@ pub fn run_agent(
         }
     }
     Ok(Ended {
-        finished: run.outcome == LoopOutcome::Finished && gate.unresolved_delivery.is_none(),
+        finished: run.outcome == LoopOutcome::Finished && unresolved.is_none(),
         how,
         summary,
     })
@@ -907,10 +914,18 @@ impl Desk {
         self.settings.subagents > 0 && (!self.settings.adaptive || self.session.engineering())
     }
 
-    /// A threshold requires a blind reading even when engineering stays solo.
+    /// Source conflicts and evidence dependencies can justify a blind reading in solo work.
     pub(crate) fn needs_limit_reader(&self) -> bool {
         self.board.sitrep().is_some_and(|report| {
-            report.requirements.iter().any(|r| {
+            report.givens.iter().any(|g| {
+                !g.standing.certified()
+                    && (!report.conflicts.is_empty()
+                        || !g.because.is_empty()
+                        || report
+                            .evidence
+                            .iter()
+                            .any(|e| e.dependencies().contains(&g.name)))
+            }) || report.requirements.iter().any(|r| {
                 crate::quantity::dependencies(&r.check).iter().any(|name| {
                     report
                         .givens
@@ -1103,6 +1118,59 @@ def inspect_load():
                 assert!(last.to_string().contains("cache_control"));
             }
         }
+        assert!(!lab.record("waived").is_empty());
+        crate::receipts::close(&lab.desk, &lab.desk.session, &Ok(end.summary)).unwrap();
+        crate::receipts::replay(&lab.folder, None).unwrap();
+    }
+
+    #[test]
+    fn optional_review_requires_risk_time_and_solo_work() {
+        let mut lab = stand::desk("Write report.md");
+        let desk = lab.change();
+        desk.settings.adaptive = true;
+        desk.settings.risk_review = true;
+        desk.settings.subagents = 3;
+        desk.deliverables = vec!["report.md".into()];
+        assert!(!second::risk_offer(desk, second::LEAST));
+        lab.report(
+            r#"{"objective":"issue","environment":"task","open":["authority pending"],
+        "requirements":[{"id":"R","text":"decision","check":"read"}],
+        "conflicts":[{"about":"approval","governs":"C","superseded":"B","because":"issued"}]}"#,
+        );
+        let desk = &lab.desk;
+        assert!(!second::risk_offer(desk, Duration::from_secs(899)));
+        assert!(second::risk_offer(desk, second::LEAST));
+        assert!(!second::unworked(desk));
+        desk.session.start_engineering();
+        assert!(!second::risk_offer(desk, second::LEAST));
+    }
+
+    #[test]
+    fn conflicting_sources_unlock_review_and_unresolved_final_is_partial() {
+        let mut lab = stand::desk("Issue a final decision based on 3 kg.");
+        lab.change().settings.adaptive = true;
+        lab.change().settings.subagents = 3;
+        let report = serde_json::json!({
+            "objective":"Decide","environment":"lab",
+            "requirements":[{"id":"R","text":"approval","check":"confirm quantity"}],
+            "conflicts":[{"about":"mass","governs":"issued C","superseded":"draft B","because":"signed by reviewer"}],
+            "givens":[{"name":"mass","what":"load","value":"3","unit":"kg","document":"brief","place":"limit","quote":"3 kg"}],
+            "evidence":[{"requirement":"R","target":"final","quote":"Reject","status":"unmet"}]
+        });
+        let calls = stand::model(&mut lab, move |n, _| match n {
+            0 => ("sitrep", report.to_string()),
+            _ => ("finish", r#"{"summary":"Accepted."}"#.into()),
+        });
+        let end = run_agent(&lab.desk, None, Duration::from_secs(260), None).unwrap();
+        assert!(
+            !end.finished && end.summary.contains("Delivery unverified"),
+            "{}",
+            end.summary
+        );
+        assert!(lab.desk.needs_limit_reader());
+        let calls = calls.lock().unwrap();
+        assert!(calls[1].contains("\"name\":\"certify_givens\""));
+        assert!(calls.last().unwrap().contains("Quoted words absent"));
         assert!(!lab.record("waived").is_empty());
         crate::receipts::close(&lab.desk, &lab.desk.session, &Ok(end.summary)).unwrap();
         crate::receipts::replay(&lab.folder, None).unwrap();

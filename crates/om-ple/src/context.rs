@@ -45,6 +45,7 @@ pub enum Kind {
     Open,
     Failed,
     Deliverable,
+    Evidence,
     Brief,
     Limit,
 }
@@ -67,6 +68,7 @@ impl Kind {
             Kind::Open => "open",
             Kind::Limit => "unverified limit",
             Kind::Brief => "unverified brief excerpt",
+            Kind::Evidence => "delivery claim",
             Kind::Deliverable => "requested output",
             Kind::Failed => "failed",
             Kind::Signature => "signature",
@@ -217,6 +219,36 @@ impl Graph {
                 "requested",
                 vec![(Edge::Serves, 0)],
             );
+        }
+        if let Some(report) = board.sitrep() {
+            for (n, e) in report.evidence.iter().enumerate() {
+                let mut edges = graph.all(
+                    Edge::About,
+                    Kind::Requirement,
+                    std::slice::from_ref(&e.requirement),
+                );
+                edges.extend(graph.all(Edge::RestsOn, Kind::Given, &e.dependencies()));
+                if let Some(line) = e.rule.split_whitespace().next() {
+                    edges.extend(
+                        graph
+                            .at(Kind::Line, &format!("{LEAD}/{line}"))
+                            .map(|id| (Edge::Uses, id)),
+                    );
+                }
+                let path = e.target.split('!').next().unwrap_or_default();
+                let path = crate::packet::absolute(&desk.task.workdir, path);
+                edges.extend(
+                    graph
+                        .at(Kind::Deliverable, &path)
+                        .map(|id| (Edge::About, id)),
+                );
+                graph.add(
+                    Kind::Evidence,
+                    &format!("evidence-{}", n + 1),
+                    &e.render(),
+                    edges,
+                );
+            }
         }
         let mut inputs: BTreeMap<_, _> = graph
             .nodes

@@ -154,6 +154,7 @@ pub fn close(desk: &Desk, session: &Session, ended: &Result<String, String>) -> 
             u32::from(desk.session.engineering()).into(),
         ),
         ("blind_check", u32::from(desk.settings.blind_check).into()),
+        ("risk_review", u32::from(desk.settings.risk_review).into()),
         ("task", sha256(desk.task.instruction.as_bytes()).into()),
         ("answer", ended.clone().into()),
         ("workdir", desk.task.workdir.as_str().into()),

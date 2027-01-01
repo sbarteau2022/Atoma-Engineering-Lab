@@ -943,5 +943,34 @@ class Values(unittest.TestCase):
                          {"T": "1.0500", "m[B].id": "B", "m[B].kN": "4e3", "ok": "true", "z": "null"})
 
 
+class DeliveryDocuments(unittest.TestCase):
+    def test_prose_trace_and_member_readback_are_separate_from_blind_comparison(self):
+        import zipfile
+        import docx
+        from om_read.values import of, excerpt, Malformed
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            pdf = root / "design.pdf"
+            pdf.write_bytes(one_page(b"BT /F1 12 Tf 24 600 Td (Rated 450 A) Tj ET"))
+            memo = root / "memo.docx"
+            document = docx.Document()
+            document.add_paragraph("Net load 355.50 kW")
+            document.save(memo)
+            self.assertIn("450 A", of(pdf, trace=True).values())
+            self.assertIn("355.50 kW", of(memo, trace=True).values())
+            archive = root / "package.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.write(memo, "result/memo.docx")
+                z.write(pdf, "design.pdf")
+                z.writestr("sheet.csv", "member,load kN,note\nB1,12.50,ok\n")
+            self.assertEqual(len(of(archive)), 2)
+            traced = of(archive, trace=True)
+            self.assertIn("355.50 kW", traced.values())
+            self.assertIn("450 A", traced.values())
+            self.assertIn("Net load 355.50 kW", excerpt(archive, "result/memo.docx"))
+            with self.assertRaises(Malformed):
+                excerpt(archive, "memo.docx")
+
+
 if __name__ == "__main__":
     unittest.main()

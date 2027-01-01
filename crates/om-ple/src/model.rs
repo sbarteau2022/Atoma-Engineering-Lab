@@ -84,6 +84,8 @@ pub struct Settings {
     /// agent that sees nothing of the first ([`crate::second`]). Off when not
     /// stated: its gain is not measured yet, and it costs time and tokens.
     pub blind_check: bool,
+    /// Offer, but do not require, a second route on high-risk solo work.
+    pub risk_review: bool,
     /// The document readers, when they are installed.
     pub readers: Option<Readers>,
     /// `OM_PLE_FIRST_USER`: the first user number given to a workspace. What
@@ -176,6 +178,7 @@ impl Settings {
             verified_reset: flag("OM_PLE_VERIFIED_RESET")?.unwrap_or(false),
             adaptive: flag("OM_PLE_ADAPTIVE")?.unwrap_or(false),
             token_limit: number("OM_PLE_TASK_TOKENS")?,
+            risk_review: flag("OM_PLE_RISK_REVIEW")?.unwrap_or(false),
             blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),
             first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
@@ -870,6 +873,15 @@ impl StreamPort {
         if !request.tools.is_empty() {
             self.offered.clone_from(&request.tools);
             if let Some((desk, ends)) = &self.adaptive_lead {
+                if !crate::second::wanted(desk) {
+                    self.offered.retain(|tool| {
+                        tool.name != b"second_route"
+                            || crate::second::risk_offer(
+                                desk,
+                                ends.saturating_duration_since(Instant::now()),
+                            )
+                    });
+                }
                 if !desk.brigade() {
                     let busy = crate::team::at_work(desk).is_some();
                     let left = ends.saturating_duration_since(Instant::now());

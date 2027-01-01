@@ -11,7 +11,19 @@ use std::sync::Mutex;
 pub(crate) const CHECK: &str = include_str!("py/deliverable.py");
 const LIMIT: usize = 32 << 20;
 #[derive(Default)]
-pub struct Copies(Mutex<BTreeMap<String, Vec<u8>>>);
+pub struct Copies(Mutex<BTreeMap<String, Snapshot>>);
+
+struct Snapshot {
+    bytes: Vec<u8>,
+    objective: Option<Objective>,
+}
+
+/// Comparison is meaningful only for the same declared metric and direction.
+struct Objective {
+    action: String,
+    rule: String,
+    value: om_calc::Rat,
+}
 
 /// Only explicit inventories, scoped to the named output. Avoid treating
 /// examples, descriptive text or names of input files as required members.
@@ -94,37 +106,143 @@ fn inspect(desk: &Desk, s: &Session, path: &str, logical: &str) -> Verdict {
 }
 
 fn save(desk: &Desk, s: &Session, path: &str, digest: &str) {
-    let mut copies = desk.copies.0.lock().unwrap_or_else(|e| e.into_inner());
-    if copies
-        .get(path)
-        .is_some_and(|b| sha256(b).to_string() == digest)
-    {
-        return;
+    if let Err(why) = store(desk, s, path, digest, None) {
+        s.log(&format!("om-ple: checkpoint skipped for {path}, {why}"));
     }
-    copies.remove(path);
-    let Ok(f) = s.read_whole(path) else {
-        s.log(&format!("om-ple: checkpoint unavailable for {path}"));
-        return;
-    };
+}
+
+fn store(
+    desk: &Desk,
+    s: &Session,
+    path: &str,
+    digest: &str,
+    objective: Option<Objective>,
+) -> Result<(), String> {
+    let mut copies = desk.copies.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = copies.get(path) {
+        if let Some(best) = &old.objective {
+            // A structural inspection cannot evict a checked candidate.
+            let Some(next) = &objective else {
+                return Ok(());
+            };
+            if best.action != next.action || best.rule != next.rule {
+                return Err("Keep the same objective, bound and direction".into());
+            }
+            if (best.action == "minimize" && next.value >= best.value)
+                || (best.action == "maximize" && next.value <= best.value)
+            {
+                return Err("No strict improvement. Earlier candidate retained; restore it explicitly if needed.".into());
+            }
+        }
+        if objective.is_none() && sha256(&old.bytes).to_string() == digest {
+            return Ok(());
+        }
+    }
+    let f = s.read_whole(path).map_err(|e| e.to_string())?;
     if f.truncated || sha256(&f.bytes).to_string() != digest {
-        return;
+        return Err("incomplete or changed since inspection".into());
     }
     let held: usize = copies
         .iter()
         .filter(|(p, _)| *p != path)
-        .map(|(_, b)| b.len())
+        .map(|(_, b)| b.bytes.len())
         .sum();
-    if held + f.bytes.len() <= LIMIT {
-        copies.insert(path.into(), f.bytes);
-        s.log(&format!("om-ple: archive checkpoint {digest} {path}"));
-    } else {
-        s.log(&format!(
-            "om-ple: checkpoint skipped for {path}, storage limit"
-        ));
+    if held + f.bytes.len() > LIMIT {
+        return Err("storage limit".into());
     }
+    copies.insert(
+        path.into(),
+        Snapshot {
+            bytes: f.bytes,
+            objective,
+        },
+    );
+    s.log(&format!("om-ple: archive checkpoint {digest} {path}"));
+    Ok(())
 }
 
-/// Do not overwrite an intact replacement or a file we could not inspect.
+/// Keep only checked declared improvements. Never infer the objective from
+/// a file name or replace a readable design without an explicit restore.
+pub(crate) fn candidate(
+    desk: &Desk,
+    action: &str,
+    path: &str,
+    line: &str,
+    end: std::time::Instant,
+) -> Result<String, String> {
+    let path = &crate::packet::absolute(&desk.task.workdir, path);
+    if !desk.deliverables.contains(path) || !path.to_ascii_lowercase().ends_with(".zip") {
+        return Err("Name a tracked output ZIP".into());
+    }
+    let observed = inspect(desk, &desk.session, path, path);
+    if action == "restore" {
+        let digest = match observed {
+            Verdict::Good(hash) | Verdict::Bad(_, hash) => hash,
+            Verdict::Unknown(why) => return Err(why),
+        };
+        let copies = desk.copies.0.lock().unwrap_or_else(|e| e.into_inner());
+        let best = copies
+            .get(path)
+            .filter(|b| b.objective.is_some())
+            .ok_or("No checked candidate kept")?;
+        if sha256(&best.bytes).to_string() != digest {
+            restore(&desk.session, path, &best.bytes, &digest)?;
+        }
+        return Ok("Candidate restored. Reconcile the workbook, evidence, sources and signatures before finishing.".into());
+    }
+    let digest = match observed {
+        Verdict::Good(hash) => hash,
+        Verdict::Bad(why, _) | Verdict::Unknown(why) => return Err(why),
+    };
+    if !matches!(action, "minimize" | "maximize") || line.is_empty() {
+        return Err("Supply minimize/maximize and the objective calc line".into());
+    }
+    let report = desk
+        .board
+        .sitrep()
+        .ok_or("File sitrep with delivery evidence first")?;
+    if !report.open.is_empty()
+        || report.evidence.is_empty()
+        || report.evidence.iter().any(|e| e.status != "met")
+        || report.limit_reviews.iter().any(|r| r.status == "open")
+    {
+        return Err("Resolve open questions and unmet limits before optimizing".into());
+    }
+    let files = crate::delegate::result_files(desk);
+    if let Some(issue) = crate::evidence::review(desk, &files, None, end).first() {
+        return Err(issue.clone());
+    }
+    if let Some(issue) = crate::quantity::issue(desk, &desk.session, &files) {
+        return Err(issue);
+    }
+    let rule = &report
+        .evidence
+        .iter()
+        .find(|e| {
+            e.rule.split_whitespace().next() == Some(line)
+                && e.target
+                    .split_once('!')
+                    .is_some_and(|(p, _)| crate::packet::absolute(&desk.task.workdir, p) == *path)
+        })
+        .ok_or("Link the objective calc line to a ZIP member with an evidence rule")?
+        .rule;
+    let value = crate::quantity::objective(desk, rule)?;
+    let shown = om_calc::num::written(&value, 12);
+    store(
+        desk,
+        &desk.session,
+        path,
+        &digest,
+        Some(Objective {
+            action: action.into(),
+            rule: rule.clone(),
+            value,
+        }),
+    )?;
+    Ok(format!("Kept {digest}, {action} {line} = {shown}. Checked declared evidence only. Revalidate the design after any change."))
+}
+
+/// Only replace the revision observed during inspection.
 /// Stage alongside the output and check the complete transfer before rename.
 fn restore(s: &Session, path: &str, bytes: &[u8], observed: &str) -> Result<(), String> {
     let q = quoted(path);
@@ -208,7 +326,7 @@ pub fn review(
                 if recover && archive {
                     let copies = desk.copies.0.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(bytes) = copies.get(path) {
-                        match restore(s, path, bytes, &observed) {
+                        match restore(s, path, &bytes.bytes, &observed) {
                             Ok(()) => {
                                 reason.push_str(
                                     "; restored prior archive, recheck contents and signatures",
@@ -237,6 +355,83 @@ mod tests {
     use super::*;
     use crate::{deliverables, plan, stand};
     use std::time::Duration;
+
+    #[test]
+    fn checked_design_survives_a_readable_but_worse_revision() {
+        use serde_json::json;
+        use std::time::Instant;
+        let mut lab = stand::desk("Minimize mass. Write design.zip");
+        stand::with_readers(&mut lab);
+        let first = stand::archive(&[("memo.txt", b"Load 3.5 kg")]);
+        let path = lab.file("design.zip", &first);
+        lab.change().deliverables = vec![path.clone()];
+        lab.file("scale.csv", b"gross,tare,net\n4000,500,3500\n");
+        lab.report(r#"{"objective":"Minimize mass","environment":"shop",
+           "requirements":[{"id":"R","text":"mass limit","check":"read memo"}],
+           "givens":[{"name":"gross","what":"gross weight","value":"4000","unit":"g","document":"scale.csv","place":"line 2","quote":"4000,500,3500"}],
+           "evidence":[{"requirement":"R","rule":"load <= 4 kg","quote":"Load 3.5 kg","target":"design.zip!memo.txt","status":"met"}]}"#);
+        let entries: Vec<_> = [
+            json!({"given":"gross","value":"4000","unit":"g","source":"scale.csv"}),
+            json!({"given":"tare","value":"500","unit":"g","source":"scale.csv"}),
+            json!({"given":"net","value":"3500","unit":"g","source":"scale.csv"}),
+            json!({"line":"load","formula":"gross-tare","unit":"g"}),
+            json!({"recheck":"load","formula":"net"}),
+        ]
+        .iter()
+        .map(|entry| {
+            let b = serde_json::to_vec(entry).unwrap();
+            om_calc::Entry::from_json(&om_json::parse(&b).unwrap(), &b).unwrap()
+        })
+        .collect();
+        let (text, _) = om_calc::call("", om_calc::Action::Run, &entries, &[]).unwrap();
+        let desk = &lab.desk;
+        desk.board.book(crate::board::LEAD, "scale.jsonl", &text);
+        let act = |action| {
+            candidate(
+                desk,
+                action,
+                &path,
+                "load",
+                Instant::now() + Duration::from_secs(60),
+            )
+        };
+        let mut report = desk.board.sitrep().unwrap();
+        report.evidence[0].rule = "load < 3.5 kg".into();
+        desk.board.report(report.clone()).unwrap();
+        assert!(act("minimize").unwrap_err().contains("unmet"));
+        report.evidence[0].rule = "load <= 4 kg".into();
+        desk.board.report(report).unwrap();
+        act("minimize").unwrap();
+        assert!(act("minimize").unwrap_err().contains("strict improvement"));
+        let worse = stand::archive(&[("memo.txt", b"Load 5 kg")]);
+        lab.file("design.zip", &worse);
+        let _ = review(desk, &desk.session, &desk.deliverables, false);
+        assert!(act("minimize").unwrap_err().contains("absent"));
+        assert_eq!(std::fs::read(&path).unwrap(), worse);
+        act("restore").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), first);
+    }
+
+    #[test]
+    fn failed_checkpoint_replacement_preserves_the_last_good_bytes() {
+        let lab = stand::desk("Write design.zip");
+        let path = lab.file("design.zip", b"first");
+        let save_copy = |data: &[u8]| {
+            save(
+                &lab.desk,
+                &lab.desk.session,
+                &path,
+                &sha256(data).to_string(),
+            )
+        };
+        save_copy(b"first");
+        lab.file("design.zip", b"changed since inspection");
+        save_copy(b"second");
+        assert_eq!(lab.desk.copies.0.lock().unwrap()[&path].bytes, b"first");
+        lab.file("design.zip", b"second");
+        save_copy(b"second");
+        assert_eq!(lab.desk.copies.0.lock().unwrap()[&path].bytes, b"second");
+    }
 
     #[test]
     fn engineer_replay_corrupts_a_zip_after_preflight() {

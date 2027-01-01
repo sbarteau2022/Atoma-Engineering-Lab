@@ -235,6 +235,15 @@ pub(crate) fn comparable(desk: &Desk, path: &str) -> bool {
 /// The values of a file handed in, each under its name: those of a JSON file,
 /// of the tables of a CSV or Excel file, and of each such file in an archive.
 pub(crate) fn values(desk: &Desk, path: &str, bytes: &[u8]) -> Result<Leaves, String> {
+    read_fields(desk, path, bytes, false)
+}
+
+pub(crate) fn read_fields(
+    desk: &Desk,
+    path: &str,
+    bytes: &[u8],
+    trace: bool,
+) -> Result<Leaves, String> {
     if path.to_ascii_lowercase().ends_with(".json") {
         return leaves(bytes);
     }
@@ -246,7 +255,7 @@ pub(crate) fn values(desk: &Desk, path: &str, bytes: &[u8]) -> Result<Leaves, St
     let dir = desk.records.join(format!("values-{number}"));
     let name = path.rsplit('/').next().unwrap_or(path);
     let ends = desk.session.deadline.unwrap_or(Instant::now() + LEAST);
-    let read = readers.values(&dir, name, bytes, ends);
+    let read = readers.values(&dir, name, bytes, ends, trace);
     if let Err(e) = std::fs::remove_dir_all(&dir) {
         desk.session.log(&format!("om-ple: {}: {e}", dir.display()));
     }
@@ -296,6 +305,43 @@ fn read_values(desk: &Desk, session: &Session, path: &str, place: &str) -> Resul
 /// Whether the entry has each answer worked again.
 pub fn wanted(desk: &Desk) -> bool {
     desk.settings.blind_check && !desk.deliverables.is_empty()
+}
+
+pub(crate) fn adaptive(desk: &Desk) -> bool {
+    desk.settings.risk_review
+        && desk.settings.adaptive
+        && desk.settings.subagents > 0
+        && !desk.deliverables.is_empty()
+}
+
+/// A second solution is optional and distinct from mandatory blind mode.
+/// Keep it out of routine tasks, ongoing teamwork and the closing interval.
+pub(crate) fn risk_offer(desk: &Desk, left: Duration) -> bool {
+    if !adaptive(desk)
+        || left < LEAST
+        || desk.brigade()
+        || crate::team::at_work(desk).is_some()
+        || desk
+            .settings
+            .token_limit
+            .is_some_and(|cap| desk.session.reported() >= u64::from(cap))
+        || desk
+            .second
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    {
+        return false;
+    }
+    desk.board.sitrep().is_some_and(|r| {
+        !r.conflicts.is_empty()
+            || r.evidence
+                .iter()
+                .any(|e| e.status != "met" || !e.rule.is_empty())
+            || r.givens
+                .iter()
+                .any(|g| matches!(g.standing, crate::givens::Standing::Disputed(_)))
+    })
 }
 
 fn kept(desk: &Desk) -> Option<Second> {
@@ -382,6 +428,11 @@ pub fn work(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, Str
         return Err("too little time is left to work the task a second time".to_string());
     }
     // The lead needs time to settle what differs.
+    let minutes = if wanted(desk) {
+        minutes
+    } else {
+        minutes.min(15)
+    };
     let limit = Duration::from_secs(minutes.saturating_mul(60)).min(left * 3 / 5);
     let session = &desk.session;
     let owns: Vec<String> = desk
@@ -532,7 +583,7 @@ pub fn unworked(desk: &Desk) -> bool {
 
 /// What of the files as they are now differs from the second route.
 pub fn differs(desk: &Desk) -> Result<Option<String>, String> {
-    let Some(second) = kept(desk).filter(|_| wanted(desk)) else {
+    let Some(second) = kept(desk) else {
         return Ok(None);
     };
     let c = against(desk, &desk.session, &second)?;
@@ -545,10 +596,10 @@ pub fn differs(desk: &Desk) -> Result<Option<String>, String> {
 /// What the final answer says of it; empty where the entry does not ask for
 /// it.
 pub fn closing(desk: &Desk, session: &Session) -> String {
-    if !wanted(desk) {
-        return String::new();
-    }
     let Some(second) = kept(desk) else {
+        if !wanted(desk) {
+            return String::new();
+        }
         return "\n\nNo second route was worked for this answer: its numbers were checked only by the one who made them.\n".to_string();
     };
     if second.files.is_empty() {

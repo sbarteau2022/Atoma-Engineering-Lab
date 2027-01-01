@@ -7,6 +7,8 @@ serve: python3 {src}/serve.py
 env:
   # Solo until context pressure justifies separable work.
   OM_PLE_ADAPTIVE: "true"
+  # The lead can request an independent solution for high-risk decisions.
+  OM_PLE_RISK_REVIEW: "true"
   # Retain the turn archive until verified readback has live-model evidence.
   OM_PLE_VERIFIED_RESET: "false"
   OM_PLE_SUBAGENTS: "3"

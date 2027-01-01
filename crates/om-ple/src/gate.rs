@@ -125,6 +125,20 @@ fn formats(session: &Session, paths: &[String]) -> (Vec<String>, Vec<String>) {
 pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
     let files = result_files(desk);
     let mut findings = Vec::new();
+    let mut targets = files.clone();
+    if let Ok(made) = desk.made(&desk.templates) {
+        targets.extend(made.into_iter().filter(|f| desk.templates.contains(f)));
+        targets.sort();
+        targets.dedup();
+    }
+    findings.extend(crate::evidence::review(
+        desk,
+        &targets,
+        None,
+        session
+            .deadline
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(90)),
+    ));
     findings.extend(crate::quantity::issue(desk, session, &desk.standing()));
     match missing(session, &files) {
         Err(e) => findings.push(format!("File inventory unavailable: {e}")),
@@ -176,12 +190,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         );
         let packages = desk.board.packages();
         for r in report.requirements {
-            if !packages
-                .values()
-                .any(|p| matches!(p.state, State::Integrated(_)) && p.requirements.contains(&r.id))
+            if !report.evidence.iter().any(|e| e.requirement == r.id)
+                && !packages.values().any(|p| {
+                    matches!(p.state, State::Integrated(_)) && p.requirements.contains(&r.id)
+                })
             {
                 findings.push(format!(
-                    "{} has no integrated package. Check directly: {}",
+                    "{} has no integrated package. Check directly: {}. Link evidence in sitrep.",
                     r.id, r.check
                 ));
             }
@@ -194,6 +209,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         );
     }
     let mut text = format!("{} tracked paths, {} findings. Checks include ZIP member integrity, directory inventories and selected syntax checks. Verify contents and hard constraints independently.", files.len(), findings.len());
+    if desk
+        .board
+        .sitrep()
+        .is_some_and(|r| r.evidence.iter().any(|e| e.target == "final"))
+    {
+        text.push_str("\nFinal message excerpts will be checked at finish.");
+    }
     if let Some(coverage) = desk.board.limit_coverage() {
         text.push('\n');
         text.push_str(&coverage);
@@ -217,6 +239,7 @@ pub struct FinishGate {
     /// What [`FinishGate::waive`] has said.
     waived: BTreeSet<String>,
     pub(crate) unresolved_delivery: Option<String>,
+    pub(crate) unresolved_evidence: Option<String>,
     /// What the reader said of each version of a deliverable it was run on,
     /// by path and SHA-256.
     opened: BTreeMap<String, Opened>,
@@ -233,6 +256,7 @@ impl FinishGate {
             refused: BTreeMap::new(),
             waived: BTreeSet::new(),
             unresolved_delivery: None,
+            unresolved_evidence: None,
             opened: BTreeMap::new(),
             told: BTreeSet::new(),
         }
@@ -347,7 +371,12 @@ impl FinishGate {
     }
 
     /// Why the lead may not finish, if it may not.
+    #[cfg(test)]
     fn lead(&mut self) -> Option<String> {
+        self.lead_summary("")
+    }
+
+    fn lead_summary(&mut self, summary: &str) -> Option<String> {
         let desk = self.desk.clone();
         let asked = desk.standing();
         if !desk.brigade()
@@ -474,6 +503,28 @@ impl FinishGate {
                 }
             }
         }
+        self.unresolved_evidence = None;
+        if desk.board.sitrep().is_some_and(|r| !r.evidence.is_empty()) {
+            let mut files = result_files(&desk);
+            files.extend(self.remade(&desk));
+            files.sort();
+            files.dedup();
+            let issues = crate::evidence::review(&desk, &files, Some(summary), self.ends);
+            if !issues.is_empty() {
+                let why = issues
+                    .iter()
+                    .take(8)
+                    .map(|s| s.chars().take(400).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+                if self.may("delivery evidence", if late { 1 } else { REFUSALS }) {
+                    return Some(format!("Reconcile delivery evidence before finishing. Report genuine failures honestly.\n{why}"));
+                }
+                self.unresolved_evidence = Some(why.clone());
+                self.waive(&format!("with unresolved requirement evidence: {why}"));
+            }
+        }
         if let Some(why) = self.second(&desk) {
             return Some(why);
         }
@@ -515,7 +566,11 @@ impl FinishGate {
         if desk.board.worked() == 0 {
             // A task that asks for no number must be able to end.
             let most = if desk.settings.adaptive && !desk.brigade() {
-                u32::from(!late && self.unresolved_delivery.is_none())
+                u32::from(
+                    !late
+                        && self.unresolved_delivery.is_none()
+                        && self.unresolved_evidence.is_none(),
+                )
             } else if numbers.is_empty() || late {
                 1
             } else {
@@ -715,12 +770,15 @@ impl VerifierPort for FinishGate {
     /// Never an `Err`: the loop would end the run with no answer over it.
     fn verify(&mut self, _name: &[u8], summary: &[u8]) -> Result<VerifyAnswer, OmError> {
         let refused = match self.packet.clone() {
-            None => self.lead(),
+            None => self.lead_summary(&String::from_utf8_lossy(summary)),
             Some(packet) => self.child(&packet, summary).err(),
         };
         Ok(match refused {
             None if self.unresolved_delivery.is_some() => {
                 VerifyAnswer::Pass(b"partial: unresolved scalar delivery".to_vec())
+            }
+            None if self.unresolved_evidence.is_some() => {
+                VerifyAnswer::Pass(b"partial: unresolved delivery evidence".to_vec())
             }
             None => VerifyAnswer::Pass(b"passed".to_vec()),
             Some(why) => VerifyAnswer::Fail(why.into_bytes()),

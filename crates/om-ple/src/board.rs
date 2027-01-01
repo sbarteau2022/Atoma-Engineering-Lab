@@ -53,6 +53,34 @@ pub struct LimitReview {
     pub because: String,
 }
 
+/// A claim about the actual delivery. Re-read at every preflight and finish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub requirement: String,
+    pub target: String,
+    pub quote: String,
+    pub given: String,
+    pub rule: String,
+    pub status: String,
+}
+
+impl Evidence {
+    pub fn dependencies(&self) -> Vec<String> {
+        let mut names = crate::quantity::dependencies(&format!("value <- {}", self.rule));
+        if !self.given.is_empty() && !names.contains(&self.given) {
+            names.push(self.given.clone());
+        }
+        names
+    }
+
+    pub fn render(&self) -> String {
+        format!(
+            "{} [{}] {} {:?} given={} rule={}",
+            self.requirement, self.status, self.target, self.quote, self.given, self.rule
+        )
+    }
+}
+
 /// The master situation report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sitrep {
@@ -60,6 +88,7 @@ pub struct Sitrep {
     pub environment: String,
     pub givens: Vec<Given>,
     pub requirements: Vec<Requirement>,
+    pub evidence: Vec<Evidence>,
     pub limit_reviews: Vec<LimitReview>,
     pub conflicts: Vec<Conflict>,
     pub decisions: Vec<String>,
@@ -140,6 +169,26 @@ impl Sitrep {
                     }
                 })
                 .collect(),
+            evidence: list(args, "evidence")
+                .iter()
+                .map(|m| {
+                    let optional = |k| {
+                        m.get(k)
+                            .and_then(|x| x.value.as_str())
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string()
+                    };
+                    Evidence {
+                        requirement: take(m, "requirement", "evidence"),
+                        target: take(m, "target", "evidence"),
+                        quote: take(m, "quote", "evidence"),
+                        status: take(m, "status", "evidence"),
+                        given: optional("given"),
+                        rule: optional("rule"),
+                    }
+                })
+                .collect(),
             limit_reviews: list(args, "limit_reviews")
                 .iter()
                 .map(|item| LimitReview {
@@ -188,6 +237,35 @@ impl Sitrep {
             )
             .err(),
         );
+        for item in &report.evidence {
+            if !report.requirements.iter().any(|r| r.id == item.requirement)
+                || !matches!(item.status.as_str(), "met" | "unmet" | "open")
+            {
+                faults.push(format!(
+                    "Evidence needs an existing requirement and met/unmet/open: {}",
+                    item.requirement
+                ));
+            }
+            for name in item.dependencies() {
+                if !report.givens.iter().any(|g| g.name == name) {
+                    faults.push(format!("{} cites unknown given {name}", item.requirement));
+                }
+            }
+            if !item.rule.is_empty() && !crate::quantity::valid_rule(&item.rule) {
+                faults.push(format!(
+                    "{} needs a rule like load <= $capacity A",
+                    item.requirement
+                ));
+            }
+        }
+        for c in &report.conflicts {
+            if c.governs.eq_ignore_ascii_case(&c.superseded) {
+                faults.push(format!(
+                    "{} names the same governing and superseded evidence",
+                    c.about
+                ));
+            }
+        }
         for review in &report.limit_reviews {
             let valid = match review.status.as_str() {
                 "linked" => report
@@ -223,6 +301,9 @@ impl Sitrep {
         out.push_str("Requirements:\n");
         for r in &self.requirements {
             let _ = writeln!(out, "- {}: {} (checked by: {})", r.id, r.text, r.check);
+        }
+        for e in &self.evidence {
+            let _ = writeln!(out, "Delivery claim {}", e.render());
         }
         for r in &self.limit_reviews {
             let _ = writeln!(
@@ -546,10 +627,13 @@ impl Board {
             .filter(|r| !sitrep.requirements.contains(r))
             .map(|r| r.id.clone())
             .collect();
-        let added = sitrep
-            .givens
-            .iter()
-            .any(|g| !previous.givens.iter().any(|o| o.name == g.name))
+        // Delivery annotations retire whole-result sign-off, not the
+        // completed packages whose work the lead is documenting.
+        let added = previous.evidence != sitrep.evidence
+            || sitrep
+                .givens
+                .iter()
+                .any(|g| !previous.givens.iter().any(|o| o.name == g.name))
             || sitrep
                 .requirements
                 .iter()

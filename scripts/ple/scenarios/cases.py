@@ -259,3 +259,15 @@ def wrong():
     day("tank filled over its rim", "tank full of water", "fail", ["overtops"], ["not_measured"], "low.hoop", g(140, "MPa"), g(122.6, "MPa"),
         lambda c: c["systems"]["s"]["loads"][0].update(level="2*h"))
     return out
+
+
+def templates():
+    """Synthetic inputs for engineering_verify. Some deliberately miss a limit."""
+    examples = {}
+    for _, c, status, _, _ in wrong():
+        if isinstance(c, dict) and status in ("pass", "fail"):
+            for system in c["systems"].values():
+                kind = system["kind"]
+                if kind not in examples or status == "pass":
+                    examples[kind] = c
+    return examples

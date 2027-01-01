@@ -19,6 +19,8 @@ Provenance: written in this repository (packet PLE-1, 2026-12-22).
 """
 
 import argparse
+import json
+import runpy
 import os
 import pathlib
 import re
@@ -114,6 +116,18 @@ def versions(lock):
     }
 
 
+def pack_scenarios(out):
+    """Ship the solvers and synthetic input examples, excluding the test oracle."""
+    source = LAB / "scripts" / "ple" / "scenarios"
+    dest = out / "scripts" / "ple" / "scenarios"
+    dest.mkdir(parents=True, exist_ok=True)
+    for module in ("run", "bench", "quantity", "frame", "ground", "heat", "lateral",
+                   "power", "tank", "vessel", "water"):
+        shutil.copy2(source / f"{module}.py", dest)
+    examples = runpy.run_path(str(source / "cases.py"))["templates"]()
+    (dest / "examples.json").write_text(json.dumps(examples, sort_keys=True), encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("out", type=pathlib.Path)
@@ -136,6 +150,7 @@ def main():
     )
     shutil.copy2(LAB / "LICENSE", out / "LICENSE")
 
+    pack_scenarios(out)
     crates = closure("om-ple")
     for name, manifest in crates.items():
         crate = LAB / "crates" / name

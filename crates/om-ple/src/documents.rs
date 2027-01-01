@@ -125,6 +125,37 @@ impl Readers {
         Ok((node, json))
     }
 
+    /// Only the bytes passed by the caller reach the trusted helper.
+    pub(crate) fn inspect(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        mode: &str,
+        ends: Instant,
+    ) -> Result<String, String> {
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let file = dir.join(format!("in-{name}"));
+        std::fs::write(&file, bytes).map_err(io)?;
+        let (result, _) = self.run(
+            name,
+            dir,
+            &[file.as_os_str(), mode.as_ref()],
+            ends.min(Instant::now() + READ_WALL),
+        )?;
+        result
+            .get("text")
+            .and_then(|v| v.value.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                result
+                    .get("broken")
+                    .and_then(|v| v.value.as_str())
+                    .unwrap_or("reader returned no text")
+                    .to_string()
+            })
+    }
+
     /// Reads `bytes`, a file called `name`, in the empty folder `dir`.
     pub fn read(
         &self,
@@ -179,11 +210,15 @@ impl Readers {
         name: &str,
         bytes: &[u8],
         deadline: Instant,
+        trace: bool,
     ) -> Result<Vec<(String, String)>, String> {
         std::fs::create_dir_all(dir).map_err(io)?;
         let file = dir.join(format!("in-{name}"));
         std::fs::write(&file, bytes).map_err(io)?;
-        let args = [file.as_os_str(), "--values".as_ref()];
+        let args = [
+            file.as_os_str(),
+            if trace { "--trace" } else { "--values" }.as_ref(),
+        ];
         let ends = deadline.min(Instant::now() + READ_WALL);
         let (node, _) = self.run(name, dir, &args, ends)?;
         if let Some(why) = node.get("broken").and_then(|m| m.value.as_str()) {
