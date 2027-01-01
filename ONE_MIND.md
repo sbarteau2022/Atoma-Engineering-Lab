@@ -12128,6 +12128,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-31 | Trace HyperCore multi-row graph producers and Metal matrix shapes, and audit the crossover against the profile. | Separate queued work from consumed work and distinguish invalidation from reuse without changing dispatch. |
 | 2026-12-31 | Count off-Metal products where library_rows chooses its implementation. | Preserve the single-launch source contract checked by qmv_rows_call and avoid evaluating CUDA eligibility twice. |
 | 2026-12-31 | Issue 348: the receipt writer stays as it is. Three designs are kept as patches, with a paired M1 benchmark of the hand-over (`evidence/hypercore/writer`). | The frozen gate fails: at 8 streams the best design cuts the hand-over by a third and throughput rises 0.3 to 0.6 %, not 5 %. After PR 333 the whole hand-over is under 2 % of the wall on the hosted M1. |
+| 2027-01-01 | Add an optional verified rescore to hypercore-twins. | Score the identical hosted artifact on Linux without allocating another Mac. |
 
 ---
 
