@@ -2182,7 +2182,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             build_tools: &build_tools,
         },
     )?;
-    // Packet CITE-1: the judge's options are held to their rules here,
+    if coord.as_ref().is_some_and(|c| c.plan_first.is_some()) && !work_plans {
+        return Err("--coord-plan-first needs --work-plans".to_string());
+    }
     // before anything is written.
     if cite_judge.is_some() && papers.is_none() {
         return Err(
@@ -2974,9 +2976,23 @@ fn plan_for(
             target: ToolTarget::LibraryQuery,
         });
     }
-    // Packet COORD-3: a coordinated plan declares exactly one propose tool.
-    if args.coord.is_some() {
-        tools.push(coord_run::propose_tool());
+    // Packet COORD-3 / PLAN-1: a coordinated plan declares exactly one propose tool,
+    // and under --coord-plan-first also the zero-argument run_plan tool.
+    if let Some(c) = &args.coord {
+        if c.plan_first.is_some() {
+            tools.push(coord_run::propose_plan_tool());
+            if let Some(id) = work.iter().find_map(|d| match d.target {
+                ToolTarget::Work {
+                    tool,
+                    form: om_harness::ir::work_plan::WorkForm::Sent,
+                } => Some(tool),
+                _ => None,
+            }) {
+                tools.push(coord_run::run_plan_tool(id));
+            }
+        } else {
+            tools.push(coord_run::propose_tool());
+        }
     }
     // Packets KIT-1 and KIT-3: `work`, the kit's `skill` tool and its tools,
     // last, so a plan without them keeps its bytes. None may take a name the
@@ -3026,6 +3042,7 @@ fn plan_for(
         // Packet COORD-3: `--coord-agent` gives the run a spool bus and a
         // coordinated plan; without it the plan is the one of before.
         coord: args.coord.as_ref().map(|c| c.policy.clone()),
+        plan_first: args.coord.as_ref().and_then(|c| c.plan_first),
     };
     // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
     // message names neither a scratch directory nor a call that ends the

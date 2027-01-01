@@ -187,6 +187,25 @@ fn misfit(plan: &LoopPlan, native: &NativeCall) -> Option<(CallRefusal, String)>
             return schema(&field, why, &wanted_text(&decl.offer, &field, why));
         }
     }
+    if matches!(decl.target, ToolTarget::Propose) && plan.parts().policy.plan_first.is_some() {
+        let plan_vals: Vec<_> = values
+            .iter()
+            .filter(|(k, _)| matches!(k.as_slice(), b"order" | b"scope" | b"solutions"))
+            .cloned()
+            .collect();
+        match crate::ir::work_plan::WorkPlan::from_args(&plan_vals) {
+            Ok(wp) => {
+                if let Ok(crate::ir::work_plan::Class::Look) = wp.check() {
+                    return schema(
+                        b"solutions",
+                        SchemaWhy::NotListed,
+                        "a proposed plan must change files (look plans run directly through work)",
+                    );
+                }
+            }
+            Err(m) => return schema(m.path.as_bytes(), m.why, &m.says),
+        }
+    }
     let m = work?.call_bytes(values).err()?;
     schema(m.path.as_bytes(), m.why, &m.says)
 }
@@ -1041,6 +1060,10 @@ pub(crate) fn redesign_text(number: u32, trigger: &Trigger, propose_tool: &[u8])
         Trigger::Ordered { order } => format!(
             "the coordinator ordered it after a nudge (order message sha256={order})"
         ),
+        Trigger::PlanDue { prior } => format!(
+            "a change plan is due (prior={})",
+            prior.word()
+        ),
     };
     format!(
         "Redesign {number}: {why}. Build, process and tool calls, memory commits, finish and yield are refused until the coordinator answers; reading and thinking tools stay open. Propose a new approach with {} (why, approach, and optionally ask_kind and ask_text).",
@@ -1094,6 +1117,15 @@ pub(crate) fn same_proposal_text(earlier: &Digest32) -> String {
 /// A propose call with no redesign due, or after the proposal was sent.
 pub(crate) fn proposal_not_due_text() -> &'static str {
     "refused: no redesign is due, or its proposal was already sent; nothing was sent"
+}
+
+/// PLAN-1: refusal text for `CallRefusal::NotGranted`.
+pub(crate) fn not_granted_text(approved_waiting: bool, last_passed: bool) -> &'static str {
+    match (approved_waiting, last_passed) {
+        (true, _) => "refused (not granted): an approved plan awaits execution via run_plan; nothing ran",
+        (false, true) => "refused (not granted): only look plans, reading, thinking, finish, or a new proposal are open; nothing ran",
+        (false, false) => "refused (not granted): change plans must be proposed and approved before running via run_plan; nothing ran",
+    }
 }
 
 /// A proposal built, stored and sent.

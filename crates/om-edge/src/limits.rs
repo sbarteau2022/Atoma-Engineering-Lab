@@ -12,9 +12,9 @@
 //! one; [`EdgeLimits::check`] refuses a value the protocol or the libraries
 //! cannot honour, before anything is accepted; `EdgeLimits::apply` is the one
 //! place that sets the two protocol builders; and `om-server` reports at
-//! `GET /v1/engine` every field by [`LimitField::name`], but for the two that
+//! `GET /v1/engine` every field by [`LimitField::name`], but for the fields that
 //! say nothing of the server asked: `tls_handshake_timeout_ms` in clear text
-//! and `sse_keep_alive_ms` on a relay, which streams nothing.
+//! and `sse_keep_alive_ms` / `stream_stall_timeout_ms` on a relay, which streams nothing.
 //!
 //! Left to the libraries, and so moved by an upgrade. The builder used here
 //! (`hyper-util` 0.1, which serves both protocols on one port) passes no
@@ -31,8 +31,8 @@
 //! and not the request alone. The kernel's queue behind `max_connections`
 //! holds 128, which is `mio`'s number.
 //!
-//! It does not bound a client that opens streams and never reads: its send
-//! buffers are bounded by the stream, and no clock ends it (packet XPORT-2).
+//! A stalled reader that stops pulling from an in-flight stream is ended after
+//! `stream_stall_timeout_ms` without write progress (packet XPORT-2).
 //! It does not know who a client is: 256 idle connections from one peer keep
 //! everybody else waiting.
 
@@ -115,6 +115,9 @@ limits! {
     /// An event stream that has sent nothing for this long sends a comment
     /// line, which a client ignores and a proxy counts as traffic.
     sse_keep_alive: Duration, SseKeepAlive, "sse_keep_alive_ms", millis;
+    /// Time an in-flight streaming write may stall without progress before
+    /// the server closes the connection (packet XPORT-2).
+    stream_stall_timeout: Duration, StreamStallTimeout, "stream_stall_timeout_ms", millis;
     /// Time for a whole request body to arrive (408 after it).
     body_read_timeout: Duration, BodyReadTimeout, "body_read_timeout_ms", millis;
     /// Bytes of request bodies the process holds at once (429 above it):
@@ -201,6 +204,7 @@ impl EdgeLimits {
         h2_keep_alive_interval: Duration::from_secs(20),
         h2_keep_alive_timeout: Duration::from_secs(20),
         sse_keep_alive: Duration::from_secs(15),
+        stream_stall_timeout: Duration::from_secs(30),
         body_read_timeout: Duration::from_secs(30),
         body_budget_bytes: 64 * 1024 * 1024,
     };
@@ -230,6 +234,7 @@ impl EdgeLimits {
                 | LimitField::H2KeepAliveInterval
                 | LimitField::H2KeepAliveTimeout
                 | LimitField::SseKeepAlive
+                | LimitField::StreamStallTimeout
                 | LimitField::BodyReadTimeout => (1, 86_400_000),
                 _ => (1, u64::MAX),
             };

@@ -126,7 +126,7 @@ use om_drive::lane::NO_LANE;
 use om_drive::MemoryWatch;
 use om_edge::admit::{admit, meant_for_us, Denied, AUTH_SEQ};
 use om_edge::limits::{EdgeLimits, LimitField, BODY_UNIT};
-use om_edge::listen::{accept, Framing};
+use om_edge::listen::{accept, Framing, StallWrite};
 use om_edge::request::field;
 use om_engine_ir::substrate::Substrate;
 use om_gate::origin::{Field, HostPolicy};
@@ -266,8 +266,9 @@ impl Secured {
             Agreed::H1 => &self.h1,
             Agreed::H2 => &self.h2,
         };
+        let stall = state.cfg.limits.stream_stall_timeout;
         let service = service_fn(move |req| route(state.clone(), req));
-        let conn = builder.serve_connection(TokioIo::new(stream), service);
+        let conn = builder.serve_connection(TokioIo::new(StallWrite::new(stream, stall)), service);
         // As in clear text: a connection error is the peer's problem.
         let _ = watcher.watch(conn.into_owned()).await;
         drop(place);
@@ -317,8 +318,9 @@ pub async fn serve(
             ));
             return;
         }
+        let stall = state.cfg.limits.stream_stall_timeout;
         let service = service_fn(move |req| route(state.clone(), req));
-        let conn = builder.serve_connection(TokioIo::new(stream), service);
+        let conn = builder.serve_connection(TokioIo::new(StallWrite::new(stream, stall)), service);
         let conn = graceful.watch(conn.into_owned());
         tokio::spawn(async move {
             // A connection error is the peer's problem (reset, bad
@@ -588,6 +590,7 @@ fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
         } else {
             // It answers whole replies only.
             shown.remove(LimitField::SseKeepAlive.name());
+            shown.remove(LimitField::StreamStallTimeout.name());
         }
     }
     if let Some(b) = state.engine.backend_info() {

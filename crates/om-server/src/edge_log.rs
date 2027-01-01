@@ -359,13 +359,15 @@ impl EdgeWriter {
         })
     }
 
-    /// Whether another frame can be appended: the log ends in a whole one, and
-    /// with one more it is still a file that is read ([`MAX_RECORD_BYTES`]).
-    /// Asked before the work a frame is for is begun.
     pub fn takes(&self) -> Result<(), OmError> {
+        self.takes_n(1)
+    }
+
+    fn takes_n(&self, n: usize) -> Result<(), OmError> {
+        let add = (n as u64).saturating_mul(EDGE_FRAME_LEN as u64);
         let why = if self.torn {
             "edge.log is left with a part of a frame and takes no more"
-        } else if self.end + EDGE_FRAME_LEN as u64 > MAX_RECORD_BYTES {
+        } else if self.end.saturating_add(add) > MAX_RECORD_BYTES {
             "edge.log is at the most a record's file may be and takes no more"
         } else {
             return Ok(());
@@ -373,9 +375,7 @@ impl EdgeWriter {
         Err(refuse(why, format!("path={}", self.path.display())))
     }
 
-    /// Appends one admission and syncs it. The frame is on disk when this
-    /// returns `Ok`; when it does not, the log is cut back to the frames it
-    /// had, and where that fails too every later append is refused.
+    /// Appends one admission and syncs it.
     pub fn append(
         &mut self,
         edge_id: u64,
@@ -383,36 +383,55 @@ impl EdgeWriter {
         asked: Asked,
         prompt: &[u32],
     ) -> Result<EdgeFrame, OmError> {
-        self.takes()?;
-        let Asked { body, gated } = asked;
-        let prompt_tokens = u32::try_from(prompt.len())
-            .map_err(|_| refuse("a prompt has more than 2^32 tokens", prompt.len()))?;
-        let mut f = EdgeFrame {
-            seq: self.next_seq,
-            edge_id,
-            ticket,
-            gated,
-            body,
-            prompt: prompt_digest(prompt),
-            prompt_tokens,
-            prev: self.prev,
-            digest: Digest32::ZERO,
-        };
-        let mut bytes = frame_bytes(&f);
-        f.digest = frame_digest(&bytes);
-        bytes.extend_from_slice(&f.digest.0);
+        Ok(self
+            .append_batch(&[(edge_id, ticket, asked, prompt)])?
+            .expect("one"))
+    }
+
+    /// Appends a batch of admissions in one write and one `sync_data` (group
+    /// commit). Returns the last appended frame (`None` if empty).
+    pub fn append_batch<P: AsRef<[u32]>>(
+        &mut self,
+        entries: &[(u64, u64, Asked, P)],
+    ) -> Result<Option<EdgeFrame>, OmError> {
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        self.takes_n(entries.len())?;
+        let mut bytes = Vec::with_capacity(entries.len() * EDGE_FRAME_LEN);
+        let (mut seq, mut prev, first_seq, mut last) =
+            (self.next_seq, self.prev, self.next_seq, None);
+        for (edge_id, ticket, asked, prompt) in entries {
+            let prompt = prompt.as_ref();
+            let prompt_tokens = u32::try_from(prompt.len())
+                .map_err(|_| refuse("a prompt has more than 2^32 tokens", prompt.len()))?;
+            let mut f = EdgeFrame {
+                seq,
+                edge_id: *edge_id,
+                ticket: *ticket,
+                gated: asked.gated,
+                body: asked.body,
+                prompt: prompt_digest(prompt),
+                prompt_tokens,
+                prev,
+                digest: Digest32::ZERO,
+            };
+            let start = bytes.len();
+            bytes.extend_from_slice(&frame_bytes(&f));
+            f.digest = frame_digest(&bytes[start..]);
+            bytes.extend_from_slice(&f.digest.0);
+            (prev, seq, last) = (f.digest, seq + 1, Some(f));
+        }
         append_whole(&mut self.file, self.end, &bytes, || Ok(())).map_err(|e| {
             self.torn = e.left_torn;
             io(
                 &self.path,
-                &format!("cannot append frame {} to", f.seq),
+                &format!("cannot append frame {first_seq} to"),
                 &e.why,
             )
         })?;
-        self.end += bytes.len() as u64;
-        self.next_seq += 1;
-        self.prev = f.digest;
-        Ok(f)
+        (self.end, self.next_seq, self.prev) = (self.end + bytes.len() as u64, seq, prev);
+        Ok(last)
     }
 }
 

@@ -342,6 +342,14 @@ fn reborrow<'a>(
     }
 }
 
+/// A waiting plan-first proposal in the coordinator's tranche queue (PLAN-1).
+#[derive(Clone, Copy)]
+struct WaitingGrant {
+    proposal: Digest32,
+    tranche: u64,
+    order: u64,
+}
+
 struct Agent {
     /// The entries of its chain read so far, and what they say.
     read: u64,
@@ -372,9 +380,17 @@ struct Agent {
     /// answer must answer one).
     nudges: Vec<Digest32>,
     open_proposals: Vec<Digest32>,
+    /// PLAN-1: approvals granted, waiting proposal, and queue stop flag.
+    approvals: u32,
+    waiting_grant: Option<WaitingGrant>,
+    stopped_by_queue: bool,
 }
 
 impl Agent {
+    fn is_open_for_queue(&self) -> bool {
+        !self.done && !self.lost && self.closed.is_none() && !self.stopped_by_queue
+    }
+
     fn new() -> Agent {
         Agent {
             read: 0,
@@ -394,6 +410,9 @@ impl Agent {
             closed: None,
             nudges: Vec::new(),
             open_proposals: Vec::new(),
+            approvals: 0,
+            waiting_grant: None,
+            stopped_by_queue: false,
         }
     }
 }
@@ -553,6 +572,8 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     trouble: Option<Instant>,
     /// This look did.
     troubled: bool,
+    /// PLAN-1: monotonic arrival counter for the tranche allocation queue.
+    queue_seq: u64,
 }
 
 /// An epoch of concurrent arrivals being taken (finding H-02).
@@ -675,6 +696,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             seat_lost: false,
             trouble: None,
             troubled: false,
+            queue_seq: 0,
         };
         c.commit(CoordKind::Open {
             policy: policy_digest,
@@ -840,6 +862,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             seat_lost: false,
             trouble: None,
             troubled: false,
+            queue_seq: 0,
         };
         let policy_digest = c.store.put(&c.policy.encode()?)?;
         c.commit(CoordKind::Open {
@@ -1126,7 +1149,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             head,
         })?;
         if quiet {
-            return Ok(Vec::new());
+            let mut sent = Vec::new();
+            self.drain_grant_queue(reborrow(&mut bus), &mut sent)?;
+            return Ok(sent);
         }
         let a = self.agent(agent)?;
         let facts = a.chain.facts();
@@ -1417,7 +1442,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
 
     fn take_inner(
         &mut self,
-        bus: Option<&mut dyn CoordinatorBus>,
+        mut bus: Option<&mut dyn CoordinatorBus>,
         agent: &[u8],
         bytes: &[u8],
     ) -> Result<Option<Digest32>, OmError> {
@@ -1467,7 +1492,10 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         let proposal = match msg.body {
             BusBody::Done { .. } => {
                 a.done = true;
-                return Ok(None);
+                a.waiting_grant = None;
+                let mut sent = Vec::new();
+                self.drain_grant_queue(bus, &mut sent)?;
+                return Ok(sent.into_iter().next());
             }
             BusBody::Proposal(p) => p,
             _ => unreachable!("is_up holds only proposals and done"),
@@ -1483,6 +1511,54 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             approach,
         );
         let bound = self.policy.redesign_bound;
+        if let (Some(_), Some(grant)) = (self.policy.plan_first, &proposal.grant) {
+            self.history.push(ProposalSeen {
+                rank,
+                agent: agent.to_vec(),
+                message: digest,
+                goal: proposal.goal,
+                approach,
+                number: proposal.number,
+            });
+            if total > u64::from(bound) {
+                self.agent_mut(agent)?.stopped_by_queue = true;
+                let ans = self.emit(
+                    reborrow(&mut bus),
+                    agent,
+                    BusBody::Answer {
+                        proposal: digest,
+                        verdict: Verdict::Stop(stop_text(total, bound)),
+                    },
+                )?;
+                let mut extra = Vec::new();
+                self.drain_grant_queue(bus, &mut extra)?;
+                return Ok(Some(ans));
+            }
+            if matches!(self.answers, Answers::Rule) && found.is_some() {
+                let v = match self.told(agent)? {
+                    Some(told) => told,
+                    None => rule_verdict(found.as_ref()),
+                };
+                return Ok(Some(self.emit(
+                    bus,
+                    agent,
+                    BusBody::Answer {
+                        proposal: digest,
+                        verdict: v,
+                    },
+                )?));
+            }
+            let order = self.queue_seq;
+            self.queue_seq += 1;
+            self.agent_mut(agent)?.waiting_grant = Some(WaitingGrant {
+                proposal: digest,
+                tranche: grant.tranche,
+                order,
+            });
+            let mut sent = Vec::new();
+            self.drain_grant_queue(bus, &mut sent)?;
+            return Ok(sent.into_iter().next());
+        }
         let verdict = if total > u64::from(bound) {
             Some(Verdict::Stop(stop_text(total, bound)))
         } else if matches!(self.answers, Answers::Rule) {
@@ -1897,6 +1973,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             return Ok(());
         };
         let again = std::mem::replace(&mut a.lost, true);
+        a.waiting_grant = None;
         // Not tried again: that could end the run over an agent nobody watches.
         a.unsent.clear();
         let lost = CoordKind::lost(agent, &why);
@@ -1917,6 +1994,98 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         let wrong = |(n, a): (&Vec<u8>, &Agent)| a.wrong.is_some().then(|| n.clone());
         let names: Vec<Vec<u8>> = self.agents.iter().filter_map(wrong).collect();
         names.iter().try_for_each(|n| self.settle(n))
+    }
+
+    /// PLAN-1 deterministic tranche allocation queue derived from the chain.
+    /// Grants waiting proposals in arrival order while:
+    ///   committed + asked + reserve(other open agents with 0 approvals) <= brigade_tokens.
+    /// When nothing can be granted and every open agent waits (deadlock), stops
+    /// the lowest-ranked waiting agent, returning its uncommitted tokens.
+    fn drain_grant_queue(
+        &mut self,
+        mut bus: Option<&mut dyn CoordinatorBus>,
+        sent: &mut Vec<Digest32>,
+    ) -> Result<(), OmError> {
+        let Some(pf) = self.policy.plan_first else {
+            return Ok(());
+        };
+        loop {
+            let mut committed: u64 = 0;
+            let mut open_count: usize = 0;
+            let mut zero_approval_open: usize = 0;
+            let mut waiting: Vec<(u64, Vec<u8>, WaitingGrant, u32)> = Vec::new();
+            for (name, a) in &self.agents {
+                if a.is_open_for_queue() {
+                    open_count += 1;
+                    if a.approvals == 0 {
+                        zero_approval_open += 1;
+                    }
+                    committed = committed
+                        .saturating_add(pf.tranche.saturating_mul(1 + u64::from(a.approvals)));
+                    if let Some(w) = a.waiting_grant {
+                        waiting.push((w.order, name.clone(), w, a.approvals));
+                    }
+                } else {
+                    committed = committed.saturating_add(a.chain.facts().tokens_total);
+                }
+            }
+            if waiting.is_empty() {
+                break;
+            }
+            waiting.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut granted = false;
+            for (_, agent_name, w, approvals) in &waiting {
+                let others_no_approval = if *approvals == 0 {
+                    zero_approval_open.saturating_sub(1)
+                } else {
+                    zero_approval_open
+                };
+                let reserve = pf.tranche.saturating_mul(others_no_approval as u64);
+                let needed = committed.saturating_add(w.tranche).saturating_add(reserve);
+                if needed <= pf.brigade_tokens {
+                    let a = self.agent_mut(agent_name)?;
+                    a.waiting_grant = None;
+                    a.approvals += 1;
+                    let d = self.emit(
+                        reborrow(&mut bus),
+                        agent_name,
+                        BusBody::Answer {
+                            proposal: w.proposal,
+                            verdict: Verdict::Approve,
+                        },
+                    )?;
+                    sent.push(d);
+                    granted = true;
+                    break;
+                }
+            }
+            if granted {
+                continue;
+            }
+            if open_count > 0 && waiting.len() == open_count {
+                let (_, victim_name, w, _) = waiting.pop().unwrap();
+                let a = self.agent_mut(&victim_name)?;
+                a.waiting_grant = None;
+                a.stopped_by_queue = true;
+                let text = format!(
+                    "Coordinator: brigade token bound ({}) exhausted while all {open_count} open agents wait; stopping lowest-ranked agent to free tokens.",
+                    pf.brigade_tokens
+                )
+                .into_bytes();
+                let d = self.emit(
+                    reborrow(&mut bus),
+                    &victim_name,
+                    BusBody::Answer {
+                        proposal: w.proposal,
+                        verdict: Verdict::Stop(text),
+                    },
+                )?;
+                sent.push(d);
+                continue;
+            }
+            break;
+        }
+        Ok(())
     }
 
     /// Stops watching `agent` and says why.
@@ -3247,6 +3416,7 @@ pub(super) mod tests {
             research: None,
             hypothesis: None,
             ask: None,
+            grant: None,
         }
     }
 

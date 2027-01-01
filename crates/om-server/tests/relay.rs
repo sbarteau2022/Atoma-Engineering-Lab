@@ -330,6 +330,7 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
         "max_new_tokens",
         "event_buffer",
         "sse_keep_alive_ms",
+        "stream_stall_timeout_ms",
     ] {
         assert!(engine["limits"].get(name).is_none(), "{name}: {engine}");
     }

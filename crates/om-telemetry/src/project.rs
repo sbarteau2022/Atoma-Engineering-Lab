@@ -289,6 +289,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             ("same_proposal".to_string(), None, Some(*earlier))
         }
         CallRefusal::ProposalNotDue => ("proposal_not_due".to_string(), None, None),
+        CallRefusal::NotGranted => ("not_granted".to_string(), None, None),
     }
 }
 
@@ -783,6 +784,7 @@ impl<'a> Builder<'a> {
                         Trigger::StallLimit { .. } => ("stall_limit", Vec::new()),
                         Trigger::SameApproach { .. } => ("same_approach", Vec::new()),
                         Trigger::Ordered { order } => ("ordered", vec![("order", *order)]),
+                        Trigger::PlanDue { .. } => ("plan_due", Vec::new()),
                     };
                     self.decide(
                         entry,
@@ -1107,7 +1109,8 @@ impl<'a> Builder<'a> {
                     | CallRefusal::NotYetOffered { .. }
                     | CallRefusal::RedesignDue { .. }
                     | CallRefusal::SameProposal { .. }
-                    | CallRefusal::ProposalNotDue => DecisionKind::CallRefused,
+                    | CallRefusal::ProposalNotDue
+                    | CallRefusal::NotGranted => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }

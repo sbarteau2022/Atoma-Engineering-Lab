@@ -223,6 +223,7 @@ fn proposal(approach: &str) -> Proposal {
         research: None,
         hypothesis: None,
         ask: None,
+        grant: None,
     }
 }
 

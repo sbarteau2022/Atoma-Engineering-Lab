@@ -4,21 +4,36 @@
 // Provenance: written in this repository (packet EDGE-7, 2026-12-25). No
 // source file is carried.
 
-import { button, digest, el, field, keep, plain, quote } from "./dom.js";
+import { badge, button, copyButton, digest, el, field, keep, plain, quote } from "./dom.js";
 import { receiptLink } from "./receipt.js";
 import type {
-  AgentStatus, OpenProposal, RunEvent, RunId, RunStatus, SeatAct, SeatVerdict, SentNudge,
+  AgentStatus, EventBody, OpenProposal, RunEvent, RunId, RunStatus, SeatAct, SeatVerdict,
+  SentNudge,
 } from "./view.js";
 import * as wire from "./wire.js";
-import { act as actWords, event as eventWords, fault, lane, spaced, state } from "./words.js";
+import {
+  act as actWords, event as eventWords, eventKindLabel, fault, lane, spaced, state,
+} from "./words.js";
 
 /** The most events on the screen; earlier ones are kept and shown on asking. */
 const WINDOW = 500;
 
+type KindFilter = "all" | EventBody["kind"];
+
+const KIND_FILTERS: ReadonlyArray<{ key: KindFilter; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "loop_entry", label: "Loop" },
+  { key: "coord_entry", label: "Coord" },
+  { key: "seat_act", label: "Seat" },
+  { key: "end", label: "End" },
+];
+
 /** Shows the run until `until` says so. */
 export function showRun(at: HTMLElement, id: RunId, until: AbortSignal): void {
-  const title = el("h1", "", "Run ", digest(id));
-  const facts = el("dl", "facts");
+  const title = el("div", "run-header",
+    el("h1", "", "Run ", digest(id)),
+    copyButton(id, "Copy run id"));
+  const facts = el("dl", "facts card");
   const said = el("p", "fault");
   said.setAttribute("role", "status");
   const people = el("section", "people");
@@ -55,9 +70,10 @@ export function showRun(at: HTMLElement, id: RunId, until: AbortSignal): void {
   function show(s: RunStatus): void {
     const { kind } = s.summary.state;
     over = kind !== "starting" && kind !== "running";
+    timeline.setClosed(over);
     facts.replaceChildren(
       el("dt", "", "State"), el("dd", `state ${kind}`, state(s.summary.state)),
-      el("dt", "", "Started by"), el("dd", "", s.summary.started_by));
+      el("dt", "", "Started by"), el("dd", "", plain(s.summary.started_by)));
     if (s.summary.plan !== null) {
       facts.append(el("dt", "", "Plan"), el("dd", "", digest(s.summary.plan)));
     }
@@ -77,12 +93,20 @@ export function showRun(at: HTMLElement, id: RunId, until: AbortSignal): void {
   async function followAll(): Promise<void> {
     for (;;) {
       try {
+        timeline.setStreamState("live");
         await wire.follow(id, until, (e) => {
           timeline.add(e);
+          if (e.body.kind === "end") {
+            timeline.setStreamState("closed");
+          }
           soon();
-        }, (why) => timeline.say(why === null ? "" : `${why} Trying again.`));
+        }, (why) => {
+          timeline.setStreamState(why === null ? "live" : "reconnecting");
+          timeline.say(why === null ? "" : `${why} Trying again.`);
+        });
         break;
       } catch (e) {
+        timeline.setStreamState("closed");
         timeline.say(fault(e));
         // Refused while it is under way: it is asked again once it is over.
         if (over || until.aborted) {
@@ -123,7 +147,10 @@ export function showRun(at: HTMLElement, id: RunId, until: AbortSignal): void {
 }
 
 const agentRow = (a: AgentStatus): HTMLElement =>
-  el("li", "", el("strong", "", a.name), ` ${a.entries} entries, head `, digest(a.chain_head));
+  el("li", "agent-card card",
+    el("strong", "agent-name", plain(a.name)),
+    badge("neutral", `${a.entries} entries`),
+    el("span", "agent-head", "head ", digest(a.chain_head)));
 
 function replayPart(id: RunId): HTMLElement {
   const out = el("div", "legs");
@@ -131,17 +158,24 @@ function replayPart(id: RunId): HTMLElement {
     press.disabled = true;
     out.replaceChildren(el("p", "note", "Replaying. No model is asked and no tool runs."));
     wire.replay(id).then((v) => {
-      const rows = v.legs.map((l) => el("li", l.verdict,
-        el("strong", "", spaced(l.name)), ` ${spaced(l.verdict)}`,
-        l.first_fault === null ? "" : `: ${plain(l.first_fault)}`));
-      out.replaceChildren(
-        el("p", v.verdict, `Verdict: ${spaced(v.verdict)}`), el("ul", "", ...rows));
+      const rows = v.legs.map((l) => el("li", `leg-row ${l.verdict}`,
+        el("strong", "", spaced(l.name)),
+        " ",
+        badge(l.verdict === "pass" ? "ok" : l.verdict === "fail" ? "bad" : "neutral",
+          spaced(l.verdict)),
+        l.first_fault === null ? "" : el("span", "leg-fault", `: ${plain(l.first_fault)}`)));
+      const head = el("div", "verdict-bar",
+        el("p", `verdict ${v.verdict}`, `Verdict: ${spaced(v.verdict)}`),
+        badge("neutral", `edge #${v.edge_seq}`));
+      out.replaceChildren(head, el("ul", "", ...rows));
     }, (e: unknown) => out.replaceChildren(el("p", "fault", fault(e))))
       .finally(() => {
         press.disabled = false;
       });
   });
-  return el("div", "", el("h2", "", "Replay"), press, out);
+  return el("div", "card replay-card",
+    el("div", "section-head", el("h2", "", "Replay"), press),
+    out);
 }
 
 /** What a person can do in a run that has a seat. */
@@ -230,7 +264,7 @@ class Seat {
     text.addEventListener("input", ready);
     ready();
     return el("article", "ask",
-      el("h3", "", `${p.agent} asks before it goes on `, receiptLink(p.entry)),
+      el("h3", "", `${plain(p.agent)} asks before it goes on `, receiptLink(p.entry)),
       quote("What it wants to do", p.approach), quote("Why", p.why),
       ...(p.ask === null ? [] : [quote("What it asks", p.ask)]),
       el("fieldset", "", el("legend", "", "Your answer"),
@@ -273,17 +307,25 @@ class Seat {
       void this.send({ kind: "order", agent: n.agent, nudge: n.nudge }, order);
     });
     return el("article", "nudge",
-      el("h3", "", `Nudge to ${n.agent} `, receiptLink(n.entry)), quote("It was told", n.text),
-      order);
+      el("h3", "", `Nudge to ${plain(n.agent)} `, receiptLink(n.entry)),
+      quote("It was told", n.text), order);
   }
 }
 
 /** A lane's colour: people's is its own, the others take turns. */
 const hue = (name: string, i: number): string => name === "people" ? "person" : `l${i % 6}`;
 
-/** The events, one row each, with a rail for every log. */
+type StreamState = "live" | "reconnecting" | "closed";
+
+/** The events, one row each, with a rail for every log, live controls, and kind filter. */
 class Timeline {
-  readonly root = el("section", "timeline");
+  readonly root = el("section", "timeline card");
+  private readonly toolbar = el("div", "timeline-bar");
+  private readonly statusChip = badge("live-badge", "Live");
+  private readonly countEl = el("span", "timeline-count", "0 events");
+  private readonly pauseBtn: HTMLButtonElement;
+  private readonly followBtn: HTMLButtonElement;
+  private readonly filterBar = el("div", "filter-bar timeline-filters");
   private readonly head = el("div", "lanes");
   private readonly rows = el("ol", "events");
   private readonly note = el("p", "note");
@@ -292,13 +334,40 @@ class Timeline {
     this.draw();
   });
   private all: RunEvent[] = [];
+  private pending: RunEvent[] = [];
   private lanes: string[] = [];
   private shown = WINDOW;
+  private paused = false;
+  private autoFollow = true;
+  private filter: KindFilter = "all";
+  private streamState: StreamState = "live";
+  private runClosed = false;
 
   constructor() {
     this.note.setAttribute("role", "status");
-    this.root.append(this.note, this.head, this.earlier, this.rows);
+    this.pauseBtn = button("pill", "Pause stream", () => this.togglePause());
+    this.followBtn = button("pill active", "Auto-follow: On", () => this.toggleFollow());
+    this.followBtn.setAttribute("aria-pressed", "true");
+    this.pauseBtn.setAttribute("aria-pressed", "false");
+    this.toolbar.append(
+      el("div", "timeline-meta", this.statusChip, this.countEl),
+      el("div", "timeline-actions", this.followBtn, this.pauseBtn));
+    this.root.append(this.toolbar, this.filterBar, this.note, this.head, this.earlier, this.rows);
+    this.renderControls();
     this.draw();
+  }
+
+  setStreamState(s: StreamState): void {
+    this.streamState = s;
+    this.renderControls();
+  }
+
+  setClosed(closed: boolean): void {
+    this.runClosed = closed;
+    if (closed) {
+      this.streamState = "closed";
+    }
+    this.renderControls();
   }
 
   say(text: string): void {
@@ -307,31 +376,117 @@ class Timeline {
 
   clear(): void {
     this.all = [];
+    this.pending = [];
     this.lanes = [];
     this.say("");
+    this.renderControls();
     this.draw();
   }
 
+  private togglePause(): void {
+    this.paused = !this.paused;
+    if (!this.paused && this.pending.length > 0) {
+      const queued = this.pending;
+      this.pending = [];
+      for (const e of queued) {
+        this.pushVisible(e);
+      }
+    }
+    this.renderControls();
+  }
+
+  private toggleFollow(): void {
+    this.autoFollow = !this.autoFollow;
+    this.renderControls();
+  }
+
   add(e: RunEvent): void {
+    if (this.paused) {
+      this.pending.push(e);
+      this.renderControls();
+      return;
+    }
+    this.pushVisible(e);
+  }
+
+  private pushVisible(e: RunEvent): void {
     this.all.push(e);
     const name = lane(e.source);
     if (!this.lanes.includes(name)) {
       this.lanes.push(name);
+      this.renderControls();
       this.draw();
       return;
     }
-    this.rows.append(this.row(e));
-    if (this.rows.childElementCount > this.shown) {
-      this.rows.firstElementChild?.remove();
-      this.earlier.hidden = false;
+    if (this.matchesFilter(e)) {
+      const row = this.row(e);
+      this.rows.append(row);
+      if (this.rows.childElementCount > this.shown) {
+        this.rows.firstElementChild?.remove();
+        this.earlier.hidden = false;
+      }
+      if (this.autoFollow && !this.runClosed) {
+        this.rows.scrollTop = this.rows.scrollHeight;
+      }
     }
+    this.renderControls();
+  }
+
+  private matchesFilter(e: RunEvent): boolean {
+    return this.filter === "all" || e.body.kind === this.filter;
+  }
+
+  private renderControls(): void {
+    if (this.paused) {
+      this.statusChip.className = "badge warn-badge";
+      this.statusChip.textContent = "Paused";
+    } else if (this.streamState === "reconnecting") {
+      this.statusChip.className = "badge warn-badge";
+      this.statusChip.textContent = "Reconnecting";
+    } else if (this.streamState === "closed" || this.runClosed) {
+      this.statusChip.className = "badge neutral";
+      this.statusChip.textContent = "Closed";
+    } else {
+      this.statusChip.className = "badge live-badge";
+      this.statusChip.textContent = "Live";
+    }
+
+    const filtered = this.filter === "all"
+      ? this.all.length
+      : this.all.filter((e) => this.matchesFilter(e)).length;
+    this.countEl.textContent = this.filter === "all"
+      ? `${this.all.length} events`
+      : `${filtered} of ${this.all.length} events`;
+
+    this.pauseBtn.textContent = this.paused
+      ? (this.pending.length > 0 ? `Resume (${this.pending.length} queued)` : "Resume stream")
+      : "Pause stream";
+    this.pauseBtn.className = this.paused ? "pill active" : "pill";
+    this.pauseBtn.setAttribute("aria-pressed", String(this.paused));
+
+    this.followBtn.textContent = this.autoFollow ? "Auto-follow: On" : "Auto-follow: Off";
+    this.followBtn.className = this.autoFollow ? "pill active" : "pill";
+    this.followBtn.setAttribute("aria-pressed", String(this.autoFollow));
+
+    this.filterBar.replaceChildren(...KIND_FILTERS.map((f) => {
+      const b = button(this.filter === f.key ? "pill active" : "pill", f.label, () => {
+        this.filter = f.key;
+        this.renderControls();
+        this.draw();
+      });
+      b.setAttribute("aria-pressed", String(this.filter === f.key));
+      return b;
+    }));
   }
 
   private draw(): void {
     this.head.replaceChildren(...this.lanes.map((name, i) =>
       el("span", `lane ${hue(name, i)}`, name)));
-    this.earlier.hidden = this.all.length <= this.shown;
-    this.rows.replaceChildren(...this.all.slice(-this.shown).map((e) => this.row(e)));
+    const visible = this.filter === "all"
+      ? this.all
+      : this.all.filter((e) => this.matchesFilter(e));
+    this.earlier.hidden = visible.length <= this.shown;
+    this.rows.replaceChildren(...visible.slice(-this.shown).map((e) => this.row(e)));
   }
 
   private row(e: RunEvent): HTMLElement {
@@ -339,8 +494,9 @@ class Timeline {
     const rails = el("span", "rails", ...this.lanes.map((l, i) =>
       el("span", l === name ? `rail on ${hue(l, i)}` : "rail")));
     rails.setAttribute("aria-hidden", "true");
+    const kindChip = el("span", `kind-chip kind-${e.body.kind}`, eventKindLabel(e.body.kind));
     const what = el("span", "what",
-      el("strong", "", name), ` ${eventWords(e.body)}`);
+      kindChip, " ", el("strong", "", name), ` ${eventWords(e.body)}`);
     const row = el("li", `event ${e.body.kind}`, el("span", "seq", e.seq), rails, what,
       receiptLink(e.receipt));
     if (e.body.kind === "seat_act") {

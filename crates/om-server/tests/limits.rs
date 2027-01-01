@@ -43,6 +43,7 @@ fn small() -> EdgeLimits {
         h2_keep_alive_interval: Duration::from_secs(8),
         h2_keep_alive_timeout: Duration::from_secs(3),
         sse_keep_alive: Duration::from_secs(11),
+        stream_stall_timeout: Duration::from_secs(12),
         body_read_timeout: Duration::from_millis(300),
         body_budget_bytes: BODY as u64,
     }
@@ -231,6 +232,7 @@ fn a_body_has_the_time_its_own_field_gives_and_the_answer_says_it() {
             h2_keep_alive_interval: other,
             h2_keep_alive_timeout: other,
             sse_keep_alive: other,
+            stream_stall_timeout: other,
             body_read_timeout: given,
             ..small()
         };
@@ -385,4 +387,100 @@ fn a_request_exactly_at_the_limits_is_taken() {
         assert_eq!(line, format!("HTTP/1.1 {status}"), "{tokens} {new} {bytes}");
     }
     held.shutdown(std::net::Shutdown::Both).unwrap();
+}
+
+/// Packet XPORT-2: a real TCP client that stops reading mid-stream has its
+/// connection closed and its engine request cancelled within
+/// `stream_stall_timeout`, releasing its connection slot; a healthy reader on
+/// a stream whose engine produces tokens slower than `stream_stall_timeout`
+/// completes cleanly.
+#[test]
+fn a_stalled_stream_reader_is_closed_within_stream_stall_timeout() {
+    let stall = Duration::from_millis(250);
+    let mut limits = small();
+    limits.max_connections = 1;
+    limits.stream_stall_timeout = stall;
+    limits.h1_header_read_timeout = LONG;
+    let (rt, srv, mut asked) = serving(limits);
+
+    // 1. Healthy slow-generation stream: tokens arrive every 350ms (> 250ms
+    //    stall bound), but the reader drains them, so writes never stall.
+    let mut healthy = send(
+        srv.addr,
+        "/v1/generate",
+        &format!("Content-Length: {}\r\nConnection: close", ASK.len()),
+        ASK,
+    );
+    let sub = rt
+        .block_on(async { tokio::time::timeout(LONG, asked.recv()).await })
+        .unwrap()
+        .unwrap();
+    let producer = rt.spawn(async move {
+        sub.events
+            .send(om_server::engine::Event::Admitted)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        sub.events
+            .send(om_server::engine::Event::Token(7))
+            .await
+            .unwrap();
+        sub.events
+            .send(om_server::engine::Event::Done {
+                reason: om_server::engine::FinishReason::Length,
+                prefix_hit_tokens: 0,
+            })
+            .await
+            .unwrap();
+    });
+    let mut ok_body = String::new();
+    healthy.read_to_string(&mut ok_body).unwrap();
+    rt.block_on(producer).unwrap();
+    assert!(ok_body.contains("event: done"), "{ok_body}");
+
+    // 2. Stalled reader: opens the stream, reads nothing, and never closes.
+    //    As the engine streams tokens, the TCP send buffer fills and writes
+    //    stall; the server must close the connection and cancel the request
+    //    within `stream_stall_timeout`, freeing the sole connection slot.
+    let stalled = send(
+        srv.addr,
+        "/v1/generate",
+        &format!("Content-Length: {}", ASK.len()),
+        ASK,
+    );
+    let sub = rt
+        .block_on(async { tokio::time::timeout(LONG, asked.recv()).await })
+        .unwrap()
+        .unwrap();
+    let began = std::time::Instant::now();
+    let cancelled = rt.block_on(async move {
+        let _ = sub.events.send(om_server::engine::Event::Admitted).await;
+        // Stream tokens until the server drops the body (closing `events`).
+        let mut t = 0u32;
+        loop {
+            assert!(
+                began.elapsed() < Duration::from_secs(5),
+                "stalled stream was not closed within bound"
+            );
+            match tokio::time::timeout(
+                Duration::from_secs(4),
+                sub.events.send(om_server::engine::Event::Token(t)),
+            )
+            .await
+            {
+                Ok(Ok(())) => t = t.wrapping_add(1),
+                Ok(Err(_)) => return began.elapsed(),
+                Err(_) => panic!("stalled stream pinned the server task"),
+            }
+        }
+    });
+    assert!(
+        cancelled >= stall && cancelled < Duration::from_secs(4),
+        "expected cancellation near {stall:?}, got {cancelled:?}"
+    );
+    // Keep `stalled` alive until after proving the sole connection slot was
+    // freed by the server (not by client drop).
+    let (status, _, body) = http(srv.addr, "GET", "/healthz", "");
+    assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    drop(stalled);
 }

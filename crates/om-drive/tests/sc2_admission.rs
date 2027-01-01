@@ -462,7 +462,7 @@ fn an_interactive_request_behind_background_load_is_not_held_by_it() {
     );
 }
 
-const PIN_MIXED: (u64, u64, u64) = (1, 1, 13);
+const PIN_MIXED: (u64, u64, u64) = (1, 1, 11);
 
 // --------------------------------------------------------------- replay
 

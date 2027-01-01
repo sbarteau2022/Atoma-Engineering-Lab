@@ -77,7 +77,7 @@
 use om_harness::ir::harness::{Digest32, Ended};
 use om_harness::ir::harness_loop::bus::{CallAt, CoordinatorPolicy, Signal, MAX_EVIDENCE};
 use om_harness::ir::harness_loop::{
-    Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome,
+    CallRefusal, Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome,
 };
 use std::collections::BTreeMap;
 
@@ -124,6 +124,7 @@ pub struct ChainFacts {
 
 fn failing(d: &Disposition) -> bool {
     match d {
+        Disposition::Refused(CallRefusal::NotGranted) => false,
         Disposition::Refused(_) | Disposition::Gated { .. } => true,
         Disposition::ExecutorFailed { .. } => true,
         Disposition::Ran { ended, .. } => !matches!(ended, Ended::Exited(0) | Ended::ToolReturned),

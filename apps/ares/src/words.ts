@@ -35,6 +35,18 @@ export function lane(s: EventSource): string {
   }
 }
 
+/** Short label for an event body kind, used in filter pills and badges. */
+export function eventKindLabel(kind: EventBody["kind"]): string {
+  switch (kind) {
+    case "loop_entry": return "Loop";
+    case "coord_entry": return "Coord";
+    case "engine_call": return "Engine";
+    case "seat_act": return "Seat";
+    case "cut": return "Cut";
+    case "end": return "End";
+  }
+}
+
 const LOOP: Record<string, string> = {
   open: "opened its record", input: "read the clock and the stop flag", intent: "is about to act",
   turn: "took a turn", archive: "put part of its context away", attempt: "tried the gate",
@@ -104,9 +116,6 @@ export function fault(e: unknown): string {
       + "Receipts of a run that is still open are found once it has closed.";
     case "no_plans": return "This edge was started without plans, so it starts no runs.";
     case "no_facts": return "This edge was started without a facts sheet.";
-  }
-  if (hole === "H-EDGE-LIVE-01") {
-    return "This run has no coordinator, so its events are shown once it has closed.";
   }
   if (status === 403) {
     return `Your token does not allow this (${plain(detail)}).`;

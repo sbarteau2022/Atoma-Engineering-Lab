@@ -4,10 +4,10 @@
 // Provenance: written in this repository (packet EDGE-7, 2026-12-25). No
 // source file is carried.
 
-import { button, digest, el, field, link, plain } from "./dom.js";
+import { badge, button, digest, el, field, link, plain } from "./dom.js";
 import { showReceipt } from "./receipt.js";
 import { showRun } from "./run.js";
-import type { EdgeInfo, RunId, RunSummary } from "./view.js";
+import type { EdgeInfo, RunId, RunState, RunSummary } from "./view.js";
 import * as wire from "./wire.js";
 import { fault, state } from "./words.js";
 
@@ -63,7 +63,8 @@ function signIn(why: string): void {
       void enter();
     }
   });
-  main.append(el("section", "signin", el("h1", "", "Sign in to this machine's runs"),
+  main.append(el("section", "signin card",
+    el("h1", "", "Sign in to this machine's runs"),
     field("Your token", token), go, said,
     el("p", "note", "This page keeps the token in this tab alone, and closing or reloading "
       + "the tab forgets it. If your browser offers to save it, say no.")));
@@ -76,10 +77,14 @@ function show(): void {
     return;
   }
   const until = fresh();
-  nav.replaceChildren(el("span", "brand", "Ares"),
-    el("nav", "", link("", "Runs", "#/"), link("", "Measured facts", "#/facts")),
-    finder(), button("quiet", "Sign out", () => signIn("")));
   const [, kind, of = ""] = location.hash.split("/");
+  const runsLink = link(kind === undefined || kind === "" ? "active" : "", "Runs", "#/");
+  const factsLink = link(kind === "facts" ? "active" : "", "Measured facts", "#/facts");
+  nav.replaceChildren(
+    el("span", "brand", "Ares", el("span", "brand-ver", `v${about.version}`)),
+    el("nav", "", runsLink, factsLink),
+    finder(),
+    button("quiet", "Sign out", () => signIn("")));
   if ((kind === "run" || kind === "receipt") && !/^[0-9a-f]{64}$/.test(of)) {
     main.append(el("p", "fault", "This address names nothing: a run or a receipt has 64 digits, "
       + "0 to 9 and a to f."));
@@ -108,16 +113,83 @@ function finder(): HTMLElement {
   return of;
 }
 
+type RunFilter = "all" | "active" | "closed" | "stopped" | "failed";
+
+function matchesRunFilter(s: RunState, f: RunFilter): boolean {
+  switch (f) {
+    case "all": return true;
+    case "active": return s.kind === "starting" || s.kind === "running";
+    case "closed": return s.kind === "closed";
+    case "stopped": return s.kind === "stopped";
+    case "failed": return s.kind === "failed";
+  }
+}
+
 function showList(edge: EdgeInfo, until: AbortSignal): void {
+  const kpis = el("div", "kpi-strip");
+  const filterBar = el("div", "filter-bar");
   const rows = el("ul", "runs");
   const said = el("p", "fault");
   said.setAttribute("role", "status");
   let pages = 1;
+  let allRuns: RunSummary[] = [];
+  let activeFilter: RunFilter = "all";
+
+  const filterDefs: ReadonlyArray<{ key: RunFilter; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "active", label: "Live" },
+    { key: "closed", label: "Closed" },
+    { key: "stopped", label: "Stopped" },
+    { key: "failed", label: "Failed" },
+  ];
+
+  function renderFilterBar(): void {
+    filterBar.replaceChildren(...filterDefs.map((f) => {
+      const count = allRuns.filter((r) => matchesRunFilter(r.state, f.key)).length;
+      const b = button(activeFilter === f.key ? "pill active" : "pill",
+        `${f.label} (${count})`, () => {
+          activeFilter = f.key;
+          renderList();
+        });
+      b.setAttribute("aria-pressed", String(activeFilter === f.key));
+      return b;
+    }));
+  }
+
+  function renderKpis(): void {
+    const live = allRuns.filter((r) => r.state.kind === "running" || r.state.kind === "starting").length;
+    const closed = allRuns.filter((r) => r.state.kind === "closed").length;
+    const issues = allRuns.filter((r) => r.state.kind === "failed" || r.state.kind === "stopped").length;
+    const metric = (label: string, val: number, cls: string): HTMLElement =>
+      el("div", `kpi ${cls}`, el("span", "kpi-val", String(val)), el("span", "kpi-lbl", label));
+    kpis.replaceChildren(
+      metric("Total runs", allRuns.length, ""),
+      metric("Live", live, live > 0 ? "kpi-live" : ""),
+      metric("Closed", closed, closed > 0 ? "kpi-ok" : ""),
+      metric("Stopped / Failed", issues, issues > 0 ? "kpi-bad" : ""),
+    );
+  }
+
+  function renderList(): void {
+    renderKpis();
+    renderFilterBar();
+    const visible = allRuns.filter((r) => matchesRunFilter(r.state, activeFilter));
+    rows.replaceChildren(...visible.map(runRow));
+    if (allRuns.length === 0) {
+      rows.append(el("li", "note empty-row", edge.plans.length > 0
+        ? "No run yet. Start one above."
+        : "No run yet. This edge starts none; add a finished one with om-ares runs add."));
+    } else if (visible.length === 0) {
+      rows.append(el("li", "note empty-row", "No runs match this filter."));
+    }
+  }
+
   const more = button("", "Show older runs", () => {
     pages += 1;
     void read();
   });
   more.hidden = true;
+
   async function read(): Promise<void> {
     const all: RunSummary[] = [];
     let after: RunId | null = null;
@@ -136,17 +208,17 @@ function showList(edge: EdgeInfo, until: AbortSignal): void {
     }
     said.textContent = "";
     more.hidden = after === null;
-    rows.replaceChildren(...all.map(runRow));
-    if (all.length === 0) {
-      rows.append(el("li", "note", edge.plans.length > 0
-        ? "No run yet. Start one above."
-        : "No run yet. This edge starts none; add a finished one with om-ares runs add."));
-    }
+    allRuns = all;
+    renderList();
   }
+
   if (edge.plans.length > 0) {
     main.append(starter(edge));
   }
-  main.append(el("h1", "", "Runs"), said, rows, more);
+  const heading = el("div", "section-head",
+    el("h1", "", "Runs"),
+    button("quiet", "Refresh", () => void read()));
+  main.append(heading, kpis, filterBar, said, rows, more);
   void read();
   const tick = window.setInterval(() => void read(), 10_000);
   until.addEventListener("abort", () => clearInterval(tick));
@@ -154,16 +226,21 @@ function showList(edge: EdgeInfo, until: AbortSignal): void {
 
 function runRow(r: RunSummary): HTMLElement {
   const a = link("run", "", `#/run/${r.id}`);
-  a.append(digest(r.id), el("span", `state ${r.state.kind}`, state(r.state)),
-    el("span", "by", `started by ${plain(r.started_by)}`));
+  const meta = el("span", "by", `started by ${plain(r.started_by)}`,
+    el("span", "seq-tag", `#${r.started_seq}`));
+  a.append(
+    el("span", "run-id", digest(r.id)),
+    el("span", `state ${r.state.kind}`, state(r.state)),
+    meta);
   return el("li", "", a);
 }
 
 function starter(edge: EdgeInfo): HTMLElement {
-  const plans = el("fieldset", "", el("legend", "", "Plan"));
+  const plans = el("fieldset", "plan-grid", el("legend", "", "Plan"));
   let plan: EdgeInfo["plans"][number] | null = null;
   const task = el("textarea", "");
   task.rows = 4;
+  task.placeholder = "Describe the task for this run...";
   const size = el("p", "note");
   const said = el("p", "fault");
   said.setAttribute("role", "alert");
@@ -171,7 +248,8 @@ function starter(edge: EdgeInfo): HTMLElement {
   const ready = (): void => {
     const n = bytes();
     size.textContent = n > edge.limits.task_bytes
-      ? `The task is ${n} bytes long; ${edge.limits.task_bytes} is the most.` : "";
+      ? `The task is ${n} bytes long; ${edge.limits.task_bytes} is the most.`
+      : n > 0 ? `${n} / ${edge.limits.task_bytes} bytes` : "";
     go.disabled = plan === null || task.value.trim() === "" || n > edge.limits.task_bytes;
   };
   for (const p of edge.plans) {
@@ -182,8 +260,10 @@ function starter(edge: EdgeInfo): HTMLElement {
       plan = p;
       ready();
     });
-    plans.append(el("label", "choice", r, plain(p.name),
-      el("span", "note", p.seat ? "you can steer it while it runs" : "runs on its own")));
+    plans.append(el("label", "choice plan-choice", r,
+      el("span", "plan-name", plain(p.name)),
+      badge(p.seat ? "person-badge" : "neutral",
+        p.seat ? "you can steer it while it runs" : "runs on its own")));
   }
   const go = button("act", "Start the run", () => {
     if (plan === null) {
@@ -200,8 +280,8 @@ function starter(edge: EdgeInfo): HTMLElement {
   });
   task.addEventListener("input", ready);
   ready();
-  return el("details", "start", el("summary", "", "Start a run"), plans,
-    field("Task", task), size, go, said);
+  return el("details", "start card", el("summary", "", "Start a run"), plans,
+    field("Task", task), el("div", "row action-row", go, size), said);
 }
 
 async function showFacts(until: AbortSignal): Promise<void> {
@@ -212,7 +292,7 @@ async function showFacts(until: AbortSignal): Promise<void> {
       return;
     }
     main.append(el("p", "note", `Generated from ${plain(f.generated_from)}, digest `,
-      digest(f.digest)), el("pre", "sheet", plain(f.body)));
+      digest(f.digest)), el("pre", "sheet card", plain(f.body)));
   } catch (e) {
     if (!until.aborted) {
       main.append(el("p", "fault", fault(e)));

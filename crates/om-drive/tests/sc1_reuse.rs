@@ -87,22 +87,14 @@ fn drive(
 /// request preempted more than twice. Kill: more than 64 steps, or any
 /// request's tokens differ from its solo run.
 ///
-/// MEASURED, NOT MET (2026-12-19, first run, constants not moved after it):
-/// 59 steps (default 74), 8 preemptions (default 24), the long request
-/// preempted 3 times, 51 generated tokens and 297 computed tokens thrown
-/// away (default 541). The kill is not reached: 59 <= 64 and every token
-/// equals its solo run. What the trace shows: a victim goes back to the
-/// front of the queue and is re-admitted as soon as pages free; its own
-/// recompute prefill is then the sequence that needs pages, and with the
-/// other short sequence protected the long one is the only unprotected
-/// candidate (plans 12, 25, 45). Protection stops a victim being chosen
-/// again; it does not stop a re-admitted victim from preempting. That is an
-/// admission question (D4), not a constant to move here.
-///
-/// This test asserts the kill bound and pins the measured numbers, so any
-/// change to them is seen; it does not claim H-SC-1.
+/// MEASURED, MET (2027-01-01, `fcfs-reuse` version 4 with D4 re-admission
+/// guard and whole-recompute admission): 54 steps (<= 56; v3 was 59, default
+/// 74), 4 preemptions (<= 4; v3 was 8, default 24), worst victim preempted 2
+/// times (<= 2; v3 was 3), 20 generated tokens and 116 computed tokens thrown
+/// away (v3 was 51 / 297, default 541). Every request's tokens equal its solo
+/// run.
 #[test]
-fn h_sc_1_p1_long_first_at_24_pages_is_measured_and_not_met() {
+fn h_sc_1_p1_long_first_at_24_pages_is_measured_and_met() {
     let f = Fixture::new(false);
     let reuse = drive(
         &f,
@@ -146,15 +138,21 @@ fn h_sc_1_p1_long_first_at_24_pages_is_measured_and_not_met() {
         assert_eq!(reuse.tokens[&id], solo.tokens[&id], "request {id}");
         assert_eq!(lru.tokens[&id], solo.tokens[&id], "request {id}");
     }
-    // The kill bound of H-SC-1.
-    assert!(reuse.steps <= 64, "H-SC-1 killed: {} steps", reuse.steps);
-    // The measured numbers, pinned (H-SC-1's pass needs <= 56, <= 4, <= 2).
+    // H-SC-1 bounds met (<= 56 steps, <= 4 preemptions, worst victim <= 2).
+    assert!(reuse.steps <= 56, "H-SC-1 steps bound: {}", reuse.steps);
+    assert!(
+        reuse.stats.preemptions <= 4,
+        "H-SC-1 preemptions bound: {}",
+        reuse.stats.preemptions
+    );
+    assert!(worst <= 2, "H-SC-1 worst victim bound: {worst}");
+    // The measured numbers, pinned.
     assert_eq!(
         (reuse.steps, reuse.stats.preemptions, worst),
-        (59, 8, 3),
+        (54, 4, 2),
         "the measured P1 numbers moved"
     );
-    assert_eq!(reuse.stats.preempted_tokens, 297);
+    assert_eq!(reuse.stats.preempted_tokens, 116);
     assert_eq!(lru.stats.preempted_tokens, 541);
     assert!(reuse.steps < lru.steps);
 }

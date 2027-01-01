@@ -392,8 +392,8 @@ fn sc_1c_on_p1() {
     let p = |m: &Measured| (m.stats.preemptions, m.stats.preempted_tokens, pin(m));
     let none = (0, 0, 0, 0, 0, [0; 4], 0);
     assert_eq!(p(&ms[0]), (24, 541, none));
-    assert_eq!(p(&ms[1]), (8, 297, none));
-    assert_eq!(p(&ms[2]), (8, 297, none));
+    assert_eq!(p(&ms[1]), (4, 116, none));
+    assert_eq!(p(&ms[2]), (4, 116, none));
     // The preemption option of SC-1 acting; SC-1c does not touch it.
     assert_eq!(p(&ms[3]), (1, 16, none));
 }

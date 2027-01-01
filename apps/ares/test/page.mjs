@@ -22,12 +22,14 @@ const viewer = readFileSync(viewerFile, "utf8").trim();
 const answers = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 
 const browser = [process.env.BROWSER, "/usr/bin/google-chrome", "/usr/bin/chromium",
-  "/opt/pw-browsers/chromium"].find((b) => b && existsSync(b));
+  "/opt/pw-browsers/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+  .find((b) => b && existsSync(b));
 if (!browser) {
   throw new Error("no Chrome here; name one in BROWSER");
 }
 const profile = mkdtempSync(join(tmpdir(), "ares-page-"));
 const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", "--no-first-run",
+  "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
   "--no-proxy-server", "--disable-gpu", `--user-data-dir=${profile}`,
   // Chrome refuses its own sandbox to root, and says so.
   ...(process.getuid() === 0 ? ["--no-sandbox"] : []), "about:blank"],
@@ -37,8 +39,11 @@ const gone = new Promise((done) => chrome.on("exit", done));
 const deadline = (ms, what) => new Promise((_, no) => {
   setTimeout(() => no(new Error(`${what}: not after ${ms} ms`)), ms).unref();
 });
+const chromeErr = [];
 const devtools = await Promise.race([deadline(30_000, "Chrome"), new Promise((found) => {
   createInterface({ input: chrome.stderr }).on("line", (l) => {
+    chromeErr.push(l);
+    if (chromeErr.length > 20) chromeErr.shift();
     const at = /DevTools listening on (ws:\S+)/.exec(l);
     if (at) {
       found(at[1]);
@@ -77,10 +82,29 @@ socket.onmessage = ({ data }) => {
     bad.push("a dialog opened");
   }
 };
+socket.onclose = () => {
+  for (const { no } of waiting.values()) {
+    no(new Error("Chrome DevTools socket closed"));
+  }
+  waiting.clear();
+};
 const cdp = (method, params = {}) => new Promise((ok, no) => {
+  if (socket.readyState !== 1) {
+    no(new Error(`CDP ${method} (${params.expression ?? ""}): socket closed (ws=${socket.readyState}, chromeExit=${chrome.exitCode})\n${chromeErr.join("\n")}`));
+    return;
+  }
   last += 1;
-  waiting.set(last, { ok, no });
-  socket.send(JSON.stringify({ id: last, method, params, sessionId: session }));
+  const id = last;
+  const t = setTimeout(() => {
+    waiting.delete(id);
+    no(new Error(`CDP ${method} (${params.expression ?? ""}) timed out after 15s (ws=${socket.readyState}, chromeExit=${chrome.exitCode}, bad=${bad.length})\n${chromeErr.join("\n")}`));
+  }, 15_000);
+  t.unref();
+  waiting.set(id, {
+    ok: (r) => { clearTimeout(t); ok(r); },
+    no: (e) => { clearTimeout(t); no(e); },
+  });
+  socket.send(JSON.stringify({ id, method, params, sessionId: session }));
 });
 const js = async (expression) => {
   const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -225,6 +249,22 @@ async function work() {
   const legs = await until("the replay", "document.querySelector('.legs ul')?.innerText", 60_000);
   check("the replay finds no fault", !legs.includes("fail"), legs);
 
+  // Timeline event-kind filters and pause/auto-follow toggles work cleanly.
+  const totalBeforeFilter = await js("document.querySelectorAll('.event').length");
+  await press(".timeline-filters button", "Seat");
+  const seatOnly = await js("[...document.querySelectorAll('.event')].every((e) => e.classList.contains('seat_act'))");
+  const seatCount = await js("document.querySelectorAll('.event').length");
+  check("event kind filter shows only seat acts", seatOnly && seatCount === 3, `count=${seatCount}`);
+  await press(".timeline-filters button", "All");
+  check("clearing event kind filter restores all events",
+    await js("document.querySelectorAll('.event').length") === totalBeforeFilter);
+  await press(".timeline-actions button", "Auto-follow: On");
+  check("auto-follow toggles off", await js(`!!${find(".timeline-actions button", "Auto-follow: Off")}`));
+  await press(".timeline-actions button", "Auto-follow: Off");
+  await press(".timeline-actions button", "Pause stream");
+  check("pause stream toggles to resume", await js(`!!${find(".timeline-actions button", "Resume")}`));
+  await press(".timeline-actions button", "Resume");
+
   // JSON may hold these two as they are, and `.` of a pattern stops at them.
   check("words with every kind of line end are an event like any other",
     (await js("document.querySelector('.event.seat_act .words').textContent"))
@@ -278,10 +318,12 @@ async function work() {
     return signals.length === 2 && open.every((n) => n === 0); })()`));
   await signIn(operator);
 
-  // A run without a coordinator cannot be followed, and the page says so.
+  // A plain om-loop run without a coordinator now streams live events via LOOP-WAL.
   const small = await startRun("small", "say hello");
-  await until("why it cannot be followed",
-    "document.body.innerText.includes('its events are shown once it has closed')");
+  await until("live loop events on an uncoordinated run",
+    "document.querySelectorAll('.event.loop_entry').length >= 1", 60_000);
+  check("uncoordinated run streams live loop_entry events",
+    await js("document.querySelectorAll('.event.loop_entry').length >= 1"));
   check("a run without a seat offers no act", await js("!document.querySelector('.to')"));
 
   const long = await startRun("long", "take your time");
@@ -294,6 +336,12 @@ async function work() {
   await signIn(viewer);
   await press("nav a", "Runs");
   await until("the runs", "document.querySelectorAll('.run').length === 3");
+  check("run list shows KPI strip", await js("document.querySelectorAll('.kpi').length === 4"));
+  await press(".filter-bar button", "Closed");
+  check("run status filter narrows to closed runs",
+    await js("document.querySelectorAll('.run').length === 1"));
+  await press(".filter-bar button", "All");
+  await until("all runs restored", "document.querySelectorAll('.run').length === 3");
   await shot("runs");
   await press("summary", "Start a run");
   await press("label.choice", "small");
@@ -312,7 +360,7 @@ async function work() {
   console.log("restart");
   await until("the page to say so", "document.body.innerText.includes('Trying again.')", 60_000);
   check("the edge is back", (await answers.next()).value === "back");
-  await until("the run's end", "document.querySelector('.event.end')", 60_000);
+  await until("the run's end", "!!document.querySelector('.event.end')", 60_000);
   await wholeTimeline("no event is missing or doubled after the edge was gone");
   check("the events that stood there were not asked for again",
     await js("document.querySelector('.event').dataset.stood === 'yes'")

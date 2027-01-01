@@ -90,8 +90,6 @@ pub const BODY_TIME: Duration = Duration::from_secs(10);
 /// How long open answers may take to finish once the edge is told to stop.
 pub const DRAIN: Duration = Duration::from_secs(5);
 const HOLE_FACTS: &str = "H-FACTS-01";
-/// A run that writes its record when it closes cannot be followed.
-const HOLE_LIVE: &str = "H-EDGE-LIVE-01";
 /// The largest facts sheet.
 const MAX_FACTS_BYTES: usize = 1024 * 1024;
 
@@ -983,7 +981,7 @@ fn unclosed(root: &Path, stand: &Stand) -> RunState {
     match stand {
         Stand::Open(o) => {
             let dir = root.join(RUNS).join(&o.folder);
-            match ["plan.bin", "coord/coord.log"]
+            match ["plan.bin", "loop.journal", "coord/coord.log"]
                 .iter()
                 .any(|f| dir.join(f).exists())
             {
@@ -1162,19 +1160,30 @@ async fn status(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>, 
 fn under_way(edge: &Edge, run: &Run) -> Result<RunStatus, Failed> {
     let no = |why: String| edge.unverified(&why);
     let seat = edge.has_seat(run);
-    let (mut log, mut events_head) = (None, 0);
+    let mut events_head = 0;
     let (mut proposals, mut nudges) = Default::default();
+    let mut agents = Vec::new();
     if let Stand::Open(o) = &run.stand {
-        log = seat::journal(&edge.root, &o.folder).map_err(no)?;
+        let log = seat::journal(&edge.root, &o.folder).map_err(no)?;
         events_head = o.feed.head();
         if let (true, Some(log)) = (seat, &log) {
             (proposals, nudges) = seat::asks(&edge.root, &o.folder, log).map_err(no)?;
         }
+        agents = match &log {
+            Some(log) => seat::agents(log),
+            None => {
+                let dir = edge.root.join(RUNS).join(&o.folder);
+                match crate::record::loop_so_far(&dir).map_err(no)? {
+                    Some((_, loop_log)) => vec![crate::record::loop_agent_status(&loop_log)],
+                    None => Vec::new(),
+                }
+            }
+        };
     }
     Ok(RunStatus {
         summary: run.summary(unclosed(&edge.root, &run.stand)),
         events_head,
-        agents: log.as_ref().map(seat::agents).unwrap_or_default(),
+        agents,
         seat,
         proposals,
         nudges,
@@ -1200,16 +1209,9 @@ async fn events<B>(
 ) -> Result<Response<Answer>, Failed> {
     let run = edge.run_of(id)?;
     let live = match &run.stand {
-        Stand::Open(_) if !edge.of_plan(&run, |p| p.coordinated) => {
-            return Err(Failed::new(
-                StatusCode::CONFLICT,
-                "not_closed",
-                "a run without a coordinator writes its record when it closes, and is shown \
-                 then; one of a coordinated plan, of one slice too, can be followed",
-            )
-            .hole(HOLE_LIVE))
-        }
         // Followed from its start: a stream that is open waits for the first.
+        // Both coordinated runs (`coord/coord.log`) and plain `om-loop` runs
+        // (`loop.journal` via LOOP-WAL) stream live events as their chain grows.
         Stand::Open(o) => Some(o.feed.clone()),
         _ => None,
     };
