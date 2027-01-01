@@ -51,7 +51,9 @@ dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel",
 # row over the engine's C interface. 6,624 lines.
 [om-engine-sys]
 # 2026-12-31, 6700 -> 6750 for packed native results and adversarial collection tests.
-src_lines = 6750
+# Night review 2027-01-01, 6750 -> 6770: 21 test lines in wait_tests that break the draft bound and the failed-row
+# rule one at a time (two surviving mutants). 6,760 lines.
+src_lines = 6770
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -224,7 +226,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # what it added and a request by the whole. The count is 20,214.
 # 20500 -> 20600 for the verified lane R deletion audit and tests (§8.4.52). Measured 20521.
 # 2026-12-31, 20600 -> 21100 for resident HyperCore routes, interval attribution, tests and draft checks.
-src_lines = 21100
+# Night review 2027-01-01, 21100 -> 21150: 47 test lines in hypercore.rs for expiry, the boundary samples, the
+# short-window p99 and both conditions of the twin probe (five surviving mutants). 21,138 lines.
+src_lines = 21150
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
