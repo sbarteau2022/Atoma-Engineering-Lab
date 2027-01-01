@@ -591,6 +591,14 @@ impl Driver {
         &self.hypercore
     }
 
+    /// Measurement seam (issue 348): what the last step waited to hand its
+    /// receipts to the log's writer. Only under the `test-seam` feature.
+    #[cfg(feature = "test-seam")]
+    #[doc(hidden)]
+    pub fn handoff_ns(&self) -> u64 {
+        self.pipe.handoff_ns()
+    }
+
     /// One turn of the loop: applies the result (or the failure) of one
     /// step. With no step in flight it first asks the scheduler for a plan
     /// and hands it to the engine. At pipeline depth 2 (packet ASYNC-1) it

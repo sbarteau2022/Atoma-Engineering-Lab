@@ -1,0 +1,32 @@
+Issue 348: what the receipt writer's hand-over is worth after packet STATE-ADD. Written 2026-12-31 before any run of it on Metal.
+Provenance: written in this repository. The gate is scripts/bench/writer_gate.py at 5b24d106, not touched.
+
+Seen before this text
+  The issue's numbers (evidence/hypercore/runtime, metal4/record-m1, times/step-ledger) are of 28 December and earlier, when every step
+  hashed about 20 MB a stream. STATE-ADD (PR 333, merged since) hashes what the token added, at most 0.74 MB. On the hosted M1 `record` at
+  8 streams went from 22 to 27 ms to 1.1 (evidence/metal4/state-add).
+  scripts/bench/writer_ceiling.py on those runs: if record AND journal cost nothing and none of it came back as waiting, 8 streams
+  would be 3.3 % (8-bit) and 3.5 % (4-bit) faster over the whole run, 2.2 and 2.3 % in full-width steps. The gate asks for 5 %.
+  On a 2-core cloud CPU, bytes filled in, real journal and sync: the hand-over of a plan is 0.08 ms at 4 streams and 1.74 at 8, because the
+  queue holds 4 operations and 8 streams send 8. With the room counted in bytes (the candidate) 0.04 and 0.05; one operation a plan 0.04 and
+  0.04; the writer digesting too 0.09 and 1.85. All four write the same log.
+
+What is run (.github/workflows/writer-m1.yml, scripts/bench/writer_m1.sh), GitHub's hosted M1, 3 cores, virtual GPU
+  Base is this branch, whose writer is main's; the candidate is CANDIDATE.patch over it. Twelve pairs of fresh processes by turns, at 4 and at
+  8 streams, 4-bit and 8-bit on a machine each. 128 requests in closed waves, eight prompts of 64 tokens, 64 new tokens, a checkpoint at
+  every step, one wave before the clock. The clock runs from the first submission until the closed run is on the disk.
+
+Predictions
+  W1  the hand-over at 8 streams falls by at least 20 %, both precisions. 85 %.
+  W2  throughput at 8 streams rises by less than 5 %, both precisions: the gate FAILS there. 97 %. Nearer: 0 to 2.5 %. 80 %.
+  W3  tokens and core log are the same in every process of a cell. 98 %.
+  W4  at least one of the eight p99 medians is over 1. 95 %: two equal arms read over 1 half the time, so eight at or under 1 is luck.
+  W5  `writer_pairs.py bound` puts the base's hand-over at under 3 % of the wall at 8 streams. 90 %.
+Kill: W3 false. If W2 is false the ceiling above is wrong, and why is found before anything else.
+Decision: passes the gate, the pull request offers the candidate. Fails, main's writer stays, and the patches and numbers are kept.
+Not shown: the owner's M1, with 8 cores and a real GPU; om-server's HTTP path; prompts longer than a page.
+
+Amendment 1, 2026-12-31, before any Metal number was read (the first run died before it built; the second was stopped in its first pairs and
+not looked at). W3 named the wrong thing. The core log's head covers each receipt's measured times (om-core log.rs), so it differs between any
+two runs, the base against itself included. W3 is now: the same tokens, and the same SHA-256 over the receipts' own digests, which leave times
+out. It was found on the CPU, where the arms' tokens were equal and their heads were not. No other prediction and no threshold changes.

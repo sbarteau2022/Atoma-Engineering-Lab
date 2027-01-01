@@ -1,0 +1,15 @@
+commit=d0cc9c5f967d9df54a2c44a15e4861633203fcad83bde0a0bf4045c618028029 candidate_patch=63a19f6f8ccea7823c7668c7792b15213384fe0e46f04252c59bf2b17cf4c2ac bits=4
+29e3f5170908bf0784f36396836ec7a033412fcb82e1ab012e302ee9d09a4c9e  base
+69a372ccd250f16f69faaaf672ce0139ee7641b48e2cc167fe5427619253605f  candidate
+f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e  /Users/runner/work/_temp/model/model.safetensors
+Darwin 27.0.0 arm64
+rustc 1.100.1 (20ddd0171 2026-11-25)
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)

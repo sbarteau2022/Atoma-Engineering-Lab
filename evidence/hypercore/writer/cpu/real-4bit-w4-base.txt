@@ -1,0 +1,19 @@
+
+running 1 test
+
+test writer_stream has been running for over 60 seconds
+TTFT wave=0 id=1 ns=20834137747
+TTFT wave=0 id=2 ns=20834115908
+TTFT wave=0 id=3 ns=20834105209
+TTFT wave=0 id=4 ns=20834099543
+STEP wave=0 at_ns=20834151185 tokens=4 handoff_ns=52844
+STEP wave=0 at_ns=30596541216 tokens=4 handoff_ns=41699
+STEP wave=0 at_ns=35426645162 tokens=4 handoff_ns=40044
+STEP wave=0 at_ns=39940612581 tokens=4 handoff_ns=38779
+STEP wave=0 at_ns=44768318462 tokens=4 handoff_ns=38922
+STEP wave=0 at_ns=49943270536 tokens=4 handoff_ns=25434
+DONE width=4 waves=1 completions=4 tokens=24 wall_ns=50000591966 tokens_sha256=786921d4f058320a40b0f0761c3cef7c5b878118cfae18a586892a1ec60634c6 receipts=28 receipts_sha256=b7b1fe90a1832498d5c53ed75476db3c123423572debb433b785fe0512919e48 manifest=d7dc81847fda92211950e379135244f06689af6530634a231ce7a69de37b3f43
+test writer_stream ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 129.56s
+

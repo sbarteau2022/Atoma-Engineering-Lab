@@ -1,0 +1,414 @@
+diff --git a/crates/om-drive/src/writer.rs b/crates/om-drive/src/writer.rs
+index 25fd1798..3caf9be8 100644
+--- a/crates/om-drive/src/writer.rs
++++ b/crates/om-drive/src/writer.rs
+@@ -47,11 +47,74 @@ use om_core::{
+ use om_engine_sys::engine::StateLease;
+ use om_ir::OmError;
+ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+-use std::sync::{Arc, Mutex, OnceLock};
++use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+ use std::thread::JoinHandle;
+ 
+ /// Operations that may wait for the writer.
+ pub(crate) const QUEUE: usize = 4;
++/// Operations that may wait where [`Room`] bounds the states: a draft and a
++/// channel each, no state's bytes.
++const OPS: usize = 256;
++/// What a whole state takes of the room, and what a step's update takes: under
++/// a twenty-fifth of the state on the served checkpoint, counted as a sixteenth.
++const WHOLE_UNITS: usize = 16;
++const ADDED_UNITS: usize = 1;
++
++/// Room for the states in flight: at most [`QUEUE`] whole ones, or as many
++/// updates as take no more memory. Counting operations made a step of eight
++/// streams wait for four slots although its eight updates are half a state.
++struct Room {
++    /// The most units that may be taken.
++    all: usize,
++    used: Mutex<usize>,
++    freed: Condvar,
++}
++
++/// A state's place in the room, given back when its digest is done, when the
++/// digester panics, and when the job is dropped unread.
++struct Place {
++    room: Arc<Room>,
++    units: usize,
++}
++
++impl Drop for Place {
++    fn drop(&mut self) {
++        let mut used = self
++            .room
++            .used
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        *used -= self.units;
++        self.room.freed.notify_all();
++    }
++}
++
++impl Room {
++    fn of(all: usize) -> Arc<Room> {
++        Arc::new(Room {
++            all,
++            used: Mutex::new(0),
++            freed: Condvar::new(),
++        })
++    }
++
++    /// Waits until `units` are free and takes them.
++    fn take(self: &Arc<Room>, units: usize) -> Place {
++        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
++        while *used + units > self.all {
++            used = self
++                .freed
++                .wait(used)
++                .unwrap_or_else(PoisonError::into_inner);
++        }
++        *used += units;
++        Place {
++            room: Arc::clone(self),
++            units,
++        }
++    }
++}
++
+ /// Threads that digest states, at most; fewer on a machine with fewer cores.
+ /// Four is the queue: no more states than that wait at once for long.
+ const DIGESTERS: usize = 4;
+@@ -76,6 +139,7 @@ struct Job {
+     prove: Prove,
+     scheme: StateScheme,
+     to: SyncSender<Result<StateProof, OmError>>,
++    place: Place,
+ }
+ 
+ enum Op {
+@@ -104,6 +168,7 @@ enum Op {
+     Checkpoint {
+         parts: Box<CheckpointParts>,
+         journal: Arc<Mutex<Journal>>,
++        place: Place,
+     },
+     /// Answered once everything sent before this is done.
+     Sync(Sender<()>),
+@@ -117,6 +182,10 @@ pub(crate) struct LogWriter {
+     thread: Option<JoinHandle<CoreLog>>,
+     digesters: Vec<JoinHandle<()>>,
+     states: StateScheme,
++    room: Arc<Room>,
++    /// One checkpoint may be on its way to the disk. The next waits for it, so
++    /// a slow disk holds the driver one step behind what is durable.
++    unsaved: Arc<Room>,
+     /// The first refusal of the log.
+     refused: Arc<OnceLock<OmError>>,
+     /// State buffers that have been digested and handed back.
+@@ -128,7 +197,13 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+     loop {
+         // The lock is held while waiting for a job and not while digesting.
+         // It cannot be poisoned by a digest, only by a panic in `recv`.
+-        let Ok(Ok(Job { prove, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
++        let Ok(Ok(Job {
++            prove,
++            scheme,
++            to,
++            place,
++        })) = jobs.lock().map(|j| j.recv())
++        else {
+             return;
+         };
+         // The state goes back before its digest is out, so a driver that has
+@@ -151,6 +226,7 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+                 .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
+         };
+         // The writer has gone, or dropped the step after a refusal.
++        drop(place);
+         let _ = to.send(digest);
+     }
+ }
+@@ -195,7 +271,11 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+             let _ = to.send(log.clone());
+             Ok(())
+         }
+-        Op::Checkpoint { parts, journal } => checkpoint(log, &parts, &journal),
++        Op::Checkpoint {
++            parts,
++            journal,
++            place: _place,
++        } => checkpoint(log, &parts, &journal),
+         Op::Sync(to) => {
+             let _ = to.send(());
+             Ok(())
+@@ -286,7 +366,7 @@ impl LogWriter {
+         kernels: Option<KernelBinding>,
+         states: StateScheme,
+     ) -> Result<LogWriter, OmError> {
+-        let (ops, rx) = sync_channel(QUEUE);
++        let (ops, rx) = sync_channel(OPS);
+         let (give_back, spare) = sync_channel(QUEUE + 2);
+         let (jobs, taken) = channel();
+         let refused = Arc::new(OnceLock::new());
+@@ -321,6 +401,8 @@ impl LogWriter {
+             thread: Some(thread),
+             digesters,
+             states,
++            room: Room::of(QUEUE * WHOLE_UNITS),
++            unsaved: Room::of(1),
+             refused,
+             spare,
+         })
+@@ -355,7 +437,17 @@ impl LogWriter {
+         let (to, digest) = sync_channel(1);
+         let jobs = self.jobs.as_ref().ok_or_else(gone)?;
+         let scheme = self.states;
+-        jobs.send(Job { prove, scheme, to }).map_err(|_| gone())?;
++        let place = self.room.take(match prove {
++            Prove::Whole(_) => WHOLE_UNITS,
++            Prove::Added(_) => ADDED_UNITS,
++        });
++        jobs.send(Job {
++            prove,
++            scheme,
++            to,
++            place,
++        })
++        .map_err(|_| gone())?;
+         Ok(digest)
+     }
+ 
+@@ -414,6 +506,7 @@ impl LogWriter {
+         self.send(Op::Checkpoint {
+             parts: Box::new(parts),
+             journal,
++            place: self.unsaved.take(1),
+         })
+     }
+ 
+@@ -637,4 +730,225 @@ mod tests {
+         let e = w.into_log().unwrap_err().to_string();
+         assert!(e.contains("cannot be finished"), "{e}");
+     }
++
++    /// Bytes of one recurrent state of Qwen3.5-0.8B, and at most of what a
++    /// token adds to it: 18 layers of 16 heads, 128 by 128, and 3 rows of
++    /// 6,144 convolution inputs; of a token one such row and k, v, g, beta.
++    const WHOLE: usize = 18 * (16 * 128 * 128 + 3 * 6144) * 4;
++    const ADDED: usize = 18 * (16 * (128 + 128 + 2) + 6144) * 4;
++
++    fn parts() -> CheckpointParts {
++        CheckpointParts {
++            tails: std::array::from_fn(|_| vec![0x5a; 512]),
++            counts: [1; 4],
++            heads: [Digest32::ZERO; 4],
++            sched_policy: Digest32::ZERO,
++            regulator_policy: Digest32::ZERO,
++            regulator_mode: om_regulator::ir::regulator::Mode::Shadow,
++            ms_per_tick: 1,
++            activation: None,
++        }
++    }
++
++    /// One wave of `streams` requests as the driver sends it: `prompt` plans
++    /// that prove whole states, `decode` plans that prove what was added, a
++    /// checkpoint after each plan and the whole states at the end. `gap` is
++    /// the time the engine would take between plans. The bytes are filled in,
++    /// not computed by a model. Returns the encoded log, each plan's time in
++    /// `step` and in `checkpoint`, and the wall time with the drain and the last
++    /// sync in it.
++    fn wave(
++        streams: u64,
++        (prompt, decode): (u32, u32),
++        gap: std::time::Duration,
++        name: &str,
++    ) -> (Vec<u8>, Vec<[u64; 2]>, u64) {
++        let id = identity();
++        let dir = std::env::temp_dir().join(format!("om-writer-{name}-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let journal = Journal::create(&dir, Default::default(), &[]).unwrap();
++        let journal = Arc::new(Mutex::new(journal));
++        let w = LogWriter::open(id, None, StateScheme::Added).unwrap();
++        for r in 1..=streams {
++            w.begin(open(r)).unwrap();
++        }
++        let filled = |r: u64, k: u32, n: usize| vec![(r as u32 * 31 + k) as u8; n];
++        let (mut sent, start) = (Vec::new(), std::time::Instant::now());
++        for k in 0..prompt + decode {
++            std::thread::sleep(gap);
++            let states: Vec<Prove> = (1..=streams)
++                .map(|r| match k < prompt {
++                    true => Prove::Whole(State::Copied(filled(r, k, WHOLE))),
++                    false => Prove::Added(State::Copied(filled(r, k, ADDED))),
++                })
++                .collect();
++            let at = std::time::Instant::now();
++            for (r, prove) in (1..=streams).zip(states) {
++                let mut d = draft(k, Reported::Value(None));
++                d.plan_id = u64::from(k) + 1;
++                w.step(r, d, Some(prove), measured()).unwrap();
++            }
++            let steps = at.elapsed().as_nanos() as u64;
++            w.checkpoint(parts(), Arc::clone(&journal)).unwrap();
++            sent.push([steps, at.elapsed().as_nanos() as u64 - steps]);
++        }
++        for r in 1..=streams {
++            let end = Some(State::Copied(filled(r, u32::MAX, WHOLE)));
++            w.finish(r, close(), end, END).unwrap();
++        }
++        w.checkpoint(parts(), journal).unwrap();
++        let log = w.into_log().unwrap();
++        let wall = start.elapsed().as_nanos() as u64;
++        let read = crate::journal::read_checkpoints(&dir).unwrap();
++        assert_eq!(read.all.len() as u32, prompt + decode + 1);
++        assert_eq!(read.torn_bytes, 0);
++        std::fs::remove_dir_all(&dir).unwrap();
++        // The frames went to the journal: the head binds every one of them.
++        (log.head().0.to_vec(), sent, wall)
++    }
++
++    /// Issue 348. A measurement, not a check: the driver's hand-over at the
++    /// sizes of the served checkpoint, on this machine's processor and disk.
++    /// `cargo test --release -p om-drive --lib handoff_cost -- --ignored --nocapture`
++    #[test]
++    #[ignore = "a measurement: run by hand with --release --nocapture"]
++    fn handoff_cost() {
++        let ms = |n: u64| n as f64 / 1e6;
++        let gap = std::env::var("OM_WRITER_GAP_MS").map_or(20, |g| g.parse().unwrap());
++        for streams in [4u64, 8] {
++            for round in 0..5 {
++                let gap = std::time::Duration::from_millis(gap);
++                let (head, sent, wall) = wave(streams, (4, 128), gap, "cost");
++                let mut added: Vec<u64> = sent[4..].iter().map(|s| s[0]).collect();
++                added.sort_unstable();
++                let saved = sent[4..].iter().map(|s| s[1]).sum::<u64>() / added.len() as u64;
++                println!(
++                    "WRITER streams={streams} round={round} whole_ms={:.3} added_ms={:.4} added_p99_ms={:.4} checkpoint_ms={:.4} wall_ms={:.1} head={:02x}{:02x}{:02x}{:02x}",
++                    ms(sent[..4].iter().map(|s| s[0]).sum::<u64>() / 4),
++                    ms(added.iter().sum::<u64>() / added.len() as u64),
++                    ms(added[(added.len() - 1) * 99 / 100]),
++                    ms(saved),
++                    ms(wall), head[0], head[1], head[2], head[3],
++                );
++            }
++        }
++    }
++
++    /// Issue 348: with nothing digesting, the driver gets no further than the
++    /// memory of [`QUEUE`] whole states, whichever kind it sends, and goes on
++    /// when a digest ends.
++    #[test]
++    fn a_stalled_digester_holds_the_driver_at_the_room_and_no_state_is_lost() {
++        for (units, most) in [(WHOLE_UNITS, QUEUE), (ADDED_UNITS, QUEUE * WHOLE_UNITS)] {
++            let room = Room::of(QUEUE * WHOLE_UNITS);
++            let mut held: Vec<Place> = (0..most).map(|_| room.take(units)).collect();
++            let (theirs, (to, came)) = (Arc::clone(&room), channel());
++            let driver = std::thread::spawn(move || to.send(theirs.take(units)).unwrap());
++            let wait = std::time::Duration::from_millis(50);
++            assert!(came.recv_timeout(wait).is_err(), "room for {most} only");
++            held.pop();
++            held.push(came.recv().unwrap());
++            driver.join().unwrap();
++            drop(held);
++            assert_eq!(*room.used.lock().unwrap(), 0);
++        }
++    }
++
++    /// A digester that dies gives its place back: the driver is told, and is
++    /// not left waiting for room.
++    #[test]
++    fn a_digest_that_panics_gives_its_place_back() {
++        let room = Room::of(1);
++        let place = room.take(1);
++        let died = std::thread::spawn(move || {
++            let _place = place;
++            panic!("planted: a digester dies");
++        });
++        assert!(died.join().is_err());
++        drop(room.take(1));
++    }
++
++    /// A disk that stalls holds the driver one checkpoint behind it, though
++    /// the queue has room for many more operations; when it moves again every
++    /// record is there, in order, and the log is the one written in line.
++    #[test]
++    fn a_stalled_disk_holds_the_driver_one_checkpoint_behind() {
++        let dir = std::env::temp_dir().join(format!("om-writer-stall-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let journal = Journal::create(&dir, Default::default(), &[]).unwrap();
++        let journal = Arc::new(Mutex::new(journal));
++        let stall = journal.lock().unwrap();
++        let (to, sent) = channel();
++        let theirs = Arc::clone(&journal);
++        let driver = std::thread::spawn(move || {
++            let w = LogWriter::open(identity(), None, StateScheme::Added).unwrap();
++            w.begin(open(1)).unwrap();
++            for k in 0..12 {
++                let added = Some(Prove::Added(State::Copied(vec![k as u8; 64])));
++                w.step(1, draft(k, Reported::Value(None)), added, measured())
++                    .unwrap();
++                w.checkpoint(parts(), Arc::clone(&theirs)).unwrap();
++                to.send(k).unwrap();
++            }
++            w.finish(1, close(), Some(State::Copied(vec![9; 64])), END)
++                .unwrap();
++            w.into_log().unwrap().head()
++        });
++        let wait = std::time::Duration::from_millis(100);
++        assert_eq!(sent.recv().unwrap(), 0);
++        assert!(sent.recv_timeout(wait).is_err(), "a second is on its way");
++        drop(stall);
++        let head = driver.join().unwrap();
++        let id = identity();
++        let mut plain = CoreLog::with_states(&id, StateScheme::Added);
++        plain.begin(open(1)).unwrap();
++        for k in 0..12 {
++            let tag = StateProof::Added(id.tag_state_update(&[&[k as u8; 64]]));
++            plain
++                .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
++                .unwrap();
++        }
++        let mut end = close();
++        end.state_at_end = Some(id.tag_state_parts(StateScheme::Added, &[&[9; 64]]));
++        plain.finish(1, end, END).unwrap();
++        assert_eq!(head, plain.head());
++        let read = crate::journal::read_checkpoints(&dir).unwrap();
++        assert_eq!((read.all.len(), read.torn_bytes), (12, 0));
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
++    /// A journal that cannot be written ends the log: the driver, which may be
++    /// waiting for a checkpoint's place, is let go and told why, and so is
++    /// whoever closes the run.
++    #[test]
++    fn a_checkpoint_that_fails_lets_the_waiting_driver_go_and_reaches_the_close() {
++        let poisoned = Arc::new(Mutex::new({
++            let dir = std::env::temp_dir().join(format!("om-writer-bad-{}", std::process::id()));
++            let _ = std::fs::remove_dir_all(&dir);
++            let j = Journal::create(&dir, Default::default(), &[]).unwrap();
++            std::fs::remove_dir_all(&dir).unwrap();
++            j
++        }));
++        let theirs = Arc::clone(&poisoned);
++        let died = std::thread::spawn(move || {
++            let _held = theirs.lock().unwrap();
++            panic!("planted: the journal's holder dies");
++        });
++        assert!(died.join().is_err());
++        let w = LogWriter::open(identity(), None, StateScheme::Added).unwrap();
++        w.begin(open(1)).unwrap();
++        let mut told = None;
++        for k in 0..200u32 {
++            let added = Some(Prove::Added(State::Copied(vec![1; 64])));
++            let step = w.step(1, draft(k, Reported::Value(None)), added, measured());
++            let saved = w.checkpoint(parts(), Arc::clone(&poisoned));
++            if let Err(e) = step.and(saved) {
++                told = Some(e.to_string());
++                break;
++            }
++        }
++        let want = "the journal's lock is poisoned";
++        assert!(told.unwrap().contains(want));
++        assert!(w.into_log().unwrap_err().to_string().contains(want));
++    }
+ }

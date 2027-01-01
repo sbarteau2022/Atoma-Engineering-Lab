@@ -1,0 +1,259 @@
+diff --git a/crates/om-drive/src/writer.rs b/crates/om-drive/src/writer.rs
+index 25fd1798..4ac38b31 100644
+--- a/crates/om-drive/src/writer.rs
++++ b/crates/om-drive/src/writer.rs
+@@ -46,7 +46,7 @@ use om_core::{
+ };
+ use om_engine_sys::engine::StateLease;
+ use om_ir::OmError;
+-use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
++use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TryRecvError};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use std::thread::JoinHandle;
+ 
+@@ -128,34 +128,65 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+     loop {
+         // The lock is held while waiting for a job and not while digesting.
+         // It cannot be poisoned by a digest, only by a panic in `recv`.
+-        let Ok(Ok(Job { prove, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
++        let Ok(Ok(job)) = jobs.lock().map(|j| j.recv()) else {
+             return;
+         };
+-        // The state goes back before its digest is out, so a driver that has
+-        // seen the step in the log finds the buffer.
+-        let digest = match prove {
+-            Prove::Added(State::Copied(bytes)) => {
+-                Ok(StateProof::Added(identity.tag_state_update(&[&bytes])))
++        one(identity, job, spare);
++    }
++}
++
++fn one(identity: &Identity, Job { prove, scheme, to }: Job, spare: &SyncSender<Vec<u8>>) {
++    // The state goes back before its digest is out, so a driver that has
++    // seen the step in the log finds the buffer.
++    let digest = match prove {
++        Prove::Added(State::Copied(bytes)) => {
++            Ok(StateProof::Added(identity.tag_state_update(&[&bytes])))
++        }
++        Prove::Added(State::Leased(mut lease)) => lease
++            .parts()
++            .map(|parts| StateProof::Added(identity.tag_state_update(&parts))),
++        Prove::Whole(State::Copied(bytes)) => {
++            let digest = identity.tag_state_parts(scheme, &[&bytes]);
++            // Freed when the spares are full or the driver has gone.
++            let _ = spare.try_send(bytes);
++            Ok(StateProof::Whole(digest))
++        }
++        Prove::Whole(State::Leased(mut lease)) => lease
++            .parts()
++            .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
++    };
++    // The writer has gone, or dropped the step after a refusal.
++    let _ = to.send(digest);
++}
++
++/// What the writer needs to digest a job itself.
++struct Help {
++    identity: Identity,
++    jobs: Arc<Mutex<Receiver<Job>>>,
++    spare: SyncSender<Vec<u8>>,
++}
++
++impl Help {
++    /// The proof `from` brings. While it is not there the writer digests jobs
++    /// nobody has taken; a digester waiting for one holds the lock, and then
++    /// there are none.
++    fn proof(&self, from: &Receiver<Result<StateProof, OmError>>) -> Result<StateProof, OmError> {
++        loop {
++            match from.try_recv() {
++                Ok(proof) => return proof,
++                Err(TryRecvError::Disconnected) => return Err(gone()),
++                Err(TryRecvError::Empty) => {}
+             }
+-            Prove::Added(State::Leased(mut lease)) => lease
+-                .parts()
+-                .map(|parts| StateProof::Added(identity.tag_state_update(&parts))),
+-            Prove::Whole(State::Copied(bytes)) => {
+-                let digest = identity.tag_state_parts(scheme, &[&bytes]);
+-                // Freed when the spares are full or the driver has gone.
+-                let _ = spare.try_send(bytes);
+-                Ok(StateProof::Whole(digest))
++            let job = self.jobs.try_lock().ok().and_then(|j| j.try_recv().ok());
++            match job {
++                Some(job) => one(&self.identity, job, &self.spare),
++                None => return from.recv().map_err(|_| gone())?,
+             }
+-            Prove::Whole(State::Leased(mut lease)) => lease
+-                .parts()
+-                .map(|parts| StateProof::Whole(identity.tag_state_parts(scheme, &parts))),
+-        };
+-        // The writer has gone, or dropped the step after a refusal.
+-        let _ = to.send(digest);
++        }
+     }
+ }
+ 
+-fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
++fn apply(log: &mut CoreLog, op: Op, help: &Help) -> Result<(), OmError> {
+     match op {
+         Op::Begin(open) => log.begin(open).map(drop),
+         Op::Step {
+@@ -165,7 +196,7 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+             measured,
+         } => {
+             if let Some(proof) = state {
+-                let proof = proof.recv().map_err(|_| gone())??;
++                let proof = help.proof(&proof)?;
+                 draft.state_after = Reported::Value(Some(proof));
+             }
+             log.record_step(request, *draft, measured).map(drop)
+@@ -177,7 +208,7 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
+             measured,
+         } => {
+             if let Some(proof) = end {
+-                close.state_at_end = match proof.recv().map_err(|_| gone())?? {
++                close.state_at_end = match help.proof(&proof)? {
+                     StateProof::Whole(digest) => Some(digest),
+                     StateProof::Added(_) => {
+                         return Err(refuse(
+@@ -252,6 +283,7 @@ fn write(
+     kernels: Option<KernelBinding>,
+     states: StateScheme,
+     ops: Receiver<Op>,
++    help: Help,
+     refused: Arc<OnceLock<OmError>>,
+ ) -> CoreLog {
+     let mut log = CoreLog::with_states(&identity, states);
+@@ -266,7 +298,7 @@ fn write(
+     // room gets it and reads the refusal at its next call.
+     for op in ops {
+         if refused.get().is_none() {
+-            if let Err(e) = apply(&mut log, op) {
++            if let Err(e) = apply(&mut log, op, &help) {
+                 let _ = refused.set(e);
+             }
+         }
+@@ -311,9 +343,14 @@ impl LogWriter {
+             })
+             .collect::<Result<Vec<_>, _>>()
+             .map_err(failed)?;
++        let help = Help {
++            identity: identity.clone(),
++            jobs: taken,
++            spare: give_back,
++        };
+         let thread = std::thread::Builder::new()
+             .name("om-drive-log".to_string())
+-            .spawn(move || write(identity, kernels, states, rx, theirs))
++            .spawn(move || write(identity, kernels, states, rx, help, theirs))
+             .map_err(failed)?;
+         Ok(LogWriter {
+             ops: Some(ops),
+@@ -637,4 +674,107 @@ mod tests {
+         let e = w.into_log().unwrap_err().to_string();
+         assert!(e.contains("cannot be finished"), "{e}");
+     }
++
++    /// Bytes of one recurrent state of Qwen3.5-0.8B, and at most of what a
++    /// token adds to it: 18 layers of 16 heads, 128 by 128, and 3 rows of
++    /// 6,144 convolution inputs; of a token one such row and k, v, g, beta.
++    const WHOLE: usize = 18 * (16 * 128 * 128 + 3 * 6144) * 4;
++    const ADDED: usize = 18 * (16 * (128 + 128 + 2) + 6144) * 4;
++
++    fn parts() -> CheckpointParts {
++        CheckpointParts {
++            tails: std::array::from_fn(|_| vec![0x5a; 512]),
++            counts: [1; 4],
++            heads: [Digest32::ZERO; 4],
++            sched_policy: Digest32::ZERO,
++            regulator_policy: Digest32::ZERO,
++            regulator_mode: om_regulator::ir::regulator::Mode::Shadow,
++            ms_per_tick: 1,
++            activation: None,
++        }
++    }
++
++    /// One wave of `streams` requests as the driver sends it: `prompt` plans
++    /// that prove whole states, `decode` plans that prove what was added, a
++    /// checkpoint after each plan and the whole states at the end. `gap` is
++    /// the time the engine would take between plans. The bytes are filled in,
++    /// not computed by a model. Returns the encoded log, each plan's time in
++    /// `step` and in `checkpoint`, and the wall time with the drain and the last
++    /// sync in it.
++    fn wave(
++        streams: u64,
++        (prompt, decode): (u32, u32),
++        gap: std::time::Duration,
++        name: &str,
++    ) -> (Vec<u8>, Vec<[u64; 2]>, u64) {
++        let id = identity();
++        let dir = std::env::temp_dir().join(format!("om-writer-{name}-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let journal = Journal::create(&dir, Default::default(), &[]).unwrap();
++        let journal = Arc::new(Mutex::new(journal));
++        let w = LogWriter::open(id, None, StateScheme::Added).unwrap();
++        for r in 1..=streams {
++            w.begin(open(r)).unwrap();
++        }
++        let filled = |r: u64, k: u32, n: usize| vec![(r as u32 * 31 + k) as u8; n];
++        let (mut sent, start) = (Vec::new(), std::time::Instant::now());
++        for k in 0..prompt + decode {
++            std::thread::sleep(gap);
++            let states: Vec<Prove> = (1..=streams)
++                .map(|r| match k < prompt {
++                    true => Prove::Whole(State::Copied(filled(r, k, WHOLE))),
++                    false => Prove::Added(State::Copied(filled(r, k, ADDED))),
++                })
++                .collect();
++            let at = std::time::Instant::now();
++            for (r, prove) in (1..=streams).zip(states) {
++                let mut d = draft(k, Reported::Value(None));
++                d.plan_id = u64::from(k) + 1;
++                w.step(r, d, Some(prove), measured()).unwrap();
++            }
++            let steps = at.elapsed().as_nanos() as u64;
++            w.checkpoint(parts(), Arc::clone(&journal)).unwrap();
++            sent.push([steps, at.elapsed().as_nanos() as u64 - steps]);
++        }
++        for r in 1..=streams {
++            let end = Some(State::Copied(filled(r, u32::MAX, WHOLE)));
++            w.finish(r, close(), end, END).unwrap();
++        }
++        w.checkpoint(parts(), journal).unwrap();
++        let log = w.into_log().unwrap();
++        let wall = start.elapsed().as_nanos() as u64;
++        let read = crate::journal::read_checkpoints(&dir).unwrap();
++        assert_eq!(read.all.len() as u32, prompt + decode + 1);
++        assert_eq!(read.torn_bytes, 0);
++        std::fs::remove_dir_all(&dir).unwrap();
++        // The frames went to the journal: the head binds every one of them.
++        (log.head().0.to_vec(), sent, wall)
++    }
++
++    /// Issue 348. A measurement, not a check: the driver's hand-over at the
++    /// sizes of the served checkpoint, on this machine's processor and disk.
++    /// `cargo test --release -p om-drive --lib handoff_cost -- --ignored --nocapture`
++    #[test]
++    #[ignore = "a measurement: run by hand with --release --nocapture"]
++    fn handoff_cost() {
++        let ms = |n: u64| n as f64 / 1e6;
++        let gap = std::env::var("OM_WRITER_GAP_MS").map_or(20, |g| g.parse().unwrap());
++        for streams in [4u64, 8] {
++            for round in 0..5 {
++                let gap = std::time::Duration::from_millis(gap);
++                let (head, sent, wall) = wave(streams, (4, 128), gap, "cost");
++                let mut added: Vec<u64> = sent[4..].iter().map(|s| s[0]).collect();
++                added.sort_unstable();
++                let saved = sent[4..].iter().map(|s| s[1]).sum::<u64>() / added.len() as u64;
++                println!(
++                    "WRITER streams={streams} round={round} whole_ms={:.3} added_ms={:.4} added_p99_ms={:.4} checkpoint_ms={:.4} wall_ms={:.1} head={:02x}{:02x}{:02x}{:02x}",
++                    ms(sent[..4].iter().map(|s| s[0]).sum::<u64>() / 4),
++                    ms(added.iter().sum::<u64>() / added.len() as u64),
++                    ms(added[(added.len() - 1) * 99 / 100]),
++                    ms(saved),
++                    ms(wall), head[0], head[1], head[2], head[3],
++                );
++            }
++        }
++    }
+ }
