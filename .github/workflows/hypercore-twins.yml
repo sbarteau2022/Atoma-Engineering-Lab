@@ -2,11 +2,16 @@
 name: hypercore-twins
 on:
   workflow_dispatch:
+    inputs:
+      rescore_run:
+        description: "Optional successful main run ID to score again without requesting a Mac"
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
   twins:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && inputs.rescore_run == '' }}
     runs-on: xcode-27
     timeout-minutes: 15
     env:
@@ -38,3 +43,48 @@ jobs:
           name: twins
           path: ${{ runner.temp }}/results
           retention-days: 14
+  rescore:
+    if: ${{ !github.event.repository.private && inputs.rescore_run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify the original artifact and score the same measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.rescore_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/$SOURCE" > "$RUNNER_TEMP/run.json"
+          jq -e '.path == ".github/workflows/hypercore-twins.yml" and .head_branch == "main" and
+            .event == "workflow_dispatch" and .conclusion == "success"' "$RUNNER_TEMP/run.json"
+          jq -r '.head_sha' "$RUNNER_TEMP/run.json"
+          gh api "$api/runs/$SOURCE/artifacts" > "$RUNNER_TEMP/artifacts.json"
+          artifact=$(jq -ce '[.artifacts[] | select(.name == "twins" and .expired == false and
+            .size_in_bytes < 1000000)] | select(length == 1) | .[0]' "$RUNNER_TEMP/artifacts.json")
+          id=$(jq -r .id <<<"$artifact")
+          digest=$(jq -r .digest <<<"$artifact")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/data.zip"
+          echo "${digest#sha256:}  $RUNNER_TEMP/data.zip" | sha256sum -c -
+          echo "Source artifact $id $digest"
+          python3 -IB - <<'PY'
+          import os, pathlib, zipfile
+          d = pathlib.Path(os.environ['RUNNER_TEMP'])
+          with zipfile.ZipFile(d / 'data.zip') as z:
+              for name in ('twins.csv', 'machine.txt'):
+                  if z.namelist().count(name) != 1 or z.getinfo(name).file_size > 100000:
+                      raise ValueError(name)
+                  (d / name).write_bytes(z.read(name))
+          PY
+          python3 -IB scripts/bench/hypercore_twins.py "$RUNNER_TEMP/twins.csv"
+          sha256sum "$RUNNER_TEMP/twins.csv" "$RUNNER_TEMP/machine.txt"
+          sed 's/^/sample /' "$RUNNER_TEMP/twins.csv"
+          sed 's/^/device /' "$RUNNER_TEMP/machine.txt"
