@@ -1,0 +1,15 @@
+Night review 2027-01-01: full end-to-end suite
+Provenance: written by the night review run, 2027-01-01.
+
+Main at cd54ae0771 (nothing merged before the run; tonight's 07:00 UTC schedule had
+not fired by 08:22 UTC, as on earlier nights, so the run was dispatched by hand).
+  gate.yml workflow_dispatch run 53112569452, 08:22-08:42 UTC: success, 12/12 jobs
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/53112569452
+  Workspace job "fmt / clippy / test / freeze": 6025 passed, 0 failed, 69 ignored (as printed).
+  native engine suites (portable) and (MLX CPU, mlx-cpu 0.32.5): success.
+  Metal kernel text and Apple-compiler compile: success (compiled, not run on Metal).
+Last scheduled run: 52986001473 (2026-12-31 14:57 UTC, a6be0236) success.
+What the workflow does not run, run in session: nothing further (its MLX CPU half lists
+every Linux MLX suite; the changed suites were also run in session, see
+nightly-2027-01-01-main-direct.txt). Integration failures: none.
+The night-fixes PR adds tests only; its own CI is the scoped proof.
