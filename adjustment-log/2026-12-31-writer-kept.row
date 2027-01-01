@@ -1,1 +1,0 @@
-| 2026-12-31 | Issue 348: the receipt writer stays as it is. Three designs are kept as patches, with a paired M1 benchmark of the hand-over (`evidence/hypercore/writer`). | The frozen gate fails: at 8 streams the best design cuts the hand-over by a third and throughput rises 0.3 to 0.6 %, not 5 %. After PR 333 the whole hand-over is under 2 % of the wall on the hosted M1. |
