@@ -30,7 +30,7 @@ def check(path: Path) -> str:
         case = examples.get(obj["example"])
         if not case:
             raise ValueError(f"choose a scenario from {sorted(examples)}")
-        return ("Synthetic format example only. Some examples deliberately fail. Replace all "
+        return ("Made-up format example only. Some examples deliberately fail. Replace all "
                 "values, sources, assumptions, limits and independent estimates before use.\n"
                 + json.dumps(case, allow_nan=False))
     report = assess(data, seconds=35)
