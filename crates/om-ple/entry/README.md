@@ -78,3 +78,62 @@ The entry starts solo. Three is the ceiling for parallel engineering packages.
 * `OM_PLE_TASK_TOKENS` stops new model requests once reported input plus
   output reaches this task-wide threshold. Concurrent requests and missing
   usage can overshoot. Set a billing limit at the provider before paid runs.
+
+## Checking a decision against the delivery
+
+After drafting, the lead can file a complete `sitrep` with an `evidence` list.
+Each item links a requirement to an excerpt of an actual deliverable.
+For example, a report with a requirement named R1 can include this item.
+
+```json
+{
+  "requirement": "R1",
+  "target": "design.zip!report.docx",
+  "quote": "Peak current 420 A",
+  "status": "unmet",
+  "rule": "peak <= $capacity A",
+  "given": "capacity"
+}
+```
+
+Here `peak` is a rechecked calc formula and `capacity` is a certified given
+whose source can be read again. A 400 A limit makes this an accurate report
+of a failed constraint. Omit the optional rule for nonnumeric decisions.
+An excerpt alone establishes that the quoted text appears. It does not
+establish that the decision is justified.
+
+Once the list is used, cover every requirement. Refile the whole report
+after changes. Use a tracked path, `archive.zip!member`, `final` for the
+finish summary or `mcp:SERVER/TOOL` for an application readback. Only the
+latest successful lead response on each server is available, up to 128 KiB.
+Read the record after saving it. A successful call alone cannot prove that
+the change persisted. Preflight defers final excerpts to finish. The gate
+reports unresolved checks as partial after bounded retries.
+
+The lead traces unit-bearing values in extractable Word, PDF, PowerPoint,
+Markdown and plain text, including direct ZIP members. Inspect images,
+missing spreadsheet formula results and unsupported formats separately.
+
+With `OM_PLE_RISK_REVIEW=true`, an adaptive solo lead can request
+`second_route` for conflicting sources, disputed givens, or unresolved,
+unmet or numerical delivery claims. This requires a tracked deliverable,
+at least 15 working minutes and available budget. The optional review is
+capped at 15 minutes and can consume additional tokens. The separate
+`OM_PLE_BLIND_CHECK` mode requires a second solution when time permits.
+
+## Trying a design revision
+
+Use `engineering_verify` with `example:feeder` or `example:cooling` for a
+synthetic input template. Replace its inputs, sources, assumptions, checks
+and independent estimates. Pass the resulting `ple-scenario/1` JSON file
+path to the same tool. Review any fail or review verdict. A pass covers only
+the model and limits declared in the case.
+
+For a tracked ZIP, the lead can use `candidate` with `minimize` or
+`maximize`, its path and a rechecked objective line quoted in a member's
+evidence rule. This requires all declared evidence to be met and no open
+questions. Subsequent saves require strict improvement on the same rule
+and direction. Structural preflight cannot displace this copy. Use
+`restore` explicitly to replace a readable revision. Recheck the files,
+sources, calculations and signatures after restoring. Only the ZIP bytes
+are restored. Retaining a candidate does not prove global feasibility.
