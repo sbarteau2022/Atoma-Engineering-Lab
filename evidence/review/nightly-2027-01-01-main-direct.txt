@@ -1,0 +1,77 @@
+Night review 2027-01-01: Stewart's direct commits to main of 2026-12-31 (no pull request)
+Provenance: written by the night review run, 2027-01-01 (cloud Linux, 4 cores).
+
+Scope. No open pull request into main was in scope (only draft PR 349). Main moved
+a420e608 -> cd54ae07 by seven commits pushed straight to main, reviewed here by crate:
+  5b1f16cd PLE: link Python facts in a typed Rust index and trace affected outputs
+  b9d49926 AtomaIntelligence: probe capacity with the engine planners and reject invalid pool costs
+  257d7e88 HyperCore: specify continuous graph updates and audit M1 width decisions
+  0208fd33 Observe resident HyperCore routes, enforce scheduler budgets and validate native results
+  5b24d106 Freeze paired throughput and tail gates for the HyperCore writer handoff
+  38caf6e0 Preregister and isolate the HyperCore Metal QMV crossover probe
+  0bee0088 Track HyperCore graph ownership through overlap and validate shape-level QMV evidence
+  86dd2519 Count off-Metal products at the existing library dispatch decision
+(plus PR 347, janitor report, evidence only). 63 files, +3459 -232.
+
+Checks at cd54ae07 (toolchain 1.100.1, own CARGO_TARGET_DIR):
+  cargo test -p om-drive -p om-intel -p om-sched -p om-ple -p om-engine-sys -p om-server:
+    1543 passed, 0 failed, 28 ignored
+  cargo clippy (same crates, --all-targets, -D warnings): clean. cargo fmt --check: clean.
+  om-freeze verify: 28 entries ok; check holes, boundary, doc, claims, wiring, prov syn,
+    intake parity: ok. fold_log --check-pr origin/main: edge table OK. check_readme: README OK.
+  scripts/bench/test_hypercore.py: 4 passed, 8 subtests passed.
+  native/rt/tests/run_tests.sh test_qmv_rows_check: PASS.
+  OM_MLX_ROOT=<mlx-cpu 0.32.5 wheel> OM_MLX_DEVICE=cpu run_tests.sh test_mlx_step_program
+    test_mlx_model_executor: PASS, PASS (incl. profiled_rows_follow_a_reordered_pass_then_abandon_it_on_pool_change).
+  Metal: not measured on Metal (no Mac; the crossover probe and Metal twins did not run here).
+
+Mutants (one at a time, each with the tests named):
+  S1 om-sched planning: never refresh the cached take order        SURVIVED, equivalent:
+     TakeOrderView holds only (seq_id, class) and every shipped take_order (default,
+     class order, and the om-drive wrappers) is a stable order of membership, so a
+     removal never reorders the survivors; removed ids are skipped by the lookup.
+  S2 om-sched: drop the first-query budget refusal                 CAUGHT
+  S3 om-sched: treat any result as ordered                         CAUGHT (13 tests)
+  S4 om-sched: kept request not moved first                        CAUGHT
+  I1 om-intel: zero page_bytes accepted                            CAUGHT
+  I2 om-intel: zero snapshot_bytes accepted                        CAUGHT
+  I3 om-intel: sequence cost saturates instead of refusing         CAUGHT
+  I4 om-intel capacity: no bisection                               CAUGHT
+  I5 om-intel capacity: no doubling probe                          SURVIVED -> fixed, CAUGHT
+  E1 om-engine-sys build_seqs: unclaimed tokens accepted           CAUGHT
+  E2 om-engine-sys: output snapshot not checked                    CAUGHT
+  E3 om-engine-sys: accepted drafts not bounded by the plan        SURVIVED -> fixed, CAUGHT
+  E4 om-engine-sys: failed row may claim tokens                    SURVIVED -> fixed, CAUGHT
+  H1 om-drive hypercore: width advice on one reading               CAUGHT
+  H2 hypercore: stale history never expires                        SURVIVED -> fixed, CAUGHT
+  H3 hypercore: twin probe without a slowdown                      SURVIVED -> fixed, CAUGHT
+  H4 hypercore: boundary (settling) sample not excluded            SURVIVED -> fixed, CAUGHT
+  H5 hypercore: short window labelled p99                          SURVIVED -> fixed, CAUGHT
+  H6 hypercore: twin probe under record-side advice                SURVIVED -> fixed, CAUGHT
+
+Findings and fixes (tests only; no code behaviour changed):
+  F1 crates/om-drive/src/hypercore.rs tests: node expiry (push resets after STALE) was
+     untested because routes() hides stale nodes anyway. Added: an expired node restarts
+     at samples = observations = 1.
+  F2 same file: the two boundary samples, the short-window p99 = 0 rule and both
+     conditions of probe_qmv_twins (slowdown, wait-side advice) had no test. Added
+     the_two_samples_at_a_boundary_are_left_out_and_a_short_window_has_no_p99, a steady
+     no-probe assertion and a record-explained slowdown that nominates nothing.
+  F3 crates/om-engine-sys/src/engine.rs wait_tests: the existing cases broke two checks at
+     once (u32::MAX drafts also breaks the span; a failed row with a token also leaves
+     tokens unclaimed), so the drafts bound and the failed-row rule were never tested
+     alone. Added isolated cases on both sides.
+  F4 crates/om-intel/src/capacity.rs: the "try twice its size" step was untested. Added
+     a_passing_request_tries_twice_its_size_then_bisects.
+  No finding needed an owner decision. G-WIRE: HyperCore is reached from the driver and
+  GET /v1/engine (observation only; nothing in the scheduler reads it), check wiring ok.
+
+Fix branch submit/night-fixes-2027-01-01, commit e08a60a5. Scoped checks there:
+  cargo test -p om-drive -p om-intel -p om-engine-sys: 548 passed, 0 failed, 9 ignored;
+  clippy -D warnings and fmt --check clean; the 8 survivors re-run: all CAUGHT.
+
+CERTIFIED: main direct commits a420e608..cd54ae07 with the tests at e08a60a5 MLX-unverified (not measured on Metal)
+
+Added after the first CI run: the scope job's crate-size check refused the new test lines
+(om-drive 21138 > 21100, om-engine-sys 6760 > 6750). Limits raised in
+scripts/checks/crate_limits.toml with the reason, as its header asks (commit 69be85ee).

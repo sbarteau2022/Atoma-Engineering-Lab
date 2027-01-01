@@ -3138,6 +3138,27 @@ mod wait_tests {
         e.build_seqs(&pending, &got).unwrap_err();
         got.seqs[0] = original;
         got.result.token_count = 1;
+        // A failed row claims no tokens and accepts no drafts, even when
+        // the result's token count agrees with it (night review 2027-01-01).
+        got.seqs[0].status = abi::RT_INVALID_ARGUMENT;
+        got.result.token_count = 0;
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0].token_count = 0;
+        e.build_seqs(&pending, &got).unwrap();
+        got.seqs[0].accepted_drafts = 1;
+        e.build_seqs(&pending, &got).unwrap_err();
+        // A row accepts at most the drafts the plan sent, even with a
+        // consistent span.
+        got.seqs[0] = original;
+        let over = pending.drafts + 1;
+        got.seqs[0].accepted_drafts = over as u32;
+        got.seqs[0].token_count = over as u32 + 1;
+        got.result.token_count = over as u32 + 1;
+        got.tokens.resize(over + 1, 0);
+        e.build_seqs(&pending, &got).unwrap_err();
+        got.seqs[0] = original;
+        got.result.token_count = 1;
+        e.build_seqs(&pending, &got).unwrap();
         got.result.seq_count = 2;
         e.check_result_identity(&pending, &got).unwrap_err();
         got.result.seq_count = 1;

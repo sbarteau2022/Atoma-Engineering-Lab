@@ -375,9 +375,32 @@ mod tests {
             c.observe(None, Sample::default());
         }
         assert_eq!(c.routes().count(), 0);
-        feed(&mut c, 8, 900, 960, 146);
+        // An expired node starts again from its first sample.
+        feed(&mut c, 8, 900, 960, 3);
+        let s = c.watch.read().unwrap();
+        assert_eq!((s.samples, s.observations), (1, 1));
+        feed(&mut c, 8, 900, 960, 143);
         assert_eq!(c.watch.read().unwrap().advice, Advice::InspectWait);
         assert_eq!(c.watch.read().unwrap().samples, WINDOW);
+    }
+
+    #[test]
+    fn the_two_samples_at_a_boundary_are_left_out_and_a_short_window_has_no_p99() {
+        let mut c = HyperCore::new(Digest32([1; 32]), None);
+        for gap in [999, 5000, 100] {
+            c.observe(
+                Some(Shape {
+                    width: 2,
+                    context: 900,
+                }),
+                Sample {
+                    gap,
+                    ..Sample::default()
+                },
+            );
+        }
+        let s = c.watch.read().unwrap();
+        assert_eq!((s.samples, s.mean_token_ns, s.p99_gap_ns), (1, 50, 0));
     }
 
     #[test]
@@ -434,10 +457,33 @@ mod tests {
             let mut c = HyperCore::new(Digest32([0; 32]), Some(kernels.clone()));
             c.metal_bits = bits;
             feed(&mut c, 4, 900, 100, 130);
+            // Steady timing nominates nothing.
+            assert!(!c.watch.read().unwrap().probe_qmv_twins);
             feed(&mut c, 4, 900, 130, 32);
             assert_eq!(c.watch.read().unwrap().probe_qmv_twins, bits == Some(4));
             feed(&mut c, 4, 1025, 130, 2);
             assert!(c.watch.read().is_none());
         }
+        // A slowdown that the recorder explains is not a kernel question.
+        let mut c = HyperCore::new(Digest32([0; 32]), Some(kernels));
+        c.metal_bits = Some(4);
+        for (gap, count) in [(100, 130), (130, 32)] {
+            for _ in 0..count {
+                c.observe(
+                    Some(Shape {
+                        width: 4,
+                        context: 900,
+                    }),
+                    Sample {
+                        gap,
+                        wait: 1,
+                        record: gap,
+                        ..Sample::default()
+                    },
+                );
+            }
+        }
+        let s = c.watch.read().unwrap();
+        assert!(s.slowdown && s.advice == Advice::InspectRecord && !s.probe_qmv_twins);
     }
 }

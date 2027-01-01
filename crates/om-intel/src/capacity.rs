@@ -142,6 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn a_passing_request_tries_twice_its_size_then_bisects() {
+        let request = Request {
+            context: 100,
+            width: None,
+        };
+        let rows = compare(request, None, None, |r| (r.context <= 250).then_some(1));
+        assert_eq!(rows[0].accepted.context, 200);
+        assert_eq!(rows[0].refused, None);
+        let rows = compare(request, None, None, |r| (r.context <= 150).then_some(1));
+        assert_eq!(rows[0].accepted.context, 150);
+        assert_eq!(rows[0].refused.unwrap().context, 151);
+    }
+
+    #[test]
     fn bounded_even_with_disconnected_regions_and_auto_only() {
         let calls = std::cell::Cell::new(0);
         let request = Request {
