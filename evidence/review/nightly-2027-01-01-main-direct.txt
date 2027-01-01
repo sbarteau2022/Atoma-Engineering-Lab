@@ -71,3 +71,7 @@ Fix branch submit/night-fixes-2027-01-01, commit e08a60a5. Scoped checks there:
   clippy -D warnings and fmt --check clean; the 8 survivors re-run: all CAUGHT.
 
 CERTIFIED: main direct commits a420e608..cd54ae07 with the tests at e08a60a5 MLX-unverified (not measured on Metal)
+
+Added after the first CI run: the scope job's crate-size check refused the new test lines
+(om-drive 21138 > 21100, om-engine-sys 6760 > 6750). Limits raised in
+scripts/checks/crate_limits.toml with the reason, as its header asks (commit 69be85ee).
