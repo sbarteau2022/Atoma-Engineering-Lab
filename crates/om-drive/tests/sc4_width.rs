@@ -690,8 +690,10 @@ fn altered_or_removed_seeds_are_refused_by_name() {
 
 /// Without seeds the policy is its own rules before the wrapped policy's:
 /// its text and its digest, version 4 since packet WIDTH-ROWS. Version 3
-/// (packet INT-7, eaacaaa6...beaa) is kept for the replay of its records;
-/// version 2 was 04987cf5...8e25.
+/// (packet INT-7) selects the older width rule. Both pins include the
+/// current lane text, now wrapping SC-1 D4 reuse v4. With reuse v3 they
+/// were a4e8457c...68e6 (rows run) and eaacaaa6...beaa (planned width).
+/// Version 2 was 04987cf5...8e25.
 #[test]
 fn the_unseeded_width_policy_has_its_pinned_digest() {
     let inner = om_sched::Policy::rules(&om_sched::FcfsLane);
@@ -707,7 +709,7 @@ fn the_unseeded_width_policy_has_its_pinned_digest() {
     println!("unseeded width policy digest {digest}");
     assert_eq!(
         digest.to_string(),
-        "a4e8457c87bbf3e155217528c11f113f9ba6dbbfaabd17b2c7ce387a348668e6"
+        "009afde8b9c7cd9bca79c3efd1785896b8314fbd02200168e52020f4cb261cc4"
     );
     let v3 = om_drive::width::WidthRule::PlannedWidth;
     assert_eq!(
@@ -718,7 +720,7 @@ fn the_unseeded_width_policy_has_its_pinned_digest() {
             None,
         )
         .to_string(),
-        "eaacaaa6823f4f26bd1b46cd6606fd7ff1bc3a425161a7c305fdffe2d96abeaa"
+        "858f5bac05a5a8011d78bad3a0fce90c6be5d1e349e825937dfb51d76570e79a"
     );
     let seeded = om_drive::width::width_rules(inner, Some(&seeds(&[(2, 400)])));
     assert!(

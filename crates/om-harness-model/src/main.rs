@@ -36,7 +36,7 @@
 //!                 [--library-timeout-ms N]]
 //!                [--coord-agent NAME --coord-spool DIR --coord-wait-ms N
 //!                 [--coord-on-silence own|close] [--coord-max-redesigns N]
-//!                 [--coord-same-approach N] [--coord-nudges]]
+//!                 [--coord-same-approach N] [--coord-nudges | --coord-plan-first --coord-grant-tokens N]]
 //!                TASKFILE
 //! ```
 //!
@@ -1316,7 +1316,7 @@ fn usage(why: &str) -> ExitCode {
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
-         [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges]] TASKFILE\n\
+         [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges | --coord-plan-first --coord-grant-tokens N]] TASKFILE\n\
          \n\
          The plan has the live policy (of version 11) because a provider that returns reasoning_content refuses every later request that leaves it out, \
          the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
@@ -1347,6 +1347,8 @@ fn usage(why: &str) -> ExitCode {
          --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
          --verifier handback        a governed child: the finish is its handback, held against --contract FILE and --contract-base DIR; --contract-brief FILE is put behind the task (om-loop dispatch --prereg gives all four)\n  \
+         --coord-plan-first        require approval before running a work plan (needs --work-plans and --coord-grant-tokens N, closes on silence)\n  \
+         --coord-grant-tokens N    token grant per approved plan (N >= 1)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n  \
          --keep-steps               keep the files of OUT/work and the shell's TMPDIR as they stood before each model call, so the finished run can be opened at any turn and a run started from there\n  \
          --from RUN --from-turn N   go on from the start of turn N of the finished run RUN, which kept its steps: the same options and task, a new OUT (packet STEP)\n  \
