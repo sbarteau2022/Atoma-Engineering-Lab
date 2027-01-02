@@ -25,8 +25,8 @@ permissions:
   actions: read # the results of an earlier run (AGAIN_OF)
 
 env:
-  CRATES: om-private om-harness om-times om-energy om-telemetry om-task om-report om-prereg om-cite om-tile om-seal
-  FAULTS_IN: om-telemetry om-private
+  CRATES: om-private om-harness om-times om-energy om-telemetry om-task om-report om-prereg om-cite om-tile om-seal om-coord
+  FAULTS_IN: om-task
   # An earlier run whose unnoticed faults alone are tried again, as CRATE=RUN (empty; every fault).
   AGAIN_OF: ""
   SHARDS: 8 # as many as the matrix below lists; 20 machines run at a time
@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 18 # of the 20 machines the account gets
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-telemetry","om-private"],"shard":[0,1,2,3,4,5,6,7]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-task"],"shard":[0,1,2,3,4,5,6,7]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:

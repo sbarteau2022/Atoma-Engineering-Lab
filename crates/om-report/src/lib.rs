@@ -68,10 +68,7 @@ pub fn read_prices(path: &Path) -> Result<Prices, String> {
 /// The bytes of the regular file at `path`, at most 4 GiB of them. A link is
 /// refused, and a pipe is not waited on.
 fn bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    let mut all = Vec::new();
-    let file = om_harness::open_to_read(path, 1 << 32)?;
-    file.take(1 << 32).read_to_end(&mut all)?;
-    Ok(all)
+    om_private::read_regular(path, 1 << 32)
 }
 
 use om_ares::view::{EventBody, EventSource};
@@ -82,7 +79,6 @@ use om_seal::ServerRun;
 use om_task::agent::{fault, Agent, Recorded};
 use om_task::{order_of, By, Entry, Task, ALONE, UNGOVERNED};
 use std::collections::BTreeMap;
-use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 fn about(kind: &CoordKind) -> Option<String> {

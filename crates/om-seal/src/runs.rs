@@ -30,7 +30,7 @@ const MAX_FILE_BYTES: u64 = 1 << 32;
 /// reader would wait.
 pub fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
     let mut bytes = Vec::new();
-    om_harness::open_to_read(path, MAX_FILE_BYTES)
+    om_private::open_to_read(path, MAX_FILE_BYTES)
         .and_then(|file| file.take(MAX_FILE_BYTES).read_to_end(&mut bytes))
         .map_err(|e| {
             refuse(

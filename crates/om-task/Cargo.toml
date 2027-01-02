@@ -22,6 +22,8 @@ om-telemetry = { path = "../om-telemetry" }
 # The words of a chain's entries.
 om-coord = { path = "../om-coord" }
 om-harness = { path = "../om-harness" }
+# The one bounded reader of a file others could have put there.
+om-private = { path = "../om-private" }
 # The governed record of a dispatch, shown as decisions.
 om-harness-model = { path = "../om-harness-model" }
 sha2 = "0.10.9"

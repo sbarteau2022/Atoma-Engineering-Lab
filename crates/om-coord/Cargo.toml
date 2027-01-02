@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The one bounded reader of a file others could have put there.
+om-private = { path = "../om-private" }
 
 [dev-dependencies]
 # Only builds of this crate's tests get `test-seam`: the crash tests of the

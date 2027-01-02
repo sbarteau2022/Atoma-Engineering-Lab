@@ -10,7 +10,6 @@ use om_ir::digest::Digest32;
 use om_telemetry::{DecisionKind, DecisionRow, ModelCallRow, Projection, ToolCallRow};
 use om_times::{Call, How, Times};
 use std::collections::BTreeMap;
-use std::io::Read as _;
 use std::path::Path;
 
 /// Packet DEC-1: decisions and findings belong to the task, not to one
@@ -541,11 +540,9 @@ fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
     // Only a regular file is read, and no link to one: a pipe left where an
     // exchange belongs would hold the compile forever.
     let digest = |p: &std::path::PathBuf| {
-        let mut bytes = Vec::new();
-        om_harness::open_to_read(p, 1 << 32)
-            .and_then(|f| f.take(1 << 32).read_to_end(&mut bytes))
-            .map_err(|e| std::io::Error::other(format!("{}: {e}", p.display())))?;
-        Ok(om_harness::sha256(&bytes))
+        om_private::read_regular(p, 1 << 32)
+            .map(|bytes| om_harness::sha256(&bytes))
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", p.display())))
     };
     // A run killed before its end has no transcript folder: no request.
     if !dir.join("transcript").exists() {

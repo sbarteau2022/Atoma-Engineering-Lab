@@ -469,7 +469,7 @@ pub fn ready(
 /// followed, as it is when the file is named; a pipe or device is refused
 /// without waiting at it.
 fn digest_of(path: &Path) -> std::io::Result<Digest32> {
-    let file = om_harness::open_to_read(&std::fs::canonicalize(path)?, u64::MAX)?;
+    let file = om_private::open_to_read(&std::fs::canonicalize(path)?, u64::MAX)?;
     Ok(crate::tree::hashed(file, &mut std::io::sink())?.1)
 }
 

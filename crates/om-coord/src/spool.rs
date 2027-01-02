@@ -122,12 +122,12 @@ use om_harness::ir::harness_loop::bus::{
     BusMessage, BUS_MAGIC, MAX_BUS_TEXT_BYTES, MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
 };
 use om_harness::ir::harness_loop::valid_name;
-use om_harness::open_to_read;
 use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
+use om_private::{open_to_read, read_regular};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -321,11 +321,7 @@ impl Queue {
 
     /// The bytes of the queue's file at `path`, which must have `digest`.
     fn read_file(&self, path: &Path, digest: &Digest32) -> Result<Vec<u8>, Fault> {
-        let largest = self.largest as u64;
-        let mut bytes = Vec::new();
-        // A file that grows meanwhile is cut here, and its digest is wrong.
-        open_to_read(path, largest)
-            .and_then(|f| f.take(largest).read_to_end(&mut bytes))
+        let bytes = read_regular(path, self.largest as u64)
             .map_err(|e| failed("cannot read a spool file", path, e))?;
         let computed = sha256(&bytes);
         if computed != *digest {

@@ -3589,6 +3589,7 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
+ "om-private",
  "sha2 0.10.9",
 ]
 
@@ -4001,6 +4002,7 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-prereg",
+ "om-private",
  "om-telemetry",
  "om-times",
  "sha2 0.10.9",
