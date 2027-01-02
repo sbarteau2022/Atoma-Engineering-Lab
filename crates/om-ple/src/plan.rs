@@ -548,6 +548,13 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// The path of a document as a source names it ([`workspace::Opening::place`]).
+    pub(crate) fn place(&self, document: &str) -> String {
+        let workdir = crate::packet::absolute(&self.task.workdir, "");
+        let path = crate::packet::absolute(&workdir, document);
+        self.opening.place(&workdir, &path)
+    }
+
     /// The files the task asks for, each where it lies now
     /// ([`deliverables::placed`]).
     pub fn standing(&self) -> Vec<String> {

@@ -363,6 +363,41 @@ mod tests {
         Change::read(&om_json::parse(json.as_bytes()).unwrap()).unwrap()
     }
 
+    /// A brief names documents from its own folder, which need not be the
+    /// working directory; two files of one name are not chosen between.
+    #[test]
+    fn a_document_is_found_by_the_end_of_its_path() {
+        let mut lab = stand::desk("x");
+        for (name, text) in [
+            ("pack/project/criteria.txt", "drift at most 25 mm"),
+            ("pack/project/loads.txt", "load 5 kN"),
+            ("pack/archive/loads.txt", "load 4 kN"),
+        ] {
+            let path = std::path::Path::new(&lab.file("seed", b"")).with_file_name(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let workdir = lab.desk.task.workdir.clone();
+        lab.change().opening =
+            crate::workspace::Opening::read(&lab.desk.session, &workdir).unwrap();
+        let entry = |id: &str, document: &str, value: &str, unit: &str, quote: &str| {
+            change(&format!(
+                r#"{{"id":"{id}","rule":"at most","value":"{value}","unit":"{unit}","document":"{document}","clause":"1","quote":"{quote}"}}"#
+            ))
+        };
+        let said = file(
+            &lab.desk,
+            vec![
+                entry("H1", "project/criteria.txt", "25", "mm", "at most 25 mm"),
+                entry("H2", "project/loads.txt", "5", "kN", "load 5 kN"),
+                entry("H3", "loads.txt", "5", "kN", "load 5 kN"),
+            ],
+        )
+        .unwrap();
+        assert!(said.contains("2 filed, 1 refused"), "{said}");
+        assert!(said.contains("REFUSED H3"), "{said}");
+    }
+
     #[test]
     fn a_constraint_stands_only_on_words_that_are_in_its_source() {
         let lab = stand::desk("Keep the mass below 40 kg.");

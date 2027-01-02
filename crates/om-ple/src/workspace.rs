@@ -177,6 +177,22 @@ impl Opening {
         Ok(Opening { at, files })
     }
 
+    /// Where a document stands that is named from some folder below the working
+    /// directory, as a brief names it from its own: the one file whose path
+    /// ends so. `path` itself where it was there, or where none or several do.
+    pub(crate) fn place(&self, workdir: &str, path: &str) -> String {
+        if self.held(path) {
+            return path.to_string();
+        }
+        let under = path.strip_prefix(workdir).unwrap_or(path);
+        let end = format!("/{}", under.trim_start_matches('/'));
+        let mut ending = self.paths().filter(|p| end.len() > 1 && p.ends_with(&end));
+        match (ending.next(), ending.next()) {
+            (Some(one), None) => one.to_string(),
+            _ => path.to_string(),
+        }
+    }
+
     /// Whether the file was in the working directory then.
     pub fn held(&self, path: &str) -> bool {
         let mut names = self.files.iter().filter_map(|l| l.split('\t').next());

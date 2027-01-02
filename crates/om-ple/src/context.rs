@@ -328,7 +328,7 @@ impl Graph {
         }
         for c in board.constraints() {
             let mut edges = vec![(Edge::Serves, 0)];
-            let path = crate::packet::absolute(&desk.task.workdir, &c.document);
+            let path = desk.place(&c.document);
             edges.extend(inputs.get(&path).map(|&i| (Edge::Reads, i)));
             graph.add(
                 Kind::Constraint,

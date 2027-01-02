@@ -256,7 +256,7 @@ impl<'d> Sources<'d> {
         if g.document == BRIEF {
             return Ok(());
         }
-        let path = absolute(&self.desk.task.workdir, &g.document);
+        let path = self.desk.place(&g.document);
         if g.file()
             && matches!(self.read.get(&path),Some(Ok(source)) if quoted_in(&source.text,&g.quote))
         {
@@ -297,7 +297,7 @@ impl<'d> Sources<'d> {
             let there = quoted_in(&self.desk.task.instruction, quote);
             return if there { Ok(true) } else { Err(missing) };
         }
-        let path = absolute(&self.desk.task.workdir, document);
+        let path = self.desk.place(document);
         let desk = self.desk;
         if !self.read.contains_key(&path) && !desk.made(std::slice::from_ref(&path))?.is_empty() {
             return Err(format!("{document} was written in this run, so it is no source: name the project's own document it comes from, or {BRIEF}, {CALC}, {APPLICATION}, or {STANDARD} for what is common knowledge of the trade. What was in an archive of the project is taken out of it with its own date, as unzip and tar do"));
@@ -513,7 +513,7 @@ pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, 
     let round = desk.board.next_reading();
     let mut reads = desk.board.surveyed();
     let files = report.givens.iter().filter(|g| g.file());
-    reads.extend(files.map(|g| absolute(&desk.task.workdir, &g.document)));
+    reads.extend(files.map(|g| desk.place(&g.document)));
     reads.sort();
     reads.dedup();
     let mut packet = Packet {
