@@ -300,9 +300,10 @@ src_lines = 27550
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 # 3600 -> 3750, crate audit, 2027-01-02: `om-loop index --ask`, the caller the typed questions lacked, and the check of a
-# file's schema. The count is 3,692.
+# file's schema. 3750 -> 3950 with the tests its independent review asked for. The count is 3,899, 237 more than that of
+# what ships.
 [om-telemetry]
-src_lines = 3750
+src_lines = 3950
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 dependents = ["om-harness-model", "om-hosted", "om-reuse", "om-task"]
