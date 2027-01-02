@@ -12274,6 +12274,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2027-01-02 | HyperCore maintains exact rolling costs, excludes terminal drains and optionally persists isolated owner timing summaries across server restarts. | See `evidence/hypercore/runtime/HISTORY.txt` for the observer ablation, failure boundaries and replay checks. |
 | 2027-01-02 | HyperCore takes the decode phase from the receipt pass and preserves mature windows across brief restarts. The recorder borrows committed tokens. | `evidence/hypercore/runtime/HISTORY.txt` gives the CPU ablations and the limits of the hosted measurements. |
 | 2027-01-02 | §8.4.88 (packet BOARD-1): every report holds `board.html`, a board that replays the closed record, the agent and our server each on its own clock; `om-report board` writes one alone, `--text` with the run's words. What a side lacks is no access or not recorded, as two kinds. Older reports hold unchanged. | The owner asked for a control board that replays a run and can be questioned. An audit of the drawing found six dials that were other runs' constants and a CPU and GPU split the records do not hold, so the board shows only what the record gives |
+| 2027-01-02 | HyperCore skips unchanged file writes and preserves timestamps on retries. The sustained HTTP comparison exercises live persistence. | `evidence/hypercore/runtime/HISTORY.txt` reports the balanced M1 repeats and the disk worker separately. |
 
 ---
 
