@@ -1,0 +1,41 @@
+om-task: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+STATUS. TSK-1 to TSK-7 fixed. TSK-8 fixed for the transcript, run.txt and from.txt; its other files are opened by other crates
+(see A3). Each fix has a test that was seen failing on the old code.
+
+PREDICTIONS
+A1  HOLDS. 70,000 decisions compile in 0.24 s in a release build (13.8 s before).
+A2  HOLDS before report version 2 and FAILS with it. Before that commit every .json of every recorded report was the same bytes.
+    With it each .json differs in its format line, and task.json of a dispatch whose merge was refused also in its verdict.
+    Version 2 was decided after the prediction was written.
+A3  FAILS on this branch. A coordinated dispatch: 81 file names replaced by a pipe, 4 compiles ran past 5 s, on energy.log and
+    times.log of each slice. One run: also plan.bin and loop.head. om-energy, om-times and om-telemetry open those, and are
+    fixed at their root in another part of this audit, which was not here to be measured.
+A4  HOLDS. 100,000 price lists, 3,137 accepted, no panic, no date with a month over 12 or a day over 31.
+
+FIXES
+Id     Before                                                     After
+TSK-1  a task whose merge was refused could be passed             failed, with the reason
+TSK-2  the page said no price list is kept yet, on a priced one   the page states the summary task.json holds
+TSK-3  cost written though cached tokens had no price             absent, with its reason
+TSK-4  compile grew with the square of the decisions              binary search
+TSK-5  a replaced or deleted energy.log was accepted              held to energy_head in run.txt; a record with none reads as before
+TSK-6  a clock near the largest number panicked a debug build     refused: a time in the record is beyond any clock
+TSK-7  read 2099-13-99 and source https:// were accepted          the one date check of om-prereg; a source needs a host
+TSK-8  a pipe or /dev/zero at run.txt or the transcript           refused as not a regular file
+
+BYTES: report version 2 ("om-report task v2", "om-report agent v2"), in a commit of its own that can be left out whole. Every kind
+of kept record was compiled by main (0fe30401) and by this build: an om-loop run, plain and with a tap and sealed with a server
+record, a dispatch, a moved base, a governed dispatch, a run priced with a list, four om-ple records. Only these differ: the
+format lines, SHA256SUMS, the verdict of the refused merge, and in index.html the new section, its style and digest, and the
+old cost sentence removed. A priced report is compiled again from its record and the prices.txt the report keeps. Check and index
+of a report of version 1, and om-ple replay of its receipts, say it is of an earlier form and do not say it changed.
+NEWLY REFUSED: a replaced or deleted energy.log, a time beyond any clock, a price list with an impossible day or a source with no
+host, a run.txt or transcript that is not a regular file.
+SIZE: src .rs 3,064 lines before, 3,084 now (limit 3,100); tests/ 0 and 566.
+PAGE: Chromium at 390 and 1280 wide: no sideways overflow, no console message.
+
+MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Not run on ARM64 or big-endian here.
+
+PLANTED FAULTS: to be run on GitHub. Not run here.

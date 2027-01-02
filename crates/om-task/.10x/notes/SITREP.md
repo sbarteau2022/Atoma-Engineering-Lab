@@ -29,3 +29,5 @@ Predictions: `evidence/crate-audit/om-task/PREREG.txt`.
 **Bytes that a fix changes.** TSK-1 (`task.json` of a task with a refused merge), TSK-2 and any style rule removed (`index.html`, every report), TSK-3 (cost absent where a number stood). A report made before then fails `om-report check` with the new build, and an `om-ple` receipt fails `replay` on its `report/` files. No compiled report is committed in this repository.
 
 **Open for the owner.** Whether the page should also show the summary (cost, energy, verdict), which only `task.json` has.
+
+**After the fixes** (`evidence/crate-audit/om-task/RESULTS.txt`): TSK-1 to TSK-7 fixed; the page shows the summary; reports are version 2. Left: plan.bin, loop.head, times.log and energy.log are opened by other crates and a pipe there still holds the compile until those readers are fixed.
