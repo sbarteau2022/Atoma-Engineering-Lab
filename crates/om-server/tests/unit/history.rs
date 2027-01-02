@@ -93,6 +93,23 @@ fn valid_checksum_does_not_override_structure_checks() {
             ..row
         }],
         vec![Row { samples: 15, ..row }],
+        // Night review 2027-01-02: each structure check on its own.
+        vec![Row { width: 0, ..row }],
+        vec![Row {
+            samples: 0,
+            observations: 0,
+            ..row
+        }],
+        vec![Row {
+            band: Band::of(Phase::PrefillChunk, 1, 100).unwrap().id().0,
+            ..row
+        }],
+        vec![Row {
+            samples: 128,
+            observations: 128,
+            p99_gap_ns: Some(0),
+            ..row
+        }],
     ] {
         let data = serde_json::to_vec(&invalid).unwrap();
         let mut bytes = Sha256::new()
@@ -103,4 +120,42 @@ fn valid_checksum_does_not_override_structure_checks() {
         bytes.extend(data);
         assert!(decode(&bytes, Digest32::ZERO, 1000).is_none());
     }
+}
+
+/// Night review 2027-01-02: a row that was fresh when read is not served once
+/// it has aged past the window, and a fresh one is.
+#[test]
+fn a_prior_row_past_its_window_is_not_served() {
+    let band = Band::of(Phase::Decode, 1, 100).unwrap();
+    let row = |saved_unix_s| Row {
+        width: 1,
+        band: band.id().0,
+        samples: 1,
+        observations: 1,
+        mean_ns_per_token: 72,
+        p99_gap_ns: None,
+        saved_unix_s,
+    };
+    let snap = Snapshot {
+        width: 1,
+        band,
+        observations: 1,
+        samples: 1,
+        mean_token_ns: 72,
+        p99_gap_ns: 0,
+        executor_ns: None,
+        wait_ns: 0,
+        record_ns: 0,
+        handoff_ns: 0,
+        checkpoint_ns: 0,
+        advice: om_drive::hypercore::Advice::Collect,
+        bound_operations: 0,
+        slowdown: false,
+        probe_qmv_twins: false,
+    };
+    let fresh = now();
+    let prior = Prior(Arc::new(Rows::from([((1, band.id().0), row(fresh))])));
+    assert_eq!(prior.matching(snap), Some(row(fresh)));
+    let old = Prior(Arc::new(Rows::from([((1, band.id().0), row(fresh - TTL))])));
+    assert_eq!(old.matching(snap), None);
 }
