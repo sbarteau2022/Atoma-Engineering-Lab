@@ -54,6 +54,33 @@ def parse(text, prompt, new, mode):
                       median(v[-1] for v in gaps), *previous]
 
 
+def delivered(text):
+    """Check all request identities and bound clocks by their wave's first delivery."""
+    first = {}
+    last = wall = 0
+    ttft = {}
+    for line in text.splitlines():
+        if not line.startswith(("STEP ", "TTFT ", "DONE ")):
+            continue
+        event, *parts = line.split()
+        fields = dict(item.split("=", 1) for item in parts)
+        if event == "DONE":
+            wall = int(fields["wall_ns"])
+        elif event == "STEP":
+            last = int(fields["at_ns"])
+            if int(fields["tokens"]):
+                first.setdefault(int(fields["wave"]), last)
+        else:
+            wave, request = int(fields["wave"]), int(fields["id"])
+            if request in ttft or not 1 <= request <= 32 or wave != (request - 1) // 8:
+                raise ValueError("duplicate request or wrong wave")
+            ttft[request] = int(fields["ns"])
+    # parse() already checked the step clock and the single DONE marker.
+    if not 0 < last <= wall or len(ttft) != 32 or any(not 0 < t <= first.get((r - 1) // 8, 0) for r, t in ttft.items()):
+        raise ValueError("incomplete deliveries or inconsistent clocks")
+    return wall, median(ttft.values())
+
+
 def observer_tail(text, arm):
     marker = [line for line in text.splitlines() if line.startswith("OBSERVER ")]
     if len(marker) != 1 or not marker[0].startswith(f"OBSERVER arm={arm} routes="):
@@ -91,6 +118,8 @@ def prefill_cost(text, arm):
     costs = fields("COST")
     if [int(c["step"]) for c in costs] != list(range(256)):
         raise ValueError("missing stage costs")
+    if int(marker["peak"]) < 0 or any(int(c[k]) < 0 for c in costs for k in ("wait", "record", "journal")):
+        raise ValueError("invalid stage measurement")
     # The observed gap includes the current checkpoint and the current record.
     def cost(step, key):
         return median(int(c[key]) for c in costs[step::64]) / 1e6
@@ -131,11 +160,8 @@ def main():
                                cwd="crates/om-drive", stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
             text = path.read_text()
             identity, values = parse(text, prompt, new, mode)
-            wall = int(next(x.split("wall_ns=")[1].split()[0] for x in text.splitlines() if x.startswith("DONE ")))
-            ttft = [int(x.split(" ns=")[1]) for x in text.splitlines() if x.startswith("TTFT ")]
-            if len(ttft) != 32 or wall <= 0:
-                raise ValueError("expected all first tokens and a positive clock")
-            values.extend([median(ttft) / 1e6, 32 * new * 1e9 / wall])
+            wall, ttft = delivered(text)
+            values.extend([ttft / 1e6, 32 * new * 1e9 / wall])
             identities.add(identity)
             if len(identities) != 1:
                 raise ValueError(f"token or receipt mismatch at {path}")

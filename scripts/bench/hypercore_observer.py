@@ -49,13 +49,18 @@ HOSTED = {
 }
 
 
-def paired_rows(rows, disk=False):
+def paired_rows(rows, disk=False, *, prefill=False):
     arms = ("ram", "disk") if disk else ("disabled", "mirror")
+    field = "mode" if disk else "observer"
+    if prefill:
+        arms, field = ("serial", "pipeline"), "prefill"
     if len(rows) != 8:
         raise ValueError("missing quartet")
     for i, row in enumerate(rows):
-        if int(row["position"]) != i or row["mode" if disk else "observer"] != arms[int(i in (1, 2, 4, 7))]:
+        if int(row["position"]) != i or row[field] != arms[int(i in (1, 2, 4, 7))]:
             raise ValueError("wrong order")
+        if prefill and int(row["pipelined"]) != (28 if row[field] == "pipeline" else 0):
+            raise ValueError("wrong issue count")
         if disk:
             n, seconds = int(row["requests"]), float(row["seconds"])
             if (n <= 0 or n % 4 or not isfinite(seconds) or seconds < 7
@@ -78,6 +83,39 @@ def report_pairs(label, pairs, names):
               round(100 * (sum(b)/sum(a) - 1), 2),
               round(median(100 * (y/x - 1) for x, y in zip(a, b)), 2),
               sum(y > x if name == "tokens_s" else y < x for x, y in zip(a, b)), "/ 4")
+
+
+STARTUP = ("ttft_ms", "tokens_s", "p99_gap_ms", "first_ms", "middle_ms", "last_ms", "interior_p99_ms")
+COSTS = tuple(f"{stage}{step}_ms" for step in range(4) for stage in ("wait", "record", "journal"))
+
+
+def prefill_verdict(rows):
+    """Evaluate one precision independently. Four pairs can only qualify a follow-up."""
+    pairs = paired_rows(rows, prefill=True)
+    for row in rows:
+        if any(not 0 < float(row[key]) < float("inf") for key in STARTUP):
+            raise ValueError("missing timing")
+        if any(not 0 <= float(row[key]) < float("inf") for key in COSTS):
+            raise ValueError("invalid stage cost")
+        if row["peak_bytes"] != "" and int(row["peak_bytes"]) <= 0:
+            raise ValueError("invalid peak")
+    ratios = {key: [float(b[key]) / float(a[key]) for a, b in pairs] for key in STARTUP}
+    qualifies = (median(ratios["ttft_ms"]) <= 0.95 and sum(t < 1 for t in ratios["ttft_ms"]) >= 3
+                 and median(ratios["tokens_s"]) >= 1 and median(ratios["p99_gap_ms"]) <= 1)
+    return pairs, qualifies
+
+
+def prefill_report(bits, data):
+    rows = list(csv.DictReader(data.splitlines()))
+    pairs, qualifies = prefill_verdict(rows)
+    label = f"M1 {bits} prefill"
+    report_pairs(label, pairs, STARTUP)
+    for arm, group in zip(("serial", "pipeline"), zip(*pairs)):
+        print(label, arm, "median across runs", *(f"{key}={median(float(r[key]) for r in group):.4f}"
+                                                 for key in COSTS))
+        print(label, arm, "peak bytes", *(r["peak_bytes"] or "unreported" for r in group),
+              "p99 steps", *(r["p99_step"] for r in group))
+    return qualifies
 
 
 if __name__ == "__main__":

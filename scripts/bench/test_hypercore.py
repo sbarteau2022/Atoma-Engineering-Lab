@@ -97,6 +97,33 @@ class ArchivedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader["report_pairs"]("test", groups, ["p99_gap_ms"])
 
+    def test_prefill_requires_consistent_wins_and_intact_work(self):
+        reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
+        verdict = reader["prefill_verdict"]
+        rows = []
+        for i, arm in enumerate("ABBABAAB"):
+            row = dict.fromkeys(reader["STARTUP"] + reader["COSTS"], "100")
+            row.update(prompt="64", new="64", position=str(i), enqueued="2016", used="1984",
+                       dropped="32", p99_step="1", peak_bytes="", prefill="serial", pipelined="0")
+            if arm == "B":
+                row.update(prefill="pipeline", pipelined="28", ttft_ms="95")
+            rows.append(row)
+        self.assertTrue(verdict(rows)[1])
+        for key, value in (("prefill", "serial"), ("pipelined", "27"), ("tokens_s", "nan"),
+                           ("wait0_ms", "-1"), ("record3_ms", "inf"), ("peak_bytes", "0")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verdict([rows[0], {**rows[1], key: value}, *rows[2:]])
+        with self.assertRaises(ValueError):
+            verdict(rows[:-1])
+        for key, value in (("tokens_s", "99"), ("p99_gap_ms", "101"), ("ttft_ms", "96")):
+            with self.subTest(key=key):
+                self.assertFalse(verdict([{**r, key: value} if r["prefill"] == "pipeline" else r
+                                          for r in rows])[1])
+        # The median is 80% of control, but only two of four pairs improve.
+        for i, value in zip((1, 2, 4, 7), ("60", "60", "100", "100")):
+            rows[i]["ttft_ms"] = value
+        self.assertFalse(verdict(rows)[1])
+
     def test_history_worker_requires_sustained_and_reconciled_traffic(self):
         reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
         with (reader["DATA"] / "http-worker.csv").open() as source:
@@ -153,6 +180,19 @@ class ArchivedTests(unittest.TestCase):
                     text.replace("on=true", "on=false"), text.replace("step=4", "step=3")):
             with self.assertRaises(ValueError):
                 parse(bad, 66, 4, "on")
+
+    def test_first_tokens_are_unique_and_obey_delivery_clocks(self):
+        delivered = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["delivered"]
+        lines = []
+        for w in range(4):
+            lines.extend(f"TTFT wave={w} id={w * 8 + i + 1} ns=9" for i in range(8))
+            lines.append(f"STEP wave={w} at_ns={(w + 1) * 10} tokens=8")
+        text = "\n".join([*lines, "DONE wall_ns=41"])
+        self.assertEqual(delivered(text), (41, 9))
+        for a, b in (("id=32", "id=31"), ("wave=3 id=32", "wave=2 id=32"),
+                     ("ns=9", "ns=11"), ("ns=9", "ns=0"), ("wall_ns=41", "wall_ns=39")):
+            with self.assertRaises(ValueError):
+                delivered(text.replace(a, b, 1))
 
     def test_prefill_pipeline_requires_real_queues_and_complete_costs(self):
         read = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["prefill_cost"]

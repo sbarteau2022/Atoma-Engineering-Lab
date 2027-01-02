@@ -542,6 +542,55 @@ RT_TEST(fresh_prefill_pipeline_preserves_outputs_and_requires_explicit_opt_in) {
         CHECK(baseline.emitted == piped.emitted && baseline.state == piped.state);
     }
     go(true, true, 5, 0);
+    std::remove(shard.c_str());
+}
+
+RT_TEST(fresh_prefill_preserves_each_cache_row_and_falls_back_as_a_whole) {
+    if (std::string(rt::kMlxBackendName) == "mlx-cuda") return;
+    const std::string shard = write_checkpoint(30);
+    auto compare = [&](std::vector<uint32_t> lengths, bool logits, uint64_t expected) {
+        auto serve = [&](bool pipe) {
+            Open o(shard);
+            Driver d(o.model, kPageTokens, o.factory());
+            rt_error err{};
+            auto* e = d.engine();
+            CHECK(rt_engine_set_overlap(e, 1, &err) == RT_OK);
+            if (pipe) CHECK(rt_engine_enable_prefill_pipeline(e, &err) == RT_OK);
+            std::vector<Seq> seqs;
+            for (uint32_t len : lengths) {
+                Seq s;
+                s.id = seqs.size() + 1;
+                s.next = prompt(s.id * 7919, len, kVocab);
+                s.sample.kind = RT_SAMPLE_GREEDY;
+                seqs.push_back(s);
+            }
+            StepBuf b;
+            d.build(b, seqs, 1, logits);
+            d.run(b, rt_collect);
+            d.advance(b, seqs);
+            uint64_t count = 99;
+            CHECK(rt_engine_prefill_pipelined(e, &count, &err) == RT_OK);
+            CHECK(count == (pipe ? expected : 0));
+            const auto bytes = rt_page_row_bytes(e);
+            CHECK(bytes > 0);
+            std::vector<uint8_t> kv;
+            for (const auto& s : seqs) {
+                for (uint32_t i = 0; i < s.context_len; ++i) {
+                    kv.resize(kv.size() + bytes);
+                    CHECK(rt_page_row(e, s.pages[i / kPageTokens], nullptr, i % kPageTokens,
+                                      kv.data() + kv.size() - bytes, bytes, &err) == RT_OK);
+                }
+            }
+            return std::make_pair(std::move(kv), std::make_pair(b.rtokens, b.rlogits));
+        };
+        CHECK(serve(false) == serve(true));
+    };
+    compare({2, 3, 16, 17, 4, 32, 63, 64}, false, 7);
+    compare({4, 1, 5}, false, 0);
+    compare({4, 65, 5}, false, 0);
+    compare({4, 5, 6}, true, 0);
+    compare(std::vector<uint32_t>(9, 2), false, 0);
+    std::remove(shard.c_str());
 }
 
 // This tiny checkpoint uses gather attention. Its multi-row arm runs off Metal.
