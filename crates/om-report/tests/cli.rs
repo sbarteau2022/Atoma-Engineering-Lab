@@ -113,3 +113,22 @@ fn a_report_stands_outside_its_record_and_holds_only_its_own_files() {
         "{listed}"
     );
 }
+
+/// The index says what a report's decisions are, whether or not it holds.
+#[test]
+fn a_governed_report_is_listed_with_its_decisions() {
+    let t = Temp::new("governed-line");
+    let (record, out) = (t.0.join("run"), t.0.join("run.report"));
+    run(&record, &[0, 1, 2, 3]);
+    compile(&record, &[], &out).unwrap();
+    let task = out.join("task.json");
+    let text = std::fs::read_to_string(&task).unwrap();
+    let decisions = r#""decisions":{"record":"r","prereg":"P-1","reviews":[1,2],
+        "integrated":true,"rollbacks":[{"finished":false}]},"was":"#;
+    let forged = text.replacen("\"decisions\":", &decisions.replace('\n', ""), 1);
+    assert_ne!(forged, text);
+    std::fs::write(&task, forged).unwrap();
+    let listed = om_report::index::index(&t.0).unwrap();
+    let said = "governed P-1 reviews=2 integrated=yes rolled_back=started";
+    assert!(listed.contains(said), "{listed}");
+}

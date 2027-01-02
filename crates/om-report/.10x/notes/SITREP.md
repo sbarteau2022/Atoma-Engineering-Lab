@@ -24,3 +24,5 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 **Checked and holds.** The same bytes in another folder, time zone and locale. `check` refuses a missing, changed, swapped or added file, an added empty folder and `agents` replaced by a link. `--out` inside the record, by a link too, is refused. A dispatch still running and a run with no head are refused. `check` holds a report to its own `prices.txt`: a report compiled again with another list passes, by design. Floats only in the `times` table, and they decide nothing.
 
 **Open for the owner.** None.
+
+**After the fixes** (`evidence/crate-audit/om-report/RESULTS.txt`): RPT-1 to RPT-8 fixed.

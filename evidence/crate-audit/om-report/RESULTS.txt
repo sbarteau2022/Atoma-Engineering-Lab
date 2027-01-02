@@ -1,0 +1,35 @@
+om-report: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+STATUS. RPT-1 to RPT-8 fixed. Each has a test that was seen failing on the old code.
+
+PREDICTIONS
+A1  HOLDS. 1,002 reports with one random change (a bit, a file added, removed or exchanged): check refused every one.
+A2  HOLDS. 10,000 random and mutated times logs, half to times and half to compile: no panic.
+A3  FAILS. 146 planted faults. om-report's own tests did not notice 80 at first and 31 now (21 %). With the report tests of
+    om-harness-model also, 18 are not noticed (12 %). Two of the 18 change nothing that is printed (a sign of zero). The other
+    16 are in the join of a sealed call to the server's steps (times from admission and between steps are compared to nothing)
+    and in the words for a coordinator's entries. Both need a served or coordinated run, which only om-harness-model builds.
+
+FIXES
+Id     Before                                                     After
+RPT-1  every ungoverned report was listed as governed             listed as ungoverned
+RPT-2  a pipe held check, index or --prices; a link to equal      regular files only; a link given as the price list is
+       bytes held for the file                                    followed, as the user named it
+RPT-3  an edited report could add a line to the index             control characters are replaced
+RPT-4  any edit naming a seal made a broken report needs-records  only when the run beside it was made to be sealed
+RPT-5  a folder name that is not UTF-8 panicked                   read as any folder
+RPT-6  a failed write left a part report that blocked the next    written files are removed; SHA256SUMS is written last
+RPT-7  readings no server gives panicked or printed nonsense      refused; a closed server run with a cut times.log is refused
+RPT-8  a NAME.report that is no folder was left out               listed as does-not-hold
+
+BYTES: report version 2, see om-task's results. check and index name a report of version 1 as of an earlier form. The table of
+times is printed with whole numbers and is the same on the recorded server log as before.
+SIZE: src 1,093 lines before, 1,181 now; tests/ 0 and about 550.
+TIME: each file of a report is now synced with its folder. On this machine: 4 files 4 ms, 32 files 14 ms, 256 files 164 ms,
+1,000 files 431 ms.
+
+MATH CERTIFICATE: no float (clippy::float_arithmetic is denied; the times table used floats before). Not run on ARM64 or
+big-endian here.
+
+LIMITS, stated: times.log, energy.log, plan.bin and loop.head of a run are opened by other crates; see om-task's A3.
