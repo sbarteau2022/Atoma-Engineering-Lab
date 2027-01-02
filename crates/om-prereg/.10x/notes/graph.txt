@@ -1,0 +1,72 @@
+Scoped call graph (typed IR DAG) for om-prereg at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-prereg::DOCUMENT
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::find_root
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/freeze.rs from freeze::freeze_commit
+crates/om-freeze/src/freeze.rs from freeze::introducing_commit
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-freeze/src/main.rs from om-freeze#bin=om-freeze (crate root)
+crates/om-freeze/src/main.rs from dispatch x2
+crates/om-freeze/src/wiring.rs from wiring::check_wiring
+crates/om-harness-model/src/govern.rs from govern::frozen_block x2
+## om-prereg::FREEZE_FILE
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::check_no_removed_entries
+crates/om-freeze/src/freeze.rs from freeze::freeze_at_optional x2
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-harness-model/src/govern.rs from govern::frozen_block x3
+## om-prereg::Entry
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::check_no_removed_entries x2
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/freeze.rs from freeze::append_entry
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-prereg/src/lib.rs from <impl Entry>
+crates/om-prereg/src/lib.rs from <impl Entry>::new x2
+crates/om-prereg/src/lib.rs from parse_freeze
+crates/om-prereg/src/lib.rs from parse_line
+## om-prereg::<impl Entry>::new
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-prereg/src/lib.rs from parse_line
+## om-prereg::<impl Entry>::line  (none)
+## om-prereg::block
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::verify_text
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/freeze.rs from freeze::freeze_commit x2
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-harness-model/src/govern.rs from govern::frozen_block
+## om-prereg::parse_freeze
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::verify_text
+crates/om-freeze/src/freeze.rs from freeze::verify_root
+crates/om-freeze/src/freeze.rs from freeze::check_no_removed_entries
+crates/om-freeze/src/freeze.rs from freeze::append_entry
+crates/om-freeze/src/lib.rs from om-freeze (crate root)
+crates/om-harness-model/src/govern.rs from govern::frozen_block
+## om-prereg::check_id
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-freeze/src/freeze.rs from freeze::freeze_commit
+crates/om-freeze/src/freeze.rs from freeze::introducing_commit
+crates/om-prereg/src/lib.rs from <impl Entry>::new
+crates/om-prereg/src/lib.rs from block
+## om-prereg::check_commit
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::rev_parse_optional
+crates/om-freeze/src/freeze.rs from freeze::freeze_at_optional
+crates/om-freeze/src/freeze.rs from freeze::introducing_commit
+crates/om-freeze/src/freeze.rs from freeze::document_at
+crates/om-prereg/src/lib.rs from <impl Entry>::new
+## om-prereg::check_date
+crates/om-freeze/src/freeze.rs from freeze
+crates/om-freeze/src/freeze.rs from freeze::enter
+crates/om-prereg/src/lib.rs from <impl Entry>::new

@@ -1,0 +1,18 @@
+om-prereg: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does and what was seen: crates/om-prereg/.10x/notes/SITREP.md.
+If this layer fails, a block that was changed after its freeze is read as frozen; the digest check of each reader still stands.
+
+LIST A. Checked before the fixes are merged.
+
+A1  100,000 random and mutated documents and freeze files: no panic, and every freeze file that is accepted prints back,
+    line by line, to the same text. Wrong with one.
+A2  With tests of its own for each refusal, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+
+B1  Predictions frozen by digest before a run become something a model evaluation can be asked to show.              (30 %, end of 2028)
+    Wrong if no public agent benchmark asks for a preregistration of a submission by 31 Dec 2028. No source was looked up
+    for this one.

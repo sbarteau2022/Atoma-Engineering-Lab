@@ -23,9 +23,9 @@
 //!    `m::` and the re-exported names through `crate::`. A caller counts
 //!    only from a live file: a crate root (`lib.rs` less its re-exports, a
 //!    binary) or a module that is itself called, found to a fixed point, so
-//!    modules that call only each other are not wired. A public method that
-//!    a module adds, in an `impl` block, to a type it does not declare counts
-//!    by its own name: `.name(` or `::name(` is a caller of that module.
+//!    modules that call only each other are not wired. A `pub` or
+//!    `pub(crate)` method that a module adds, in an `impl` block, to a type it
+//!    does not declare counts by its own name: `.name(` or `::name(` is a caller of that module.
 //!
 //! A row is stale, and a finding, when what it lists is now connected: the
 //! table then says something that is no longer true. Rows of kind `flag`
@@ -525,8 +525,8 @@ fn leaf_names(tree: &str) -> Vec<String> {
     out
 }
 
-/// Public methods that module `m` adds, in `impl` blocks, to a type that `m`
-/// does not declare. Their callers name the method, not the module.
+/// Methods shown outside module `m` that it adds, in `impl` blocks, to a type
+/// that `m` does not declare. Their callers name the method, not the module.
 fn extension_methods(c: &CrateSrc, m: &str) -> Vec<String> {
     let declared = public_items(c, m);
     let mut out = Vec::new();
@@ -557,11 +557,9 @@ fn extension_methods(c: &CrateSrc, m: &str) -> Vec<String> {
             };
             if !ty.is_empty() && !declared.iter().any(|d| d == ty) {
                 let body = &text[open..close];
-                let mut f = 0;
-                while let Some(k) = body[f..].find("pub fn ") {
-                    let s = f + k + "pub fn ".len();
-                    f = s;
-                    let name: String = body[s..]
+                let shown = ["pub fn ", "pub(crate) fn "];
+                for after in shown.iter().flat_map(|head| body.split(head).skip(1)) {
+                    let name: String = after
                         .bytes()
                         .take_while(|&x| is_word(x))
                         .map(char::from)
@@ -1540,7 +1538,8 @@ mod tables {
         let adds = (
             "m.rs",
             "pub struct Own; impl Own { pub fn own(&self) {} }\n\
-             impl<T> Trait for x::Their<T> { pub fn added(&self) {} pub fn more() {} }",
+             impl<T> Trait for x::Their<T> { pub fn added(&self) {} pub fn more() {} \
+             pub(crate) fn inner(&self) {} }",
         );
         let lib = ("lib.rs", "mod m;");
         // Words that only hold `impl` open no block.
@@ -1558,6 +1557,7 @@ mod tables {
         for (app, called) in [
             ("fn f(t: T) { t.added() }", true),
             ("fn f() { T::more() }", true),
+            ("fn f(t: T) { t.inner() }", true),
             ("fn f(t: T) { t.own() }", false),
         ] {
             let got = uncalled(&[lib, adds], app);

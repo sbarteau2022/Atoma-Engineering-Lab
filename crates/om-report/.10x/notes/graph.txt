@@ -1,0 +1,23 @@
+Scoped call graph (typed IR DAG) for om-report at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-report::index::index
+crates/om-report/src/main.rs from main
+## om-report::ledger::Step  (not in the graph)
+## om-report::ledger::<impl Step>::uncovered  (not in the graph)
+## om-report::ledger::Bytes  (not in the graph)
+## om-report::ledger::read  (not in the graph)
+## om-report::ledger::table  (not in the graph)
+## om-report::read_prices  (not in the graph)
+## om-report::read
+crates/om-report/src/lib.rs from compile
+crates/om-report/src/lib.rs from check
+## om-report::compile
+crates/om-report/src/main.rs from main
+## om-report::compile_priced  (not in the graph)
+## om-report::check
+crates/om-report/src/index.rs from index::index
+crates/om-report/src/main.rs from main
+## om-report::served::join
+crates/om-report/src/lib.rs from read

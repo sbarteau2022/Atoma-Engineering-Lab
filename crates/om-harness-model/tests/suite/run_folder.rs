@@ -792,7 +792,7 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     // and a pipe left where an exchange belongs is refused by name (exit 4)
     // instead of holding the run; the record stays as written.
     let said = refused(&result, 4);
-    assert!(said.contains("is not a regular file"), "{said}");
+    assert!(said.contains("not a regular file: it is a pipe"), "{said}");
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(told.contains("left=0 mode=700"), "{told}");
     let text = opened_late(&out);

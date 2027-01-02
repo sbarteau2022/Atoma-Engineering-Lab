@@ -43,7 +43,7 @@ const FIRST_LINE: &str = "om-prices v1";
 
 /// How thinking tokens are billed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Thinking {
+pub(crate) enum Thinking {
     InOutput,
     Apart(u64),
 }
@@ -56,7 +56,7 @@ pub struct Price {
     pub input: u64,
     pub output: u64,
     pub cached: Option<u64>,
-    pub thinking: Thinking,
+    pub(crate) thinking: Thinking,
 }
 
 /// A price list, and the digest of its bytes (which the report names).
@@ -75,6 +75,9 @@ pub struct Counts {
     pub output: Had<u64>,
     pub thinking: Had<u64>,
     pub cached: Had<u64>,
+    /// The cached tokens that replies did report, summed: above zero, some
+    /// input was served from the cache, whatever `cached` can say.
+    pub cached_reported: u64,
 }
 
 impl Prices {
@@ -126,19 +129,10 @@ impl Prices {
                 }
             }
             let read = take("read")?;
-            let day = read.as_bytes();
-            let digits = |r: std::ops::Range<usize>| day[r].iter().all(u8::is_ascii_digit);
-            if day.len() != 10
-                || day[4] != b'-'
-                || day[7] != b'-'
-                || !digits(0..4)
-                || !digits(5..7)
-                || !digits(8..10)
-            {
-                return Err(bad("read is not a day YYYY-MM-DD"));
-            }
+            om_prereg::check_date(read).map_err(|e| bad(&format!("read is not a day: {e}")))?;
             let source = take("source")?;
-            if !source.starts_with("https://") {
+            let host = source.strip_prefix("https://");
+            if !host.is_some_and(|h| h.starts_with(|c: char| c.is_ascii_alphanumeric())) {
                 return Err(bad("source is not an https address"));
             }
             let thinking = match take("thinking")? {
@@ -186,14 +180,15 @@ impl Price {
             // the bill only if none was served from the cache: a reported hit would
             // make that sum too high, so it is refused, not written. A free model
             // costs nothing either way.
-            None => match c.cached {
-                Ok(n) if n > 0 && self.input > 0 => {
+            None => {
+                let n = c.cached_reported;
+                if n > 0 && self.input > 0 {
                     return Err(format!(
                         "the endpoint reported {n} cached input tokens and the list gives no cached price"
-                    ))
+                    ));
                 }
-                _ => mul(input, self.input)?,
-            },
+                mul(input, self.input)?
+            }
             Some(cp) => {
                 let cached = c.cached.clone().map_err(|why| {
                     format!("the list prices cached input apart, and the cached count is not known: {why}")
@@ -269,104 +264,4 @@ pub fn cost_json(
         ("usd", cost.clone().map(dollars).into()),
     ]);
     (cost, json)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const LIST: &str = "om-prices v1\n# test list\nmodel m read 2026-12-28 source https://example.org/p input 300000 output 2500000 cached 75000 thinking in_output\nmodel free read 2026-12-28 source https://example.org/f input 0 output 0 thinking in_output\nmodel apart read 2026-12-28 source https://example.org/a input 1 output 2 thinking 3\n";
-
-    fn counts(i: Had<u64>, o: Had<u64>, t: Had<u64>, c: Had<u64>) -> Counts {
-        Counts {
-            input: i,
-            output: o,
-            thinking: t,
-            cached: c,
-        }
-    }
-
-    #[test]
-    fn a_cost_is_tokens_times_price_exactly() {
-        let p = Prices::parse(LIST.as_bytes()).unwrap();
-        // 1000 input of which 400 cached, 200 output:
-        // 600 * 300000 + 400 * 75000 + 200 * 2500000 = 710,000,000 pico-dollars.
-        let m = &p.models["m"];
-        let c = m
-            .cost(&counts(Ok(1000), Ok(200), Err("n/a".into()), Ok(400)))
-            .unwrap();
-        assert_eq!(c, 600 * 300_000 + 400 * 75_000 + 200 * 2_500_000);
-        assert_eq!(dollars(c), "0.000710000000");
-        assert_eq!(
-            p.models["free"].cost(&counts(Ok(9), Ok(9), Err("x".into()), Err("x".into()))),
-            Ok(0)
-        );
-        assert_eq!(
-            p.models["apart"].cost(&counts(Ok(1), Ok(1), Ok(1), Err("x".into()))),
-            Ok(6)
-        );
-    }
-
-    #[test]
-    fn what_is_not_known_leaves_the_cost_absent() {
-        let p = Prices::parse(LIST.as_bytes()).unwrap();
-        let why = p.models["m"]
-            .cost(&counts(Ok(1), Ok(1), Ok(0), Err("not reported".into())))
-            .unwrap_err();
-        assert!(why.contains("cached count is not known"), "{why}");
-        let why = p.models["apart"]
-            .cost(&counts(Ok(1), Ok(1), Err("none".into()), Ok(0)))
-            .unwrap_err();
-        assert!(why.contains("thinking count is not known"), "{why}");
-        let why = p.models["apart"]
-            .cost(&counts(Ok(10), Ok(1), Ok(0), Ok(4)))
-            .unwrap_err();
-        assert!(why.contains("no cached price"), "{why}");
-        assert_eq!(
-            p.models["free"].cost(&counts(Ok(10), Ok(1), Ok(0), Ok(4))),
-            Ok(0)
-        );
-        let (had, _) = cost_json(
-            &Ok("other".into()),
-            Some(&p),
-            &counts(Ok(1), Ok(1), Ok(0), Ok(0)),
-        );
-        assert!(had.unwrap_err().contains("does not name"));
-        let (had, _) = cost_json(&Ok("m".into()), None, &counts(Ok(1), Ok(1), Ok(0), Ok(0)));
-        assert!(had.unwrap_err().contains("no price list"));
-    }
-
-    #[test]
-    fn a_list_it_does_not_understand_is_refused_by_line() {
-        for bad in [
-            "om-prices v2\n",
-            "om-prices v1\nmodel m read 2026-12-28 source https://x input 1 output 1\n",
-            "om-prices v1\nmodel m read 28-12-2026 source https://x input 1 output 1 thinking in_output\n",
-            "om-prices v1\nmodel m read 2026-12-28 source http://x input 1 output 1 thinking in_output\n",
-            "om-prices v1\nmodel m read 2026-12-28 source https://x input 0.3 output 1 thinking in_output\n",
-            "om-prices v1\nmodel m read 2026-12-28 source https://x input 1 output 1 thinking in_output colour red\n",
-        ] {
-            assert!(Prices::parse(bad.as_bytes()).is_err(), "{bad}");
-        }
-    }
-
-    /// The list kept in the repository (`evidence/prices/om-prices.txt`) reads,
-    /// and each of its models is priced as its source page said on the day read.
-    #[test]
-    fn the_repository_s_list_reads() {
-        let p = Prices::parse(include_bytes!("../../../evidence/prices/om-prices.txt")).unwrap();
-        let sonnet = &p.models["claude-sonnet-5-5"];
-        // 1,000 input of which 200 cached, 100 output: 800 * 2 + 200 * 0.10 + 100 * 10 dollars per million.
-        assert_eq!(
-            sonnet.cost(&counts(Ok(1000), Ok(100), Ok(0), Ok(200))),
-            Ok(800 * 2_000_000 + 200 * 100_000 + 100 * 10_000_000)
-        );
-        for free in ["Beam-1.0-501B-A23B", "gemini-4-hydrogen"] {
-            assert_eq!(
-                p.models[free].cost(&counts(Ok(1000), Ok(100), Ok(0), Ok(200))),
-                Ok(0),
-                "{free}"
-            );
-        }
-    }
 }

@@ -1,0 +1,20 @@
+om-telemetry: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What was already seen (so not predictions): crates/om-telemetry/.10x/notes/SITREP.md.
+If this layer fails, a question over many runs gets a wrong answer; the chains in the run folders still stand.
+
+LIST A. Checked before the fixes are merged.
+
+A1  Every one of the 23 recorded run folders projects to the same rows, value for value, before and after the fixes. Wrong with one differing value.
+A2  After the fixes, 1,000 single edits of an indexed file (a value, a row added or dropped, a table, column, index or trigger added):
+    verify passes none that changes what any query or the export reads. Wrong with one.
+A3  If the typed questions are deleted, the crate's shipped source goes down by at least 150 lines (3,405 before, examples and in-file tests left out). Wrong under 150.
+A4  verify of the 23 folders takes no more than 5 % longer after the fixes, paired runs, medians of five. Wrong above that.
+
+LIST B. Two years out. Sources read as abstracts only, through a fetch tool's summary.
+
+B1  A run's record that an outsider can check for edits becomes an ordinary feature of a widely used agent framework or of the OpenTelemetry
+    GenAI conventions (pattern: NovaFabric, arXiv 2609.12582; here the chain is the record and the store is only its projection).
+    Step not taken: the store names a signed head beside each run. Wrong if neither documents it by 31 December 2028.  (40 %)

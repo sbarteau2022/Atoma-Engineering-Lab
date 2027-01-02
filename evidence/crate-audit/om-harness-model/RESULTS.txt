@@ -152,3 +152,7 @@ Left, 55:
 - needs the feature edge and a memory of an older version, 3: memory.rs:86 (3).
 - an exact size or time share of 512 MiB and more, 4: steps.rs:88; work_run.rs:271, 466, 1108.
 - seen only on macOS or its file systems, 7: shell.rs:177; tree.rs:311 (6).
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

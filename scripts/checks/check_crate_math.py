@@ -18,13 +18,15 @@ HOLE = re.compile(r"\binclude!|#\[path\b|\b(?:allow|warn|expect)\([^)]*\bfloat_a
 SKIP = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.[^\']*|[^\\\'])\'|//[^\n]*|/\*.*?\*/', re.S)
 TESTS = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{")
 TEST_FILE = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod (\w+);")
-
+# A test module whose file is named by a path: no code of the crate. Its file, if it is in src, is read like any other.
+TEST_PATH = re.compile(r"#\[cfg\(test\)\]\s*#\[path\b[^\]]*\]\s*(?:pub(?:\([^)]*\))? )?mod \w+;")
 SHIPPED = re.compile(r"\bmod (\w+);")
 
 
 def code(text):
     """`text` without strings, comments and `#[cfg(test)] mod` blocks, line for line."""
     text = SKIP.sub(lambda m: '""' + "\n" * m[0].count("\n") if m[0][0] in "\"r" else "\n" * m[0].count("\n"), text)
+    text = TEST_PATH.sub(lambda m: "\n" * m[0].count("\n"), text)
     while m := TESTS.search(text):
         depth, end = 1, m.end()
         while depth and end < len(text):

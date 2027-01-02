@@ -177,8 +177,10 @@ dependents = ["om-ares", "om-calc", "om-cite", "om-harness-mcp", "om-harness-mod
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: 1350 -> 1450 for `read_own`, `new_own` and `random_32`, which a file of
 # credentials is read, made and filled with; om-gate is the new dependent.
 # 1450 -> 1500, crates 32 to 37 (ONE_MIND 3.3.2), 2026-12-30: the way to a held folder on macOS. The count is 1,461.
+# 1500 -> 1600, the last crates of the sweep, 2027-01-02: the one bounded reader of a file in a folder others write to, which
+# om-harness held as a longer copy. The count is 1,582.
 [om-private]
-src_lines = 1500
+src_lines = 1600
 # + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
 # a folder or log goes through this crate.
 # + om-times, packet TAP, 2026-12-25: a times log is made for this account alone.
@@ -186,10 +188,12 @@ src_lines = 1500
 # + om-core, om-drive and om-seal, crate audit COR-3, 2026-12-27: run files hold prompt token ids, and they and the
 # signing secret are written by the one `write_new_own`: the owner's alone, durable, no part file left.
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
-# + om-energy, ENERGY-1, 2026-12-28: an energy log is made for this account alone.
+# + om-harness and om-telemetry, crate audit, 2027-01-02: both read a run folder through the one bounded reader. - om-energy:
+# its log is written by om-times' chain.
+# + om-cite, om-coord and om-task, same audit: they call that reader by its own crate; om-harness no longer hands it on.
 # + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
 # + om-memory, crate audit MEM-5, 2026-12-29: the memory folder holds what past runs said.
-dependents = ["om-ares", "om-core", "om-drive", "om-energy", "om-gate", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
+dependents = ["om-ares", "om-cite", "om-coord", "om-core", "om-drive", "om-gate", "om-harness", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-task", "om-telemetry", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
@@ -295,8 +299,11 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 src_lines = 27550
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
+# 3600 -> 3750, crate audit, 2027-01-02: `om-loop index --ask`, the caller the typed questions lacked, and the check of a
+# file's schema. 3750 -> 3950 with the tests its independent review asked for. The count is 3,899, 237 more than that of
+# what ships.
 [om-telemetry]
-src_lines = 3600
+src_lines = 3950
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 dependents = ["om-harness-model", "om-hosted", "om-reuse", "om-task"]
@@ -330,12 +337,14 @@ dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 # that binds both. 810 lines, a third of them unit tests.
 # 950 -> 1050 with packet STEP-LEDGER, 2026-12-28: version 2's two frame kinds (a step's stages, what is held after it)
 # and the test that a version 1 log still reads. No dependent added: 991 lines.
+# 1050 -> 1400, crate audit, 2027-01-02: the one chain form of times.log and energy.log stands here, with its tests; om-energy
+# gave up its copy and is the new dependent. The count is 1,331.
 [om-times]
-src_lines = 1050
+src_lines = 1400
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-ple, §8.4.78, 2026-12-28: the entry times its model calls.
-dependents = ["om-drive", "om-harness-model", "om-ple", "om-report", "om-seal", "om-task"]
+dependents = ["om-drive", "om-energy", "om-harness-model", "om-ple", "om-report", "om-seal", "om-task"]
 
 # Packet MCP-HTTP, 2026-12-24: first entry at 3 dependents. om-harness-mcp only as a dev-dependency: its Streamable HTTP
 # tests post through om-hosted's client (try_exchange), the transport om-loop --mcp-url uses.
@@ -349,7 +358,9 @@ dependents = ["om-harness-mcp", "om-harness-model", "om-ple"]
 [om-task]
 # 2500 -> 3100, ENERGY-1, 2026-12-28: prices.rs (a dated price list and a run's cost in exact integers) and summary.rs
 # (a task's tokens, cost, energy, time, tool calls and verdict in one place), about 520 lines with their tests (3,024 in all).
-src_lines = 3100
+# 3100 -> 3200, the crate sweep, 2027-01-02: the verdict reads the merge and the governed record, and a price source is held to
+# its form. 3,154 lines.
+src_lines = 3200
 dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
 
 # §8.4.78, 2026-12-28: first entry at 3 dependents: om-task shows the governed record of a dispatch. The count is 39,340.
@@ -370,3 +381,8 @@ dependents = ["om-ple", "om-report", "om-task"]
 src_lines = 450
 # PLE uses the same tile codec to address nodes in scoped task recall.
 dependents = ["om-mind", "om-ple", "om-reuse"]
+
+# + om-task, crate audit 2027-01-02: the day a price was read is held to the one date check. 177 lines.
+[om-prereg]
+src_lines = 250
+dependents = ["om-freeze", "om-harness-model", "om-task"]

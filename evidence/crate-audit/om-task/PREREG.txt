@@ -1,0 +1,24 @@
+om-task: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (TSK-1 to TSK-8, so not predictions): crates/om-task/.10x/notes/SITREP.md.
+If this layer fails, a report says a task passed, or cost a sum, that its record does not bear out; the record and its chains still stand.
+
+LIST A. Checked before the fixes are merged.
+
+A1  With the decisions' readings found by entry and not by search, the 70,000 decisions of the proof compile in under 1.5 s in a
+    release build. Wrong at 1.5 s or over.
+A2  After the fixes, for the recorded tapped run, plain run and coordinated dispatch with no price list, every .json file of the
+    report is the same bytes as before. Wrong if one differs.
+A3  Each file name of a coordinated dispatch folder, one at a time replaced by a pipe: after the fix of the reads that are this
+    crate's, and a look at the kind before the readers of other crates are called, no compile runs past 5 s. Wrong with one.
+A4  100,000 random and mutated price lists: no panic, and no list accepted whose date has a month over 12 or a day over 31.
+    Wrong with one.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search excerpts only.
+
+B1  The names of a run's telemetry are settled elsewhere and a report like this one is asked for in them: a stable set of
+    generative AI conventions in OpenTelemetry, which on 2026-12-03 marked every gen_ai name as Development
+    (agnost.ai/blog/opentelemetry-genai-semantic-conventions; github.com/open-telemetry/semantic-conventions-genai).   (60 %, end of 2028)
+    Wrong if no gen_ai span or metric is marked stable by 31 Dec 2028.

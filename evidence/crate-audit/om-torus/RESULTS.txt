@@ -2,7 +2,7 @@ om-torus: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. Times on a cloud machine of 4 CPUs with
 other work running, so they are read as ratios.
 
-STATUS: no independent review yet.
+STATUS: reviewed by a second party once (part "Independent review" below; the rows above it are as they were before).
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. 10,000 random stores read under the five rules: one digest of every verdict, the same on x86_64, aarch64 and s390x (the two
@@ -49,3 +49,7 @@ code uses Hold. A test builds stores of two degrees; the planted table fault and
 carried_log, decay_limit, log_amplitude and unshifted_log, the clock's fast_unwrapped and slow_unwrapped, both mind reads' byte counters,
 keys_scaled_by and values_scaled_by. The guard against platform maths read a file only up to its first #[cfg(test)]; it now reads up to the
 test module. feed.rs is put right in om-regulator's commit, with the Absent variant.
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

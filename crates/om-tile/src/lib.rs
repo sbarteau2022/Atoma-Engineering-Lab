@@ -7,13 +7,16 @@
 //! minted atom at one of these addresses and the well probe of `om-reuse`
 //! reads the same codec: one address format in the repository. It is a crate
 //! of its own because the store's math is certified integer only and the
-//! chart functions here take and give `f64`. Added with the move, and nothing
-//! else changed: `Copy` and `Hash` on [`Local`] and [`Well`], and
-//! [`Well::from_parts`], which builds a well coordinate from its integers so
-//! that the store's placement rule uses no float.
+//! chart functions here take and give `f64`. [`Well::from_parts`] builds a
+//! well coordinate from its integers, for the store's placement rule, which
+//! computes in integers. It and [`Address::from_bytes`] do use floats here,
+//! to refuse a coordinate that is not finite: only the yes or no is taken, and
+//! it is the same on every machine. The stored bytes are integers; `floor` and
+//! the four operations are exact by IEEE 754, and no other function of a
+//! platform's library is called.
 const UNIT: f64 = 4294967296.0;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TileWord {
     bytes: Vec<u8>,
     steps: usize,
@@ -37,16 +40,6 @@ impl TileWord {
         Some(())
     }
 
-    pub fn face(&self, i: usize) -> Option<u8> {
-        if i >= self.steps {
-            return None;
-        }
-        let bit = i * 3;
-        let lo = self.bytes[bit / 8] as u16;
-        let hi = self.bytes.get(bit / 8 + 1).copied().unwrap_or(0) as u16;
-        Some((((lo | (hi << 8)) >> (bit % 8)) & 7) as u8)
-    }
-
     pub fn steps(&self) -> usize {
         self.steps
     }
@@ -63,27 +56,9 @@ pub struct Address {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Local {
+    /// Signed Q1.31. Selection of the bounded middle is the chart's job.
     Middle([i32; 3]),
     Well(Well),
-}
-
-impl Local {
-    /// Signed Q1.31. Selection of the bounded middle is the chart's job.
-    pub fn middle(p: [f64; 3]) -> Option<Self> {
-        let q = p.map(|x| (x * (UNIT / 2.)).round());
-        if q.iter()
-            .any(|&x| !(i32::MIN as f64..=i32::MAX as f64).contains(&x))
-        {
-            return None;
-        }
-        Some(Self::Middle(q.map(|x| x as i32)))
-    }
-    pub fn decode(&self) -> [f64; 3] {
-        match self {
-            Self::Middle(q) => q.map(|x| x as f64 / (UNIT / 2.)),
-            Self::Well(w) => w.decode(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -96,7 +71,14 @@ pub struct Well {
 
 impl Well {
     /// A dyadic cell is one octave unit wide. Floor division also assigns
-    /// negative sheet coordinates to the correct half-open interval.
+    /// negative sheet coordinates to the correct half-open interval. `None`
+    /// also for a point whose cell or stored coordinate no float holds.
+    ///
+    /// The cell and the fraction are floors of what 64-bit floats give for the
+    /// quotient and for its distance from the cell. So for a negative
+    /// coordinate the fraction can be one unit of 2^-32 above the floor of the
+    /// exact value, and a negative coordinate whose quotient is below the
+    /// smallest float lands in cell 0, across zero.
     pub fn encode(corner: u8, [x, y, h]: [f64; 3]) -> Option<Self> {
         if corner >= 6 || !h.is_normal() || h < 0. {
             return None;
@@ -117,12 +99,7 @@ impl Well {
             h / unit - 1.,
         ]
         .map(|f| (f * UNIT).floor() as u32);
-        Some(Self {
-            corner,
-            octave,
-            cell,
-            residual,
-        })
+        Self::from_parts(corner, octave, cell, residual)
     }
     /// The same coordinate from its integers: the corner, the octave, the
     /// two cells and the three fractions in units of 2^-32, as [`Well::key`]
@@ -300,7 +277,7 @@ mod tests {
             tile.push(face).unwrap();
         }
         for local in [
-            Local::middle([0.4, -0.125, 0.]).unwrap(),
+            Local::Middle([858993459, -(1 << 28), 0]),
             Local::Well(Well::encode(5, [-4.2, 2.1, 0.125]).unwrap()),
         ] {
             let a = Address {
@@ -328,10 +305,8 @@ mod tests {
         }
         assert_eq!(t.packed().len(), 97);
         assert!(t.push(8).is_none());
-        for i in 0..257 {
-            assert_eq!(t.face(i), Some((i % 8) as u8));
-        }
-        assert_eq!(t.face(257), None);
+        let faces: Vec<u8> = (0..257).map(|i| (i % 8) as u8).collect();
+        assert_eq!((t.steps(), t.packed()), (257, &packed(&faces)[..]));
         assert_ne!(TileWord::default(), t);
     }
 
@@ -358,11 +333,6 @@ mod tests {
             assert!(Well::encode(1, [0., 0., bad]).is_none());
         }
         assert!(Well::encode(1, [1e40, 0., 1.]).is_none());
-        assert!(Local::middle([f64::NAN; 3]).is_none());
-        assert_eq!(
-            Local::middle([-0.25, 0., 0.125]).unwrap().decode(),
-            [-0.25, 0., 0.125]
-        );
     }
 
     #[test]
@@ -382,17 +352,25 @@ mod tests {
         }
     }
 
+    /// The faces' bits, three to a face, the lowest first.
+    fn packed(faces: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; (faces.len() * 3).div_ceil(8)];
+        for bit in 0..faces.len() * 3 {
+            out[bit / 8] |= (faces[bit / 3] >> (bit % 3) & 1) << (bit % 8);
+        }
+        out
+    }
+
     /// Faces that do not repeat with the byte or the word they are packed in.
     #[test]
-    fn a_word_gives_back_the_faces_it_was_given() {
+    fn a_word_holds_the_faces_it_was_given() {
         let faces = [7, 7, 7, 7, 7, 1, 2, 3, 0, 5, 6, 4, 1, 1, 3, 7, 2];
         let mut t = TileWord::default();
         for &f in &faces {
             t.push(f).unwrap();
         }
         assert_eq!(t.steps(), faces.len());
-        let back: Vec<u8> = (0..faces.len()).map(|i| t.face(i).unwrap()).collect();
-        assert_eq!(back, faces);
+        assert_eq!(t.packed(), packed(&faces));
         let mut five = TileWord::default();
         for _ in 0..5 {
             five.push(7).unwrap();

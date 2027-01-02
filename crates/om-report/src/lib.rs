@@ -52,13 +52,21 @@ pub use om_task::prices::{Prices, FILE_PRICES};
 
 /// Reads and parses a price list (packet ENERGY-1).
 pub fn read_prices(path: &Path) -> Result<Prices, String> {
-    let bytes = std::fs::read(path).map_err(|e| {
+    // A link the user names is followed; what it leads to is read as any file.
+    let found = path.canonicalize().and_then(|p| bytes(&p));
+    let bytes = found.map_err(|e| {
         fault(
             "the price list cannot be read",
             format!("path={}, error=\"{e}\"", path.display()),
         )
     })?;
     Prices::parse(&bytes)
+}
+
+/// The bytes of the regular file at `path`, at most 4 GiB of them. A link is
+/// refused, and a pipe is not waited on.
+fn bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    om_private::read_regular(path, 1 << 32)
 }
 
 use om_ares::view::{EventBody, EventSource};
@@ -145,6 +153,7 @@ pub fn read(dir: &Path, records: &[PathBuf]) -> Result<Task, String> {
     Ok(Task {
         head,
         merge: None,
+        failed_slices: None,
         coordinator: Err(ALONE.into()),
         order: order_of(std::slice::from_ref(&agent)),
         agents: vec![agent],
@@ -194,6 +203,14 @@ fn dispatched(
     Ok(Task {
         head: proven.head,
         merge: Some(proven.merge),
+        failed_slices: Some(
+            proven
+                .slices
+                .iter()
+                .filter(|(name, _)| !proven.trees.iter().any(|(done, ..)| done == name))
+                .map(|(name, _)| name.clone())
+                .collect(),
+        ),
         coordinator,
         order,
         agents,
@@ -286,18 +303,34 @@ pub fn compile_priced(
         om_private::NotKept::Refused(why) => why,
     })?;
     om_private::keep(&out.join("agents"))?;
-    for (name, bytes) in &files {
+    write(out, &files)?;
+    Ok(om_harness::sha256(&files["SHA256SUMS"]))
+}
+
+/// Writes each file whole and durably, `SHA256SUMS` last. If one cannot be
+/// written, those this call made are removed, so the next compile is not
+/// refused.
+fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    const SUMS: &str = "SHA256SUMS";
+    let first = files.keys().map(String::as_str).filter(|n| *n != SUMS);
+    let mut made = Vec::new();
+    for name in first.chain([SUMS]) {
         let path = out.join(name);
-        let bad = |e| {
-            fault(
+        if let Err(e) = om_private::write_new_own(&path, &files[name]) {
+            // The failed write is the error to report; what cannot be removed
+            // is refused by name at the next compile.
+            for path in made {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = std::fs::remove_dir(out.join("agents"));
+            return Err(fault(
                 "cannot write the report",
                 format!("file={name}, error=\"{e}\""),
-            )
-        };
-        let mut f = om_private::new_own(&path).map_err(bad)?;
-        std::io::Write::write_all(&mut f, bytes).map_err(bad)?;
+            ));
+        }
+        made.push(path);
     }
-    Ok(om_harness::sha256(&files["SHA256SUMS"]))
+    Ok(())
 }
 
 /// Compiles the report again and holds the one in `out` to it, byte for byte
@@ -315,20 +348,25 @@ pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, St
     if let Some(extra) = found.iter().find(|n| !files.contains_key(*n)) {
         return Err(fault("the report holds a file it did not write", extra));
     }
-    for (name, bytes) in &files {
-        let have = std::fs::read(out.join(name)).map_err(|e| {
+    // Only now, with the record verified: an earlier form gives other bytes
+    // without being changed, so its files are not compared.
+    if bytes(&out.join("task.json")).is_ok_and(|t| om_task::earlier_form(&t)) {
+        return Err(om_task::EARLIER.to_string());
+    }
+    for (name, want) in &files {
+        let have = bytes(&out.join(name)).map_err(|e| {
             fault(
                 "a file of the report cannot be read",
                 format!("{name}: {e}"),
             )
         })?;
-        if have != *bytes {
+        if have != *want {
             return Err(fault(
                 "a file of the report is not what the record gives",
                 format!(
                     "file={name}, have={}, record={}",
                     om_harness::sha256(&have),
-                    om_harness::sha256(bytes)
+                    om_harness::sha256(want)
                 ),
             ));
         }
@@ -374,4 +412,122 @@ fn outside(dir: &Path, records: &[PathBuf], out: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{about, word};
+    use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Signal};
+    use om_ir::digest::Digest32;
+
+    /// Every kind of the coordinator's entry, with the word a report gives it
+    /// and whether it names the agent it is about.
+    #[test]
+    fn every_kind_of_the_coordinators_entry_has_its_word() {
+        let (agent, d) = (b"bravo".to_vec(), Digest32([1; 32]));
+        let sent = |body| CoordKind::Sent {
+            agent: agent.clone(),
+            message: d,
+            body,
+            seq: 1,
+        };
+        let took = |body| CoordKind::Took {
+            agent: agent.clone(),
+            message: d,
+            body,
+            seq: 1,
+        };
+        let mut table = vec![
+            (
+                CoordKind::Open {
+                    policy: d,
+                    agents: vec![agent.clone()],
+                },
+                "open",
+                false,
+            ),
+            (
+                CoordKind::Read {
+                    agent: agent.clone(),
+                    run: d,
+                    upto: 1,
+                    head: d,
+                },
+                "read",
+                true,
+            ),
+            (CoordKind::Close { sent: 0, took: 0 }, "close", false),
+            (
+                CoordKind::Asked {
+                    agent: agent.clone(),
+                    proposal: d,
+                    request: d,
+                    reply: None,
+                },
+                "asked",
+                true,
+            ),
+            (
+                CoordKind::Accept {
+                    epoch: 1,
+                    members: Vec::new(),
+                },
+                "accept",
+                false,
+            ),
+            (
+                CoordKind::Governed {
+                    agent: agent.clone(),
+                    signal: Signal::RepeatedCall,
+                    nudge: true,
+                    receipt: d,
+                },
+                "governed",
+                true,
+            ),
+            (
+                CoordKind::Seat {
+                    agent: agent.clone(),
+                    act: d,
+                    seq: 1,
+                },
+                "seat",
+                true,
+            ),
+            (
+                CoordKind::SeatRefused {
+                    agent: agent.clone(),
+                    act: d,
+                    seq: 1,
+                    why: SeatRefusal::NoAgent,
+                },
+                "seat_refused",
+                true,
+            ),
+            (
+                CoordKind::Lost {
+                    agent: agent.clone(),
+                    why: Vec::new(),
+                },
+                "lost",
+                true,
+            ),
+        ];
+        for (body, sent_word, took_word) in [
+            (0x01, "sent_proposal", "took_proposal"),
+            (0x02, "sent_done", "took_done"),
+            (0x11, "sent_nudge", "took_nudge"),
+            (0x12, "sent_order", "took_order"),
+            (0x13, "sent_answer", "took_answer"),
+            (0x14, "sent_cancel", "took_cancel"),
+            (0x7f, "sent_message", "took_message"),
+        ] {
+            table.push((sent(body), sent_word, true));
+            table.push((took(body), took_word, true));
+        }
+        for (kind, said, named) in table {
+            assert_eq!(word(&kind), said, "{kind:?}");
+            assert_eq!(about(&kind), named.then(|| "bravo".into()), "{kind:?}");
+        }
+    }
 }

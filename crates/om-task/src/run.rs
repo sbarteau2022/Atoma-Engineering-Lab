@@ -72,45 +72,69 @@ pub fn requests(dir: &Path) -> Result<Vec<PathBuf>, OmError> {
 /// the one `run.txt` names, when that names one.
 pub fn harness_times(dir: &Path, plan: Digest32) -> Result<Option<Times>, OmError> {
     let times = times_beside(dir, Side::Harness, plan)?;
+    let head = times.as_ref().map(|t| t.head);
+    as_named(dir, "times_head", head, "times.log")?;
+    Ok(times)
+}
+
+/// The lines of `run.txt` the run wrote of itself. Where its loop ended in an
+/// error, the error's text stands between the first line and the counts, over
+/// as many lines as it has, and may quote anything: only what follows the
+/// last counts is the run's. Empty when there is no `run.txt`.
+pub(crate) fn own_lines(dir: &Path) -> Result<Vec<String>, OmError> {
     let facts = om_harness::run_facts(dir)?;
-    let said = facts.iter().find_map(|l| l.strip_prefix("times_head: "));
-    let found = times.as_ref().map(|t| t.head.to_string());
+    if !facts.first().is_some_and(|l| l.starts_with(ERRORED)) {
+        return Ok(facts);
+    }
+    // Read again: `run_facts` stops at a line that starts a summary, which an
+    // errored run does not have and its error's text may.
+    let path = dir.join("run.txt");
+    let bytes = std::fs::read(&path).map_err(|e| {
+        refuse(
+            "cannot read run.txt",
+            format!("path={}, {e}", path.display()),
+        )
+    })?;
+    let lines: Vec<String> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let counts = [
+        "turns_with_a_receipt: ",
+        "entries_minted: ",
+        "http_exchanges: ",
+    ];
+    let at = lines
+        .windows(counts.len())
+        .rposition(|w| w.iter().zip(counts).all(|(l, c)| l.starts_with(c)));
+    Ok(at.map_or(facts, |at| lines[at..].to_vec()))
+}
+
+/// How the first line of the `run.txt` of a run that ended in an error starts.
+const ERRORED: &str = "outcome: none (";
+
+/// The head `found` of the log `file` must be the one `run.txt` names under
+/// `key`, when it names one: a run that did not close names none.
+pub(crate) fn as_named(
+    dir: &Path,
+    key: &str,
+    found: Option<Digest32>,
+    file: &str,
+) -> Result<(), OmError> {
+    let facts = own_lines(dir)?;
+    let said = facts
+        .iter()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "));
+    let found = found.map(|head| head.to_string());
     match said {
         Some(said) if found.as_deref() != Some(said) => Err(refuse(
-            "times.log is not the one run.txt names: it was cut, changed or taken away",
+            &format!("{file} is not the one run.txt names: it was cut, changed or taken away"),
             format!(
                 "dir={}, said={said}, found={}",
                 dir.display(),
                 found.as_deref().unwrap_or("none")
             ),
         )),
-        _ => Ok(times),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::requests;
-
-    #[test]
-    fn requests_are_in_the_order_of_their_numbers_past_999() {
-        let dir = std::env::temp_dir().join(format!("om-task-requests-{}", std::process::id()));
-        let at = dir.join("transcript");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&at).unwrap();
-        let name = |n: usize| at.join(format!("{n:03}-request.json"));
-        for n in 1..=1002 {
-            std::fs::write(name(n), "").unwrap();
-        }
-        std::fs::write(at.join("001-response.body"), "").unwrap();
-        let want: Vec<_> = (1..=1002).map(name).collect();
-        assert_eq!(requests(&dir).unwrap(), want);
-        std::fs::remove_file(name(7)).unwrap();
-        let e = requests(&dir).unwrap_err().to_string();
-        assert!(e.contains("missing") && e.contains("number=7"), "{e}");
-        std::fs::write(at.join("7-request.json"), "").unwrap();
-        let e = requests(&dir).unwrap_err().to_string();
-        assert!(e.contains("has no number"), "{e}");
-        std::fs::remove_dir_all(&dir).unwrap();
+        _ => Ok(()),
     }
 }

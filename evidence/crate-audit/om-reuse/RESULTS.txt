@@ -139,3 +139,7 @@ above (27 equivalent, 28 left); 4 more ended by the time limit. Of the 59 named 
 GITHUB'S M1, same run: 173 tests of om-reuse, one failed. The test of a ring of ties built its ring with the platform's sin and cos, so
 the count of queries that rounding reorders was 40 there and 41 here. The ring is made with add and multiply from two written numbers
 now, and only the count that goes through the library's logarithm is held in a range. The program itself is unchanged.
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

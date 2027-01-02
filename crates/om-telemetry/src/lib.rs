@@ -23,8 +23,9 @@
 //! - [`verify`]: build the rows again from the folders and prove the file
 //!   holds exactly those (hypothesis H-OBS-1: nothing lost, nothing
 //!   invented);
-//! - [`Database`]: typed questions across runs;
-//! - [`command::index`]: the `om-loop index` subcommand;
+//! - [`Database`]: every row of a file, read-only, for the export;
+//! - [`command::index`]: the `om-loop index` subcommand, which also asks a
+//!   file questions across runs ([`command::ask`]);
 //! - the schema and its version rule: [`schema`] (a file of another version
 //!   is refused, naming both, never migrated).
 //!
@@ -32,10 +33,10 @@
 //!
 //! - A live sink that writes during a run (the card's `OBS-1` names it; this
 //!   packet does not build it). A run is indexed after it ends.
-//! - Latency per model call and per tool call: the chain holds the clock only
-//!   at turn start, before a call and after a retry wait (card F-4 b), so no
-//!   duration is projected; the `elapsed_millis` of an `input` row is the
-//!   reading the loop acted on, not a duration of a call.
+//! - A latency the chain does not hold: `latency_millis` is the difference of
+//!   two readings of the chain, and is empty for a plan without the hooks
+//!   that take them; `elapsed_millis` of an `input` row is a reading the loop
+//!   acted on.
 //! - Why a call failed, in words: `run.txt` holds those, outside the chain
 //!   (card F-4 c). Only the kind is projected.
 //! - The trace file of `om_harness::trace` and the frontier and regulator
@@ -43,6 +44,8 @@
 //! - The export (packet OBS-3): it is `om-hosted::export` (`om-loop export`),
 //!   which reads this crate's file through `Database::contents` and writes
 //!   nothing here. HyperDX itself has not been tested as its target.
+
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod command;
 mod index;
@@ -54,7 +57,7 @@ mod words;
 
 pub use index::{index, index_all, verify, Indexed, Verified};
 pub use project::project_folder;
-pub use query::{Database, DecisionCount, DecisionRecord, ToolOutcomeCount};
+pub use query::Database;
 pub use rows::{
     DecisionInputRow, DecisionKind, DecisionRow, InputRow, ModelCallRow, Projection, RunRow,
     ToolCallRow, TurnRow,

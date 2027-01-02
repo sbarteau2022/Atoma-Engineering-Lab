@@ -338,3 +338,319 @@ fn a_folder_that_is_not_one_run_is_refused() {
         .contains("not a run folder"));
     assert!(!db.exists());
 }
+
+/// TEL-2. What the rows alone do not show: a key taken away and every row
+/// of the table doubled, a flag that is no flag, and anything added to the
+/// schema.
+#[test]
+fn a_changed_schema_a_doubled_row_and_a_flag_that_is_none_are_found() {
+    let doubled = "CREATE TABLE copy AS SELECT * FROM decision; DROP TABLE decision;
+        CREATE TABLE decision AS SELECT * FROM copy; INSERT INTO decision SELECT * FROM copy;
+        DROP TABLE copy";
+    for (statement, why) in [
+        (doubled, "schema is not the one this build makes"),
+        ("CREATE TABLE extra (a)", "(object=extra)"),
+        ("ALTER TABLE run ADD COLUMN extra", "(object=run)"),
+        ("CREATE INDEX extra ON run (plan)", "(object=extra)"),
+        ("CREATE VIEW extra AS SELECT 1", "(object=extra)"),
+        (
+            "CREATE TRIGGER extra AFTER INSERT ON run BEGIN DELETE FROM run; END",
+            "(object=extra)",
+        ),
+        ("DROP INDEX decision_by_kind", "(object=decision_by_kind)"),
+        (
+            "PRAGMA ignore_check_constraints = 1; UPDATE input SET cancelled = 7",
+            "neither 0 nor 1 (field=input.cancelled, value=7)",
+        ),
+        (
+            "PRAGMA ignore_check_constraints = 1; UPDATE turn SET replied = 2",
+            "neither 0 nor 1 (field=turn.replied, value=2)",
+        ),
+    ] {
+        let root = TempDir::new("schema");
+        let (db, folders) = indexed(&root);
+        sql(&db, statement);
+        let err = verify(&db, &paths(&folders)).unwrap_err().to_string();
+        assert!(err.contains(why), "{statement}: {err}");
+    }
+    // Nor does the export read it: a row can be held twice only without the
+    // key, and no open takes such a file.
+    let root = TempDir::new("doubled");
+    let (db, _) = indexed(&root);
+    sql(&db, doubled);
+    assert!(Database::open(&db).is_err());
+}
+
+/// TEL-3. Several first writers of one file.
+#[test]
+fn writers_that_make_the_file_at_once_all_succeed() {
+    let root = TempDir::new("together");
+    let folder = echo_then_finish(root.path(), "r");
+    for round in 0..40 {
+        let db = root.path().join(format!("{round}.db"));
+        let barrier = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        index(&folder, &db)
+                    })
+                })
+                .collect();
+            let done: Vec<_> = writers
+                .into_iter()
+                .map(|w| w.join().unwrap().unwrap())
+                .collect();
+            assert_eq!(done.iter().filter(|d| d.written).count(), 1);
+        });
+    }
+}
+
+#[test]
+fn a_writer_that_does_not_end_is_waited_for_and_named() {
+    let root = TempDir::new("busy");
+    let (db, folders) = indexed(&root);
+    let holder = Connection::open(&db).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let err = index(&folders[0], &db).unwrap_err().to_string();
+    assert!(
+        err.contains("another process held the file") && err.contains("wait=10 s"),
+        "{err}"
+    );
+}
+
+/// TEL-4.
+#[test]
+fn a_name_that_keeps_nothing_is_refused() {
+    let root = TempDir::new("nothing");
+    let folder = echo_then_finish(root.path(), "r");
+    for name in [":memory:", ""] {
+        let err = index(&folder, Path::new(name)).unwrap_err().to_string();
+        assert!(err.contains("kept nowhere"), "{name:?}: {err}");
+    }
+}
+
+/// TEL-1. On a thread of its own: a read that waits for a pipe's writer
+/// fails the test instead of holding it.
+#[test]
+fn a_pipe_a_link_and_a_file_over_the_bound_in_a_folder_are_not_read() {
+    let root = TempDir::new("nonregular");
+    let good = echo_then_finish(root.path(), "good");
+    for file in ["loop.head", "plan.bin"] {
+        for (kind, why) in [
+            ("pipe", "it is a pipe"),
+            ("link", "it is a link"),
+            ("long", "longer than"),
+        ] {
+            let folder = root.path().join(format!("{kind}-{file}"));
+            copy_dir(&good, &folder);
+            let path = folder.join(file);
+            fs::remove_file(&path).unwrap();
+            match kind {
+                "pipe" => assert!(std::process::Command::new("mkfifo")
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()),
+                "link" => std::os::unix::fs::symlink(good.join(file), &path).unwrap(),
+                // Sparse: no disk is used.
+                _ => fs::File::create(&path)
+                    .unwrap()
+                    .set_len(om_harness::MAX_OUTPUT_LIMIT + 1)
+                    .unwrap(),
+            }
+            let db = root.path().join("t.db");
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(index(&folder, &db).map_err(|e| e.to_string())));
+            let err = told
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("the read does not wait")
+                .unwrap_err();
+            assert!(err.contains(why), "{kind} {file}: {err}");
+        }
+    }
+}
+
+/// A name of SQLite's own kind of URI names the file of that name, for
+/// writing and for reading. The names are relative, so the case runs as a
+/// process of its own, in a folder of its own.
+#[test]
+fn a_name_that_reads_as_a_uri_is_still_the_name_of_a_file() {
+    if let Ok(folder) = std::env::var("OM_TELEMETRY_URI_RUN") {
+        let folder = PathBuf::from(folder);
+        let other = PathBuf::from(std::env::var("OM_TELEMETRY_URI_OTHER").unwrap());
+        index(&other, Path::new("decoy")).unwrap();
+        for name in ["file:decoy", "file::memory:", "file:x?mode=memory"] {
+            let db = Path::new(name);
+            assert!(index(&folder, db).unwrap().written, "{name}");
+            assert!(db.is_file(), "{name}");
+            verify(db, &[&folder]).unwrap();
+            assert_eq!(
+                Database::open(db).unwrap().contents().unwrap().runs.len(),
+                1
+            );
+        }
+        return;
+    }
+    let root = TempDir::new("uri");
+    let (run, other) = (
+        echo_then_finish(root.path(), "run"),
+        retries_and_refusals(root.path(), "other"),
+    );
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "faults::a_name_that_reads_as_a_uri_is_still_the_name_of_a_file",
+        ])
+        .current_dir(root.path())
+        .env("OM_TELEMETRY_URI_RUN", run)
+        .env("OM_TELEMETRY_URI_OTHER", other)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stdout)
+    );
+}
+
+/// `_` in a `LIKE` pattern is any character: a table whose name only starts
+/// like SQLite's own is a table.
+#[test]
+fn a_table_named_almost_as_sqlites_own_is_seen() {
+    let root = TempDir::new("sqlitex");
+    let (db, folders) = indexed(&root);
+    sql(&db, "CREATE TABLE sqliteX (a)");
+    let err = verify(&db, &paths(&folders)).unwrap_err().to_string();
+    assert!(err.contains("(object=sqliteX)"), "{err}");
+    let foreign = root.path().join("foreign.db");
+    sql(&foreign, "CREATE TABLE sqliteX (a)");
+    let err = index(&folders[0], &foreign).unwrap_err().to_string();
+    assert!(err.contains("not a telemetry file"), "{err}");
+}
+
+/// Every open holds the schema to what this build makes, not `verify` alone:
+/// a trigger could take the rows out as `index` writes them, and a view in a
+/// table's place could keep a question from ever ending.
+#[test]
+fn a_changed_schema_stops_indexing_and_asking() {
+    let root = TempDir::new("open");
+    let db = root.path().join("t.db");
+    let first = echo_then_finish(root.path(), "first");
+    index(&first, &db).unwrap();
+    sql(
+        &db,
+        "CREATE TRIGGER gone AFTER INSERT ON decision BEGIN DELETE FROM decision; END",
+    );
+    let err = index(&model_fails(root.path(), "second"), &db)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("(object=gone)"), "{err}");
+    sql(
+        &db,
+        "DROP TRIGGER gone; DROP TABLE decision;
+         CREATE VIEW decision AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r)
+         SELECT x AS kind, x AS choice, x AS run_id FROM r",
+    );
+    let (tell, told) = std::sync::mpsc::channel();
+    let words = [db.display().to_string(), "counts".to_string()];
+    std::thread::spawn(move || {
+        tell.send(om_telemetry::command::ask(&words, &mut Vec::new()).map_err(|e| format!("{e:?}")))
+    });
+    let err = told
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the question is refused, not run")
+        .unwrap_err();
+    assert!(err.contains("schema is not the one"), "{err}");
+}
+
+/// A reader holds the file too, and is not called a writer.
+#[test]
+fn a_reader_that_does_not_end_is_not_called_a_writer() {
+    let root = TempDir::new("read-busy");
+    let (db, _) = indexed(&root);
+    let holder = Connection::open(&db).unwrap();
+    holder
+        .execute_batch("BEGIN; SELECT count(*) FROM run;")
+        .unwrap();
+    let err = index(&archived(root.path(), "another"), &db)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("held the file for longer") && !err.contains("writer"),
+        "{err}"
+    );
+}
+
+/// SQLite's own message quotes what the file holds.
+#[test]
+fn a_message_of_sqlite_brings_no_control_character_out_of_the_file() {
+    let root = TempDir::new("escape");
+    let (db, folders) = indexed(&root);
+    sql(
+        &db,
+        "PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET name = 'a' || char(27) || '[2J', sql = 'CREATE nonsense'
+         WHERE name = 'decision_by_kind'",
+    );
+    for err in [
+        verify(&db, &paths(&folders)).unwrap_err().to_string(),
+        index(&folders[0], &db).unwrap_err().to_string(),
+    ] {
+        assert!(err.contains("malformed"), "{err:?}");
+        assert!(!err.chars().any(char::is_control), "{err:?}");
+    }
+}
+
+/// One read of the file is one state of it: while a writer empties and fills
+/// the tables, a reader sees all the rows or none.
+#[test]
+fn the_rows_read_are_those_of_one_moment() {
+    let root = TempDir::new("moment");
+    let (db, _) = indexed(&root);
+    let full = Database::open(&db).unwrap().contents().unwrap();
+    let copy = root.path().join("copy.db");
+    fs::copy(&db, &copy).unwrap();
+    let writer = Connection::open(&db).unwrap();
+    writer
+        .busy_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    writer
+        .execute("ATTACH ?1 AS whole", [copy.to_str().unwrap()])
+        .unwrap();
+    writer.pragma_update(None, "foreign_keys", false).unwrap();
+    let tables = [
+        "run",
+        "input",
+        "turn",
+        "model_call",
+        "tool_call",
+        "decision",
+        "decision_input",
+    ];
+    let all = |each: fn(&str) -> String| {
+        let body: String = tables.iter().map(|t| each(t)).collect();
+        format!("BEGIN IMMEDIATE; {body} COMMIT;")
+    };
+    let empty = all(|t| format!("DELETE FROM main.{t};"));
+    let fill = all(|t| format!("INSERT INTO main.{t} SELECT * FROM whole.{t};"));
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let stop = &done;
+        scope.spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                writer.execute_batch(&empty).unwrap();
+                writer.execute_batch(&fill).unwrap();
+                std::thread::sleep(std::time::Duration::from_micros(300));
+            }
+        });
+        let reader = Database::open(&db).unwrap();
+        let mixed = (0..60)
+            .map(|_| reader.contents().unwrap())
+            .filter(|got| got.row_count() != 0 && *got != full)
+            .count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(mixed, 0);
+    });
+}

@@ -12,6 +12,8 @@
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
 use crate::agent::{first_piece, gaps, rank, Agent, Doing, Ending, Recorded, Span, ENDINGS};
+use crate::json::Json;
+use crate::prices::Prices;
 use crate::{By, Task};
 use om_telemetry::{DecisionKind, DecisionRow};
 use std::collections::BTreeMap;
@@ -801,7 +803,6 @@ fn absent(task: &Task) -> String {
             line(format!("{name}: the server's own steps, {}.", esc(why)));
         }
     }
-    line("Cost: no dated price list is kept yet.".into());
     if let Err(why) = &task.governed {
         line(format!(
             "Engineering decisions and audit findings: {}.",
@@ -810,6 +811,98 @@ fn absent(task: &Task) -> String {
     }
     line("Work packages: what records them is not built yet.".into());
     out + "</ul>\n"
+}
+
+/// A member of the summary in words, or why there is none.
+fn had(value: Option<&Json>, write: impl Fn(u64) -> String) -> String {
+    match value {
+        Some(Json::Num(n)) => u64::try_from(*n).map_or_else(|_| n.to_string(), write),
+        Some(Json::Text(text)) => esc(text),
+        Some(Json::Absent(why)) => format!("not known: {}", esc(why)),
+        _ => "not said".into(),
+    }
+}
+
+/// Microjoules as joules, by digits.
+fn joules(uj: u64) -> String {
+    format!("{}.{:06} J", uj / 1_000_000, uj % 1_000_000)
+}
+
+/// The day and address of each price the cost was taken from.
+fn sources(task: &Task, prices: Option<&Prices>) -> String {
+    let mut all = BTreeMap::new();
+    for (_, r) in recorded(task) {
+        let cost = r.cost(prices).1;
+        if let Some(Json::Text(model)) = cost.get("model") {
+            let [read, source] = ["price_read", "price_source"].map(|k| had(cost.get(k), grouped));
+            all.insert(esc(model), format!("read {read} at {source}"));
+        }
+    }
+    let line = |(model, said): (&String, &String)| format!("<br>{model}: price {said}");
+    all.iter().map(line).collect()
+}
+
+/// What each counter of each agent's machine read.
+fn energy(task: &Task) -> String {
+    let mut out = String::new();
+    for (a, r) in recorded(task) {
+        let name = esc(&a.name);
+        match &r.energy {
+            Ok(e) if !e.sources.is_empty() => {
+                for (i, s) in e.sources.iter().enumerate() {
+                    let used = e
+                        .used(i)
+                        .map_or_else(|why| format!("not known: {}", esc(&why)), joules);
+                    let _ = write!(
+                        out,
+                        "<br>{name}, {} {}: {used}",
+                        s.kind.word(),
+                        esc(&s.name)
+                    );
+                }
+            }
+            _ => {
+                let why = r.energy_uj().err().unwrap_or_default();
+                let _ = write!(out, "<br>{name}: not known: {}", esc(&why));
+            }
+        }
+    }
+    out
+}
+
+/// The `summary` of task.json in words.
+fn summary(task: &Task, prices: Option<&Prices>) -> Result<String, String> {
+    let all = task.summary(prices)?;
+    let at = |a: &str, b: &str| all.get(a).and_then(|v| v.get(b));
+    let mut out = String::from("<dl>");
+    let mut fact = |name: &str, text: String| {
+        let _ = write!(out, "<dt>{name}</dt><dd>{text}</dd>");
+    };
+    let (verdict, why) = task.verdict();
+    fact("Verdict", format!("{}: {}", said(verdict), esc(&why)));
+    let usd = match at("cost", "usd") {
+        Some(Json::Text(usd)) => format!("{} USD{}", esc(usd), sources(task, prices)),
+        other => had(other, grouped),
+    };
+    fact("Cost", usd);
+    let total = had(all.get("energy_microjoules"), joules);
+    fact("Energy", total + &energy(task));
+    let tokens = ["input", "output", "thinking", "cached"]
+        .map(|k| format!("{k} {}", had(at("tokens", k), grouped)));
+    fact("Tokens", tokens.join("<br>"));
+    fact("Model calls", had(all.get("model_calls"), grouped));
+    let mut calls = had(all.get("tool_calls"), grouped);
+    for (e, key, label) in ENDINGS {
+        let n = at("tool_calls_by_ending", key);
+        if e == Ending::Passed || n != Some(&Json::Num(0)) {
+            let _ = write!(calls, "<br>{label}: {}", had(n, grouped));
+        }
+    }
+    fact("Tool calls", calls);
+    fact("Wall time", had(at("time_in_task_ms", "wall"), long_ms));
+    let together = had(at("time_in_task_ms", "agents_together"), long_ms);
+    fact("Agents' time, added", together);
+    Ok(out + "</dl>\n")
 }
 
 fn facts(task: &Task) -> String {
@@ -888,8 +981,9 @@ fn facts(task: &Task) -> String {
     out + "</dl>\n"
 }
 
-pub(crate) fn page(task: &Task) -> Result<String, String> {
+pub(crate) fn page(task: &Task, prices: Option<&Prices>) -> Result<String, String> {
     let sections = [
+        ("The task in one place", summary(task, prices)?),
         ("Who did what, when", timeline(task)),
         ("Where the time went", division(task)),
         ("How fast the model answered", speed(task)),

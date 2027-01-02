@@ -70,3 +70,7 @@ Left:
   record.rs fill_from, the guard on "not found": looking can fail otherwise
     only when the path cannot be used at all, and then making the log is
     refused too; only the words of the refusal differ.
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

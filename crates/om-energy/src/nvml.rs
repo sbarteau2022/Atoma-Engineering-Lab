@@ -7,13 +7,24 @@
 //! `nvmlDeviceGetTotalEnergyConsumption`, in mJ since the driver was loaded,
 //! on Volta and newer.
 //!
+//! A call into the library can block for ever (a GPU that fell off the bus),
+//! and nothing stops a thread inside it. So every query runs on a thread of
+//! its own and is waited for at most [`WAIT`]. After one wait that ran out
+//! the library is not called again in this process, and that thread stays.
+//!
 //! Provenance: written in this repository (2026-12-28, packet ENERGY-1).
 //! The five entry points and their types are NVML's public API as declared
 //! in `nvml.h` (NVIDIA's NVML API Reference, "Device Queries"). No source
 //! file is carried.
 
 use std::ffi::{c_char, c_int, c_uint, c_ulonglong, c_void, CStr, CString};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::OnceLock;
+use std::time::Duration;
+
+/// The longest one query of the library is waited for.
+pub const WAIT: Duration = Duration::from_secs(5);
 
 type Ret = c_int;
 const NVML_SUCCESS: Ret = 0;
@@ -37,7 +48,17 @@ struct Lib {
 
 // SAFETY of sharing: NVML is thread-safe once initialised (its reference,
 // "Multi-threaded usage"); the table holds only function pointers.
-static LIB: OnceLock<Result<Lib, String>> = OnceLock::new();
+static LIB: OnceLock<(String, Result<Lib, String>)> = OnceLock::new();
+
+/// Set by the first query that ran out of [`WAIT`].
+static STUCK: AtomicBool = AtomicBool::new(false);
+
+fn stuck() -> String {
+    format!(
+        "NVML did not answer within {} s, and it is not called again in this process",
+        WAIT.as_secs()
+    )
+}
 
 #[allow(unsafe_code)]
 fn symbol(lib: *mut c_void, name: &str) -> Result<*mut c_void, String> {
@@ -110,14 +131,38 @@ fn said(l: &Lib, r: Ret) -> String {
     }
 }
 
-/// Each GPU's index, name and count in µJ, or why none can be read. The
-/// library is opened once per process, on the first call.
-#[allow(unsafe_code)]
+/// Each GPU's index, name and count in µJ, or why none can be read, within
+/// [`WAIT`].
 pub fn query(path: &str) -> Result<Vec<Gpu>, String> {
-    let l = LIB
-        .get_or_init(|| open(path))
-        .as_ref()
-        .map_err(Clone::clone)?;
+    if STUCK.load(Ordering::SeqCst) {
+        return Err(stuck());
+    }
+    let (tell, told) = mpsc::channel();
+    let path = path.to_string();
+    std::thread::Builder::new()
+        .name("om-energy-nvml".into())
+        .spawn(move || tell.send(ask(&path)))
+        .map_err(|e| format!("the NVML thread cannot be started ({e})"))?;
+    match told.recv_timeout(WAIT) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Timeout) => {
+            STUCK.store(true, Ordering::SeqCst);
+            Err(stuck())
+        }
+        Err(RecvTimeoutError::Disconnected) => Err("the NVML query panicked".into()),
+    }
+}
+
+/// The query itself. One library is loaded per process, on the first call.
+#[allow(unsafe_code)]
+fn ask(path: &str) -> Result<Vec<Gpu>, String> {
+    let (loaded, lib) = LIB.get_or_init(|| (path.to_string(), open(path)));
+    if loaded != path {
+        return Err(format!(
+            "one NVML library is read per process, and {loaded} was loaded first"
+        ));
+    }
+    let l = lib.as_ref().map_err(Clone::clone)?;
     let mut n: c_uint = 0;
     // SAFETY: NVML is initialised; `n` is a valid out pointer.
     let r = unsafe { (l.count)(&mut n) };
@@ -126,6 +171,12 @@ pub fn query(path: &str) -> Result<Vec<Gpu>, String> {
     }
     if n == 0 {
         return Err("NVML lists no GPU".into());
+    }
+    if n as usize > crate::MAX_SOURCES {
+        return Err(format!(
+            "NVML lists {n} GPUs, and a log names at most {} sources",
+            crate::MAX_SOURCES
+        ));
     }
     let mut out = Vec::new();
     for i in 0..n {
@@ -140,16 +191,13 @@ pub fn query(path: &str) -> Result<Vec<Gpu>, String> {
             ));
             continue;
         }
-        let mut buf = [0 as c_char; 96];
+        let mut buf = [0u8; 96];
         // SAFETY: `h` is NVML's handle; the buffer is as long as it is said to be.
-        let r = unsafe { (l.name)(h, buf.as_mut_ptr(), buf.len() as c_uint) };
-        let name = if r == NVML_SUCCESS {
-            // SAFETY: NVML wrote a NUL-terminated name within the buffer.
-            unsafe { CStr::from_ptr(buf.as_ptr()) }
-                .to_string_lossy()
-                .into_owned()
-        } else {
-            "?".into()
+        let r = unsafe { (l.name)(h, buf.as_mut_ptr().cast::<c_char>(), buf.len() as c_uint) };
+        // No byte past the buffer is looked at, whatever was written in it.
+        let name = match CStr::from_bytes_until_nul(&buf) {
+            Ok(name) if r == NVML_SUCCESS => name.to_string_lossy().into_owned(),
+            _ => "?".into(),
         };
         let mut mj: c_ulonglong = 0;
         // SAFETY: `h` is NVML's handle; `mj` is a valid out pointer.

@@ -154,7 +154,7 @@ fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
 fn read_trusted(path: &Path) -> Result<Vec<u8>, String> {
     let refused = |what: &str| format!("{}: {what}", path.display());
     let file =
-        om_harness::open_to_read(path, MAX_PUBLIC_KEY_BYTES).map_err(|x| cannot_read(path, x))?;
+        om_private::open_to_read(path, MAX_PUBLIC_KEY_BYTES).map_err(|x| cannot_read(path, x))?;
     let held = file.metadata().map_err(|x| cannot_read(path, x))?;
     if held.mode() & 0o022 != 0 || (held.uid() != 0 && om_private::user() != Some(held.uid())) {
         return Err(refused(

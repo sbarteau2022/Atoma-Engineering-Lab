@@ -70,6 +70,9 @@ class Floats(unittest.TestCase):
     def test_code_out_of_sight_is_refused(self):
         for line in ['include!("../x.rs");', '#[path = "../x.rs"] mod x;', "#[allow(clippy::float_arithmetic)]"]:
             self.assertEqual(len(self.found(line + "\n")), 1, line)
+        # A test module in a file of tests/ is no code of the crate; the same line outside a test is.
+        self.assertEqual(self.found('#[cfg(test)]\n#[path = "../tests/x.rs"]\nmod x;\n'), [])
+        self.assertEqual(len(self.found('#[cfg(test)]\nmod y {}\n#[path = "../x.rs"]\nmod x;\n')), 1)
 
     def test_the_command_reads_every_folder_and_fails_by_name(self):
         with tempfile.TemporaryDirectory() as d:

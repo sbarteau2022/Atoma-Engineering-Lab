@@ -786,7 +786,7 @@ mod tests {
         }
         let middle = tile::Address {
             tile: walk,
-            local: Local::middle([0.25, 0., 0.]).unwrap(),
+            local: Local::Middle([1 << 29, 0, 0]),
         }
         .to_bytes()
         .unwrap();

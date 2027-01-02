@@ -1,0 +1,22 @@
+Scoped call graph (typed IR DAG) for om-tile at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-tile::TileWord  (not in the graph)
+## om-tile::<impl TileWord>::push  (not in the graph)
+## om-tile::<impl TileWord>::face  (not in the graph)
+## om-tile::<impl TileWord>::steps  (not in the graph)
+## om-tile::<impl TileWord>::packed  (not in the graph)
+## om-tile::Address  (not in the graph)
+## om-tile::Local  (not in the graph)
+## om-tile::<impl Local>::middle  (not in the graph)
+## om-tile::<impl Local>::decode  (not in the graph)
+## om-tile::Well  (not in the graph)
+## om-tile::<impl Well>::encode  (not in the graph)
+## om-tile::<impl Well>::from_parts  (not in the graph)
+## om-tile::<impl Well>::decode  (not in the graph)
+## om-tile::<impl Well>::key  (not in the graph)
+## om-tile::<impl Well>::residual  (not in the graph)
+## om-tile::<impl Well>::shared_level  (not in the graph)
+## om-tile::<impl Address>::to_bytes  (not in the graph)
+## om-tile::<impl Address>::from_bytes  (not in the graph)

@@ -418,6 +418,28 @@ pub struct DecisionInputRow {
     pub digest: Digest32,
 }
 
+/// The kind a word of the file or of a command line names.
+pub(crate) fn kind_of(word: &str) -> Result<DecisionKind, OmError> {
+    DecisionKind::from_name(word).ok_or_else(|| {
+        refuse(
+            "the file holds a decision kind this build does not know",
+            format!("kind={}", word.escape_debug()),
+        )
+    })
+}
+
+/// A column that holds 0 or 1 and nothing else.
+fn flag(row: &Row<'_>, i: usize, what: &str) -> Result<bool, OmError> {
+    match int(row, i)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        value => Err(refuse(
+            "a stored flag is neither 0 nor 1",
+            format!("field={what}, value={value}"),
+        )),
+    }
+}
+
 /// Everything a set of run folders says, as rows, in canonical order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Projection {
@@ -447,7 +469,7 @@ pub(crate) fn count32(value: usize) -> Result<u32, OmError> {
         .map_err(|_| refuse("a count does not fit 32 bits", format!("value={value}")))
 }
 
-fn small(value: i64, what: &str) -> Result<u64, OmError> {
+pub(crate) fn small(value: i64, what: &str) -> Result<u64, OmError> {
     u64::try_from(value).map_err(|_| {
         refuse(
             "a stored count is negative",
@@ -456,7 +478,7 @@ fn small(value: i64, what: &str) -> Result<u64, OmError> {
     })
 }
 
-fn small32(value: i64, what: &str) -> Result<u32, OmError> {
+pub(crate) fn small32(value: i64, what: &str) -> Result<u32, OmError> {
     u32::try_from(value).map_err(|_| {
         refuse(
             "a stored number is outside 32 bits",
@@ -475,7 +497,7 @@ fn digest_of(bytes: Vec<u8>, what: &str) -> Result<Digest32, OmError> {
     Ok(Digest32(array))
 }
 
-fn blob(row: &Row<'_>, i: usize, what: &str) -> Result<Digest32, OmError> {
+pub(crate) fn blob(row: &Row<'_>, i: usize, what: &str) -> Result<Digest32, OmError> {
     let bytes: Vec<u8> = row.get(i).map_err(db_err("cannot read a row"))?;
     digest_of(bytes, what)
 }
@@ -513,17 +535,24 @@ impl Projection {
     /// Puts every table in canonical order and drops a row that appears
     /// twice (the same run found in two folders).
     pub fn normalize(&mut self) {
-        fn one<T: Ord>(rows: &mut Vec<T>) {
-            rows.sort();
-            rows.dedup();
-        }
-        one(&mut self.runs);
-        one(&mut self.inputs);
-        one(&mut self.turns);
-        one(&mut self.model_calls);
-        one(&mut self.tool_calls);
-        one(&mut self.decisions);
-        one(&mut self.decision_inputs);
+        self.sort();
+        self.runs.dedup();
+        self.inputs.dedup();
+        self.turns.dedup();
+        self.model_calls.dedup();
+        self.tool_calls.dedup();
+        self.decisions.dedup();
+        self.decision_inputs.dedup();
+    }
+
+    fn sort(&mut self) {
+        self.runs.sort();
+        self.inputs.sort();
+        self.turns.sort();
+        self.model_calls.sort();
+        self.tool_calls.sort();
+        self.decisions.sort();
+        self.decision_inputs.sort();
     }
 
     /// Adds the rows of `other`.
@@ -754,7 +783,7 @@ impl Projection {
                         .map(|v| small32(v, "input.point_arg"))
                         .transpose()?,
                     elapsed_millis: small(int(r, 6)?, "input.elapsed_millis")?,
-                    cancelled: int(r, 7)? == 1,
+                    cancelled: flag(r, 7, "input.cancelled")?,
                 })
             },
             &mut p.inputs,
@@ -773,7 +802,7 @@ impl Projection {
                     request: blob(r, 5, "turn.request")?,
                     request_len: small(int(r, 6)?, "turn.request_len")?,
                     attempts: small32(int(r, 7)?, "turn.attempts")?,
-                    replied: int(r, 8)? == 1,
+                    replied: flag(r, 8, "turn.replied")?,
                     calls: small32(int(r, 9)?, "turn.calls")?,
                     tokens_total: small(int(r, 10)?, "turn.tokens_total")?,
                     tool_calls_total: small32(int(r, 11)?, "turn.tool_calls_total")?,
@@ -854,13 +883,7 @@ impl Projection {
             "SELECT run_id,entry_seq,ordinal,turn,input_seq,kind,choice,arg,receipt FROM decision WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,entry_seq,ordinal",
             key,
             |r| {
-                let word = text(r, 5)?;
-                let kind = DecisionKind::from_name(&word).ok_or_else(|| {
-                    refuse(
-                        "the file holds a decision kind this build does not know",
-                        format!("kind={word}"),
-                    )
-                })?;
+                let kind = kind_of(&text(r, 5)?)?;
                 Ok(DecisionRow {
                     run_id: blob(r, 0, "decision.run_id")?,
                     entry_seq: small(int(r, 1)?, "decision.entry_seq")?,
@@ -894,7 +917,9 @@ impl Projection {
             },
             &mut p.decision_inputs,
         )?;
-        p.normalize();
+        // Every row as often as the file holds it: a second copy is not what
+        // the folders give.
+        p.sort();
         Ok(p)
     }
 }

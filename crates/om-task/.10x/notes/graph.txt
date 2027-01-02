@@ -1,0 +1,262 @@
+Scoped call graph (typed IR DAG) for om-task at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-task::agent::fault
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read x2
+crates/om-report/src/lib.rs from dispatched
+crates/om-report/src/lib.rs from as_coordinated x2
+crates/om-report/src/lib.rs from compile x2
+crates/om-report/src/lib.rs from check x3
+crates/om-report/src/lib.rs from names
+crates/om-report/src/lib.rs from outside x4
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::by_ticket
+crates/om-report/src/served.rs from served::join
+crates/om-task/src/agent.rs from agent::ending
+crates/om-task/src/agent.rs from agent::<impl Recorded>::hold_times x4
+crates/om-task/src/agent.rs from agent::<impl Recorded>::split
+crates/om-task/src/agent.rs from agent::transcript
+crates/om-task/src/agent.rs from agent::spans
+## om-task::agent::ENERGY_COVERS  (not in the graph)
+## om-task::agent::NO_TRANSCRIPT
+crates/om-ple/src/plan.rs from plan
+crates/om-task/src/agent.rs from agent::<impl Recorded>::hold_times
+## om-task::agent::Doing
+crates/om-task/src/agent.rs from agent::Span
+crates/om-task/src/agent.rs from agent::<impl Recorded>::zero
+crates/om-task/src/agent.rs from agent::<impl Recorded>::time_in
+crates/om-task/src/agent.rs from agent::<impl Recorded>::split x4
+crates/om-task/src/agent.rs from agent::spans x7
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::spans x4
+## om-task::agent::Span
+crates/om-task/src/agent.rs from agent::Recorded
+crates/om-task/src/agent.rs from agent::<impl Recorded>::zero
+crates/om-task/src/agent.rs from agent::spans x3
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::spans
+## om-task::agent::Ending
+crates/om-task/src/agent.rs from agent::ENDINGS x7
+crates/om-task/src/agent.rs from agent::ending x9
+crates/om-task/src/agent.rs from agent::refusal x5
+crates/om-task/src/agent.rs from agent::<impl Recorded>::by_tool x2
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::tools
+## om-task::agent::ENDINGS
+crates/om-task/src/agent.rs from agent::<impl Agent>::log
+crates/om-task/src/agent.rs from agent::<impl Recorded>::tool_rows
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::tools x2
+## om-task::agent::ending
+crates/om-task/src/agent.rs from agent::<impl Recorded>::read
+crates/om-task/src/agent.rs from agent::<impl Recorded>::by_tool
+crates/om-task/src/agent.rs from agent::<impl Recorded>::tool_rows
+## om-task::agent::rank
+crates/om-task/src/agent.rs from agent::spread x2
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::speed x2
+## om-task::agent::Recorded
+crates/om-ple/src/receipts.rs from receipts
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read
+crates/om-report/src/lib.rs from dispatched
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::join
+crates/om-task/src/agent.rs from agent::Agent
+crates/om-task/src/agent.rs from agent::<impl Recorded> x2
+crates/om-task/src/agent.rs from agent::<impl Recorded>::read x2
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::recorded
+crates/om-task/src/page.rs from page::<impl Agent>::have
+crates/om-task/src/page.rs from page::spans
+crates/om-task/src/page.rs from page::decisions
+## om-task::agent::Agent
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::agents x3
+crates/om-ple/src/receipts.rs from receipts::agent_json
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read
+crates/om-report/src/lib.rs from dispatched
+crates/om-task/src/agent.rs from agent::<impl Agent>
+crates/om-task/src/lib.rs from om-task (crate root)
+crates/om-task/src/lib.rs from Task
+crates/om-task/src/lib.rs from order_of
+crates/om-task/src/lib.rs from own_order
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::recorded
+crates/om-task/src/page.rs from page::<impl Agent>
+## om-task::agent::<impl Recorded>::read
+crates/om-ple/src/receipts.rs from receipts::agents
+crates/om-ple/src/receipts.rs from receipts::replay_run
+crates/om-report/src/lib.rs from read
+## om-task::agent::<impl Recorded>::run  (none)
+## om-task::agent::<impl Recorded>::finished  (none)
+## om-task::agent::<impl Recorded>::timed  (none)
+## om-task::agent::<impl Recorded>::tools  (none)
+## om-task::agent::<impl Recorded>::decisions  (none)
+## om-task::agent::<impl Recorded>::when  (none)
+## om-task::agent::<impl Recorded>::bounds  (none)
+## om-task::agent::<impl Recorded>::zero  (none)
+## om-task::agent::<impl Recorded>::started  (none)
+## om-task::agent::<impl Recorded>::split  (none)
+## om-task::agent::<impl Recorded>::tokens  (none)
+## om-task::agent::<impl Recorded>::by_tool  (none)
+## om-task::agent::<impl Recorded>::count  (none)
+## om-task::agent::tool_name
+crates/om-task/src/agent.rs from agent::<impl Recorded>::by_tool
+crates/om-task/src/agent.rs from agent::<impl Recorded>::tool_rows
+crates/om-task/src/page.rs from page::spans
+## om-task::agent::first_piece
+crates/om-task/src/agent.rs from agent::<impl Agent>::log
+crates/om-task/src/agent.rs from agent::<impl Recorded>::call_rows
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::spans
+crates/om-task/src/page.rs from page::speed
+## om-task::agent::gaps
+crates/om-task/src/agent.rs from agent::<impl Agent>::log
+crates/om-task/src/agent.rs from agent::<impl Recorded>::call_rows
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::speed
+## om-task::agent::<impl Agent>::log  (none)
+## om-task::agent::<impl Recorded>::cost  (not in the graph)
+## om-task::agent::<impl Recorded>::energy_uj  (not in the graph)
+## om-task::json::Json
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::close x5
+crates/om-ple/src/receipts.rs from receipts::files_json x3
+crates/om-ple/src/receipts.rs from receipts::filings x5
+crates/om-ple/src/receipts.rs from receipts::signed x4
+crates/om-ple/src/receipts.rs from receipts::packages x3
+crates/om-ple/src/receipts.rs from receipts::agent_json x4
+crates/om-ple/src/receipts.rs from receipts::metering x4
+crates/om-ple/src/receipts.rs from receipts::compile x10
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::spread x3
+crates/om-task/src/agent.rs from agent::<impl Agent>::log x20
+crates/om-task/src/agent.rs from agent::<impl Recorded>::call_rows x3
+crates/om-task/src/agent.rs from agent::<impl Recorded>::tool_rows x2
+crates/om-task/src/agent.rs from agent::<impl Recorded>::decision_rows x2
+crates/om-task/src/json.rs from json::Json::List
+crates/om-task/src/json.rs from json::Json::Obj
+crates/om-task/src/json.rs from json::<impl From<u64> for Json>
+crates/om-task/src/json.rs from json::<impl From<u64> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<u32> for Json>
+crates/om-task/src/json.rs from json::<impl From<u32> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<usize> for Json>
+crates/om-task/src/json.rs from json::<impl From<usize> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<i64> for Json>
+crates/om-task/src/json.rs from json::<impl From<i64> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<&str> for Json>
+crates/om-task/src/json.rs from json::<impl From<&str> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<String> for Json>
+crates/om-task/src/json.rs from json::<impl From<String> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<Digest32> for Json>
+crates/om-task/src/json.rs from json::<impl From<Digest32> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<bool> for Json>
+crates/om-task/src/json.rs from json::<impl From<bool> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl From<Had<T>> for Json> x2
+crates/om-task/src/json.rs from json::<impl From<Had<T>> for Json>::from x2
+crates/om-task/src/json.rs from json::<impl Json>
+crates/om-task/src/json.rs from json::<impl Json>::plain x3
+crates/om-task/src/json.rs from json::<impl Json>::write x7
+crates/om-task/src/lib.rs from om-task (crate root)
+crates/om-task/src/lib.rs from <impl Task>::json x7
+crates/om-task/src/lib.rs from <impl Task>::decisions x15
+crates/om-task/src/served.rs from served
+crates/om-task/src/served.rs from served::<impl Served>::json x2
+## om-task::json::Had
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::Recorded x2
+crates/om-task/src/agent.rs from agent::Agent
+crates/om-task/src/agent.rs from agent::<impl Recorded>::hold_times
+crates/om-task/src/agent.rs from agent::<impl Recorded>::split
+crates/om-task/src/agent.rs from agent::<impl Recorded>::total
+crates/om-task/src/agent.rs from agent::<impl Recorded>::tokens
+crates/om-task/src/agent.rs from agent::first_piece
+crates/om-task/src/json.rs from json::<impl From<Had<T>> for Json>
+crates/om-task/src/json.rs from json::<impl From<Had<T>> for Json>::from
+crates/om-task/src/lib.rs from om-task (crate root)
+crates/om-task/src/lib.rs from Task
+## om-task::json::<impl Json>::bytes  (none)
+## om-task::By
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from as_coordinated x3
+crates/om-task/src/lib.rs from Entry
+crates/om-task/src/lib.rs from <impl Task>::json x4
+crates/om-task/src/lib.rs from own_order
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::decisions x5
+## om-task::Entry
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from as_coordinated x4
+crates/om-task/src/lib.rs from Task
+crates/om-task/src/lib.rs from <impl Task>::json
+crates/om-task/src/lib.rs from order_of
+crates/om-task/src/lib.rs from own_order x2
+## om-task::Task
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::compile
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read x2
+crates/om-report/src/lib.rs from dispatched x2
+crates/om-task/src/lib.rs from <impl Task>
+crates/om-task/src/page.rs from page
+crates/om-task/src/page.rs from page::recorded
+crates/om-task/src/page.rs from page::timeline
+crates/om-task/src/page.rs from page::division
+crates/om-task/src/page.rs from page::speed
+crates/om-task/src/page.rs from page::context
+crates/om-task/src/page.rs from page::tokens
+crates/om-task/src/page.rs from page::tools
+crates/om-task/src/page.rs from page::decisions
+crates/om-task/src/page.rs from page::absent
+crates/om-task/src/page.rs from page::facts
+crates/om-task/src/page.rs from page::page
+## om-task::UNGOVERNED
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from dispatched
+## om-task::ALONE
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read
+crates/om-report/src/lib.rs from dispatched
+## om-task::<impl Task>::files  (none)
+## om-task::<impl Task>::files_priced  (not in the graph)
+## om-task::order_of
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::compile
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read
+crates/om-report/src/lib.rs from dispatched
+## om-task::prices::FILE_PRICES  (not in the graph)
+## om-task::prices::Thinking  (not in the graph)
+## om-task::prices::Price  (not in the graph)
+## om-task::prices::Prices  (not in the graph)
+## om-task::prices::Counts  (not in the graph)
+## om-task::prices::<impl Prices>::parse  (not in the graph)
+## om-task::prices::<impl Price>::cost  (not in the graph)
+## om-task::prices::dollars  (not in the graph)
+## om-task::prices::cost_json  (not in the graph)
+## om-task::run::times_beside
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open_unclosed
+crates/om-task/src/run.rs from run::harness_times
+## om-task::run::requests
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::<impl LoopRun>::open
+crates/om-task/src/agent.rs from agent::transcript
+crates/om-task/src/run.rs from run::tests
+## om-task::run::harness_times
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::<impl LoopRun>::open
+crates/om-task/src/agent.rs from agent::<impl Recorded>::read
+## om-task::served::Served
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::by_ticket x3
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::Recorded
+crates/om-task/src/lib.rs from om-task (crate root)
+crates/om-task/src/served.rs from served::<impl Served>
+## om-task::summary::<impl Task>::summary  (not in the graph)

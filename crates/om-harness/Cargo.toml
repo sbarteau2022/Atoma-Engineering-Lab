@@ -23,6 +23,8 @@ om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
 # The shell jail: Landlock, behind the one crate allowed unsafe for it.
 om-jail = { path = "../om-jail" }
+# The one bounded reader of a file in a folder others write to.
+om-private = { path = "../om-private" }
 
 [dev-dependencies]
 # Self-dependency: only builds of this crate's tests get `test-seam`.

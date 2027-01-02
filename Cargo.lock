@@ -3558,6 +3558,8 @@ dependencies = [
  "om-harness",
  "om-ir",
  "om-json",
+ "om-private",
+ "unicode-general-category",
 ]
 
 [[package]]
@@ -3589,6 +3591,7 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
+ "om-private",
  "sha2 0.10.9",
 ]
 
@@ -3665,8 +3668,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "om-ir",
- "om-private",
- "sha2 0.10.9",
+ "om-times",
 ]
 
 [[package]]
@@ -3726,6 +3728,7 @@ dependencies = [
  "om-harness",
  "om-ir",
  "om-jail",
+ "om-private",
  "sha2 0.10.9",
  "ts-rs",
 ]
@@ -4000,6 +4003,8 @@ dependencies = [
  "om-harness-model",
  "om-ir",
  "om-json",
+ "om-prereg",
+ "om-private",
  "om-telemetry",
  "om-times",
  "sha2 0.10.9",
@@ -4011,6 +4016,7 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
+ "om-private",
  "rusqlite",
 ]
 

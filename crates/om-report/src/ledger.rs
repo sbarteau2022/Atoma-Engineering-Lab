@@ -7,6 +7,14 @@
 //! account cost. Then the bytes the
 //! engine held and the two pools, over the run.
 //!
+//! The table's means, shares and megabytes are f64, and the crate for that
+//! reason does not refuse float arithmetic: tables of this form are kept as
+//! results under `evidence/`, and a recorded result may not change. Every
+//! machine prints the same text from the same log. The inputs are integers;
+//! each number is made of conversions to f64, one multiplication and
+//! divisions, each rounded as IEEE 754 says with no other choice, and Rust
+//! prints an f64 with its own code, not the C library's.
+//!
 //! Provenance: written in this repository (packet STEP-LEDGER, 2026-12-28,
 //! `evidence/times/step-ledger/PREREG.txt`).
 
@@ -14,6 +22,9 @@ use om_times::{Held, Side, Stages, Times, What};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
+
+/// Nanoseconds, 78 hours.
+const LONGEST: u64 = 1 << 48;
 
 /// One step with its stages: every reading in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +103,11 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
     for f in &times.frames {
         match &f.what {
             What::Stages { plan, stages: s } => {
+                // Days of one stage in one step: no server gives it, and
+                // sums of the readings are made without a check.
+                if s.each().iter().any(|ns| *ns > LONGEST) {
+                    return Err("the times log has a stage reading beyond any step".into());
+                }
                 stages.insert(*plan, *s);
                 staged = Some(*plan);
             }
@@ -132,9 +148,9 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
                         e.done.saturating_sub(e.exec_end),
                     ]
                 }),
-                ledger: held_at
-                    .get(plan)
-                    .map_or(0, |at| (at - f.at).saturating_sub(s.apply + s.journal)),
+                ledger: held_at.get(plan).map_or(0, |at| {
+                    at.saturating_sub(f.at).saturating_sub(s.apply + s.journal)
+                }),
             });
         }
         before = Some(f.at);
@@ -142,6 +158,7 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
     Ok((steps, bytes))
 }
 
+/// A mean in microseconds of `ns` nanoseconds over `n`.
 fn us(ns: i128, n: usize) -> String {
     format!("{:.1}", ns as f64 / n as f64 / 1e3)
 }
@@ -155,6 +172,10 @@ pub fn table(dir: &Path) -> Result<String, String> {
     let times = om_times::read(dir)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("{} holds no times.log", dir.display()))?;
+    // A server run that closed has its manifest, and closed its times log.
+    if !times.closed && dir.join("manifest.bin").exists() {
+        return Err("the server run closed and its times.log did not: frames were cut".into());
+    }
     let (steps, bytes) = read(&times)?;
     if steps.is_empty() {
         return Err(

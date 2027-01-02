@@ -18,7 +18,7 @@ use om_telemetry::DecisionKind;
 /// Why a dispatch has no energy of its own.
 const OVERLAP: &str = "each agent's counters read the whole machine, and the agents of a dispatch overlap in time: a sum would count the shared time twice, and the dispatch keeps no energy log of its own yet";
 /// What a pass here is, and what it is not.
-const PASS_MEANS: &str = "every agent's loop closed with outcome finished and its finish passed a verifier; a grader's score of the result (om-ple keeps one) is not part of the run's record";
+const PASS_MEANS: &str = "every agent's loop closed with outcome finished and its finish passed a verifier; a dispatch merged; a governed dispatch was reviewed, integrated and not rolled back, and no last review rejects it; a grader's score of the result (om-ple keeps one) is not part of the run's record";
 
 /// Sums `of` over every agent, or the first agent's reason it has none.
 fn sum(task: &Task, of: impl Fn(&Recorded) -> Had<u64>) -> Had<u64> {
@@ -70,7 +70,7 @@ fn span(task: &Task) -> Had<(u64, u64)> {
 
 impl Task {
     /// The task in one place: its agents, time, model and tool calls, tokens, cost, energy and verdict.
-    pub fn summary(&self, prices: Option<&Prices>) -> Result<Json, String> {
+    pub(crate) fn summary(&self, prices: Option<&Prices>) -> Result<Json, String> {
         let span = span(self);
         let mut ends = Vec::new();
         for (e, key, _) in ENDINGS {
@@ -133,7 +133,7 @@ impl Task {
             (
                 "pass",
                 Json::Obj(vec![
-                    ("verdict", self.verdict().into()),
+                    ("verdict", self.verdict().0.into()),
                     ("means", PASS_MEANS.into()),
                     (
                         "agents_finished",
@@ -154,22 +154,61 @@ impl Task {
     }
 
     /// `passed`, `failed`, or `finished_unverified` (every loop finished, and
-    /// one finish was taken without a verifier's pass).
-    fn verdict(&self) -> &'static str {
-        let mut unverified = false;
+    /// one finish was taken without a verifier's pass, or a governed review is
+    /// not done), and why. Whatever the agents did, `failed` is a dispatch
+    /// whose merge is not `merged`, a rolled back integration, and a governed
+    /// record whose last review rejects.
+    pub(crate) fn verdict(&self) -> (&'static str, String) {
+        if let Some(why) = self.refusal() {
+            return ("failed", why);
+        }
+        let mut unverified = None;
         for a in &self.agents {
-            let Ok(r) = &a.record else { return "failed" };
+            let r = match &a.record {
+                Ok(r) => r,
+                Err(why) => return ("failed", format!("agent {} has no record: {why}", a.name)),
+            };
             if !r.finished() || r.run().outcome.as_deref() != Some("finished") {
-                return "failed";
+                return ("failed", format!("agent {} did not finish", a.name));
             }
             if r.count(DecisionKind::FinishAccepted, Some("passed")) == 0 {
-                unverified = true;
+                unverified = Some(&a.name);
             }
         }
-        match (self.agents.is_empty(), unverified) {
-            (true, _) => "failed",
-            (false, true) => "finished_unverified",
-            (false, false) => "passed",
+        match unverified {
+            _ if self.agents.is_empty() => ("failed", "the task has no agent".into()),
+            _ if self.governed.as_ref().is_ok_and(|v| !v.integrated) => (
+                "finished_unverified",
+                "the governed review is not done: nothing is integrated".into(),
+            ),
+            Some(name) => (
+                "finished_unverified",
+                format!("agent {name} finished with no verifier's pass"),
+            ),
+            None => (
+                "passed",
+                "every agent finished and a verifier passed its finish".into(),
+            ),
         }
+    }
+
+    /// Why the dispatch's merge or its governed record fails the task.
+    fn refusal(&self) -> Option<String> {
+        if let Some(failed) = &self.failed_slices {
+            let word = self.merge.as_deref().unwrap_or("not recorded");
+            if word != "merged" {
+                let mut why = format!("the dispatch's merge is {word}, not merged");
+                if !failed.is_empty() {
+                    why = format!("{why}; slices not succeeded: {}", failed.join(" "));
+                }
+                return Some(why);
+            }
+        }
+        let v = self.governed.as_ref().ok()?;
+        if v.rollback.is_some() {
+            return Some("the integration was rolled back".into());
+        }
+        matches!(v.reviews.last(), Some((_, false)))
+            .then(|| "the last review rejects the work".into())
     }
 }

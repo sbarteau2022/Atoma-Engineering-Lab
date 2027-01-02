@@ -1,0 +1,5 @@
+{
+  "format": "om-report agent v2",
+  "agent": "delta",
+  "record": {"absent": "it did not run in this attempt"}
+}

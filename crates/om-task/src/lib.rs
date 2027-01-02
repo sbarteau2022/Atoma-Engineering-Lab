@@ -20,6 +20,8 @@
 //! Provenance: split from `crates/om-report` (packet REPORT, 2026-12-25) on
 //! 2026-12-28. No source file is carried.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 pub mod agent;
 pub mod json;
 mod page;
@@ -65,6 +67,9 @@ pub struct Task {
     pub agents: Vec<Agent>,
     /// What became of the dispatch's merge.
     pub merge: Option<String>,
+    /// For a dispatch, the slices that did not succeed; none for a task that
+    /// is not a dispatch, whose `merge` is no status of one.
+    pub failed_slices: Option<Vec<String>>,
     /// The chain of the coordinator that watched every agent, or why there is
     /// not one such chain.
     pub coordinator: Had<Digest32>,
@@ -74,6 +79,34 @@ pub struct Task {
     /// Packet DEC-1: the governed record of the dispatch, proven by `om-loop
     /// govern verify`'s own code; why there is none otherwise.
     pub governed: Result<Verified, String>,
+}
+
+/// `task.json`'s `format`. Version 2: a dispatch passes only when it merged,
+/// the verdict covers the governed record, and a cost is absent where any part
+/// of it has no price.
+const FORMAT: &str = "om-report task v2";
+
+/// What is said of a report of version 1: it is not compared, so nothing is
+/// known of whether it is as it was compiled.
+pub const EARLIER: &str = "says it is of an earlier form, which this build cannot compare; compile it again from its record";
+
+/// Whether these are the bytes of a `task.json` of version 1.
+pub fn earlier_form(task_json: &[u8]) -> bool {
+    let format = om_json::parse(task_json).ok().and_then(|task| {
+        let said = task.get("format")?.value.as_str();
+        said.map(str::to_string)
+    });
+    format.as_deref() == Some("om-report task v1")
+}
+
+/// The bytes of a `SHA256SUMS` file over `files`: one line for each, its
+/// digest, two spaces and its name, in name order.
+pub fn sums(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    files
+        .iter()
+        .map(|(name, bytes)| format!("{}  {name}\n", om_harness::sha256(bytes)))
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// Why a task has no decision log.
@@ -103,12 +136,9 @@ impl Task {
         if let Some(p) = prices {
             out.insert(prices::FILE_PRICES.into(), p.bytes.clone());
         }
-        out.insert("index.html".into(), page::page(self)?.into_bytes());
-        let mut sums = String::new();
-        for (name, bytes) in &out {
-            sums += &format!("{}  {name}\n", om_harness::sha256(bytes));
-        }
-        out.insert("SHA256SUMS".into(), sums.into_bytes());
+        out.insert("index.html".into(), page::page(self, prices)?.into_bytes());
+        let sums = sums(&out);
+        out.insert("SHA256SUMS".into(), sums);
         Ok(out)
     }
 
@@ -151,7 +181,7 @@ impl Task {
         };
         let alone = || "one run, not a dispatch".to_string();
         Ok(Json::Obj(vec![
-            ("format", "om-report task v1".into()),
+            ("format", FORMAT.into()),
             ("head", self.head.into()),
             ("merge", self.merge.clone().ok_or_else(alone).into()),
             ("coordinator", self.coordinator.clone().into()),

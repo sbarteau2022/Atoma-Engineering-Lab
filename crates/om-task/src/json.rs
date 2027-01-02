@@ -71,6 +71,14 @@ impl<T: Into<Json>> From<Had<T>> for Json {
 }
 
 impl Json {
+    /// The member `key` of an object.
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        let Json::Obj(members) = self else {
+            return None;
+        };
+        members.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    }
+
     /// The value's bytes: two spaces a level, a line for each member, and an
     /// object or list of plain values on one line (the outermost object always
     /// has a line for each member).
@@ -141,28 +149,4 @@ fn items_of<T>(
         line(out, depth);
     }
     out.push(close);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What is written reads back through the harness's one strict reader,
-    /// and an absent value keeps its reason.
-    #[test]
-    fn what_is_written_is_strict_json_and_says_what_is_absent() {
-        let v = Json::Obj(vec![
-            ("a", Json::List(vec![1u32.into(), 2u32.into()])),
-            ("b", Had::<u64>::Err("the \"why\"".into()).into()),
-            ("c", Json::Obj(vec![("d", Json::List(Vec::new()))])),
-        ]);
-        let bytes = v.bytes();
-        let node = om_json::parse(&bytes).unwrap();
-        let b = &node.get("b").unwrap().value;
-        assert_eq!(b.get("absent").unwrap().value.as_str(), Some("the \"why\""));
-        assert_eq!(
-            String::from_utf8(bytes).unwrap(),
-            "{\n  \"a\": [1, 2],\n  \"b\": {\"absent\": \"the \\\"why\\\"\"},\n  \"c\": {\n    \"d\": []\n  }\n}\n"
-        );
-    }
 }

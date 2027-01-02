@@ -47,6 +47,18 @@
 
 [om-seal]
 
+[om-times]
+
+[om-energy]
+
+[om-telemetry]
+
+[om-task]
+
+[om-prereg]
+
+[om-cite]
+
 [om-harness-mcp]
 ".parse::<f64>()" = "a manifest's number read by the standard library's correctly rounded reader for the checker, never computed with here"
 

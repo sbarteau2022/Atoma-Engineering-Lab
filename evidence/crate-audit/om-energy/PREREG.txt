@@ -1,0 +1,25 @@
+om-energy: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What was already seen (so not predictions): crates/om-energy/.10x/notes/SITREP.md.
+If this layer fails, a report states wrong joules. It decides nothing in a run.
+
+LIST A. Checked before the fixes are merged.
+
+A1  On a Linux machine whose powercap tree has a platform zone (GitHub's runner or a Kaggle T4, whichever has RAPL; if neither has, this is
+    reported as not checked), the total after the fix is the sum of the package zones and the GPUs alone. Wrong if psys is in it.
+A2  200,000 random sequences of counter values and ranges: used() never panics, never exceeds (readings - 1) * range, and equals an exact
+    128-bit model of one wrap per fall. Wrong with one.
+A3  With a stand-in NVML that never returns from any one of its five calls, a recorder's start and stop each return within a stated bound,
+    and the log says why the GPU is absent. Wrong if any call of the five still holds either.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed (nvml.rs counted with a stand-in library). Wrong at 5 % or over.
+
+LIST B. Two years out. Sources read as abstracts only, through a fetch tool's summary.
+
+B1  Energy per successful task from hardware counters is reported by a widely used agent benchmark or its reference harness
+    (Panigrahy and others, arXiv 2605.22883). Wrong if none documents it by 31 December 2028.  (45 %)
+B2  Reports of agent energy that count the GPU alone are no longer accepted practice: Luo and others (arXiv 2609.29707) report that GPU-only
+    telemetry misses 48.4 to 80.1 % of system energy. Step not taken here: a whole-machine source (IPMI or a wall meter) beside RAPL and NVML,
+    or the report saying what share it cannot see. Wrong if by 31 December 2028 no widely used measurement rule for inference or agents
+    asks for whole-system energy.  (55 %)

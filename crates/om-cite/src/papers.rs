@@ -4,8 +4,9 @@
 //! `om-loop --papers DIR` offers a run the tools `paper` and `cite`. `paper`
 //! shows lines of a text of the library. `cite` takes a text's id, a quote and
 //! a statement, and records the statement only when the quote stands byte for
-//! byte in one line of that text and every number of the statement stands in
-//! the quote. Nothing here judges whether the quote supports the statement:
+//! byte in one line of that text, cuts no word and no number of it, and gives
+//! every number of the statement as the statement writes it (the rules are in
+//! [`quote`]). Nothing here judges whether the quote supports the statement:
 //! that is the judge's question (`om-harness-model::enrol`). What this module settles
 //! is where the words came from.
 //!
@@ -35,11 +36,20 @@
 //! in the manifest so that its digests are pinned, and is refused by both
 //! calls.
 //!
+//! A text, the manifest and a run's `papers.txt` are each a regular file, not a
+//! link at the last part of its path, and read no further than their bound. A
+//! link in the folders above (the library's own, its `texts`) is followed: the
+//! digests hold the texts.
+//!
 //! # Stated limits
 //!
-//! - The number rule reads ASCII digits only: a number written in words, or
-//!   in superscript digits, is not seen.
-//! - A quote found more than once is recorded at its first place.
+//! - The number rule reads ASCII digits, and superscripts as powers: a number
+//!   written in words or as one character (a half) is not seen. Units and the
+//!   percent sign are not held. A list with commas and no space
+//!   (`128,256,512`) reads as one number, and `3,5` as two. The other ways a
+//!   number can be written that are not read are named in [`quote`].
+//! - A quote found more than once is recorded at its first place that cuts
+//!   nothing.
 //! - The library is read from disk at each call: a file changed under a run
 //!   fails its digest and the call is refused, it is never read as it is.
 //!
@@ -51,8 +61,11 @@ use om_harness::ir::harness_loop::{ParamDecl, ParamType, ToolDecl, ToolOffer, To
 use om_harness::tool::{tool_id, ToolTransport, TransportReply};
 use om_harness::{sha256, CallLimits, Executor, ToolExecutor};
 use om_ir::OmError;
+use om_private::read_regular;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+mod quote;
 
 /// The manifest's file name in a library.
 pub const FILE_MANIFEST: &str = "manifest.txt";
@@ -62,34 +75,39 @@ pub const DIR_TEXTS: &str = "texts";
 pub const FIRST_LINE: &str = "om-papers 1";
 /// Hashed first in the transport's identity, before one 0x00 byte and the
 /// manifest's digest.
-pub const PAPERS_SCHEME: &str = "om-harness-model-papers-v1";
+const PAPERS_SCHEME: &str = "om-harness-model-papers-v1";
 
 /// The tool that shows lines of a text.
-pub const PAPER: &str = "paper";
+const PAPER: &str = "paper";
 /// The tool that records a sourced statement.
 pub const CITE: &str = "cite";
 /// What `paper` is given in place of an id to list the texts.
-pub const INDEX: &str = "index";
+const INDEX: &str = "index";
+
+/// The most bytes of a manifest, and of one text.
+const MAX_FILE: u64 = 64 << 20;
+/// The most bytes of a run's `papers.txt`.
+const MAX_RUN_FILE: u64 = 64 << 10;
 
 /// The bounds of a quote, in bytes.
-pub const MIN_QUOTE: usize = 40;
-pub const MAX_QUOTE: usize = 1200;
+const MIN_QUOTE: usize = 40;
+const MAX_QUOTE: usize = 1200;
 /// The most bytes of a statement.
-pub const MAX_STATEMENT: usize = 600;
+const MAX_STATEMENT: usize = 600;
 /// The most bytes of a text's id.
-pub const MAX_ID: usize = 96;
+const MAX_ID: usize = 96;
 /// The most bytes one call's reply holds; a grant names it.
-pub const MAX_OUTPUT: u64 = 12 << 10;
+const MAX_OUTPUT: u64 = 12 << 10;
 /// The wall of one call, in milliseconds. A call reads one file.
-pub const WALL_MILLIS: u64 = 30_000;
+const WALL_MILLIS: u64 = 30_000;
 /// The largest line number a call may name.
-pub const MAX_LINE: i64 = 1_000_000;
+const MAX_LINE: i64 = 1_000_000;
 
 const PAPER_SCHEMA: &str = "paper(first:int[1..1000000],last:int[1..1000000],paper:str[96])";
 const CITE_SCHEMA: &str = "cite(paper:str[96],quote:str[1200],statement:str[600])";
 
 const PAPER_ABOUT: &str = "Read the pinned paper library. `paper` is the id of a text, or `index` for the list of texts (id, lines, licence, title). `first` and `last` are the line numbers wanted, counted from 1; each line of a text is one paragraph. The first line of the reply names the text and the lines shown; the rest is the text, byte for byte.";
-const CITE_ABOUT: &str = "Record one sourced statement. `paper` is the id of a text, `quote` is 40 to 1200 bytes copied byte for byte from one line of that text, and `statement` is one sentence of your own, at most 600 bytes, that the quote alone supports. Every number in the statement must stand in the quote as it is written there. A quote that is not in the text, or a number that is not in the quote, is refused and nothing is recorded. A second reader judges each recorded statement against its quote.";
+const CITE_ABOUT: &str = "Record one sourced statement. `paper` is the id of a text, `quote` is 40 to 1200 bytes copied byte for byte from one line of that text, beginning and ending between words and numbers, never inside one, and `statement` is one sentence of your own, at most 600 bytes, that the quote alone supports. Every number in the statement must stand in the quote as it is written there, with its sign, its exponent and every point: \"3\" is not \"-3\", \"5\" is not \"1e5\", \"3.5\" is not \"3.5.1\". A list of numbers with commas and no space, \"128,256,512\", reads as one number. A quote that is not in the text or that cuts a word or a number, or a number that is not in the quote, is refused and nothing is recorded. A second reader judges each recorded statement against its quote.";
 
 /// One text of the library, as the manifest states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +123,7 @@ pub struct Text {
 
 impl Text {
     /// The paper this is a text of: the id before its last `/`.
-    pub fn paper(&self) -> &str {
+    pub(crate) fn paper(&self) -> &str {
         self.id.rsplit_once('/').map_or("", |(p, _)| p)
     }
 }
@@ -134,7 +152,7 @@ fn token_ok(t: &str, max: usize) -> bool {
 
 /// Whether a full text under `licence` may be in a library: CC0 or CC BY of
 /// any version, and no other Creative Commons licence (not NC, ND or SA).
-pub fn full_text_allowed(licence: &str) -> bool {
+fn full_text_allowed(licence: &str) -> bool {
     let version = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     licence.strip_prefix("CC0-").is_some_and(version)
         || licence.strip_prefix("CC-BY-").is_some_and(version)
@@ -144,8 +162,8 @@ impl Library {
     /// Opens the library in `dir`: reads and checks its manifest.
     pub fn open(dir: &Path) -> Result<Library, String> {
         let path = dir.join(FILE_MANIFEST);
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
+        let bytes = read_regular(&path, MAX_FILE)
+            .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
         let bad = |line: usize, why: &str| {
             format!(
                 "{} is not a paper manifest: line {line}: {why}",
@@ -161,6 +179,7 @@ impl Library {
             return Err(bad(1, "the first line is not \"om-papers 1\""));
         }
         let mut texts: Vec<Text> = Vec::new();
+        let mut papers: BTreeSet<String> = BTreeSet::new();
         let mut titles: BTreeMap<String, String> = BTreeMap::new();
         let mut held_out: BTreeSet<String> = BTreeSet::new();
         // 0 = texts, 1 = titles, 2 = held-out: the manifest has one order.
@@ -188,7 +207,6 @@ impl Library {
                         return Err(bad(n, "text lines are not strictly ascending by id"));
                     }
                     let sha256 = om_ir::digest::unhex::<32>(sha)
-                        .filter(|_| !sha.bytes().any(|b| b.is_ascii_uppercase()))
                         .map(Digest32)
                         .ok_or_else(|| bad(n, "the digest is not 64 lower-case hex digits"))?;
                     let number = |s: &str| {
@@ -196,7 +214,9 @@ impl Library {
                             .ok()
                             .filter(|v| *v > 0 && s == v.to_string())
                     };
-                    let size = number(len).ok_or_else(|| bad(n, "the length is not a count"))?;
+                    let size = number(len)
+                        .filter(|v| *v <= MAX_FILE)
+                        .ok_or_else(|| bad(n, "the length is not a count of at most 64 MiB"))?;
                     let count =
                         number(count).ok_or_else(|| bad(n, "the line count is not a count"))?;
                     if !token_ok(licence, 32) || !token_ok(url, 512) || !url.starts_with("https://")
@@ -209,6 +229,7 @@ impl Library {
                             "a full text under a licence that is not CC0 or CC BY",
                         ));
                     }
+                    papers.extend(id.rsplit_once('/').map(|(p, _)| p.to_string()));
                     texts.push(Text {
                         id: id.to_string(),
                         sha256,
@@ -237,7 +258,7 @@ impl Library {
                     {
                         return Err(bad(n, "title lines are not strictly ascending by paper"));
                     }
-                    if !texts.iter().any(|t| t.paper() == paper) {
+                    if !papers.contains(paper) {
                         return Err(bad(n, "a title of a paper with no text"));
                     }
                     titles.insert(paper.to_string(), title.to_string());
@@ -251,7 +272,7 @@ impl Library {
                     {
                         return Err(bad(n, "held-out lines are not strictly ascending"));
                     }
-                    if !texts.iter().any(|t| t.paper() == rest) {
+                    if !papers.contains(rest) {
                         return Err(bad(n, "a held-out paper with no text"));
                     }
                     held_out.insert(rest.to_string());
@@ -276,12 +297,8 @@ impl Library {
         self.manifest
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     /// Every text of the manifest, ascending by id, held-out ones too.
-    pub fn texts(&self) -> &[Text] {
+    pub(crate) fn texts(&self) -> &[Text] {
         &self.texts
     }
 
@@ -292,12 +309,12 @@ impl Library {
             .map(|at| &self.texts[at])
     }
 
-    pub fn title(&self, paper: &str) -> Option<&str> {
+    pub(crate) fn title(&self, paper: &str) -> Option<&str> {
         self.titles.get(paper).map(String::as_str)
     }
 
     /// Whether the paper of `text` is held out of every run.
-    pub fn held_out(&self, text: &Text) -> bool {
+    pub(crate) fn held_out(&self, text: &Text) -> bool {
         self.held_out.contains(text.paper())
     }
 
@@ -308,8 +325,9 @@ impl Library {
             .dir
             .join(DIR_TEXTS)
             .join(format!("{}.txt", text.sha256));
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
+        // No further than the manifest says: a longer file is refused unread.
+        let bytes = read_regular(&path, text.bytes)
+            .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
         let wrong = |why: String| format!("the text {} is not the manifest's: {why}", text.id);
         if bytes.len() as u64 != text.bytes {
             return Err(wrong(format!(
@@ -385,7 +403,13 @@ impl Library {
 
     /// What `paper` answers: a first line that names what is shown, then the
     /// lines `first ..= last`, cut at whole lines to stay within `max` bytes.
-    pub fn show(&self, paper: &str, first: i64, last: i64, max: u64) -> Result<String, String> {
+    pub(crate) fn show(
+        &self,
+        paper: &str,
+        first: i64,
+        last: i64,
+        max: u64,
+    ) -> Result<String, String> {
         if first < 1 || last < first {
             return Err(format!(
                 "first={first} and last={last} are not line numbers with first <= last, counted from 1"
@@ -393,9 +417,10 @@ impl Library {
         }
         let (name, tail, body);
         let lines: Vec<&str> = if paper == INDEX {
-            name = format!("{INDEX} of {} texts", self.index_lines().len());
+            let index = self.index_lines();
+            name = format!("{INDEX} of {} texts", index.len());
             tail = String::new();
-            body = self.index_lines().join("\n");
+            body = index.join("\n");
             body.split('\n').filter(|l| !l.is_empty()).collect()
         } else {
             let text = self.open_text(paper)?;
@@ -472,39 +497,6 @@ impl Citation {
     }
 }
 
-/// The numbers of `text` as written: a run of ASCII digits, then any groups
-/// of a comma and exactly three digits (dropped: `1,024` is `1024`), then at
-/// most one full stop and digits. `3,4` is two numbers; `2401.00001v2` is
-/// `2401.00001` and `2`.
-pub fn numbers(text: &str) -> Vec<String> {
-    let b = text.as_bytes();
-    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < b.len() {
-        if !b[at].is_ascii_digit() {
-            at += 1;
-            continue;
-        }
-        let mut n = digits(at);
-        let mut number = text[at..at + n].to_string();
-        at += n;
-        while at < b.len() && b[at] == b',' && digits(at + 1) == 3 {
-            number.push_str(&text[at + 1..at + 4]);
-            at += 4;
-        }
-        if at < b.len() && b[at] == b'.' {
-            n = digits(at + 1);
-            if n > 0 {
-                number.push_str(&text[at..at + 1 + n]);
-                at += 1 + n;
-            }
-        }
-        out.push(number);
-    }
-    out
-}
-
 /// The check of one `cite` call. `Err` is the refusal the model is shown.
 pub fn cite(lib: &Library, paper: &str, quote: &str, statement: &str) -> Result<Citation, String> {
     let text = lib.open_text(paper)?;
@@ -529,18 +521,15 @@ pub fn cite(lib: &Library, paper: &str, quote: &str, statement: &str) -> Result<
         return Err("the statement holds a line break or a control character".to_string());
     }
     let body = lib.read(text)?;
-    let Some(start) = body.find(quote) else {
-        return Err(format!(
-            "the quote is not in {} byte for byte; copy it from the text as `{PAPER}` shows it",
-            text.id
-        ));
-    };
-    let in_quote = numbers(quote);
-    if let Some(missing) = numbers(statement).iter().find(|n| !in_quote.contains(n)) {
-        return Err(format!(
-            "the statement says {missing}, which the quote does not; quote the words that give the number, or leave it out"
-        ));
-    }
+    let (start, in_quote) = quote::place(&body, quote).map_err(|cut| {
+        cut.unwrap_or_else(|| {
+            format!(
+                "the quote is not in {} byte for byte; copy it from the text as `{PAPER}` shows it",
+                text.id
+            )
+        })
+    })?;
+    quote::same_numbers(&in_quote, statement)?;
     Ok(Citation {
         text: text.id.clone(),
         sha256: text.sha256,
@@ -573,13 +562,7 @@ impl PapersTransport {
 }
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
-    OmError::Refused(format!("harness.papers: {what} ({detail})"))
-}
-
-/// The members of a call's arguments: the loop sends the one canonical JSON
-/// object of a call it has already checked against the tool's parameters.
-fn args(arguments: &[u8]) -> Result<om_json::Node, OmError> {
-    om_json::parse(arguments).map_err(|e| refuse("the arguments are not JSON", e))
+    crate::refusal("papers", what, detail)
 }
 
 fn text_arg<'a>(node: &'a om_json::Node, name: &str) -> Result<&'a str, OmError> {
@@ -612,7 +595,7 @@ impl ToolTransport for PapersTransport {
         arguments: &[u8],
         limits: &CallLimits,
     ) -> Result<TransportReply, OmError> {
-        let node = args(arguments)?;
+        let node = crate::args("papers", arguments)?;
         let answer = if *tool == paper_tool() {
             self.lib.show(
                 text_arg(&node, "paper")?,
@@ -639,17 +622,6 @@ impl ToolTransport for PapersTransport {
     }
 }
 
-fn param(name: &str, ty: ParamType, about: &str) -> ParamDecl {
-    ParamDecl {
-        name: name.as_bytes().to_vec(),
-        ty,
-        description: about.as_bytes().to_vec(),
-        required: true,
-        default: None,
-        format: None,
-    }
-}
-
 /// What a run's library adds to its plan and its engine.
 pub struct Offered {
     pub decls: Vec<ToolDecl>,
@@ -671,7 +643,7 @@ pub fn offer(lib: Library, max_calls: u32) -> Result<Offered, String> {
     let manifest = lib.manifest();
     let executor = ToolExecutor::new(PapersTransport::new(lib)).map_err(|e| e.to_string())?;
     let line = |name: &str, about: &str| {
-        param(
+        crate::param(
             name,
             ParamType::Int {
                 lo: 1,
@@ -681,7 +653,7 @@ pub fn offer(lib: Library, max_calls: u32) -> Result<Offered, String> {
         )
     };
     let text = |name: &str, max: usize, about: &str| {
-        param(
+        crate::param(
             name,
             ParamType::Str {
                 max_bytes: max as u32,
@@ -750,7 +722,7 @@ pub fn offer(lib: Library, max_calls: u32) -> Result<Offered, String> {
 pub const SYSTEM: &str = "A pinned library of papers is open to you through two tools. `paper` shows lines of a text (start with paper \"index\"). `cite` records a statement of yours with the exact words of the text that support it: quote first, from what `paper` showed, then say only what the quote says. A refused `cite` records nothing; read the reason and correct the call.";
 
 /// The file of a run folder that names its library.
-pub const FILE_RUN_PAPERS: &str = "papers.txt";
+const FILE_RUN_PAPERS: &str = "papers.txt";
 const RUN_FIRST_LINE: &str = "om-run-papers 1";
 
 /// Writes `RUN/papers.txt`: where the library is and which manifest it had.
@@ -762,18 +734,21 @@ pub fn write_run_file(run_dir: &Path, lib_dir: &Path, manifest: Digest32) -> Res
         .filter(|d| !d.contains('\n'))
         .ok_or_else(|| format!("{} is not a UTF-8 path of one line", dir.display()))?;
     let path = run_dir.join(FILE_RUN_PAPERS);
-    std::fs::write(
-        &path,
-        format!("{RUN_FIRST_LINE}\ndir {dir}\nmanifest {manifest}\n"),
-    )
-    .map_err(|e| format!("{} cannot be written ({e})", path.display()))
+    let cannot = |e| format!("{} cannot be written ({e})", path.display());
+    // A link, a pipe or another account's file at the name is refused. A file
+    // that an earlier start of this run left is made again; anything that
+    // cannot be removed, the writer refuses as taken.
+    om_private::own(&path)?;
+    let _ = std::fs::remove_file(&path);
+    let named = format!("{RUN_FIRST_LINE}\ndir {dir}\nmanifest {manifest}\n");
+    om_private::write_new_own(&path, named.as_bytes()).map_err(cannot)
 }
 
 /// Reads `RUN/papers.txt`: the library's directory and manifest digest, or
 /// none when the run had no library.
-pub fn read_run_file(run_dir: &Path) -> Result<Option<(PathBuf, Digest32)>, String> {
+fn read_run_file(run_dir: &Path) -> Result<Option<(PathBuf, Digest32)>, String> {
     let path = run_dir.join(FILE_RUN_PAPERS);
-    let text = match std::fs::read(&path) {
+    let text = match read_regular(&path, MAX_RUN_FILE) {
         Ok(b) => String::from_utf8(b).map_err(|_| format!("{} is not UTF-8", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{} cannot be read ({e})", path.display())),
@@ -1045,20 +1020,6 @@ mod tests {
             .unwrap_err()
             .contains("past its end"));
         assert!(lib.show(A, 2, 1, MAX_OUTPUT).is_err());
-    }
-
-    #[test]
-    fn numbers_are_read_as_written() {
-        assert_eq!(
-            numbers("from 12.5 to 9.1 with 1,024"),
-            ["12.5", "9.1", "1024"]
-        );
-        assert_eq!(
-            numbers("layers 3,4 and 2401.00001v2."),
-            ["3", "4", "2401.00001", "2"]
-        );
-        assert_eq!(numbers("1,000,000 steps, 0.50"), ["1000000", "0.50"]);
-        assert_eq!(numbers("none"), Vec::<String>::new());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 om-regulator: what the predictions became, and what the fixes showed. 2026-12-29.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on e5ce33f2. A cloud machine of 4 CPUs.
 
-STATUS: no independent review yet.
+STATUS: reviewed by a second party once (part "Independent review" below; the rows above it are as they were before).
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. The six regulator.log files under evidence/m1/ (4,442 receipts each) decode and replay on the fixed code, no differing
@@ -31,3 +31,7 @@ items that no shipped source uses.
 Done: both texts, and cargo doc now gives no warning for this crate. Surprise::Absent is removed from om-ir, om-torus, om-drive and this crate;
 it wrote no bytes, so no recorded byte changes. The offset has a test, seen to fail on a planted fault. Removed: observe_return,
 DraftScores::default_loses, SelectionTable::controllers.
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

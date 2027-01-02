@@ -104,3 +104,7 @@ The other 13:
   store.rs     `optimize` answers false: noticed, store/tests.rs makes a segment the engine rewrites.
 So: 3 noticed by a test now, 3 removed with the redundant condition, 7 cannot be seen.  Each noticing test was run with its
 fault planted and failed.  The folder format is unchanged.
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c (the ledger)
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.

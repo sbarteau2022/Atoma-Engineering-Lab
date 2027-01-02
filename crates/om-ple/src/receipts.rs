@@ -576,6 +576,7 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let task = Task {
         head,
         merge: Some(format!("{} integrations by the lead", integrated.count())),
+        failed_slices: None,
         coordinator: Err(format!(
             "{} coordinators watched one group of agents each: receipt.json",
             of(&board, "coordinator").count()
@@ -591,11 +592,8 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         "replay.sh".into(),
         script(&had(&facts, "program")).into_bytes(),
     );
-    let mut sums = String::new();
-    for (name, bytes) in &out {
-        let _ = writeln!(sums, "{}  {name}", sha256(bytes));
-    }
-    out.insert("SHA256SUMS".into(), sums.into_bytes());
+    let sums = om_task::sums(&out);
+    out.insert("SHA256SUMS".into(), sums);
     Ok(out)
 }
 
@@ -634,6 +632,20 @@ fn replay_group(at: &Path, agents: &str) -> Result<usize, String> {
     }
 }
 
+/// The `SHA256SUMS` of `files` with each file of the report as it is kept
+/// under `kept`, or none where one cannot be read. It is what a folder whose
+/// report is of an earlier form holds, if nothing else of it changed.
+fn sums_as_kept(files: &BTreeMap<String, Vec<u8>>, kept: &Path) -> Option<Vec<u8>> {
+    let mut as_kept = files.clone();
+    as_kept.remove("SHA256SUMS");
+    for (name, bytes) in &mut as_kept {
+        if name.starts_with("report/") {
+            *bytes = read(&kept.join(name)).ok()?;
+        }
+    }
+    Some(om_task::sums(&as_kept))
+}
+
 /// Replays the record in `dir` and compares its receipts, and with `handed` the
 /// files handed in that stand there. One line for each thing held; `Err` where
 /// any did not.
@@ -643,6 +655,7 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
         whole &= held.is_ok();
         said.push(match held {
             Ok(how) => format!("same     {what}: {how}"),
+            Err(why) if why == om_task::EARLIER => format!("earlier  {what}: {why}"),
             Err(why) => format!("NOT SAME {what}: {why}"),
         });
     };
@@ -668,6 +681,9 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
     match compile(dir) {
         Err(e) => hold("the receipts".into(), Err(e)),
         Ok(files) => {
+            // Kept report bytes of an earlier form differ without being changed.
+            let task = read(&dir.join(FOLDER).join("report/task.json"));
+            let earlier = task.is_ok_and(|t| om_task::earlier_form(&t));
             for (name, bytes) in &files {
                 let there = read(&dir.join(FOLDER).join(name));
                 hold(
@@ -675,6 +691,12 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
                     there.and_then(|t| {
                         if t == *bytes {
                             Ok("compiled again, byte for byte".to_string())
+                        } else if earlier
+                            && (name.starts_with("report/")
+                                || name == "SHA256SUMS"
+                                    && sums_as_kept(&files, &dir.join(FOLDER)).as_ref() == Some(&t))
+                        {
+                            Err(om_task::EARLIER.to_string())
                         } else {
                             Err("the record gives other bytes".to_string())
                         }

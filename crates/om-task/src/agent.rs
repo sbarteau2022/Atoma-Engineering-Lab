@@ -16,6 +16,9 @@ use std::path::Path;
 /// agent: a governed dispatch's review rules on all of it.
 const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
 
+/// Milliseconds, 8,900 years: far past any reading, and small enough to add.
+const LATEST: u64 = 1 << 48;
+
 /// A refusal by name, with what it is about.
 pub fn fault(what: &str, detail: impl std::fmt::Display) -> String {
     format!("report: {what} ({detail})")
@@ -36,7 +39,7 @@ const NO_ENERGY: &str =
 const NO_NAME: &str =
     "the run did not record its model's name (om-loop writes model.name since packet ENERGY-1)";
 /// What the energy numbers do not hold.
-pub const ENERGY_COVERS: &str = "this machine's own counters over the run's window: the whole CPU package or GPU, everything else the machine did included, no idle window taken away";
+pub(crate) const ENERGY_COVERS: &str = "this machine's own counters over the run's window: the whole CPU package or GPU, everything else the machine did included, no idle window taken away";
 const PROVIDER_ENERGY: &str = "a model served over the network uses energy on the provider's machines, and no provider reports it";
 
 /// The line of `run.txt` by which a run says it writes no transcript: a missing
@@ -45,7 +48,7 @@ pub const NO_TRANSCRIPT: &str = "transcript: not kept";
 
 /// What an agent was doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Doing {
+pub(crate) enum Doing {
     Model,
     Tool,
     /// The wait before a retry, or for the coordinator's answer.
@@ -54,7 +57,7 @@ pub enum Doing {
 
 /// A stretch of a run, in milliseconds of the loop's own clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Span {
+pub(crate) struct Span {
     pub doing: Doing,
     pub from: u64,
     pub to: u64,
@@ -67,7 +70,7 @@ pub struct Span {
 /// build's: the loop's own rules (a budget, a readback that is due) refuse
 /// calls that are neither malformed nor forbidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Ending {
+pub(crate) enum Ending {
     Passed,
     RefusedForm,
     RefusedRight,
@@ -76,7 +79,7 @@ pub enum Ending {
     TimedOut,
 }
 
-pub const ENDINGS: [(Ending, &str, &str); 6] = [
+pub(crate) const ENDINGS: [(Ending, &str, &str); 6] = [
     (Ending::Passed, "passed", "Passed"),
     (Ending::RefusedForm, "refused_for_form", "Refused: form"),
     (
@@ -95,7 +98,7 @@ pub const ENDINGS: [(Ending, &str, &str); 6] = [
 
 /// Where a call belongs. A word this does not know is an error and not a
 /// "failed": a new disposition is placed here by the change that adds it.
-pub fn ending(t: &ToolCallRow) -> Result<Ending, String> {
+pub(crate) fn ending(t: &ToolCallRow) -> Result<Ending, String> {
     let detail = t.detail.as_deref().unwrap_or("");
     let unknown = || {
         fault(
@@ -171,7 +174,7 @@ fn refusal(word: &str) -> Option<Ending> {
 /// A number of a set, by nearest rank: the smallest value at least `percent`
 /// of the set does not exceed. No interpolation, so it is a value that was
 /// measured.
-pub fn rank(sorted: &[u64], percent: usize) -> Option<u64> {
+pub(crate) fn rank(sorted: &[u64], percent: usize) -> Option<u64> {
     let at = (sorted.len() * percent).div_ceil(100).max(1);
     sorted.get(at - 1).copied()
 }
@@ -206,7 +209,7 @@ pub struct Recorded {
     pub seal: Had<Digest32>,
     /// Every entry of the chain: its kind's word and its digest.
     pub chain: Vec<(&'static str, Digest32)>,
-    pub spans: Vec<Span>,
+    pub(crate) spans: Vec<Span>,
     /// Whether the times log's requests were held to the transcript's, or
     /// why they were not.
     pub requests_checked: Had<bool>,
@@ -231,6 +234,12 @@ impl Recorded {
     /// times log are verified first; anything that does not hold is an error
     /// and not a gap in the report.
     pub fn read(dir: &Path) -> Result<Recorded, String> {
+        // `om-harness` opens these by name: a pipe there would hold the compile forever.
+        for name in ["run.txt", "from.txt"] {
+            if std::fs::metadata(dir.join(name)).is_ok_and(|m| !m.is_file()) {
+                return Err(fault("not a regular file", name));
+            }
+        }
         let rows = om_telemetry::project_folder(dir).map_err(|e| e.to_string())?;
         let mut calls = rows.model_calls.clone();
         calls.sort_by_key(|c| (c.turn, c.attempt));
@@ -240,7 +249,10 @@ impl Recorded {
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
         let run = &rows.runs[0];
-        let energy = match om_energy::read(dir).map_err(|e| e.to_string())? {
+        let energy = om_energy::read(dir).map_err(|e| e.to_string())?;
+        let head = energy.as_ref().map(|e| e.head);
+        crate::run::as_named(dir, "energy_head", head, "energy.log").map_err(|e| e.to_string())?;
+        let energy = match energy {
             None => Err(NO_ENERGY.to_string()),
             Some(e) if e.beside != run.plan => {
                 return Err(fault(
@@ -274,6 +286,16 @@ impl Recorded {
             energy,
             model_name,
         };
+        // Later sums of these readings are made without a check.
+        let read = r.rows.inputs.iter().map(|i| i.elapsed_millis);
+        let began = r.times.as_ref().map(|t| t.unix_ms);
+        if read
+            .chain(began)
+            .chain(r.origin.map(|o| o.start.elapsed))
+            .any(|ms| ms > LATEST)
+        {
+            return Err(fault("a time in the record is beyond any clock", LATEST));
+        }
         r.requests_checked = r.hold_times(dir)?;
         r.tools().iter().try_for_each(|t| ending(t).map(drop))?;
         Ok(r)
@@ -319,7 +341,7 @@ impl Recorded {
             .filter(|d| *d != Digest32::ZERO)
             .collect();
         let sent = transcript(dir)?;
-        let facts = om_harness::run_facts(dir).map_err(|e| e.to_string())?;
+        let facts = crate::run::own_lines(dir).map_err(|e| e.to_string())?;
         let checked = if sent.is_empty() && facts.iter().any(|l| l == NO_TRANSCRIPT) {
             Err(NOT_KEPT.to_string())
         } else if sent.is_empty() && !self.finished() {
@@ -369,7 +391,7 @@ impl Recorded {
     }
 
     /// Each model attempt with its timing.
-    pub fn timed(&self) -> impl Iterator<Item = (&ModelCallRow, Option<&Call>)> {
+    pub(crate) fn timed(&self) -> impl Iterator<Item = (&ModelCallRow, Option<&Call>)> {
         let mut timed = self.times.iter().flat_map(Times::calls).map(|(_, c)| c);
         let before = self.before();
         let of = move |(i, c)| (c, if i < before { None } else { timed.next() });
@@ -377,28 +399,30 @@ impl Recorded {
     }
 
     /// The tool calls in the order they were made.
-    pub fn tools(&self) -> Vec<&ToolCallRow> {
+    pub(crate) fn tools(&self) -> Vec<&ToolCallRow> {
         let mut all: Vec<&ToolCallRow> = self.rows.tool_calls.iter().collect();
         all.sort_by_key(|t| (t.turn, t.call_index));
         all
     }
 
     /// The decisions in the order they were taken.
-    pub fn decisions(&self) -> Vec<&DecisionRow> {
+    pub(crate) fn decisions(&self) -> Vec<&DecisionRow> {
         let mut all: Vec<&DecisionRow> = self.rows.decisions.iter().collect();
         all.sort_by_key(|d| (d.entry_seq, d.ordinal));
         all
     }
 
     /// The reading of the loop's clock a decision was taken on.
-    pub fn when(&self, d: &DecisionRow) -> Option<u64> {
+    pub(crate) fn when(&self, d: &DecisionRow) -> Option<u64> {
         let seq = d.input_seq?;
-        let of = |i: &&om_telemetry::InputRow| i.entry_seq == seq;
-        self.rows.inputs.iter().find(of).map(|i| i.elapsed_millis)
+        // The rows are in the chain's order.
+        let of = |i: &om_telemetry::InputRow| i.entry_seq;
+        let at = self.rows.inputs.binary_search_by_key(&seq, of).ok()?;
+        Some(self.rows.inputs[at].elapsed_millis)
     }
 
     /// First and last reading of the loop's clock.
-    pub fn bounds(&self) -> Option<(u64, u64)> {
+    pub(crate) fn bounds(&self) -> Option<(u64, u64)> {
         let all = || self.rows.inputs.iter().map(|i| i.elapsed_millis);
         Some((all().min()?, all().max()?))
     }
@@ -408,7 +432,7 @@ impl Recorded {
     /// first model call, which both clocks saw: the loop read its own just
     /// before it, so the answer is late by the time it took to write that
     /// request.
-    pub fn zero(&self) -> Option<u64> {
+    pub(crate) fn zero(&self) -> Option<u64> {
         let t = self.times.as_ref()?;
         let first = t.calls().next()?.1;
         let own = |s: &&Span| s.turn >= self.origin.map_or(0, |o| o.turn);
@@ -419,7 +443,7 @@ impl Recorded {
 
     /// Milliseconds since 1970 at which this run itself began, on the loop's
     /// clock: a run started from a turn of another goes on from that turn.
-    pub fn started(&self) -> Option<u64> {
+    pub(crate) fn started(&self) -> Option<u64> {
         let from = match &self.origin {
             Some(o) => o.start.elapsed,
             None => self.bounds()?.0,
@@ -434,7 +458,7 @@ impl Recorded {
 
     /// Model, tools, waiting and the rest of the time between the loop's
     /// first and last reading, in milliseconds.
-    pub fn split(&self) -> Had<[u64; 4]> {
+    pub(crate) fn split(&self) -> Had<[u64; 4]> {
         let hooked = self.spans.iter().filter(|s| s.doing == Doing::Model);
         if self.calls.is_empty() || hooked.count() != self.calls.len() {
             return Err(NO_READING.into());
@@ -487,7 +511,7 @@ impl Recorded {
     }
 
     /// How many calls of each tool ended in each way, by the tool's name.
-    pub fn by_tool(&self) -> Result<BTreeMap<String, BTreeMap<Ending, u32>>, String> {
+    pub(crate) fn by_tool(&self) -> Result<BTreeMap<String, BTreeMap<Ending, u32>>, String> {
         let mut out: BTreeMap<String, BTreeMap<Ending, u32>> = BTreeMap::new();
         for t in self.tools() {
             let ends = out.entry(tool_name(t)).or_default();
@@ -496,7 +520,7 @@ impl Recorded {
         Ok(out)
     }
 
-    pub fn count(&self, kind: DecisionKind, choice: Option<&str>) -> usize {
+    pub(crate) fn count(&self, kind: DecisionKind, choice: Option<&str>) -> usize {
         let of = |d: &&DecisionRow| d.kind == kind && choice.is_none_or(|c| d.choice == c);
         self.rows.decisions.iter().filter(of).count()
     }
@@ -504,7 +528,7 @@ impl Recorded {
 
 /// The tool's name, or for a name the plan does not offer the first digits
 /// of its digest: the name is the model's own text.
-pub fn tool_name(t: &ToolCallRow) -> String {
+pub(crate) fn tool_name(t: &ToolCallRow) -> String {
     let hex = t.name_digest.to_string();
     t.tool_name
         .clone()
@@ -513,15 +537,12 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    // Only a regular file is read: a named pipe left where an exchange
-    // belongs would hold the compile, and with it the run, forever.
+    // Only a regular file is read, and no link to one: a pipe left where an
+    // exchange belongs would hold the compile forever.
     let digest = |p: &std::path::PathBuf| {
-        let kind = std::fs::symlink_metadata(p)?.file_type();
-        if !kind.is_file() {
-            let what = format!("{} is not a regular file", p.display());
-            return Err(std::io::Error::other(what));
-        }
-        std::fs::read(p).map(|b| om_harness::sha256(&b))
+        om_private::read_regular(p, 1 << 32)
+            .map(|bytes| om_harness::sha256(&bytes))
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", p.display())))
     };
     // A run killed before its end has no transcript folder: no request.
     if !dir.join("transcript").exists() {
@@ -573,7 +594,7 @@ fn spans(rows: &Projection) -> Result<Vec<Span>, String> {
 }
 
 /// Request sent to the first piece with content, in nanoseconds.
-pub fn first_piece(call: Option<&Call>) -> Had<u64> {
+pub(crate) fn first_piece(call: Option<&Call>) -> Had<u64> {
     let call = call.ok_or(NO_TAP)?;
     match (call.how, call.pieces.first()) {
         (How::Streamed, Some(p)) => Ok(p - call.sent),
@@ -586,14 +607,14 @@ pub fn first_piece(call: Option<&Call>) -> Had<u64> {
     }
 }
 
-pub fn gaps(call: &Call) -> Vec<u64> {
+pub(crate) fn gaps(call: &Call) -> Vec<u64> {
     call.pieces.windows(2).map(|p| p[1] - p[0]).collect()
 }
 
 impl Agent {
     /// The agent's log: the fields of packet TEL-1's table, each measured or
     /// absent with its reason.
-    pub fn log(&self, prices: Option<&Prices>) -> Result<Json, String> {
+    pub(crate) fn log(&self, prices: Option<&Prices>) -> Result<Json, String> {
         let r = match &self.record {
             Ok(r) => r,
             Err(why) => {
@@ -736,13 +757,15 @@ impl Agent {
     }
 }
 
-const FORMAT: &str = "om-report agent v1";
+const FORMAT: &str = "om-report agent v2";
 
 impl Recorded {
     /// What the run's model calls cost by the list, in pico-dollars, and the
     /// log's `cost` member.
     pub fn cost(&self, prices: Option<&Prices>) -> (Had<u64>, Json) {
         let [i, o, t, c] = self.tokens().map(|(_, v)| v);
+        // Also what some replies reported when others did not.
+        let hits = self.timed().filter_map(|(_, call)| call?.cached);
         cost_json(
             &self.model_name,
             prices,
@@ -751,12 +774,13 @@ impl Recorded {
                 output: o,
                 thinking: t,
                 cached: c,
+                cached_reported: hits.fold(0, u64::saturating_add),
             },
         )
     }
 
     /// The µJ every counter of the machine read over the run.
-    pub fn energy_uj(&self) -> Had<u64> {
+    pub(crate) fn energy_uj(&self) -> Had<u64> {
         self.energy.as_ref().map_err(Clone::clone)?.total()
     }
 

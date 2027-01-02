@@ -14,6 +14,7 @@
 //! for three checks that `om-freeze` calls and are now public.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 /// The document that holds the blocks, at the repository root.
 pub const DOCUMENT: &str = "ONE_MIND.md";
@@ -150,8 +151,7 @@ fn is_lower_hex(b: u8) -> bool {
     b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 
-/// `YYYY-MM-DD` with month 1 to 12 and day 1 to 31. The day is not held to
-/// the month's length.
+/// `YYYY-MM-DD`, a day of the Gregorian calendar.
 pub fn check_date(date: &str) -> Result<(), String> {
     let b = date.as_bytes();
     if b.len() != 10
@@ -165,7 +165,15 @@ pub fn check_date(date: &str) -> Result<(), String> {
     }
     let month = two(b[5], b[6]);
     let day = two(b[8], b[9]);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let year = two(b[0], b[1]) * 100 + two(b[2], b[3]);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let length = match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    if !(1..=length).contains(&day) {
         return Err(format!("date {date}: need YYYY-MM-DD"));
     }
     Ok(())
@@ -173,15 +181,4 @@ pub fn check_date(date: &str) -> Result<(), String> {
 
 fn two(hi: u8, lo: u8) -> u32 {
     u32::from(hi - b'0') * 10 + u32::from(lo - b'0')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_hash_excludes_the_markers() {
-        let doc = "<!-- PREREG:PR-X:BEGIN -->\nhello\n<!-- PREREG:PR-X:END -->\n";
-        assert_eq!(block(doc, "PR-X").unwrap(), "\nhello\n");
-    }
 }

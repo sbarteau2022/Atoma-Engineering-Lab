@@ -1,0 +1,27 @@
+om-cite: predictions, written before they were measured.
+Written 2027-01-02 on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (CT-1 to CT-6, so not predictions): crates/om-cite/.10x/notes/SITREP.md.
+If this layer fails, a statement the paper does not make can be stored as sourced; the second model and `mind cite-check`, which applies
+the same rule, are what stands after it.
+
+LIST A. Checked before the fixes are merged. A1 holds only if the change of CT-1 and CT-2 is approved.
+
+A1  100,000 random spans of texts built of words, signed numbers, exponents and separators: `cite` and a second reading of the same rule
+    written apart from it, in Python, accept and refuse the same spans. Wrong with one difference.
+A2  `Library::open` on a manifest of 20,000 papers takes under 150 ms in a release build on this machine. Wrong at 150 ms or more.
+A3  With a file of 600 MiB at a text's name the refusal raises the process's peak memory by under 2 MiB, and a pipe at each of the three
+    names is refused within 1 s. Wrong if either fails.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Two years out. Not checkable now. Sources read as abstract pages only.
+
+B1  Typed checks of numbers (sign, unit, power of ten, compared as values) stand between a model and what it may record as cited, in a
+    shipped research assistant or agent framework.                                                                   (45 %, end of 2028)
+    From: typed verification of numeric claims (arXiv 2607.16212): neural checkers fail on the same quantity written another way.
+    Wrong if no product or framework documents such a check by 31 Dec 2028.
+B2  A verbatim quote with its support judged apart becomes the required form of a citation in at least one widely used evaluation of
+    research agents.                                                                                                 (60 %, end of 2028)
+    From: arXiv 2609.15964: one model quotes verbatim for 98.0 % of its claims and fully supports 37.1 %.
+    Wrong if no such evaluation requires both by 31 Dec 2028.

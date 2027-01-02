@@ -1,0 +1,29 @@
+{
+  "format": "om-report agent v2",
+  "agent": "beta",
+  "record": {"head": "c721480cc5a3f96eea2b8cca3a029d4a7a3fabd2d567af8666a1f5cf5fe9dfc4", "plan": "4268f53f732f0088d933243ab07c878dabb40ba449275db5c04a88369621a546", "model": "be963dc944bdeadfd8b951af67eac227d10249292b315f9acbe33c73547223cd", "entries": 6, "finished": true, "outcome": "turn_limit", "times": {"absent": "the run was not timed (run om-loop with --tap)"}, "requests_checked": {"absent": "the run was not timed (run om-loop with --tap)"}, "seal_body": {"absent": "no server record was given"}, "started_from": {"absent": "the run began at its first turn"}},
+  "tokens": {"input": 200, "output": 2, "thinking": {"absent": "the run was not timed (run om-loop with --tap)"}, "cached": {"absent": "the run was not timed (run om-loop with --tap)"}},
+  "time_to_first_token_ns": {"absent": "the run was not timed (run om-loop with --tap)"},
+  "gap_between_pieces_ns": {"absent": "the run was not timed (run om-loop with --tap)"},
+  "gap_between_token_steps_ns": {"absent": "only our own server's record has it, and none was given"},
+  "time_in_task_ms": {"started_unix": {"absent": "the run was not timed (run om-loop with --tap)"}, "finished_unix": {"absent": "the run was not timed (run om-loop with --tap)"}, "total": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "model": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "tools": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "waiting": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "loop_itself": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}},
+  "tool_calls": [],
+  "quality": {"gate_passed": 0, "gate_failed": 0, "finish_refused": 0, "finish_passed_a_verifier": false, "redesigns": 0, "findings": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"}, "rollbacks": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"}},
+  "engineering_decisions": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"},
+  "packages": {"absent": "work packages with versions are not built yet"},
+  "cost": {"prices": "85e0e671c659e18aaef67b8fa35f307cc34505d4913011493db09f2f3dd4c8f7", "pico_usd": {"absent": "the run did not record its model's name (om-loop writes model.name since packet ENERGY-1)"}},
+  "energy": {"absent": "the run kept no energy log (om-loop writes energy.log since packet ENERGY-1)"},
+  "model_calls": [
+    {"turn": 1, "attempt": 1, "receipt": "6cb389be181a10346aaede2dcebedf96d56f56a8f21a3c76d494605e02a0b63d", "ended": "stop", "input": 100, "output": 1, "took_ms": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "first_token_ns": {"absent": "the run was not timed (run om-loop with --tap)"}},
+    {"turn": 2, "attempt": 1, "receipt": "d9ac670344a709ef639604664f3f45189f42eea3c81d2b0f448bbe397f2ba498", "ended": "stop", "input": 100, "output": 1, "took_ms": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "first_token_ns": {"absent": "the run was not timed (run om-loop with --tap)"}}
+  ],
+  "tool_call_rows": [],
+  "decisions": [
+    {"entry": 0, "turn": {"absent": "taken outside a turn"}, "kind": "open", "choice": "opened", "number": 100000, "at_ms": {"absent": "taken on no reading of the clock"}, "receipt": "39bb8e4c6671ec1acc091893e9247a48e852d7dea3de4cb533aa1fad292c7da0"},
+    {"entry": 2, "turn": 1, "kind": "turn_shape", "choice": "normal", "number": {"absent": "it has none"}, "at_ms": 0, "receipt": "6cb389be181a10346aaede2dcebedf96d56f56a8f21a3c76d494605e02a0b63d"},
+    {"entry": 2, "turn": 1, "kind": "notice_tail", "choice": "idle_continue", "number": {"absent": "it has none"}, "at_ms": {"absent": "taken on no reading of the clock"}, "receipt": "6cb389be181a10346aaede2dcebedf96d56f56a8f21a3c76d494605e02a0b63d"},
+    {"entry": 4, "turn": 2, "kind": "turn_shape", "choice": "normal", "number": {"absent": "it has none"}, "at_ms": 80, "receipt": "d9ac670344a709ef639604664f3f45189f42eea3c81d2b0f448bbe397f2ba498"},
+    {"entry": 4, "turn": 2, "kind": "notice_tail", "choice": "idle_continue", "number": {"absent": "it has none"}, "at_ms": {"absent": "taken on no reading of the clock"}, "receipt": "d9ac670344a709ef639604664f3f45189f42eea3c81d2b0f448bbe397f2ba498"},
+    {"entry": 5, "turn": {"absent": "taken outside a turn"}, "kind": "close", "choice": "turn_limit", "number": {"absent": "it has none"}, "at_ms": {"absent": "taken on no reading of the clock"}, "receipt": "c721480cc5a3f96eea2b8cca3a029d4a7a3fabd2d567af8666a1f5cf5fe9dfc4"}
+  ]
+}

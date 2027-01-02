@@ -1,0 +1,24 @@
+om-report: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (RPT-1 to RPT-8, so not predictions): crates/om-report/.10x/notes/SITREP.md.
+If this layer fails, a changed report is listed or checked as holding; compiling again from the record by hand still shows it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  1,000 reports each with one random change of one byte, one file added, removed or exchanged: check refuses every one.
+    Wrong with one accepted.
+A2  With a times log replaced by 10,000 random and mutated byte strings, times and compile panic 0 times. Wrong with one.
+A3  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search excerpts only.
+
+B1  A record of an agent run that a third party can verify with stock tools becomes an asked for product, and the report's
+    digest listing is signed by default. Work of this kind now: NovaFabric, arXiv 2609.12582, sealed and replayable run
+    evidence.                                                                                                        (50 %, end of 2028)
+    Wrong if no widely used agent harness signs its run record by default by 31 Dec 2028.
+B2  A report's claims are bound each to the execution that shows it, as one replayable object (arXiv 2610.00327), and a
+    checker rejects a receipt moved to another run. Here the receipt column already names the entry; the step not taken is
+    a check of each line against the chain on its own.                                                                (30 %, end of 2028)
+    Wrong if no released agent evaluation harness does this by 31 Dec 2028.

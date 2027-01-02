@@ -475,7 +475,7 @@ pub fn recover(dir: &Path) -> Result<String, String> {
     // The journal's lock before anything is read: a run that still holds it
     // is live. Then the ended files again, for a run that ended meanwhile.
     let journal = dir.join(FILE_JOURNAL);
-    let held = om_harness::open_to_read(&journal, MAX_JOURNAL_BYTES as u64)
+    let held = om_private::open_to_read(&journal, MAX_JOURNAL_BYTES as u64)
         .map_err(|e| format!("cannot open {}: {e}", journal.display()))?;
     lock(&held, &journal).map_err(|e| e.to_string())?;
     ended()?;

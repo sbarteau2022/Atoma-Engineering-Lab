@@ -670,7 +670,8 @@ impl CoordLog {
 
     /// Reads a log file and verifies it with [`CoordLog::decode_verified`].
     pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<CoordLog, OmError> {
-        let bytes = fs::read(path).map_err(|e| {
+        // A regular file of at most 4 GiB: a pipe here would hold its reader forever.
+        let bytes = om_private::read_regular(path, 1 << 32).map_err(|e| {
             refuse(
                 "cannot read the coordinator log file",
                 format!("path={}, error=\"{e}\"", path.display()),

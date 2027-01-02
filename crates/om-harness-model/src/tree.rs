@@ -166,7 +166,7 @@ fn open(path: &Path) -> Result<File, Fault> {
 fn open_as(path: &Path, meta: &Metadata) -> io::Result<File> {
     match meta.is_dir() {
         true => File::open(path.join(".")),
-        false => om_harness::open_to_read(path, u64::MAX),
+        false => om_private::open_to_read(path, u64::MAX),
     }
 }
 
@@ -175,7 +175,7 @@ fn open_as(path: &Path, meta: &Metadata) -> io::Result<File> {
 /// or a device is refused without waiting at it.
 pub fn read_file(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    om_harness::open_to_read(path, most)?
+    om_private::open_to_read(path, most)?
         .take(most.saturating_add(1))
         .read_to_end(&mut bytes)?;
     match bytes.len() as u64 > most {
@@ -722,7 +722,7 @@ fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, F
             return Ok(known.cloned().expect("matched above"));
         }
     }
-    let readable = om_harness::open_to_read(full, u64::MAX);
+    let readable = om_private::open_to_read(full, u64::MAX);
     if readable.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) {
         return Ok(Node::Odd("a file that cannot be read".to_string()));
     }

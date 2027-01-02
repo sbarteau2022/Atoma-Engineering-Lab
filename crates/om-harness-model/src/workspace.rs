@@ -38,7 +38,7 @@
 //! resolved once at [`DirWorkspace::open`]; and a hard link inside the
 //! root to a file outside it, which is the same file by device and inode
 //! and is read (a hard link is not a symbolic link and cannot be told from
-//! the file's own name). The open is `om_harness::open_to_read`, so a pipe
+//! the file's own name). The open is `om_private::open_to_read`, so a pipe
 //! put at the name after the first walk is not waited at.
 //!
 //! The declared commit is not checked against the directory: nothing here
@@ -156,7 +156,7 @@ impl DirWorkspace {
             return Err(WorkspaceFault::TooLarge);
         }
         between();
-        let file = match om_harness::open_to_read(&self.root.join(text), u64::MAX) {
+        let file = match om_private::open_to_read(&self.root.join(text), u64::MAX) {
             Ok(f) => f,
             Err(e) if e.kind() == ErrorKind::NotFound => return Err(WorkspaceFault::Missing),
             Err(e) => {

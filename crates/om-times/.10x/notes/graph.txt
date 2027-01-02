@@ -1,0 +1,210 @@
+Scoped call graph (typed IR DAG) for om-times at HEAD, made by om-code link --rust-only and om-code seams.
+Whole graph digest 1aec6012. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-times::chain::LARGEST_LOG
+crates/om-times/src/chain.rs from chain::<impl Appender>::write
+crates/om-times/src/chain.rs from chain::read_log
+## om-times::chain::Form
+crates/om-energy/src/lib.rs from om-energy (crate root)
+crates/om-energy/src/lib.rs from FORM x2
+crates/om-times/src/chain.rs from chain::<impl Form>
+crates/om-times/src/chain.rs from chain::unix_ms
+crates/om-times/src/chain.rs from chain::Appender
+crates/om-times/src/chain.rs from chain::<impl Appender>::create
+crates/om-times/src/chain.rs from chain::frame
+crates/om-times/src/chain.rs from chain::Cut
+crates/om-times/src/chain.rs from chain::<impl Cut<'a>>::new
+crates/om-times/src/chain.rs from chain::read_log
+crates/om-times/src/lib.rs from om-times (crate root)
+crates/om-times/src/lib.rs from FORM x2
+## om-times::chain::<impl Form>::refuse  (none)
+## om-times::chain::unix_ms
+crates/om-energy/src/lib.rs from create
+crates/om-times/src/lib.rs from <impl Writer>::create_as
+## om-times::chain::Appender
+crates/om-energy/src/lib.rs from om-energy (crate root)
+crates/om-energy/src/lib.rs from create
+crates/om-energy/src/lib.rs from append
+crates/om-energy/src/lib.rs from Recorder
+crates/om-times/src/chain.rs from chain::<impl Appender>
+crates/om-times/src/chain.rs from chain::<impl Appender>::create x2
+crates/om-times/src/lib.rs from om-times (crate root)
+crates/om-times/src/lib.rs from Writer
+## om-times::chain::<impl Appender>::create
+crates/om-energy/src/lib.rs from create
+crates/om-times/src/lib.rs from <impl Writer>::create_as
+## om-times::chain::<impl Appender>::reading  (none)
+## om-times::chain::<impl Appender>::check  (none)
+## om-times::chain::<impl Appender>::append  (none)
+## om-times::chain::<impl Appender>::close  (none)
+## om-times::chain::Cut
+crates/om-energy/src/lib.rs from om-energy (crate root)
+crates/om-energy/src/lib.rs from read_text
+crates/om-times/src/chain.rs from chain::<impl Cut<'a>>
+crates/om-times/src/chain.rs from chain::<impl Cut<'a>>::new x2
+crates/om-times/src/chain.rs from chain::<impl Cut<'a>>::frames x2
+crates/om-times/src/lib.rs from om-times (crate root)
+crates/om-times/src/lib.rs from opt
+crates/om-times/src/lib.rs from count
+crates/om-times/src/lib.rs from what
+## om-times::chain::<impl Cut<'a>>::new
+crates/om-energy/src/lib.rs from decode
+crates/om-times/src/lib.rs from decode
+## om-times::chain::<impl Cut<'a>>::bad  (none)
+## om-times::chain::<impl Cut<'a>>::left  (none)
+## om-times::chain::<impl Cut<'a>>::take  (none)
+## om-times::chain::<impl Cut<'a>>::u8  (none)
+## om-times::chain::<impl Cut<'a>>::u16  (none)
+## om-times::chain::<impl Cut<'a>>::u32  (none)
+## om-times::chain::<impl Cut<'a>>::u64  (none)
+## om-times::chain::<impl Cut<'a>>::digest  (none)
+## om-times::chain::<impl Cut<'a>>::frames  (none)
+## om-times::chain::Walked
+crates/om-times/src/chain.rs from chain::<impl Cut<'a>>::frames x2
+## om-times::chain::read_log
+crates/om-energy/src/lib.rs from read
+crates/om-times/src/lib.rs from read
+## om-times::FILE_TIMES
+crates/om-times/src/lib.rs from <impl Writer>::create_as
+crates/om-times/src/lib.rs from read
+## om-times::Side
+crates/om-drive/examples/hypercore_trace.rs from om-drive#example=hypercore_trace (crate root)
+crates/om-drive/examples/hypercore_trace.rs from main
+crates/om-drive/src/driver.rs from driver::<impl Driver>::attach_journal
+crates/om-harness-model/src/main.rs from run_in
+crates/om-ple/src/plan.rs from plan::run_agent
+crates/om-report/src/ledger.rs from ledger
+crates/om-report/src/ledger.rs from ledger::read
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open
+crates/om-seal/src/runs.rs from runs::<impl ServerRun>::open_unclosed
+crates/om-task/src/run.rs from run
+crates/om-task/src/run.rs from run::times_beside
+crates/om-task/src/run.rs from run::harness_times
+crates/om-times/src/lib.rs from <impl Writer>::create
+crates/om-times/src/lib.rs from <impl Writer>::create_as x4
+crates/om-times/src/lib.rs from Times
+crates/om-times/src/lib.rs from decode x5
+## om-times::EngineStamps
+crates/om-drive/src/pipeline.rs from pipeline::<impl Executed>::stamps x2
+crates/om-report/src/ledger.rs from ledger::tests
+crates/om-times/src/lib.rs from What::Step
+crates/om-times/src/lib.rs from what
+## om-times::How
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::<impl Seen>::call x4
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::Seen
+crates/om-ple/src/model.rs from model::<impl Seen>::new
+crates/om-ple/src/model.rs from model::<impl StreamPort>::ask x3
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::first_piece x6
+crates/om-times/src/lib.rs from HOWS x5
+crates/om-times/src/lib.rs from Call
+crates/om-times/src/lib.rs from decode
+## om-times::Call
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::<impl Seen>::call x2
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl Seen>::call x2
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::<impl Recorded>::timed
+crates/om-task/src/agent.rs from agent::<impl Recorded>::total
+crates/om-task/src/agent.rs from agent::first_piece
+crates/om-task/src/agent.rs from agent::gaps
+crates/om-times/src/lib.rs from What::Call
+crates/om-times/src/lib.rs from <impl Times>::calls
+crates/om-times/src/lib.rs from what
+## om-times::Stages
+crates/om-drive/src/driver.rs from driver::Driver
+crates/om-drive/src/driver.rs from driver::<impl Driver>::time_stages
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step_once
+crates/om-report/src/ledger.rs from ledger
+crates/om-report/src/ledger.rs from ledger::Step
+crates/om-report/src/ledger.rs from ledger::read
+crates/om-times/src/lib.rs from <impl Stages>
+crates/om-times/src/lib.rs from What::Stages
+crates/om-times/src/lib.rs from what
+## om-times::<impl Stages>::each  (none)
+## om-times::Held
+crates/om-drive/src/driver.rs from driver::<impl Driver>::time_stages
+crates/om-report/src/ledger.rs from ledger
+crates/om-report/src/ledger.rs from ledger::<impl Bytes>::take
+crates/om-times/src/lib.rs from What::Memory
+crates/om-times/src/lib.rs from what
+## om-times::What
+crates/om-drive/examples/hypercore_trace.rs from om-drive#example=hypercore_trace (crate root)
+crates/om-drive/examples/hypercore_trace.rs from main x2
+crates/om-drive/src/driver.rs from driver::<impl Driver>::time
+crates/om-drive/src/driver.rs from driver::<impl Driver>::time_stages x2
+crates/om-drive/src/driver.rs from driver::<impl Driver>::die
+crates/om-drive/src/driver.rs from driver::<impl Driver>::flush
+crates/om-drive/src/driver.rs from driver::<impl Driver>::submit_event
+crates/om-drive/src/driver.rs from driver::<impl Driver>::step_once
+crates/om-harness-model/src/port.rs from port
+crates/om-harness-model/src/port.rs from port::<impl ModelPort for HttpModelPort>::complete
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::<impl ModelPort for StreamPort>::complete
+crates/om-report/src/ledger.rs from ledger
+crates/om-report/src/ledger.rs from ledger::read x9
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::by_ticket x8
+crates/om-times/src/lib.rs from Frame
+crates/om-times/src/lib.rs from encode_what x9
+crates/om-times/src/lib.rs from <impl Writer>::append
+crates/om-times/src/lib.rs from <impl Writer>::close
+crates/om-times/src/lib.rs from <impl Times>::calls x2
+crates/om-times/src/lib.rs from what x8
+crates/om-times/src/lib.rs from decode x9
+## om-times::Frame
+crates/om-times/src/lib.rs from Times
+crates/om-times/src/lib.rs from <impl Times>::calls
+crates/om-times/src/lib.rs from decode x2
+## om-times::Writer
+crates/om-drive/src/driver.rs from driver::Driver
+crates/om-harness-model/src/port.rs from port::HttpModelPort
+crates/om-harness-model/src/port.rs from port::<impl HttpModelPort>::set_times
+crates/om-harness-model/src/port.rs from port::<impl Seen>::call
+crates/om-ple/src/model.rs from model
+crates/om-ple/src/model.rs from model::StreamPort
+crates/om-ple/src/model.rs from model::<impl Seen>::call
+crates/om-ple/src/model.rs from model::<impl StreamPort>::timed
+crates/om-report/src/ledger.rs from ledger::tests
+crates/om-times/src/lib.rs from <impl Writer>
+crates/om-times/src/lib.rs from <impl Writer>::create
+crates/om-times/src/lib.rs from <impl Writer>::create_as x2
+## om-times::<impl Writer>::create
+crates/om-drive/src/driver.rs from driver::<impl Driver>::attach_journal
+crates/om-harness-model/src/main.rs from run_in
+crates/om-ple/src/plan.rs from plan::run_agent
+## om-times::<impl Writer>::now  (none)
+## om-times::<impl Writer>::reading  (none)
+## om-times::<impl Writer>::check
+crates/om-harness-model/src/port.rs from port::<impl ModelPort for HttpModelPort>::complete
+## om-times::<impl Writer>::append  (none)
+## om-times::<impl Writer>::close  (none)
+## om-times::Times
+crates/om-report/src/ledger.rs from ledger
+crates/om-report/src/ledger.rs from ledger::read
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::by_ticket
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::ServerRun
+crates/om-seal/src/runs.rs from runs::LoopRun
+crates/om-task/src/agent.rs from agent
+crates/om-task/src/agent.rs from agent::Recorded
+crates/om-task/src/run.rs from run
+crates/om-task/src/run.rs from run::times_beside
+crates/om-task/src/run.rs from run::harness_times
+crates/om-times/src/lib.rs from <impl Times>
+crates/om-times/src/lib.rs from decode x2
+crates/om-times/src/lib.rs from read
+## om-times::<impl Times>::calls
+crates/om-task/src/agent.rs from agent::<impl Recorded>::timed
+## om-times::decode
+crates/om-times/src/lib.rs from read
+## om-times::read
+crates/om-drive/examples/hypercore_trace.rs from main
+crates/om-report/src/ledger.rs from ledger::table
+crates/om-task/src/run.rs from run::times_beside

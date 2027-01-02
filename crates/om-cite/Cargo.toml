@@ -13,3 +13,7 @@ workspace = true
 om-ir = { path = "../om-ir" }
 om-json = { path = "../om-json" }
 om-harness = { path = "../om-harness" }
+# The one bounded reader of a file others could have put there.
+om-private = { path = "../om-private" }
+# Which characters are marks that combine or join unseen, in any script.
+unicode-general-category = "1.1.0"
