@@ -1,1 +1,0 @@
-| 2027-01-02 | HyperCore guard removed terminal discards across 60 M1 runs but remains opt-in. Linux MLX CPU commits small single-token KV writes inline, with stride checks. | `evidence/hypercore/twins/WRITEBACK.txt` records both experiments separately. |
