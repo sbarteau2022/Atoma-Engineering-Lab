@@ -172,6 +172,12 @@ fn ask(path: &str) -> Result<Vec<Gpu>, String> {
     if n == 0 {
         return Err("NVML lists no GPU".into());
     }
+    if n as usize > crate::MAX_SOURCES {
+        return Err(format!(
+            "NVML lists {n} GPUs, and a log names at most {} sources",
+            crate::MAX_SOURCES
+        ));
+    }
     let mut out = Vec::new();
     for i in 0..n {
         let mut h: *mut c_void = std::ptr::null_mut();

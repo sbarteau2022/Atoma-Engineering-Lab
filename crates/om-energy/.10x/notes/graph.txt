@@ -1,30 +1,81 @@
 Scoped call graph (typed IR DAG) for om-energy at HEAD, made by om-code link --rust-only and om-code seams.
-Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+Whole graph digest 1aec6012. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
 so a method with (none) can have callers: grep before calling it dead.
 
-## om-energy::FILE_ENERGY  (not in the graph)
-## om-energy::MAX_SOURCES  (not in the graph)
-## om-energy::PERIOD  (not in the graph)
-## om-energy::NVML  (not in the graph)
-## om-energy::Kind  (not in the graph)
-## om-energy::<impl Kind>::word  (not in the graph)
-## om-energy::Source  (not in the graph)
-## om-energy::Value  (not in the graph)
-## om-energy::Probe  (not in the graph)
-## om-energy::<impl Probe>::machine  (not in the graph)
-## om-energy::<impl Probe>::discover  (not in the graph)
-## om-energy::<impl Probe>::read  (not in the graph)
-## om-energy::What  (not in the graph)
-## om-energy::Energy  (not in the graph)
-## om-energy::<impl Energy>::used  (not in the graph)
-## om-energy::<impl Energy>::total  (not in the graph)
-## om-energy::<impl Energy>::window  (not in the graph)
-## om-energy::Recorder  (not in the graph)
-## om-energy::<impl Recorder>::start  (not in the graph)
-## om-energy::<impl Recorder>::sources  (not in the graph)
-## om-energy::<impl Recorder>::check  (not in the graph)
-## om-energy::<impl Recorder>::stop  (not in the graph)
-## om-energy::decode  (not in the graph)
-## om-energy::read  (not in the graph)
-## om-energy::nvml::Gpu  (not in the graph)
-## om-energy::nvml::query  (not in the graph)
+## om-energy::FILE_ENERGY
+crates/om-energy/src/lib.rs from create
+crates/om-energy/src/lib.rs from read
+## om-energy::PERIOD
+crates/om-harness-model/src/meter.rs from meter::start_energy
+## om-energy::Kind
+crates/om-energy/src/lib.rs from <impl Kind>
+crates/om-energy/src/lib.rs from <impl Kind>::word x3
+crates/om-energy/src/lib.rs from <impl Kind>::tag x3
+crates/om-energy/src/lib.rs from Source
+crates/om-energy/src/lib.rs from <impl Probe>::rapl
+crates/om-energy/src/lib.rs from <impl Probe>::nvidia
+crates/om-energy/src/lib.rs from <impl Probe>::read
+crates/om-energy/src/lib.rs from decode x2
+## om-energy::<impl Kind>::word  (none)
+## om-energy::Source
+crates/om-energy/src/lib.rs from <impl Probe>::discover
+crates/om-energy/src/lib.rs from <impl Probe>::rapl x2
+crates/om-energy/src/lib.rs from <impl Probe>::nvidia x2
+crates/om-energy/src/lib.rs from <impl Probe>::read
+crates/om-energy/src/lib.rs from Energy
+crates/om-energy/src/lib.rs from create
+crates/om-energy/src/lib.rs from Recorder
+crates/om-energy/src/lib.rs from decode
+## om-energy::Value
+crates/om-energy/src/lib.rs from <impl Probe>::read
+crates/om-energy/src/lib.rs from What::Reading
+crates/om-energy/src/lib.rs from Energy
+## om-energy::Probe
+crates/om-energy/examples/energy_check.rs from om-energy#example=energy_check (crate root)
+crates/om-energy/src/lib.rs from <impl Probe>
+crates/om-energy/src/lib.rs from <impl Probe>::machine x2
+crates/om-energy/src/lib.rs from Recorder
+crates/om-energy/src/lib.rs from <impl Recorder>::start
+## om-energy::<impl Probe>::machine
+crates/om-energy/examples/energy_check.rs from main
+crates/om-harness-model/src/meter.rs from meter::start_energy
+## om-energy::<impl Probe>::discover  (none)
+## om-energy::<impl Probe>::read  (none)
+## om-energy::What
+crates/om-energy/src/lib.rs from encode x4
+crates/om-energy/src/lib.rs from append x4
+crates/om-energy/src/lib.rs from <impl Recorder>::start x2
+crates/om-energy/src/lib.rs from <impl Recorder>::stop x2
+## om-energy::Energy
+crates/om-energy/src/lib.rs from <impl Energy>
+crates/om-energy/src/lib.rs from decode x2
+crates/om-energy/src/lib.rs from read
+crates/om-task/src/agent.rs from agent::Recorded
+## om-energy::<impl Energy>::used  (none)
+## om-energy::<impl Energy>::total  (none)
+## om-energy::<impl Energy>::window  (none)
+## om-energy::Recorder
+crates/om-energy/examples/energy_check.rs from om-energy#example=energy_check (crate root)
+crates/om-energy/src/lib.rs from <impl Recorder>
+crates/om-energy/src/lib.rs from <impl Recorder>::start x2
+crates/om-energy/src/lib.rs from <impl Drop for Recorder>
+crates/om-harness-model/src/meter.rs from meter::start_energy
+## om-energy::<impl Recorder>::start
+crates/om-energy/examples/energy_check.rs from main
+crates/om-harness-model/src/meter.rs from meter::start_energy
+## om-energy::<impl Recorder>::stop
+crates/om-harness-model/src/main.rs from run_in
+## om-energy::decode
+crates/om-energy/src/lib.rs from read
+## om-energy::read
+crates/om-energy/examples/energy_check.rs from main
+crates/om-task/src/agent.rs from agent::<impl Recorded>::read
+## om-energy::nvml::WAIT
+crates/om-energy/src/nvml.rs from nvml::stuck
+crates/om-energy/src/nvml.rs from nvml::query
+## om-energy::nvml::Gpu
+crates/om-energy/src/nvml.rs from nvml::query
+crates/om-energy/src/nvml.rs from nvml::ask
+## om-energy::nvml::query
+crates/om-energy/src/lib.rs from <impl Probe>::nvidia
+crates/om-energy/src/lib.rs from <impl Probe>::read

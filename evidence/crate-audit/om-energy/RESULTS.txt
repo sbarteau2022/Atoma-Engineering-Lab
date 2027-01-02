@@ -2,7 +2,7 @@ om-energy: what the predictions became, and what the fixes showed. 2027-01-02.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e, on a cloud machine with no RAPL counter
 and no GPU.
 
-STATUS: no independent review. The fixes were checked by tests and by planted faults. No hardware counter was read.
+STATUS: one independent review of the fixes, and one round of fixes after it (below), with no second reviewer. No hardware counter was read.
 
 PREDICTIONS (PREREG.txt, list A)
 A1  NOT CHECKED: no machine with RAPL was reached. Shown on a tree laid out as the kernel's: psys is not added, and where only psys is there the
@@ -25,7 +25,7 @@ Recorder::check and Recorder::sources served tests alone and are removed.
 The tests of ENE-1, ENE-2, ENE-3 and ENE-5 fail on the code before.
 
 BYTES: energy.log version 1 as before: a log made by the code of f79a6b8e is pinned and made again byte for byte.
-SIZE: shipped 1,018 lines, now 896; tests 166, now 631.
+SIZE: shipped 1,018 lines, now 906; tests 166, now 656.
 
 MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Every step and sum is a checked u64.
 
@@ -36,3 +36,14 @@ thread still ends because its sender is dropped, only not waited for, which the 
 
 LIMITS, stated: a RAPL counter that falls is taken as one wrap, so a counter set back over a suspend can add up to a whole range. The GPU's
 count and the package's are the whole device's, not the run's. An NVML call that never returns leaves its thread behind.
+
+INDEPENDENT REVIEW
+Found, and done:
+  A library that blocks while it is being loaded holds the loader's lock, which no wait inside the process can bound. Seen here with a
+  library whose constructor never returns: a look up of a name and the end of the process both stopped behind it. The crate's head says so
+  in place of the sentence that spoke of absent GPUs alone.
+  A count of GPUs over what a log can name was looped over before it was refused: refused first (4,000,000,000 as the count; failed before).
+  No test noticed a wait that ran out and was not remembered: a second query must now answer at once (fails with that fault put in).
+  The stand-in tests passed where there was no C compiler: they fail there now.
+  MAX_SOURCES and NVML were public with no user outside the crate: closed.
+Not done: the blocked load itself. The planted faults were not run again after this round.

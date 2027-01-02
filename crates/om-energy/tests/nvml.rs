@@ -31,7 +31,12 @@ static int refused(const char *name) {
     return which && !strcmp(which, name) ? 3 : 0;
 }
 int nvmlInit_v2(void) { hang("init"); return refused("init"); }
-int nvmlDeviceGetCount_v2(unsigned *n) { hang("count"); *n = 1; return 0; }
+int nvmlDeviceGetCount_v2(unsigned *n) {
+    const char *count = getenv("STAND_IN_COUNT");
+    hang("count");
+    *n = count ? (unsigned)strtoul(count, 0, 10) : 1;
+    return 0;
+}
 int nvmlDeviceGetHandleByIndex_v2(unsigned i, void **h) { hang("handle"); *h = (void *)1; return 0; }
 int nvmlDeviceGetName(void *h, char *out, unsigned len) {
     hang("name");
@@ -54,25 +59,19 @@ fn dir(tag: &str) -> PathBuf {
     d
 }
 
-/// The stand-in library in `d`, or nothing where there is no C compiler.
-fn build(d: &Path) -> Option<PathBuf> {
+/// The stand-in library in `d`. Where there is no C compiler the tests
+/// fail: they would otherwise pass without having looked.
+fn build(d: &Path) -> PathBuf {
     let (source, lib) = (d.join("stand_in.c"), d.join("libstand_in.so"));
     std::fs::write(&source, STAND_IN).unwrap();
-    match Command::new("cc")
+    let status = Command::new("cc")
         .args(["-shared", "-fPIC", "-o"])
         .arg(&lib)
         .arg(&source)
         .status()
-    {
-        Ok(status) => {
-            assert!(status.success(), "the stand-in does not compile");
-            Some(lib)
-        }
-        Err(e) => {
-            eprintln!("NOT CHECKED (tool): no cc to build the stand-in NVML ({e})");
-            None
-        }
-    }
+        .expect("cc, to build the stand-in NVML");
+    assert!(status.success(), "the stand-in does not compile");
+    lib
 }
 
 /// Runs `case` of [`child`] in a process of its own, killed after a minute.
@@ -109,7 +108,7 @@ fn run(case: &str, lib: &Path, set: &[(&str, &str)]) -> std::thread::JoinHandle<
 #[test]
 fn a_call_that_never_returns_holds_neither_start_nor_stop() {
     let d = dir("hang");
-    let Some(lib) = build(&d) else { return };
+    let lib = build(&d);
     let mut cases: Vec<_> = ["init", "count", "handle", "name", "energy"]
         .into_iter()
         .map(|call| run(&format!("never-{call}"), &lib, &[("STAND_IN_HANG", call)]))
@@ -129,11 +128,15 @@ fn a_call_that_never_returns_holds_neither_start_nor_stop() {
 #[test]
 fn a_name_with_no_end_and_a_second_library() {
     let d = dir("name");
-    let Some(lib) = build(&d) else { return };
+    let lib = build(&d);
     run("no-end", &lib, &[("STAND_IN_NO_END", "1")])
         .join()
         .unwrap();
     run("second", &lib, &[]).join().unwrap();
+    // More GPUs than a log can name: refused before a list of them is made.
+    run("too-many", &lib, &[("STAND_IN_COUNT", "4000000000")])
+        .join()
+        .unwrap();
     for call in ["init", "name"] {
         let case = format!("refused-{call}");
         run(&case, &lib, &[("STAND_IN_REFUSE", call)])
@@ -190,9 +193,18 @@ fn child() {
                 "{missing:?}"
             );
         }
+        "too-many" => {
+            assert!(log.sources.is_empty(), "{:?}", log.sources.len());
+            assert!(
+                log.missing.iter().any(|m| m.contains("4000000000 GPUs")),
+                "{:?}",
+                log.missing
+            );
+        }
         "later" => {
             let why = log.total().unwrap_err();
             assert!(why.contains("did not answer within 5 s"), "{why}");
+            not_asked_again(&probe);
         }
         _ => {
             assert!(log.sources.is_empty(), "{case}: {:?}", log.sources);
@@ -203,6 +215,19 @@ fn child() {
                 "{case}: {:?}",
                 log.missing
             );
+            not_asked_again(&probe);
         }
     }
+}
+
+/// After one wait that ran out, a query says so at once.
+fn not_asked_again(probe: &Probe) {
+    let since = Instant::now();
+    let (sources, missing) = probe.discover();
+    assert!(since.elapsed() < Duration::from_secs(2), "asked again");
+    assert!(sources.is_empty());
+    assert!(
+        missing.iter().any(|m| m.contains("not called again")),
+        "{missing:?}"
+    );
 }

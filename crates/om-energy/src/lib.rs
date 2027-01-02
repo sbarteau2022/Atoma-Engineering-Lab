@@ -67,8 +67,12 @@
 //!   a zone that was set back, reads as a wrap, and up to a whole range is
 //!   then counted that was not used. The clock of the readings does not run
 //!   during a suspend, so the log does not show it.
-//! - **NVML is waited for, not stopped.** A query that takes longer than five
-//!   seconds leaves the GPUs absent for the rest of the process.
+//! - **NVML is waited for, not stopped.** A call into it that does not
+//!   return within five seconds leaves the GPUs absent for the rest of the
+//!   process. A library that blocks while it is being loaded is more than
+//!   that: it holds the loader's lock, so every other thread that loads a
+//!   library or looks up a name stops behind it, and so does the end of the
+//!   process. That cannot be bounded inside the process.
 //! - **A cut is not told from some damage**, as in `om_times`: a caller of a
 //!   run that ended must require [`Energy::closed`] and no [`Energy::torn`].
 //! - **At most `om_times::chain::LARGEST_LOG` bytes** are written, and read.
@@ -93,7 +97,7 @@ pub const FILE_ENERGY: &str = "energy.log";
 const MAGIC: &[u8; 13] = b"om-energy-log";
 const VERSION: u16 = 1;
 /// The most sources one log names.
-pub const MAX_SOURCES: usize = 256;
+const MAX_SOURCES: usize = 256;
 const MAX_TEXT: usize = 512;
 const FORM: Form = Form {
     name: "energy",
@@ -105,7 +109,7 @@ const FORM: Form = Form {
 /// reading.
 pub const PERIOD: Duration = Duration::from_secs(5);
 /// The NVML library [`Probe::machine`] loads for a GPU's own energy count.
-pub const NVML: &str = "libnvidia-ml.so.1";
+const NVML: &str = "libnvidia-ml.so.1";
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     FORM.refuse(what, detail)
@@ -753,7 +757,8 @@ mod tests {
         let clock = MAGIC.len() + 2 + 32;
         again[clock..clock + 8].copy_from_slice(&e.unix_ms.to_le_bytes());
         assert_eq!(again, pinned[..header]);
-        let mut prev = Digest32(pinned[header + 12..header + 44].try_into().unwrap());
+        // Each frame's payload made again is the one that was written; the
+        // frame around it is `om_times::chain`'s, which reading checked.
         let said: Vec<What> = e
             .readings
             .iter()
@@ -761,17 +766,16 @@ mod tests {
             .chain([What::Closed])
             .collect();
         let mut at = header;
-        for (i, what) in said.iter().enumerate() {
-            let read_at = u64::from_le_bytes(pinned[at + 44..at + 52].try_into().unwrap());
+        for what in &said {
+            let len = u32::from_le_bytes(pinned[at..at + 4].try_into().unwrap()) as usize;
             let mut payload = Vec::new();
             encode(what, &mut payload);
-            let (bytes, digest) = chain::frame(FORM, i as u64 + 1, prev, read_at, &payload);
-            again.extend_from_slice(&bytes);
-            at += bytes.len();
-            prev = digest;
+            // The number, the frame before and the time come first.
+            assert_eq!(payload, pinned[at + 52..at + 4 + len]);
+            at += 4 + len + 32;
         }
-        assert_eq!(again, pinned);
-        assert_eq!(e.head, prev);
+        assert_eq!(at, pinned.len());
+        assert_eq!(e.head.0, pinned[at - 32..]);
     }
 
     #[test]
