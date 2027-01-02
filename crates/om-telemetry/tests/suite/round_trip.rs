@@ -8,8 +8,8 @@ use om_harness::ir::harness_loop::EntryKind;
 use om_harness::LoopLog;
 use om_ir::digest::Digest32;
 use om_telemetry::{
-    index, index_all, project_folder, verify, Database, DecisionKind, DecisionRow, Projection,
-    SCHEMA_VERSION,
+    index, index_all, is_outcome, project_folder, verify, Database, DecisionKind, DecisionRow,
+    Projection, SCHEMA_VERSION,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -452,4 +452,137 @@ fn the_file_carries_its_version() {
         .pragma_query_value(None, "application_id", |r| r.get(0))
         .unwrap();
     assert_eq!(app, i64::from(om_telemetry::APPLICATION_ID));
+}
+
+/// Recorded runs, and every row each projects to, held to constants: latency
+/// from the clock readings (the enrolment run), a retried model call and a
+/// summary turn (the relay run), user turns from a port (the ACP session).
+#[test]
+fn recorded_runs_project_to_the_rows_written_here() {
+    for (folder, rows, printed) in PINNED {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../evidence")
+            .join(folder);
+        let got = project_folder(&folder).unwrap();
+        assert_eq!(got.row_count(), rows, "{folder:?}");
+        let digest = om_harness::sha256(format!("{got:?}").as_bytes());
+        assert_eq!(digest.to_string(), printed, "{folder:?}");
+    }
+}
+
+const PINNED: [(&str, usize, &str); 3] = [
+    (
+        "harness/enrol/c3-s010",
+        976,
+        "e56e787bd9fd43beff148bbd5d3342b3ad1038902d30799ce065fdd55ba7323d",
+    ),
+    (
+        "review/relay-live/records/kimi-T1/run",
+        25,
+        "738a4ea9a1cb07ee95bdf0722991e85b23c6d44c4c71311a11362a1d42a603c2",
+    ),
+    (
+        "harness/acp-1/live-1/acp/sessions/om-30a5618a20a2fa32/run-1",
+        124,
+        "1ff6954d22706a4515b4fff890012add25a89b2f57ba9a8d7616fb8026901e7e",
+    ),
+];
+
+#[test]
+fn a_model_that_gives_up_was_retried_until_its_last_attempt() {
+    let root = TempDir::new("gives-up");
+    let got = project_folder(&model_gives_up(root.path(), "r")).unwrap();
+    let said: Vec<_> = got
+        .decisions
+        .iter()
+        .filter_map(|d| match d.kind {
+            DecisionKind::ModelRetry => Some(("retry", d.arg)),
+            DecisionKind::ModelGaveUp => Some(("gave_up", d.arg)),
+            _ => None,
+        })
+        .collect();
+    let retry = |n| ("retry", Some(n));
+    assert_eq!(said, [retry(1), retry(2), retry(3), ("gave_up", Some(4))]);
+    assert_eq!(got.turns[0].attempts, 4);
+}
+
+#[test]
+fn a_tool_offered_from_a_later_turn_is_said_at_the_first_request_that_has_it() {
+    let root = TempDir::new("later");
+    let got = project_folder(&later_tools(root.path(), "r")).unwrap();
+    let of = |kind| {
+        got.decisions
+            .iter()
+            .filter(|d| d.kind == kind)
+            .map(|d| (d.turn, d.choice.as_str(), d.arg))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(DecisionKind::UserTurn),
+        [
+            (None, "task", Some(1)),
+            (Some(1), "listed", Some(2)),
+            (Some(2), "listed", Some(3)),
+        ]
+    );
+    assert_eq!(
+        of(DecisionKind::ToolsOffered),
+        [(Some(2), "added", Some(1)), (Some(3), "added", Some(1))]
+    );
+    // Each names the tool of its own user turn.
+    let named: Vec<_> = got
+        .decision_inputs
+        .iter()
+        .filter(|i| i.role == "tool")
+        .map(|i| i.digest)
+        .collect();
+    assert_eq!(
+        named,
+        [om_harness::sha256(b"guarded"), om_harness::sha256(b"echo")]
+    );
+}
+
+/// A run cut off has no closing entry to count its turns: they are counted.
+#[test]
+fn a_run_cut_off_counts_the_turns_it_holds() {
+    let root = TempDir::new("cut-turns");
+    let whole = verified_finish(root.path(), "whole");
+    assert_eq!(project_folder(&whole).unwrap().runs[0].turns, 2);
+    let last_turn = chain(&whole)
+        .entries()
+        .iter()
+        .rposition(|e| matches!(e.body().kind, EntryKind::Turn(_)))
+        .unwrap();
+    let cut = root.path().join("cut");
+    cut_off(&whole, &cut, last_turn + 1);
+    let run = &project_folder(&cut).unwrap().runs[0];
+    assert_eq!((run.outcome.as_deref(), run.turns), (None, 2));
+}
+
+/// A finished chain and any file of a partial one is not one run's folder.
+#[test]
+fn a_folder_with_a_finished_chain_and_a_stray_partial_file_is_refused() {
+    let root = TempDir::new("stray");
+    for stray in ["loop.partial.log", "loop.partial.head"] {
+        let folder = echo_then_finish(root.path(), stray);
+        fs::write(folder.join(stray), b"x").unwrap();
+        let err = project_folder(&folder).unwrap_err().to_string();
+        assert!(err.contains("both a finished and a partial"), "{err}");
+    }
+}
+
+#[test]
+fn an_outcome_is_a_word_of_the_list_or_a_model_failure_with_its_kind() {
+    for word in ["finished", "model_failed_auth", "model_failed_rate_limited"] {
+        assert!(is_outcome(word), "{word}");
+    }
+    for word in [
+        "model_failed",
+        "model_failed_",
+        "model_failed_x",
+        "done",
+        "",
+    ] {
+        assert!(!is_outcome(word), "{word:?}");
+    }
 }

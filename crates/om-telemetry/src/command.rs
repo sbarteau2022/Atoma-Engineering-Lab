@@ -26,9 +26,10 @@
 use crate::index::{index_all, verify};
 use crate::query::Database;
 use crate::rows::DecisionKind;
+use crate::schema::refuse;
 use om_ir::OmError;
 use std::fmt::Display;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -79,65 +80,92 @@ fn or_none(value: Option<impl Display>) -> String {
     value.map_or_else(|| "-".to_string(), |v| v.to_string())
 }
 
-/// A text of the file as a terminal may be shown it: a name a run wrote, or
-/// what was put into the file by hand, holds no control character raw.
+/// A text of the file as a field of a line: a name a run wrote, or what was
+/// put into the file by hand. It holds no control character and no space raw,
+/// so it neither drives a terminal nor makes another field.
 fn plain(text: &str) -> String {
-    text.escape_debug().to_string()
+    text.escape_debug().to_string().replace(' ', "\\u{20}")
 }
 
-/// The lines of the answer of `words` about the file `db`, which is only read.
-fn answer(db: &Path, words: &[String]) -> Result<Vec<String>, Unasked> {
-    let question = question(words)?;
-    let db = Database::open(db)?;
-    let mut lines = Vec::new();
+/// A role in `from=`, which is also divided by `,` and `:`.
+fn role(text: &str) -> String {
+    plain(text).replace(',', "\\u{2c}").replace(':', "\\u{3a}")
+}
+
+/// Why the answer stops before its end.
+enum End {
+    /// Nobody reads it any longer.
+    Quiet,
+    Failed(Unasked),
+}
+
+impl From<OmError> for End {
+    fn from(e: OmError) -> End {
+        End::Failed(e.into())
+    }
+}
+
+/// What writing to `out` came to. A pipe that is closed ends the answer
+/// without an error; any other failure, as of a full disk, is one.
+fn written(done: std::io::Result<()>) -> Result<(), End> {
+    done.map_err(|e| match e.kind() {
+        ErrorKind::BrokenPipe => End::Quiet,
+        _ => End::from(refuse("the answer cannot be written", e)),
+    })
+}
+
+/// Writes the answer of `question` about the file `db`, which is only read,
+/// a line as soon as it is known.
+fn answer(db: &Database, question: Question<'_>, out: &mut dyn Write) -> Result<(), End> {
     match question {
         Question::Counts => {
             for c in db.decision_counts()? {
-                lines.push(format!(
+                written(writeln!(
+                    out,
                     "kind={} choice={} runs={} decisions={}",
                     c.kind.name(),
                     plain(&c.choice),
                     c.runs,
                     c.decisions
-                ));
+                ))?;
             }
         }
         Question::Tools => {
             for t in db.tool_call_outcomes()? {
-                lines.push(format!(
+                written(writeln!(
+                    out,
                     "run={} tool={} ended={} detail={} calls={}",
                     t.run_id,
                     or_none(t.tool_name.as_deref().map(plain)),
                     plain(&t.disposition),
                     or_none(t.detail.as_deref().map(plain)),
                     t.calls
-                ));
+                ))?;
             }
         }
-        Question::Decisions(kind, choice) => {
-            for d in db.decisions(kind, choice)? {
-                let from: Vec<String> = db
-                    .decision_digests(&d.run_id, d.entry_seq, d.ordinal)?
-                    .iter()
-                    .map(|(role, digest)| format!("{}:{digest}", plain(role)))
-                    .collect();
-                lines.push(format!(
-                    "run={} entry={} ordinal={} turn={} kind={} choice={} arg={} elapsed_millis={} receipt={} from={}",
-                    d.run_id,
-                    d.entry_seq,
-                    d.ordinal,
-                    or_none(d.turn),
-                    d.kind.name(),
-                    plain(&d.choice),
-                    or_none(d.arg),
-                    or_none(d.elapsed_millis),
-                    d.receipt,
-                    from.join(",")
-                ));
-            }
-        }
+        Question::Decisions(kind, choice) => db.decisions(kind, choice, |d| {
+            let from: Vec<String> = d
+                .from
+                .iter()
+                .map(|(name, digest)| format!("{}:{digest}", role(name)))
+                .collect();
+            written(writeln!(
+                out,
+                "run={} entry={} ordinal={} turn={} kind={} choice={} arg={} elapsed_millis={} receipt={} from={}",
+                d.run_id,
+                d.entry_seq,
+                d.ordinal,
+                or_none(d.turn),
+                d.kind.name(),
+                plain(&d.choice),
+                or_none(d.arg),
+                or_none(d.elapsed_millis),
+                d.receipt,
+                from.join(",")
+            ))
+        })?,
     }
-    Ok(lines)
+    written(out.flush())
 }
 
 /// Runs `om-loop index --ask` on the arguments after `--ask`, writing the
@@ -146,12 +174,11 @@ pub fn ask(args: &[String], out: &mut dyn Write) -> Result<(), Unasked> {
     let Some((db, words)) = args.split_first() else {
         return Err(Unasked::Usage("a database file is required".to_string()));
     };
-    for line in answer(Path::new(db), words)? {
-        if writeln!(out, "{line}").is_err() {
-            break;
-        }
+    let question = question(words)?;
+    match answer(&Database::open(Path::new(db))?, question, out) {
+        Ok(()) | Err(End::Quiet) => Ok(()),
+        Err(End::Failed(why)) => Err(why),
     }
-    Ok(())
 }
 
 /// Runs `om-loop index` on the arguments after the word `index`.

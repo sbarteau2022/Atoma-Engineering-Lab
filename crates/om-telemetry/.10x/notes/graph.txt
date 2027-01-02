@@ -1,7 +1,16 @@
 Scoped call graph (typed IR DAG) for om-telemetry at HEAD, made by om-code link --rust-only and om-code seams.
-Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+Whole graph digest 1aec6012. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
 so a method with (none) can have callers: grep before calling it dead.
 
+## om-telemetry::command::Unasked
+crates/om-telemetry/src/command.rs from command::<impl From<OmError> for Unasked>
+crates/om-telemetry/src/command.rs from command::<impl From<OmError> for Unasked>::from x2
+crates/om-telemetry/src/command.rs from command::question x2
+crates/om-telemetry/src/command.rs from command::End::Failed
+crates/om-telemetry/src/command.rs from command::ask x2
+crates/om-telemetry/src/command.rs from command::index x3
+## om-telemetry::command::ask
+crates/om-telemetry/src/command.rs from command::index
 ## om-telemetry::command::index
 crates/om-harness-model/src/main.rs from main
 ## om-telemetry::index::Indexed
@@ -33,27 +42,17 @@ crates/om-telemetry/src/index.rs from index::index_all
 crates/om-telemetry/src/index.rs from index::verify
 crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
 ## om-telemetry::query::Database
+crates/om-telemetry/src/command.rs from command
+crates/om-telemetry/src/command.rs from command::answer
+crates/om-telemetry/src/index.rs from index
 crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
 crates/om-telemetry/src/query.rs from query::<impl Database>
 crates/om-telemetry/src/query.rs from query::<impl Database>::open x2
-## om-telemetry::query::DecisionRecord
-crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
-crates/om-telemetry/src/query.rs from query::<impl Database>::decisions_by_kind x2
-## om-telemetry::query::DecisionCount
-crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
-crates/om-telemetry/src/query.rs from query::<impl Database>::decision_counts x2
-## om-telemetry::query::ToolOutcomeCount
-crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
-crates/om-telemetry/src/query.rs from query::<impl Database>::tool_call_outcomes x2
 ## om-telemetry::query::<impl Database>::open
 crates/om-hosted/src/export.rs from export::export
+crates/om-telemetry/src/command.rs from command::ask
+crates/om-telemetry/src/index.rs from index::verify
 ## om-telemetry::query::<impl Database>::contents  (none)
-## om-telemetry::query::<impl Database>::runs  (none)
-## om-telemetry::query::<impl Database>::decisions_by_kind  (none)
-## om-telemetry::query::<impl Database>::decision_counts  (none)
-## om-telemetry::query::<impl Database>::runs_with_decision  (none)
-## om-telemetry::query::<impl Database>::tool_call_outcomes  (none)
-## om-telemetry::query::<impl Database>::decision_digests  (none)
 ## om-telemetry::rows::DecisionKind
 crates/om-hosted/src/otlp.rs from otlp::tests
 crates/om-task/src/agent.rs from agent
@@ -62,6 +61,11 @@ crates/om-task/src/agent.rs from agent::<impl Agent>::log x6
 crates/om-task/src/page.rs from page
 crates/om-task/src/page.rs from page::mark x9
 crates/om-task/src/page.rs from page::group x21
+crates/om-task/src/summary.rs from summary
+crates/om-task/src/summary.rs from summary::<impl Task>::summary x3
+crates/om-task/src/summary.rs from summary::<impl Task>::verdict
+crates/om-telemetry/src/command.rs from command
+crates/om-telemetry/src/command.rs from command::Question::Decisions
 crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
 crates/om-telemetry/src/project.rs from project
 crates/om-telemetry/src/project.rs from project::<impl Builder<'a>>::decide
@@ -71,20 +75,21 @@ crates/om-telemetry/src/project.rs from project::<impl Builder<'a>>::call x21
 crates/om-telemetry/src/query.rs from query
 crates/om-telemetry/src/query.rs from query::DecisionRecord
 crates/om-telemetry/src/query.rs from query::DecisionCount
-crates/om-telemetry/src/query.rs from query::<impl Database>::decisions_by_kind
-crates/om-telemetry/src/query.rs from query::<impl Database>::runs_with_decision
+crates/om-telemetry/src/query.rs from query::<impl Database>::decisions
 crates/om-telemetry/src/rows.rs from rows::<impl DecisionKind>
 crates/om-telemetry/src/rows.rs from rows::<impl DecisionKind>::ALL x39
 crates/om-telemetry/src/rows.rs from rows::<impl DecisionKind>::name x39
 crates/om-telemetry/src/rows.rs from rows::<impl DecisionKind>::from_name
 crates/om-telemetry/src/rows.rs from rows::DecisionRow
+crates/om-telemetry/src/rows.rs from rows::kind_of
 ## om-telemetry::rows::<impl DecisionKind>::ALL
+crates/om-telemetry/src/command.rs from command::question
 crates/om-telemetry/src/rows.rs from rows::<impl DecisionKind>::from_name
-## om-telemetry::rows::<impl DecisionKind>::name  (none)
+## om-telemetry::rows::<impl DecisionKind>::name
+crates/om-telemetry/src/command.rs from command::question
 ## om-telemetry::rows::<impl DecisionKind>::from_name
-crates/om-telemetry/src/query.rs from query::<impl Database>::decisions_by_kind
-crates/om-telemetry/src/query.rs from query::<impl Database>::decision_counts
-crates/om-telemetry/src/rows.rs from rows::<impl Projection>::load
+crates/om-telemetry/src/command.rs from command::question
+crates/om-telemetry/src/rows.rs from rows::kind_of
 ## om-telemetry::rows::RunRow
 crates/om-hosted/src/otlp.rs from otlp
 crates/om-hosted/src/otlp.rs from otlp::RunRows
@@ -93,8 +98,6 @@ crates/om-task/src/agent.rs from agent::<impl Recorded>::run
 crates/om-telemetry/src/lib.rs from om-telemetry (crate root)
 crates/om-telemetry/src/project.rs from project
 crates/om-telemetry/src/project.rs from project::<impl Builder<'a>>::build
-crates/om-telemetry/src/query.rs from query
-crates/om-telemetry/src/query.rs from query::<impl Database>::runs
 crates/om-telemetry/src/rows.rs from rows::Projection
 crates/om-telemetry/src/rows.rs from rows::<impl Projection>::load
 ## om-telemetry::rows::InputRow
@@ -183,9 +186,7 @@ crates/om-telemetry/src/rows.rs from rows::<impl Projection>::load
 ## om-telemetry::rows::<impl Projection>::row_count  (none)
 ## om-telemetry::rows::<impl Projection>::load
 crates/om-telemetry/src/index.rs from index::write_run
-crates/om-telemetry/src/index.rs from index::verify
 crates/om-telemetry/src/query.rs from query::<impl Database>::contents
-crates/om-telemetry/src/query.rs from query::<impl Database>::runs
 ## om-telemetry::schema::SCHEMA_VERSION
 crates/om-hosted/src/otlp.rs from otlp::encode
 crates/om-telemetry/src/lib.rs from om-telemetry (crate root)

@@ -469,7 +469,7 @@ pub(crate) fn count32(value: usize) -> Result<u32, OmError> {
         .map_err(|_| refuse("a count does not fit 32 bits", format!("value={value}")))
 }
 
-fn small(value: i64, what: &str) -> Result<u64, OmError> {
+pub(crate) fn small(value: i64, what: &str) -> Result<u64, OmError> {
     u64::try_from(value).map_err(|_| {
         refuse(
             "a stored count is negative",
@@ -478,7 +478,7 @@ fn small(value: i64, what: &str) -> Result<u64, OmError> {
     })
 }
 
-fn small32(value: i64, what: &str) -> Result<u32, OmError> {
+pub(crate) fn small32(value: i64, what: &str) -> Result<u32, OmError> {
     u32::try_from(value).map_err(|_| {
         refuse(
             "a stored number is outside 32 bits",
@@ -497,7 +497,7 @@ fn digest_of(bytes: Vec<u8>, what: &str) -> Result<Digest32, OmError> {
     Ok(Digest32(array))
 }
 
-fn blob(row: &Row<'_>, i: usize, what: &str) -> Result<Digest32, OmError> {
+pub(crate) fn blob(row: &Row<'_>, i: usize, what: &str) -> Result<Digest32, OmError> {
     let bytes: Vec<u8> = row.get(i).map_err(db_err("cannot read a row"))?;
     digest_of(bytes, what)
 }

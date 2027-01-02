@@ -176,13 +176,31 @@ pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 /// The longest another writer of the file is waited for.
 pub(crate) const BUSY_WAIT: Duration = Duration::from_secs(10);
 
+/// SQLite's own message, which can quote what a file holds: its control
+/// characters are shown escaped.
+fn said(e: &rusqlite::Error) -> String {
+    let mut out = String::new();
+    for c in e.to_string().chars() {
+        if c.is_control() {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub(crate) fn db_err(what: &'static str) -> impl Fn(rusqlite::Error) -> OmError + Copy {
     move |e| match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy) => refuse(
-            "another writer held the file for longer than it is waited for",
-            format!("wait={} s, {what}, sqlite=\"{e}\"", BUSY_WAIT.as_secs()),
+            "another process held the file for longer than it is waited for",
+            format!(
+                "wait={} s, {what}, sqlite=\"{}\"",
+                BUSY_WAIT.as_secs(),
+                said(&e)
+            ),
         ),
-        _ => refuse(what, format!("sqlite=\"{e}\"")),
+        _ => refuse(what, format!("sqlite=\"{}\"", said(&e))),
     }
 }
 
@@ -311,19 +329,21 @@ fn header(conn: &Connection, path: &Path) -> Result<(i64, i64, bool), OmError> {
         .map_err(db_err(what))?;
     let objects: i64 = conn
         .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
+            "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
             [],
             |r| r.get(0),
         )
         .map_err(|e| {
             refuse(
                 "the file is not a SQLite database",
-                format!("path={}, sqlite=\"{e}\"", path.display()),
+                format!("path={}, sqlite=\"{}\"", path.display(), said(&e)),
             )
         })?;
     Ok((version, app, objects > 0))
 }
 
+/// Whether the file is empty and still to be made; any other file must be
+/// this build's in its header and in its schema. Every open goes through here.
 fn check_header(conn: &Connection, path: &Path) -> Result<bool, OmError> {
     let (version, app, has_objects) = header(conn, path)?;
     let fresh = version == 0 && app == 0 && !has_objects;
@@ -348,18 +368,22 @@ fn check_header(conn: &Connection, path: &Path) -> Result<bool, OmError> {
             ),
         ));
     }
+    check_schema(conn)?;
     Ok(false)
 }
 
+/// Opens the file of the name `path`. The bundled SQLite reads a name that
+/// begins with `file:` as a URI, and one of `:memory:` as no file: a relative
+/// name is given to it behind `./`, which is neither.
 fn open(path: &Path, flags: OpenFlags) -> Result<Connection, OmError> {
-    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(
-        |e| {
-            refuse(
-                "cannot open the file",
-                format!("path={}, sqlite=\"{e}\"", path.display()),
-            )
-        },
-    )?;
+    let file = Path::new(".").join(path);
+    let flags = flags | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(file, flags).map_err(|e| {
+        refuse(
+            "cannot open the file",
+            format!("path={}, sqlite=\"{}\"", path.display(), said(&e)),
+        )
+    })?;
     conn.busy_timeout(BUSY_WAIT)
         .map_err(db_err("cannot set the wait for another writer"))?;
     Ok(conn)
@@ -370,10 +394,10 @@ fn open(path: &Path, flags: OpenFlags) -> Result<Connection, OmError> {
 /// [`SCHEMA_VERSION`] and ours. The look and the making are one transaction,
 /// so of several first writers one makes the schema and the others find it.
 pub(crate) fn open_for_write(path: &Path) -> Result<Connection, OmError> {
-    // SQLite keeps nothing of a database under either name.
+    // Neither is taken for the name of a file.
     if path.as_os_str().is_empty() || path.as_os_str() == ":memory:" {
         return Err(refuse(
-            "the name is no file, and what is written to it is kept nowhere",
+            "the name is no file, and what is written to it would be kept nowhere",
             format!("path=\"{}\"", path.display()),
         ));
     }
@@ -401,7 +425,7 @@ pub(crate) fn open_for_write(path: &Path) -> Result<Connection, OmError> {
 fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>, OmError> {
     let what = db_err("cannot read the schema");
     let mut stmt = conn
-        .prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+        .prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name")
         .map_err(what)?;
     let found = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -413,7 +437,7 @@ fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>, O
 
 /// Refuses a file whose schema is not the one this build makes: a key or a
 /// check taken away, or something added, changes what a query can answer.
-pub(crate) fn check_schema(conn: &Connection) -> Result<(), OmError> {
+fn check_schema(conn: &Connection) -> Result<(), OmError> {
     let made = Connection::open_in_memory().map_err(db_err("cannot make the schema"))?;
     made.execute_batch(DDL)
         .map_err(db_err("cannot make the schema"))?;

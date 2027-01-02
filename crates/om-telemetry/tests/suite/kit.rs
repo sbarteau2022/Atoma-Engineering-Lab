@@ -6,10 +6,10 @@
 
 use om_harness::ir::harness::{CapabilitySet, Digest32};
 use om_harness::ir::harness_loop::{
-    ArchivePolicy, ArgValue, CallArgs, CallRef, Confinement, FinishVerifier, LoopBudget, LoopPlan,
-    LoopPlanParts, LoopTexts, ModelFailureKind, ModelReply, ModelRequest, NativeCall, ParamDecl,
-    ParamType, ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer,
-    ToolTarget, Usage,
+    ArchivePolicy, ArgValue, CallArgs, CallRef, Confinement, FinishVerifier, LaterTool, LoopBudget,
+    LoopPlan, LoopPlanParts, LoopTexts, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
+    ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl,
+    ToolOffer, ToolTarget, TurnPolicy, TurnSource, Usage,
 };
 use om_harness::{
     run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopRun, ModelError,
@@ -541,4 +541,60 @@ pub fn all_folders(root: &Path) -> Vec<PathBuf> {
     ];
     all.extend(recorded_runs());
     all
+}
+
+/// A model that is rate limited until the plan's four attempts are spent.
+pub fn model_gives_up(root: &Path, name: &str) -> PathBuf {
+    let refused = || Err(ModelError::new(ModelFailureKind::RateLimited, "slow down"));
+    record_with(
+        root,
+        name,
+        parts(),
+        vec![refused(), refused(), refused(), refused()],
+        None,
+        5,
+    )
+    .0
+}
+
+/// A session of three user turns, listed: `guarded` is offered from the
+/// second and `echo` from the third. Each turn is handed back by the yield
+/// tool.
+pub fn later_tools(root: &Path, name: &str) -> PathBuf {
+    let mut p = parts();
+    p.tools.push(ToolDecl {
+        offer: ToolOffer {
+            name: b"yield_turn".to_vec(),
+            description: b"hand the turn back to the user".to_vec(),
+            params: vec![str_param("reply", false)],
+        },
+        target: ToolTarget::Yield,
+    });
+    p.policy.prefix_stable = true;
+    p.policy.turns = Some(TurnPolicy {
+        source: TurnSource::Listed(vec![b"again".to_vec(), b"once more".to_vec()]),
+        text_yields: false,
+        later_tools: [("echo", 3), ("guarded", 2)]
+            .map(|(name, from_turn)| LaterTool {
+                name: name.as_bytes().to_vec(),
+                from_turn,
+            })
+            .to_vec(),
+        no_finish: false,
+    });
+    let yielding = |id: &str| {
+        Ok(calling(
+            vec![call(id, "yield_turn", &[("reply", "done")])],
+            usage(10, 3),
+        ))
+    };
+    record_with(
+        root,
+        name,
+        p,
+        vec![yielding("y1"), yielding("y2"), yielding("y3")],
+        None,
+        5,
+    )
+    .0
 }

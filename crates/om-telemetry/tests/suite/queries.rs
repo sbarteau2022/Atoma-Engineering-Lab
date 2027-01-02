@@ -228,3 +228,104 @@ fn one_decision_can_name_several_digests_of_one_role() {
     sorted.normalize();
     assert_eq!(after, sorted, "the file is not read in canonical order");
 }
+
+/// A writer that fails as a full disk does, or as a pipe nobody reads.
+struct Fails(std::io::ErrorKind);
+
+impl std::io::Write for Fails {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(self.0.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(self.0.into())
+    }
+}
+
+#[test]
+fn an_answer_that_cannot_be_written_is_a_refusal_unless_nobody_reads_it() {
+    use std::io::ErrorKind::{BrokenPipe, StorageFull};
+    let root = TempDir::new("full");
+    let db = indexed(&root, &[echo_then_finish(root.path(), "r")]);
+    for question in [&["counts"][..], &["tools"], &["decisions", "close"]] {
+        let got = ask(&words(&db, question), &mut Fails(StorageFull));
+        assert!(
+            matches!(&got, Err(Unasked::Refused(e)) if e.to_string().contains("cannot be written")),
+            "{question:?}: {got:?}"
+        );
+        assert!(ask(&words(&db, question), &mut Fails(BrokenPipe)).is_ok());
+    }
+}
+
+/// A space separates the fields, a comma and a colon the digests: no text of
+/// the file holds one of them raw.
+#[test]
+fn no_text_of_the_file_makes_a_field() {
+    let root = TempDir::new("forge");
+    let db = indexed(&root, &[echo_then_finish(root.path(), "r")]);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "UPDATE decision SET choice = 'x run=forged' WHERE kind = 'close';
+         UPDATE decision_input SET role = 'a:00,b c' WHERE role = 'summary';
+         UPDATE tool_call SET tool_name = 'x calls=9', detail = 'y z';",
+    )
+    .unwrap();
+    let close = lines(&db, &["decisions", "close"]);
+    assert_eq!(close[0].split(' ').count(), 10, "{close:?}");
+    assert!(close[0].contains("choice=x\\u{20}run=forged "), "{close:?}");
+    let from: Vec<_> = field(&close[0], "from").split(',').collect();
+    assert_eq!(from.len(), 1, "{close:?}");
+    assert!(
+        from[0].starts_with("a\\u{3a}00\\u{2c}b\\u{20}c:"),
+        "{close:?}"
+    );
+    for line in lines(&db, &["tools"]) {
+        assert_eq!(line.split(' ').count(), 5, "{line}");
+    }
+    assert!(lines(&db, &["counts"])
+        .iter()
+        .all(|l| l.split(' ').count() == 4));
+}
+
+/// `om-loop index`, as `main` hands it the words: 0 when it did what was
+/// asked, 1 for a refusal, 2 for words that ask nothing.
+#[test]
+fn the_command_answers_with_its_exit_status() {
+    use om_telemetry::command::index;
+    use std::process::ExitCode;
+    let root = TempDir::new("command");
+    let folder = echo_then_finish(root.path(), "r").display().to_string();
+    let db = root.path().join("t.db").display().to_string();
+    let other = model_fails(root.path(), "other").display().to_string();
+    let status = |words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        format!("{:?}", index(&words))
+    };
+    let [ok, refused, usage] = [0u8, 1, 2].map(|c| format!("{:?}", ExitCode::from(c)));
+    for (words, want) in [
+        (&["--verify", &db, &folder][..], &refused),
+        (&[&db, &folder], &ok),
+        (&["--verify", &db, &folder], &ok),
+        (&["--verify", &db, &other], &refused),
+        (&[&db, &other], &ok),
+        (&["--ask", &db, "counts"], &ok),
+        (&["--ask", &db, "nothing"], &usage),
+        (&["--ask", &folder, "counts"], &refused),
+        (&["--other", &db, &folder], &usage),
+        (&[&db, "--verify", &folder], &usage),
+        (&[&db], &usage),
+        (&[], &usage),
+        (&[&db, &db], &refused),
+    ] {
+        assert_eq!(&status(words), want, "{words:?}");
+    }
+    // The first word alone makes it a proof: without it the run is written.
+    assert_eq!(
+        Database::open(Path::new(&db))
+            .unwrap()
+            .contents()
+            .unwrap()
+            .runs
+            .len(),
+        2
+    );
+}

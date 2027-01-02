@@ -441,11 +441,12 @@ struct Builder<'a> {
     /// Packet CTX-2: the file keys handed in by the resets read so far.
     handed: BTreeSet<Digest32>,
     /// Packet HAR-LATE: the plan's tools offered from a later user turn,
-    /// with that turn; the user turn whose arrival added tools that no
-    /// request has carried yet; and whether a summary request offers tools
+    /// with that turn; the user turns whose arrival added tools that no
+    /// request has carried yet, each with the model turn it arrived after;
+    /// and whether a summary request offers tools
     /// (a live policy).
     later: Vec<(Vec<u8>, u32)>,
-    offer_due: Option<(u32, u32)>,
+    offer_due: Vec<(u32, u32)>,
     summary_offers: bool,
 }
 
@@ -459,6 +460,21 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::BeforeWait(a) => (turn, 6, a),
         InputPoint::BeforeEnd(a) => (turn, 7, a),
         InputPoint::AwaitAnswer(n) => (turn, 8, n),
+    }
+}
+
+/// The word of one attempt at the gate, and the digest it brought back under
+/// the role it has.
+fn attempt_word(
+    result: GateResult,
+    stalled: bool,
+    moved: bool,
+) -> (&'static str, (&'static str, Digest32)) {
+    match result {
+        GateResult::Passed(d) => ("passed", ("pass", d)),
+        GateResult::Failed(d) if stalled => ("stalled", ("findings", d)),
+        GateResult::Failed(d) if moved => ("moved", ("findings", d)),
+        GateResult::Failed(d) => ("not_moved", ("findings", d)),
     }
 }
 
@@ -479,7 +495,7 @@ impl<'a> Builder<'a> {
             served: BTreeMap::new(),
             handed: BTreeSet::new(),
             later: Vec::new(),
-            offer_due: None,
+            offer_due: Vec::new(),
             summary_offers: false,
         }
     }
@@ -631,12 +647,7 @@ impl<'a> Builder<'a> {
                 EntryKind::Governed { .. } => {}
                 EntryKind::Attempt(a) => {
                     let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
-                    let (choice, result) = match a.result {
-                        GateResult::Passed(d) => ("passed", ("pass", d)),
-                        GateResult::Failed(d) if a.stalled => ("stalled", ("findings", d)),
-                        GateResult::Failed(d) if a.moved => ("moved", ("findings", d)),
-                        GateResult::Failed(d) => ("not_moved", ("findings", d)),
-                    };
+                    let (choice, result) = attempt_word(a.result, a.stalled, a.moved);
                     self.decide(
                         entry,
                         &mut ordinal,
@@ -740,7 +751,7 @@ impl<'a> Builder<'a> {
                 }
                 EntryKind::UserTurn(u) => {
                     if self.later.iter().any(|(_, t)| *t == u.index) {
-                        self.offer_due = Some((u.index, u.after_turn));
+                        self.offer_due.push((u.index, u.after_turn));
                     }
                     let mut from = vec![("text", u.text)];
                     let choice = match u.from {
@@ -929,9 +940,16 @@ impl<'a> Builder<'a> {
         // The `UserTurn` entry is minted before the receipt of the turn
         // whose yield received it: that turn's request did not offer the
         // tool; the first one after it does.
-        let due = self.offer_due.filter(|(_, after)| t.turn > *after);
-        if let Some((user_turn, _)) = due {
-            self.offer_due = None;
+        // The next user turn can arrive before that one is recorded, so
+        // more than one can wait.
+        let due: Vec<u32> = self
+            .offer_due
+            .iter()
+            .filter(|(_, after)| t.turn > *after)
+            .map(|(user_turn, _)| *user_turn)
+            .collect();
+        self.offer_due.retain(|(_, after)| t.turn <= *after);
+        for user_turn in due {
             if t.shape == TurnShape::Normal || self.summary_offers {
                 let mut from = vec![("request", t.request)];
                 let mut added = 0i64;
@@ -1433,5 +1451,132 @@ mod tests {
         let words: BTreeSet<&str> = roles.iter().map(|r| notice_name(*r).0).collect();
         assert_eq!(words.len(), roles.len());
         assert_eq!(notice_name(NoticeRole::Pinned(3)), ("pinned", Some(3)));
+    }
+
+    #[test]
+    fn a_path_fault_has_its_word_its_number_and_its_digest() {
+        let c = Digest32([5; 32]);
+        let plain = |f: PathFault| {
+            let (word, n, d) = path_fault_name(&f);
+            assert_eq!((n, d), (None, None), "{word}");
+            word
+        };
+        assert_eq!(
+            [
+                PathFault::Absolute,
+                PathFault::DotDot,
+                PathFault::NotCanonical,
+                PathFault::Escapes,
+                PathFault::NotAFile,
+                PathFault::Missing,
+                PathFault::TooLarge,
+                PathFault::Unreadable,
+                PathFault::Excluded,
+                PathFault::SymlinkComponent,
+                PathFault::OutOfSlice,
+            ]
+            .map(plain),
+            [
+                "path_absolute",
+                "path_dot_dot",
+                "path_not_canonical",
+                "path_escapes",
+                "path_not_a_file",
+                "path_missing",
+                "path_too_large",
+                "path_unreadable",
+                "path_excluded",
+                "path_symlink_component",
+                "path_out_of_slice",
+            ]
+        );
+        assert_eq!(
+            path_fault_name(&PathFault::NotText { content: c }),
+            ("path_not_text".to_string(), None, Some(c))
+        );
+        assert_eq!(
+            path_fault_name(&PathFault::LineRange {
+                content: c,
+                lines: 9
+            }),
+            ("path_line_range".to_string(), Some(9), Some(c))
+        );
+    }
+
+    #[test]
+    fn the_words_and_numbers_no_recorded_run_holds() {
+        // Bit 0 for the research note missing, bit 1 for the hypothesis.
+        for (research, hypothesis, bits) in [(true, false, 1), (false, true, 2), (true, true, 3)] {
+            let missing = CallRefusal::PhaseMissing {
+                research,
+                hypothesis,
+            };
+            assert_eq!(refusal_name(&missing).1, Some(bits));
+        }
+        let tool = Dispatch::Tool {
+            tool: om_harness::ir::harness::ToolId {
+                name: Digest32([2; 32]),
+                schema: Digest32([4; 32]),
+            },
+            args: Digest32([3; 32]),
+            args_len: 0,
+            grant: None,
+        };
+        assert_eq!(
+            [dispatch_name(&Dispatch::Process), dispatch_name(&tool)],
+            ["process", "tool"]
+        );
+        assert_eq!(
+            [op_name(MemoryOp::Commit), op_name(MemoryOp::Recall)],
+            ["commit", "recall"]
+        );
+        assert_eq!(
+            [
+                shape_name(TurnShape::Normal),
+                shape_name(TurnShape::Summary)
+            ],
+            ["normal", "summary"]
+        );
+        let d = Digest32([1; 32]);
+        let failed = GateResult::Failed(d);
+        assert_eq!(
+            [
+                attempt_word(GateResult::Passed(d), true, true),
+                attempt_word(failed, true, true),
+                attempt_word(failed, false, true),
+                attempt_word(failed, false, false),
+            ],
+            [
+                ("passed", ("pass", d)),
+                ("stalled", ("findings", d)),
+                ("moved", ("findings", d)),
+                ("not_moved", ("findings", d)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_latency_is_the_reading_after_less_the_reading_before() {
+        let names = BTreeMap::new();
+        let mut b = Builder::new(Digest32([0; 32]), &names);
+        for (point, millis) in [
+            (InputPoint::TurnStart, 10),
+            (InputPoint::AfterModel(1), 17),
+            (InputPoint::AfterWait(1), 30),
+            (InputPoint::AfterModel(2), 70),
+            (InputPoint::AfterModel(3), 80),
+        ] {
+            b.inputs.insert(point_key(4, point), (0, millis));
+        }
+        assert_eq!(b.elapsed_at(4, InputPoint::TurnStart), Some(10));
+        assert_eq!(b.elapsed_at(5, InputPoint::TurnStart), None);
+        // Attempt 1 from the turn's start, attempt 2 from the wait before it.
+        assert_eq!(
+            [1, 2, 3].map(|a| b.model_latency(4, a)),
+            [Some(7), Some(40), None]
+        );
+        // A reading that goes back gives no latency.
+        let back = b.between(4, InputPoint::AfterModel(1), InputPoint::TurnStart);
+        assert_eq!(back, None);
     }
 }

@@ -11,11 +11,13 @@
 //! exactly those, no more and no fewer.
 
 use crate::project::project_folder;
+use crate::query::Database;
 use crate::rows::Projection;
-use crate::schema::{check_schema, db_err, open_for_write, open_read_only, refuse};
+use crate::schema::{db_err, open_for_write, refuse};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use rusqlite::{Connection, TransactionBehavior};
+use std::cmp::Ordering;
 use std::fmt::Debug;
 use std::path::Path;
 
@@ -106,18 +108,16 @@ pub struct Verified {
 /// is lost; a row the file holds and the folders do not give is invented
 /// (this includes a whole run with no folder among those named); a row that
 /// differs is both, and a row held twice is invented once. The first failure
-/// names the table, the counts and the first row of each kind. A schema that
-/// is not the one this build makes is refused too. The file is opened
-/// read-only.
+/// names the table, the counts and the first row of each kind. The file is
+/// opened read-only, which refuses a schema that is not the one this build
+/// makes, and is read as it stood at one moment.
 pub fn verify(db: &Path, run_folders: &[&Path]) -> Result<Verified, OmError> {
     let mut want = Projection::default();
     for folder in run_folders {
         want.extend(project_folder(folder)?);
     }
     want.normalize();
-    let conn = open_read_only(db)?;
-    check_schema(&conn)?;
-    let got = Projection::load(&conn, None)?;
+    let got = Database::open(db)?.contents()?;
     diff("run", &want.runs, &got.runs)?;
     diff("input", &want.inputs, &got.inputs)?;
     diff("turn", &want.turns, &got.turns)?;
@@ -140,33 +140,26 @@ fn diff<T: Ord + Debug>(table: &str, want: &[T], got: &[T]) -> Result<(), OmErro
     let (mut i, mut j) = (0, 0);
     let (mut lost, mut invented) = (0usize, 0usize);
     let (mut first_lost, mut first_invented) = (None, None);
-    while i < want.len() || j < got.len() {
-        match (want.get(i), got.get(j)) {
-            (Some(w), Some(g)) if w == g => {
-                i += 1;
-                j += 1;
-            }
-            (Some(w), Some(g)) if w < g => {
-                lost += 1;
-                first_lost.get_or_insert(w);
-                i += 1;
-            }
-            (Some(_), Some(g)) => {
-                invented += 1;
-                first_invented.get_or_insert(g);
-                j += 1;
-            }
-            (Some(w), None) => {
-                lost += 1;
-                first_lost.get_or_insert(w);
-                i += 1;
-            }
-            (None, Some(g)) => {
-                invented += 1;
-                first_invented.get_or_insert(g);
-                j += 1;
-            }
+    loop {
+        let (w, g) = (want.get(i), got.get(j));
+        let order = match (w, g) {
+            (Some(w), Some(g)) => w.cmp(g),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
             (None, None) => break,
+        };
+        match order {
+            Ordering::Equal => (i, j) = (i + 1, j + 1),
+            Ordering::Less => {
+                lost += 1;
+                first_lost = first_lost.or(w);
+                i += 1;
+            }
+            Ordering::Greater => {
+                invented += 1;
+                first_invented = first_invented.or(g);
+                j += 1;
+            }
         }
     }
     if lost == 0 && invented == 0 {
@@ -178,4 +171,38 @@ fn diff<T: Ord + Debug>(table: &str, want: &[T], got: &[T]) -> Result<(), OmErro
             "table={table}, lost={lost}, invented={invented}, first_lost={first_lost:?}, first_invented={first_invented:?}"
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rows held by one side alone are counted, each side's first is named,
+    /// and a row held twice is invented once.
+    #[test]
+    fn a_difference_counts_what_is_lost_and_what_is_invented() {
+        let said = |want: &[u8], got: &[u8]| diff("t", want, got).err().map(|e| e.to_string());
+        let counts = |want: &[u8], got: &[u8]| {
+            let e = said(want, got).unwrap();
+            let from = e.find("lost=").unwrap();
+            e[from..e.len() - 1].to_string()
+        };
+        assert_eq!(said(&[1, 2], &[1, 2]), None);
+        assert_eq!(
+            counts(&[1, 3, 5, 7], &[1, 2, 3, 3, 8]),
+            "lost=2, invented=3, first_lost=Some(5), first_invented=Some(2)"
+        );
+        assert_eq!(
+            counts(&[1, 2, 3], &[1]),
+            "lost=2, invented=0, first_lost=Some(2), first_invented=None"
+        );
+        assert_eq!(
+            counts(&[1], &[1, 2, 3]),
+            "lost=0, invented=2, first_lost=None, first_invented=Some(2)"
+        );
+        assert_eq!(
+            counts(&[2], &[1]),
+            "lost=1, invented=1, first_lost=Some(2), first_invented=Some(1)"
+        );
+    }
 }
