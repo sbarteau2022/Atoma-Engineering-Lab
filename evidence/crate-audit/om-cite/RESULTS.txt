@@ -86,3 +86,9 @@ quote of whole words may leave out a "not" before it. A word is a run of letters
 begin at "significant" of "non-significant", and an en dash written for a minus is not read as a sign. In text without spaces between words
 (Chinese, Japanese, Thai) a quote can begin and end only at punctuation or a space. A zero-width space is a format character and counts as
 joining, so a quote neither ends before one nor parts the letters about it. U+2028 and an order in a statement reach the judge.
+
+PLANTED FAULTS, THE WHOLE CRATE AGAIN (GitHub run 53247809674 on f75b14df, ubuntu, the crate's own tests). 382 that build: 6 unnoticed
+(1.6 %), 16 out of time (loops). quote.rs 337 and 352, `+` to `-`: noticed by a case added since (a line before the quote's ends in a letter of
+two bytes), each planted again. `Library::texts` empty: the count that `om-loop papers check` prints, checked in
+crates/om-harness-model/tests/suite/papers.rs. quote.rs 337 and 352, `+` to `*`, and 358, `-` to `/`: a line feed more in the text a cut is
+judged on, which is no letter and no digit; no answer changes. The same run: the crate's whole suite passes on GitHub's Apple M1.

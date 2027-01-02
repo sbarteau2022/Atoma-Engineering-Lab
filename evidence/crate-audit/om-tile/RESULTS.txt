@@ -37,3 +37,6 @@ went the only `round` of the crate. The digest, the evidence and the planted fau
 
 LIMITS, stated: `decode` takes wells that `encode` never writes (a 64-bit float holds 53 bits of a cell and its fraction). For a negative
 coordinate the stored fraction can be one unit of 2^-32 above the floor of the exact value.
+
+PLANTED FAULTS, THE WHOLE CRATE AGAIN (GitHub run 53247809674 on f75b14df, ubuntu, the crate's own tests). 146 that build: 4 unnoticed
+(2.7 %), none out of time. They are the same four as above. The same run: the crate's whole suite passes on GitHub's Apple M1.

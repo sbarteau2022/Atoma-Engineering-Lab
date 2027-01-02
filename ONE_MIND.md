@@ -1583,7 +1583,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Independent review.* One round, then one round of fixes that no second reviewer read; it was tried on 200,000 spans against the rule of `f79a6b8e`. 58 passed that the old rule refused: 57 state one number in two of the ways to write it, and one has commas after a leading point.
 
-@FAULTS2@
+*Planted faults* (GitHub run 53247809674 on `f75b14df`, each crate's own tests). `om-cite`: 382 that build, 6 unnoticed, 16 out of time (loops that do not end). Two of the six are noticed by a test added since; one is in the count of papers, which `om-harness-model`'s suite checks; three move the start or the end of a line onto its line feed and change no answer. `om-tile`: 146 that build, 4 unnoticed, all in the first check of `encode`, which the two checks after it repeat. The whole suites pass on GitHub's Apple M1.
 
 *Math certificate.* `om-cite` has no float. `om-tile` has 14 lines of it, in the chart, and is therefore not in `scripts/checks/crate_math.toml`; what it stores is integers.
 

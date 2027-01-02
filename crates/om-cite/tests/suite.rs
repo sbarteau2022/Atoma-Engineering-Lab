@@ -144,6 +144,12 @@ fn one_clean_place_of_a_quote_is_enough() {
     ));
     let c = cite(&lib, ID, &many, "It repeats.").unwrap();
     assert_eq!(c.start, 8002);
+    // After lines that end in a letter of two bytes.
+    let text =
+        format!("\u{e9}t\u{e9}\nFirst un{line} all.\nIt was a long \u{e9}t\u{e9}\n{line} some.\n");
+    let (_t, lib, _) = library(&text);
+    let c = cite(&lib, ID, line, "The error fell.").unwrap();
+    assert_eq!(c.start as usize, text.rfind(line).unwrap());
 }
 
 #[test]
