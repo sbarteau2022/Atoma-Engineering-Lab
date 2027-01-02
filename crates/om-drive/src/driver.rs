@@ -981,6 +981,12 @@ impl Driver {
         self.pipe.lane_tables()
     }
 
+    /// Experimental. Skip building an entire successor when a row reaches
+    /// its output limit. Requires depth-one overlap and no draft lane.
+    pub fn enable_terminal_guard(&mut self) -> Result<(), OmError> {
+        self.pipe.enable_terminal_guard()
+    }
+
     /// What became of the steps the engine enqueued ahead (packet S-7b).
     pub fn overlap(&self) -> Result<OverlapStats, OmError> {
         self.pipe.engine.overlap_stats()

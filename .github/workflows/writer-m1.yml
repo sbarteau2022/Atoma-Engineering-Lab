@@ -4,6 +4,11 @@ name: writer-m1
 
 on:
   workflow_dispatch:
+    inputs:
+      boundaries:
+        description: "Run the HyperCore boundary diagnostic instead of the writer experiment"
+        type: boolean
+        default: false
   push:
     branches: [claude/issue-348-writer]
     paths:
@@ -54,7 +59,18 @@ jobs:
           root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
           echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
 
+      - name: Trace verified wave boundaries
+        if: inputs.boundaries
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          cargo test --release --locked -p om-drive --features mlx --test writer_stream --no-run --message-format=json > "$RUNNER_TEMP/build.json"
+          bin=$(jq -ser '[.[] | select(.target.name == "writer_stream" and .executable != null) | .executable] | if length == 1 then .[0] else error("expected one test binary") end' "$RUNNER_TEMP/build.json")
+          python3 -IB scripts/bench/hypercore_boundaries.py "$bin" "$RUNNER_TEMP/model" "$RUNNER_TEMP/out/boundaries"
+          cat "$RUNNER_TEMP/out/boundaries/diagnostic.csv"
+          shasum -a 256 "$RUNNER_TEMP/out/boundaries/diagnostic.csv"
+
       - name: Twelve pairs a cell, the arms by turns
+        if: ${{ !inputs.boundaries }}
         env:
           BITS: ${{ matrix.bits }}
         run: |

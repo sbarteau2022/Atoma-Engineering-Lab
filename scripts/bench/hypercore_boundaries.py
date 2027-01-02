@@ -34,7 +34,7 @@ def parse(text, prompt, new, mode):
             raise ValueError("unexpected step order")
         current = tuple(int(c[k]) for k in ("enqueued", "used", "dropped"))
         held = current[0] - current[1] - current[2]
-        if (c["on"] != str(mode == "on").lower() or held < 0 or held > 8
+        if (c["on"] != str(mode != "off").lower() or held < 0 or held > 8
                 or c["held"] != str(held != 0).lower() or (mode == "off" and any(current))
                 or any(x < y for x, y in zip(current, previous))):
             raise ValueError("inconsistent overlap accounting")
@@ -44,7 +44,9 @@ def parse(text, prompt, new, mode):
         at = int(s["at_ns"])
         if int(s["tokens"]):
             times[wave].append(at)
-    if mode == "on" and not previous[1]:
+    if mode == "guard" and (previous[2] or held):
+        raise ValueError("guard left speculative work behind")
+    if mode != "off" and not previous[1]:
         raise ValueError("no overlap reuse observed")
     gaps = [[(y - x) / 1e6 for x, y in zip(t, t[1:])] for t in times]
     identity = (end["tokens_sha256"], end["receipts_sha256"], end["receipts"])
@@ -61,7 +63,7 @@ def main():
     rows = []
     for prompt, new in ((64, 64), (62, 64), (66, 64), (64, 62), (64, 66)):
         identities = set()
-        for i, mode in enumerate(("on", "off", "off", "on")):
+        for i, mode in enumerate(("on", "guard", "off", "off", "guard", "on")):
             path = args.out / f"p{prompt}-n{new}-{i}-{mode}.txt"
             with tempfile.TemporaryDirectory() as tmp, path.open("w") as log:
                 env = dict(os.environ, OM_WRITER_MODEL=str(args.model.resolve()), OM_WRITER_RUN=tmp,
@@ -69,14 +71,21 @@ def main():
                            OM_WRITER_PROMPT=str(prompt), OM_WRITER_NEW=str(new), OM_WRITER_BOUNDARY=mode)
                 subprocess.run([str(args.binary.resolve()), "--ignored", "--nocapture", "--test-threads=1"],
                                cwd="crates/om-drive", stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
-            identity, values = parse(path.read_text(), prompt, new, mode)
+            text = path.read_text()
+            identity, values = parse(text, prompt, new, mode)
+            wall = int(next(x.split("wall_ns=")[1].split()[0] for x in text.splitlines() if x.startswith("DONE ")))
+            ttft = [int(x.split(" ns=")[1]) for x in text.splitlines() if x.startswith("TTFT ")]
+            if len(ttft) != 32 or wall <= 0:
+                raise ValueError("expected all first tokens and a positive clock")
+            values.extend([median(ttft) / 1e6, 32 * new * 1e9 / wall])
             identities.add(identity)
             if len(identities) != 1:
                 raise ValueError(f"token or receipt mismatch at {path}")
             rows.append([prompt, new, i, mode, *values])
+            print("verified", *rows[-1], flush=True)
     with (args.out / "diagnostic.csv").open("w", newline="") as out:
         writer = csv.writer(out)
-        writer.writerow("prompt new position overlap first_ms middle_ms last_ms enqueued used dropped".split())
+        writer.writerow("prompt new position overlap first_ms middle_ms last_ms enqueued used dropped ttft_ms tokens_s".split())
         writer.writerows(rows)
 
 

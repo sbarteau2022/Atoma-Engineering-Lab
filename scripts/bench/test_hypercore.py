@@ -104,6 +104,11 @@ class ArchivedTests(unittest.TestCase):
         rows.append("VERIFIED manifest=m")
         text = "\n".join(rows)
         self.assertEqual(parse(text, 66, 4, "on")[1], [1, 1, 1, 19, 19, 0])
+        self.assertEqual(parse(text, 66, 4, "guard"), parse(text, 66, 4, "on"))
+        discarded = text.replace("used=19 dropped=0", "used=18 dropped=1")
+        parse(discarded, 66, 4, "on")
+        with self.assertRaisesRegex(ValueError, "speculative work"):
+            parse(discarded, 66, 4, "guard")
         for bad in (text.replace("VERIFIED manifest=m", "VERIFIED manifest=x"),
                     text.replace("used=1 ", "used=2 "), text.replace("tokens=0", "tokens=8"),
                     text.replace("on=true", "on=false"), text.replace("step=4", "step=3")):

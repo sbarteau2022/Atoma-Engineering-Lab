@@ -342,6 +342,15 @@ pub(crate) struct Knowledge {
 }
 
 impl Knowledge {
+    /// A full query plus its next sampled token reaches the caller's hard
+    /// cap. Use the original request, not an estimate or a saturated sum.
+    pub fn terminal_query(&self, id: u64, context: u32, query: u32) -> bool {
+        let Some(&(prompt, limit)) = self.asked.get(&id) else {
+            return false;
+        };
+        query == 1 && limit > 0 && u64::from(context) + 2 == u64::from(prompt) + u64::from(limit)
+    }
+
     pub fn new() -> Knowledge {
         Knowledge {
             steps_ok: 0,
@@ -1572,6 +1581,22 @@ impl RegulatedPolicy {
 mod tests {
     use super::*;
     use crate::config::{regulator_policy, unit_weights};
+
+    #[test]
+    fn terminal_query_uses_the_exact_request_bound() {
+        let mut k = Knowledge::new();
+        k.queued(7, 64, 64);
+        assert!(!k.terminal_query(7, 125, 1));
+        assert!(k.terminal_query(7, 126, 1));
+        assert!(!k.terminal_query(7, 126, 2));
+        assert!(!k.terminal_query(8, 126, 1));
+        k.ended(7);
+        assert!(!k.terminal_query(7, 126, 1));
+        k.queued(7, 1, 1);
+        assert!(k.terminal_query(7, 0, 1));
+        k.queued(8, u32::MAX, 8);
+        assert!(!k.terminal_query(8, u32::MAX - 2, 1));
+    }
 
     fn policy() -> (RegulatedPolicy, Rc<RefCell<Shared>>) {
         let reg =

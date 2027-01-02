@@ -8,7 +8,7 @@
 //! five logs are inside it. A wave nobody times runs first, in a run of its
 //! own, so that both arms start with their kernels built.
 //!
-//! For a separate diagnostic, OM_WRITER_BOUNDARY=on or off sets overlap
+//! For a separate diagnostic, OM_WRITER_BOUNDARY=on, guard or off sets overlap
 //! and records cumulative overlap counters after every step. These lines
 //! add work inside the measurement. Leave it unset for the writer gate.
 //!
@@ -178,9 +178,9 @@ fn writer_stream() {
         unreachable!()
     };
     source.overlap = match std::env::var("OM_WRITER_BOUNDARY").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("on") => true,
+        Err(std::env::VarError::NotPresent) | Ok("on" | "guard") => true,
         Ok("off") => false,
-        _ => panic!("OM_WRITER_BOUNDARY must be on or off"),
+        _ => panic!("OM_WRITER_BOUNDARY must be on, guard or off"),
     };
     source.state_residency = true;
     let pages = width * (prompt + new).div_ceil(PAGE) + width;
@@ -190,7 +190,14 @@ fn writer_stream() {
     } else {
         pages
     };
-    let open = || Driver::open(config(&spec, width, pages), &spec, identity.clone()).unwrap();
+    let open = || {
+        let mut driver =
+            Driver::open(config(&spec, width, pages), &spec, identity.clone()).unwrap();
+        if std::env::var("OM_WRITER_BOUNDARY").as_deref() == Ok("guard") {
+            driver.enable_terminal_guard().unwrap();
+        }
+        driver
+    };
     serve(
         open(),
         width,

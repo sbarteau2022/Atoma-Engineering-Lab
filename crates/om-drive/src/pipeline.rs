@@ -134,6 +134,8 @@ pub(crate) struct Pipeline {
     pub core: SchedulerCore,
     shared: Rc<RefCell<Shared>>,
     pub engine: Engine,
+    // None keeps the ordinary path. Some records the installed hold bit.
+    terminal_guard: Option<bool>,
     /// Packet SC-4. What a step's logged cost is.
     step_cost: crate::config::StepCost,
     /// Packet INT-4. Written into the run directory with the logs.
@@ -457,6 +459,22 @@ fn wrote<'a>(
 }
 
 impl Pipeline {
+    pub fn enable_terminal_guard(&mut self) -> Result<(), OmError> {
+        if self.depth != 1
+            || self.lane_key.is_some()
+            || !self.submitted.is_empty()
+            || !self.engine.overlap_stats()?.on
+        {
+            return Err(refuse(
+                "drive.terminal_guard",
+                "need idle depth-one overlap without drafting",
+                "unsupported configuration",
+            ));
+        }
+        self.terminal_guard.get_or_insert(false);
+        Ok(())
+    }
+
     pub fn open(
         cfg: &DriveConfig,
         engine: Engine,
@@ -687,6 +705,7 @@ impl Pipeline {
             core,
             shared,
             engine,
+            terminal_guard: None,
             step_cost: cfg.step_cost.clone(),
             width_seeds: cfg.width_seeds.clone(),
             activation,
@@ -1517,6 +1536,19 @@ impl Pipeline {
         if let Some((hold, counted)) = asks {
             self.engine.hold_ahead(hold)?;
             self.engine.set_tops(counted && plan.seqs().len() == 1)?;
+        }
+        // A held graph is consumed as a whole. If one row must leave,
+        // consume the current graph but do not build its unusable successor.
+        if let Some(installed) = &mut self.terminal_guard {
+            let sh = self.shared.borrow();
+            let hold = plan
+                .seqs()
+                .iter()
+                .any(|s| sh.know.terminal_query(s.seq_id, s.context_len, s.query_len));
+            if hold != *installed {
+                self.engine.hold_ahead(hold)?;
+                *installed = hold;
+            }
         }
         let state = match self.engine.submit(&eplan, &drafts, &relay) {
             Ok(pending) => SubState::Engine { pending, pre },

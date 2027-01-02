@@ -1,0 +1,26 @@
+Provenance: written here before the first boundary run, 2027-01-02.
+Question: does suppressing an unusable successor remove the last-gap
+spike without moving it to the first token or changing any output?
+
+On the public hosted M1 job, run the two pinned precisions in writer-m1.
+Set the boundaries input. For each shape in hypercore_boundaries.py run
+ordinary overlap, guard, off, off, guard, ordinary overlap. Four closed
+waves per process. Keep the page pool, state residency, writer and clock
+identical. All arms include counter sampling and full replay after closure.
+Use matching token and core receipt identities within each shape. Any
+failure, missing cell or speculative work left behind by guard invalidates
+the comparison. Retain all samples. Report both time and wasted rows.
+
+The current graph is still consumed. At served depth one without drafting,
+a one-token query at context c emits token c+2 counting the prompt. At the
+hard length cap the sequence cannot appear in the next pass. One such row
+invalidates the whole speculative batch under take_ahead. The guard only
+changes whether a successor is queued, never a decision or a receipt.
+Stops by token or cancellation cannot be anticipated by this rule.
+
+Interpret times as exploratory. Look at per-shape guard/ordinary ratios
+for the first, interior and final gap, TTFT and closed throughput. Check
+for sensitivity to crossing a page or changing the prompt length. This
+cannot promote a default. A scored run needs longer uninstrumented trials,
+including mixed arrivals and uneven lengths, the original tail, memory
+and throughput checks and independent replay. No component deltas add.

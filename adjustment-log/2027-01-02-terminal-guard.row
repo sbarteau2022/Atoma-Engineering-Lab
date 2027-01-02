@@ -1,0 +1,1 @@
+| 2027-01-02 | HyperCore terminal guard. At depth one without drafts, optionally suppress the next whole pass when one row reaches its hard output cap. | Off by default. Matched M1 replay protocol in `evidence/hypercore/twins/BOUNDARY.txt`. |
