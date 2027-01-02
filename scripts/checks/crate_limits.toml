@@ -358,7 +358,9 @@ dependents = ["om-harness-mcp", "om-harness-model", "om-ple"]
 [om-task]
 # 2500 -> 3100, ENERGY-1, 2026-12-28: prices.rs (a dated price list and a run's cost in exact integers) and summary.rs
 # (a task's tokens, cost, energy, time, tool calls and verdict in one place), about 520 lines with their tests (3,024 in all).
-src_lines = 3100
+# 3100 -> 3200, the crate sweep, 2027-01-02: the verdict reads the merge and the governed record, and a price source is held to
+# its form. 3,154 lines.
+src_lines = 3200
 dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
 
 # §8.4.78, 2026-12-28: first entry at 3 dependents: om-task shows the governed record of a dispatch. The count is 39,340.
