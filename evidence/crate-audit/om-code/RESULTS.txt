@@ -177,3 +177,7 @@ from a run; the graphs and text were read against their sources.
 
 BYTES after the removals: programs built before and after (release, c-family) give the same exit, the same printed text, the same graph
 bytes and the same facts on the five recorded trees and on 896 registry crates (index: all 901; link: 526 linked, 375 refused alike).
+
+CERTIFIED: PR 344 at 6ad8ff2df9b37962666a4553def4a467f42a2ca9f647815f00acf930e08c323c
+By Stewart, 2027-01-02, on a decision card in the project thread ("Certify all, start the next crates"). He had merged PR 344 himself on
+2026-12-31.
