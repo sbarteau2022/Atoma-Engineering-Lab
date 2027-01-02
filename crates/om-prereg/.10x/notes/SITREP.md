@@ -12,3 +12,5 @@ Crate-by-crate audit, set I. Written on `f79a6b8e`. Call graph: `graph.txt` besi
 **Stated limit.** A day is not held to its month's length (`2026-02-30` passes), as the function says.
 **Kept.** All of it: each public name has a user outside the crate.
 **Open for the owner.** None.
+
+**After** (`evidence/crate-audit/om-prereg/RESULTS.txt`): the crate has tests of its own; nothing else changed.
