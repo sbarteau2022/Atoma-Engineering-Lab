@@ -85,6 +85,9 @@ const GRACE: u32 = 12;
 /// held to, and how often it is turned back for that.
 const READING: u32 = 20;
 const TURNS: u32 = 3;
+/// After so many calls, and again each half as many, a lone lead that has
+/// handed in none of the files asked for is told so.
+const FIRST_DRAFT: u32 = 60;
 /// The place of a finding that says only that a signer did not verify something.
 const UNVERIFIED: &str = "not verified";
 /// The largest picture sent to a model, before base64.
@@ -1568,6 +1571,25 @@ impl PleTools {
         })
     }
 
+    /// A run that is cut off hands in what is there: what to say to a lone
+    /// lead whose files are all still missing late in its work.
+    fn undelivered(&self) -> Option<String> {
+        let due = self.calls >= FIRST_DRAFT && self.calls.is_multiple_of(FIRST_DRAFT / 2);
+        let asked = &self.desk.deliverables;
+        if !due || self.packet.is_some() || self.desk.brigade() || asked.is_empty() {
+            return None;
+        }
+        let missing = crate::deliverables::missing(&self.session, asked).ok()?;
+        if missing.len() < asked.len() {
+            return None;
+        }
+        self.session.log(&format!(
+            "om-ple: after {} calls none of the files asked for is there",
+            self.calls
+        ));
+        Some(format!("\n\n[After {} calls none of the files asked for is there: {}. The run can be cut off at any time, and then only what is there counts. Write a first complete version now from the best you have, check it, and improve it in place.]", self.calls, missing.join(", ")))
+    }
+
     /// Why a lone lead may not work on yet: it has read for [`READING`] calls
     /// and filed nothing its result is held to. Said so often and no more:
     /// a task whose documents set nothing must be able to go on.
@@ -1933,6 +1955,9 @@ impl ToolTransport for PleTools {
         if let Some(notice) = self.watch.as_mut().and_then(|w| w.notice(&self.session)) {
             text.push_str(&notice);
         }
+        if let Some(notice) = self.undelivered() {
+            text.push_str(&notice);
+        }
         if self.packet.is_none() && self.desk.settings.adaptive && !self.desk.brigade() {
             let ready = self
                 .desk
@@ -2046,6 +2071,23 @@ mod tests {
             case["givens"]["bound"]["source"] = serde_json::Value::Null;
             assert_ne!(run(&case)["status"], "pass");
         }
+    }
+
+    /// A lead that works on with nothing handed in is told so, until it is.
+    #[test]
+    fn a_lone_lead_with_nothing_handed_in_is_told_so() {
+        let mut stand = crate::stand::desk("Write out.txt");
+        let out = stand.file("out.txt", b"");
+        let change = stand.change();
+        change.settings.subagents = 0;
+        change.deliverables = vec![out];
+        let mut solo = tools(&stand, None, HOUR);
+        for (calls, said) in [(59, false), (60, true), (61, false), (90, true)] {
+            solo.calls = calls;
+            assert_eq!(solo.undelivered().is_some(), said, "{calls}");
+        }
+        stand.file("out.txt", b"done");
+        assert_eq!(solo.undelivered(), None);
     }
 
     /// A lone lead that only works is sent to its sources, a few times and no
