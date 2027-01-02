@@ -6,7 +6,7 @@
 #[path = "../../om-task/tests/common/mod.rs"]
 mod common;
 
-use common::{pipe, run, soon, Temp};
+use common::{pipe, run, run_sealed, soon, Temp};
 use om_report::index::index;
 use om_report::{check, compile, read_prices};
 use om_times::{Held, Side, Stages, What, Writer};
@@ -157,6 +157,24 @@ fn an_edit_does_not_turn_a_broken_report_into_one_that_needs_records() {
     assert!(line.contains("\tdoes-not-hold ("), "{line}");
 }
 
+/// The run a report was made from may be a slice of a dispatch.
+#[test]
+fn a_report_of_a_slice_made_with_a_record_needs_records() {
+    let t = Temp::new("slice");
+    let record = t.0.join("run");
+    run_sealed(&record, &[0, 1, 2, 3]);
+    std::fs::create_dir(record.join("transcript")).unwrap();
+    compile(&record, &[], &t.0.join("task.report")).unwrap();
+    let slice = t.0.join("task/slices/loop");
+    std::fs::create_dir_all(&slice).unwrap();
+    std::fs::rename(record, slice.join("run")).unwrap();
+    let log = t.0.join("task.report/agents/loop.json");
+    let sealed = "\"seal_body\":\"00\",\"was\":";
+    edit(&log, "\"seal_body\":", sealed);
+    let listed = line(&t.0, "task.report");
+    assert!(listed.contains("\tneeds-record ("), "{listed}");
+}
+
 /// The folder `name` under `t`, or none where the file system takes only
 /// UTF-8 names, as APFS does: it must then refuse with EILSEQ and no other.
 fn named(t: &Temp, name: &[u8]) -> Option<PathBuf> {
@@ -235,6 +253,19 @@ fn a_compile_that_cannot_write_takes_away_what_it_wrote() {
     assert_eq!(said.status.code(), Some(1), "{said:?}");
     let left: Vec<_> = std::fs::read_dir(&out).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+    // Killed in the middle of the page, nothing says what the folder holds:
+    // SHA256SUMS is written last.
+    let cut = t.0.join("cut");
+    let said = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -f 12; exec \"$0\" compile \"$1\" --out \"$2\"")
+        .arg(env!("CARGO_BIN_EXE_om-report"))
+        .args([&record, &cut])
+        .output()
+        .unwrap();
+    assert_eq!(said.status.code(), None, "{said:?}");
+    assert!(cut.join("agents/loop.json").exists());
+    assert!(!cut.join("SHA256SUMS").exists());
     compile(&record, &[], &out).unwrap();
     check(&record, &[], &out).unwrap();
 }

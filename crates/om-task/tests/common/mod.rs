@@ -10,7 +10,7 @@
 use om_harness::ir::harness::{CapabilitySet, Digest32};
 use om_harness::ir::harness_loop::{
     ArgValue, CallArgs, CallRef, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ModelReply,
-    ModelRequest, NativeCall, ParamDecl, ParamType, RetryPolicy, Sampling, StopReason,
+    ModelRequest, NativeCall, ParamDecl, ParamType, RetryPolicy, RunPolicy, Sampling, StopReason,
     TokenCeiling, ToolDecl, ToolOffer, ToolTarget, Usage,
 };
 use om_harness::{
@@ -100,7 +100,7 @@ impl RunControl for Clock<'_> {
     fn pause(&mut self, _: u64) {}
 }
 
-fn plan() -> LoopPlan {
+fn plan(sealed: bool) -> LoopPlan {
     let summary = ParamDecl {
         name: b"summary".to_vec(),
         ty: ParamType::Str { max_bytes: 64 },
@@ -155,7 +155,10 @@ fn plan() -> LoopPlan {
         capabilities: CapabilitySet::empty(),
         archive: None,
         verifier: None,
-        policy: Default::default(),
+        policy: RunPolicy {
+            sealed,
+            ..Default::default()
+        },
     })
     .unwrap()
 }
@@ -169,6 +172,15 @@ pub fn run(dir: &Path, clock: &[u64]) -> Digest32 {
 
 /// [`run`], with `before` replies that call a tool not offered first.
 pub fn run_after(before: u32, dir: &Path, clock: &[u64]) -> Digest32 {
+    run_of(plan(false), before, dir, clock)
+}
+
+/// [`run`] of a plan made to be sealed (`om-loop --seal`).
+pub fn run_sealed(dir: &Path, clock: &[u64]) -> Digest32 {
+    run_of(plan(true), 0, dir, clock)
+}
+
+fn run_of(plan: LoopPlan, before: u32, dir: &Path, clock: &[u64]) -> Digest32 {
     std::fs::create_dir_all(dir.join("work")).unwrap();
     let mut store = DirStore::open(dir.join("store")).unwrap();
     let engine = Engine::with_executor(
@@ -179,7 +191,6 @@ pub fn run_after(before: u32, dir: &Path, clock: &[u64]) -> Digest32 {
         })
         .unwrap(),
     );
-    let plan = plan();
     let done = run_loop(
         &plan,
         &mut Script { left: before },
