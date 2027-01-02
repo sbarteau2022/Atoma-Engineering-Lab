@@ -609,6 +609,7 @@ fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
                     Advice::InspectCheckpoint => ("inspect_checkpoint", None),
                 };
                 info["engine"]["hypercore"] = serde_json::json!({
+                    "prior_run":b.liveness.prior.matching(s),
                     "mode":"observe","slowdown":s.slowdown,"probe_qmv_twins":s.probe_qmv_twins, "width":s.width, "band":s.band.id().0, "operations":s.bound_operations,
                     "samples":s.samples, "observations":s.observations,"mean_ns_per_token":s.mean_token_ns,
                     "p99_gap_ns":(s.p99_gap_ns>0).then_some(s.p99_gap_ns),

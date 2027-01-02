@@ -1743,3 +1743,42 @@ async fn hypercore_http_baseline() {
         );
     }
 }
+
+#[tokio::test]
+async fn hypercore_cold_restart() {
+    // Isolate the environment switch from parallel tests.
+    if std::env::var_os("OM_TEST_HC_CHILD").is_none() {
+        let dir = Dir::new("hypercore-owner");
+        om_private::keep(&dir.0).unwrap();
+        for pass in ["first", "second"] {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "hypercore_cold_restart", "--nocapture"])
+                .env("OM_HYPERCORE_DIR", &dir.0)
+                .env("OM_TEST_HC_CHILD", pass)
+                .status()
+                .unwrap()
+                .success());
+        }
+        return;
+    }
+    let srv = start("history-process", Options::default()).await;
+    let v = Version::HTTP_11;
+    let answer = post_json(
+        v,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&prompt(1, 9), 40, false),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let info = send(v, get(srv.addr, "/v1/engine")).await.json();
+    let graph = &info["engine"]["hypercore"];
+    assert_eq!(graph["width"], 1, "{info}");
+    assert_eq!(
+        graph["prior_run"].is_object(),
+        std::env::var("OM_TEST_HC_CHILD").unwrap() == "second",
+        "{graph}"
+    );
+    assert_eq!(graph["advice"], "collect");
+    let _ = srv.shutdown().await;
+}

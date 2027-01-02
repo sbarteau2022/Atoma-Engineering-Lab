@@ -1,0 +1,87 @@
+HyperCore history and observation overhead, 2027-01-02
+Provenance: written here for the resident graph. Updates the restart and
+sampling behavior in RESULTS.txt.
+
+Operator contract
+
+Set OM_HYPERCORE_DIR to an existing private directory (0700) outside
+the run and restore folders. With no setting, HyperCore runs in RAM.
+Each server keeps one writer per model identity and activation digest.
+Activation includes the reported substrate, native engine build and plan.
+It is a compatibility key, not a device serial number. Use separate local
+directories per physical accelerator. This directory must be trusted.
+
+The worker samples at most 264 route summaries every five seconds and
+flushes on graceful shutdown. Each refresh publishes with try_lock.
+A busy reader may lose a refresh. A crash can lose unsaved changes.
+Files use owner-only permissions, a digest bound to the key, a synced
+temporary file, atomic replacement and parent sync. The digest detects
+accidental damage. It cannot authenticate changes by the owner.
+An unreadable, corrupt, locked or unsafe store leaves inference running
+with a diagnostic and no disk history. A failed write retries at the
+next poll. A file contains only aggregate widths, band IDs, timing,
+counts and save times. The cache retains at most one row per route per
+key. Old key files can be deleted while the server is stopped.
+
+GET /v1/engine exposes engine.hypercore.prior_run on a matching live
+reading to the owner or a server without principal separation. Entries
+expire after seven days. A null prior means there is no comparable row.
+The live detector, widths and kernel bindings always start fresh. This
+keeps old outliers and foreign timing data out of scheduling and replay.
+The capture interval excludes departures as well as the first two steps
+of a segment. A short window cannot report p99. On the driver path the
+mirror uses preallocated slots. File reads, hashing and fsync occur off
+that path. The server still pays startup, memory and shutdown costs.
+
+Measurement
+
+Linux cloud CPU, one pinned logical processor. Repeated the 62 intervals
+after the first two timestamps of wave 0 of writer-4bit/b4-w4-p01-base.txt
+in evidence/hypercore/writer/m1/traces-4bit.tar.xz at fixed width 4 and
+context 900. This exercises the observer using real intervals and a
+synthetic fixed shape. No model, journal, active disk reader or GPU
+is timed here. Compile the test using
+
+cargo test --offline --config 'profile.test.package.om-drive.opt-level=3' -p om-drive --lib --no-run
+
+Run the binary with observation_cost --ignored --nocapture and that trace
+on stdin. The drive crate alone is optimized in this experiment. Compare
+57cc555e with the same benchmark body minus track_routes, updated without
+track_routes, and updated with the mirror. Six permutations, each arm six
+times. Discard one warmup pair per process. Each remaining pair measures
+500000 iterations of a black-box control and 500000 with observation.
+observer-ps.txt contains arm, block and ps per iteration. Even blocks
+are controls. Medians of the 60 paired differences in ns per iteration
+
+  pre       177.233
+  post       67.034
+  mirror     64.944
+
+The two updated measurements overlap. The difference between them is
+too small to infer a mirror advantage. This experiment measures CPU work
+saved relative to the old observer. It establishes no GPU speedup.
+
+Full step comparison
+
+cargo test --release -p om-drive --test hypercore_ab -- --ignored --nocapture
+
+The disabled arm skips shape collection, the observer and unneeded step
+clocks. The enabled arm includes the history mirror. Both allocate the
+graph at startup. The measured interval covers Driver::step only. The
+reference executor is a CPU fixture. The test asserts token equality.
+For Apple GPU measurements use writer-m1 with observer=true. Both arms
+keep overlap on, journal every step and verify replay. The reader checks
+receipts and tokens across processes. The p99 includes all within-wave
+gaps including the final drain, unlike an interior route estimate.
+
+Research context
+
+Clockwork motivates separating a predictable service interval from end
+to end latency. This is a local hypothesis about decode boundaries.
+https://www.usenix.org/conference/osdi20/presentation/gujarati
+
+Ansor explores candidate programs and measures performance on hardware.
+Our graph keeps measured observations separate from candidate selection.
+A faster candidate needs matched trials and correctness evidence before
+promotion. No tensor program search or learned cost model is claimed.
+https://www.usenix.org/conference/osdi20/presentation/zheng

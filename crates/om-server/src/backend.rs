@@ -219,6 +219,7 @@ pub(crate) fn engine_entries(engine: &str) -> Result<Vec<ActivationEntry>, OmErr
 /// A running backend: the driver thread and the bridge that feeds
 /// it from the edge.
 pub struct Backend {
+    history: Option<crate::history::Writer>,
     service: Option<Service>,
     stop: Option<oneshot::Sender<()>>,
     bridge: Option<JoinHandle<()>>,
@@ -411,6 +412,12 @@ impl Backend {
         }
         info.activation = activation_digest.to_string();
         info.liveness = Liveness::watching(service.handle());
+        let history = crate::history::Writer::start(
+            service.handle().hypercore(),
+            identity_digest,
+            activation_digest,
+            &mut info.liveness.prior,
+        );
         // Packet SEAL: the record's id and the edge's admission log, beside
         // the run record the journal just created (crate::edge_log).
         let record = RecordId::draw(identity_digest, activation_digest)?;
@@ -438,6 +445,7 @@ impl Backend {
         Ok((
             Backend {
                 service: Some(service),
+                history,
                 stop: Some(stop),
                 bridge: Some(bridge),
                 run_dir: run_dir.to_path_buf(),
@@ -479,8 +487,12 @@ impl Backend {
             ));
         };
         let own_restore = self.own_restore.take();
+        let history = self.history.take();
         let end = move || {
             let end = service.shutdown(ShutdownMode::Drain, Some(&dir));
+            if let Some(writer) = history {
+                writer.finish()
+            }
             // The run's record stands without it, so one that stays is said
             // and fails nothing.
             if let Some(Err(e)) = own_restore.map(|d| om_drive::restore::remove_folder(&d)) {

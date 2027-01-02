@@ -173,6 +173,8 @@ pub enum ShutdownMode {
 }
 
 pub struct Driver {
+    #[cfg(feature = "test-seam")]
+    skip_observation: bool,
     hypercore: crate::hypercore::HyperCore,
     shape: Option<crate::hypercore::Shape>,
     last_record: Option<Instant>,
@@ -295,6 +297,8 @@ impl Driver {
         let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels.clone(), lane)?;
         let hypercore = crate::hypercore::HyperCore::new(pipe.identity_digest(), kernels);
         Ok(Driver {
+            #[cfg(feature = "test-seam")]
+            skip_observation: false,
             hypercore,
             shape: None,
             last_record: None,
@@ -590,6 +594,22 @@ impl Driver {
     pub fn hypercore(&self) -> &crate::hypercore::HyperCore {
         &self.hypercore
     }
+    /// Benchmark control. Excluded from serving builds.
+    #[cfg(feature = "test-seam")]
+    pub fn disable_observation_for_test(&mut self) {
+        self.skip_observation = true;
+    }
+
+    fn observing(&self) -> bool {
+        #[cfg(feature = "test-seam")]
+        {
+            !self.skip_observation
+        }
+        #[cfg(not(feature = "test-seam"))]
+        {
+            true
+        }
+    }
 
     /// Measurement seam (issue 348): what the last step waited to hand its
     /// receipts to the log's writer. Only under the `test-seam` feature.
@@ -609,7 +629,10 @@ impl Driver {
         self.shape = None;
         let prior = self.last_record.take();
         let report = self.step_once()?;
-        let t = self.stages.is_some().then(Instant::now);
+        let t = (self.stages.is_some()
+            && (self.times.is_some()
+                || self.journal_every > 0 && self.since_checkpoint + 1 >= self.journal_every))
+            .then(Instant::now);
         if report.plan_id.is_some() && self.journal_every > 0 {
             self.since_checkpoint += 1;
             if self.since_checkpoint >= self.journal_every {
@@ -619,6 +642,9 @@ impl Driver {
         if let Some((plan, mut stages)) = self.stages.take() {
             stages.journal = since(t);
             self.time_stages(plan, stages)?;
+            if !self.observing() {
+                return Ok(report);
+            }
             let sample = crate::hypercore::Sample {
                 gap: between(prior, self.last_record),
                 wait: stages.wait,
@@ -632,8 +658,14 @@ impl Driver {
             } else {
                 0
             };
-            self.hypercore.observe(self.shape, sample);
-            if self.pipe.core.is_idle() {
+            // A departing row drains overlap. Its gap is not a steady decode
+            // cost, even when the next request refills the very same width.
+            if report.ended == 0 {
+                self.hypercore.observe(self.shape, sample);
+            } else {
+                self.hypercore.depart(self.shape);
+            }
+            if report.ended != 0 || self.pipe.core.is_idle() {
                 self.last_record = None;
             }
         }
@@ -664,11 +696,11 @@ impl Driver {
         let ended_before = self.stats.ended;
         // HyperCore also reads the step clocks without a journal.
         if self.pipe.in_flight() == 0 {
-            let t0 = Some(Instant::now());
+            let t0 = self.times.is_some().then(Instant::now);
             let out = self.apply(InputEvent::RequestStep)?;
             match out {
                 Output::Plan { plan, .. } => {
-                    let t1 = Some(Instant::now());
+                    let t1 = self.times.is_some().then(Instant::now);
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
@@ -702,10 +734,10 @@ impl Driver {
             }
         }
         if self.pipe.served().depth > 1 && self.pipe.in_flight() == 1 {
-            let t0 = Some(Instant::now());
+            let t0 = self.times.is_some().then(Instant::now);
             match self.apply(InputEvent::RequestStepAhead)? {
                 Output::Plan { plan, .. } => {
-                    let t1 = Some(Instant::now());
+                    let t1 = self.times.is_some().then(Instant::now);
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
@@ -738,16 +770,21 @@ impl Driver {
         let sequences = plan.seqs().len() as u32;
         let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
         let (planned, submit) = self.staged.pop_front().unwrap_or_default();
-        let t_wait = Some(Instant::now());
+        let timed = self.times.is_some() || self.observing();
+        let t_wait = timed.then(Instant::now);
         let (ran_plan, executed) = match self.pipe.finish(plan_id) {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
-        let t_record = Some(Instant::now());
-        let engine = executed.stamps();
+        let t_record = timed.then(Instant::now);
+        let engine = if timed { executed.stamps() } else { None };
         self.executor_ns = engine.and_then(|e| e.exec_end.checked_sub(e.start));
         let stamps = self.times.is_some().then_some(engine);
-        let shape = self.pipe.decode_shape(&ran_plan);
+        let shape = if self.observing() {
+            self.pipe.decode_shape(&ran_plan)
+        } else {
+            None
+        };
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
@@ -768,7 +805,7 @@ impl Driver {
             }
         }
         self.stats.steps += 1;
-        let t_apply = Some(Instant::now());
+        let t_apply = timed.then(Instant::now);
         self.last_record = t_apply;
         let mut stages = om_times::Stages {
             planned,
@@ -787,7 +824,9 @@ impl Driver {
                 self.produced.extend(produced);
                 match self.apply(InputEvent::StepResult(result))? {
                     Output::Stepped { .. } => {
-                        stages.apply = since(t_apply);
+                        if self.times.is_some() {
+                            stages.apply = since(t_apply);
+                        }
                         self.stages = Some((plan_id, stages));
                     }
                     other => {
@@ -812,7 +851,9 @@ impl Driver {
             Ran::Failed { status } => {
                 match self.apply(InputEvent::StepFailed { plan_id, status })? {
                     Output::StepFailed { .. } => {
-                        stages.apply = since(t_apply);
+                        if self.times.is_some() {
+                            stages.apply = since(t_apply);
+                        }
                         self.stages = Some((plan_id, stages));
                     }
                     other => {

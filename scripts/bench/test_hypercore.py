@@ -115,6 +115,19 @@ class ArchivedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(bad, 66, 4, "on")
 
+    def test_observer_tail_excludes_wave_boundaries_and_requires_the_requested_arm(self):
+        tail = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["observer_tail"]
+        lines = ["OBSERVER arm=mirror routes=1"]
+        for w in range(4):
+            for i in range(64):
+                lines.append(f"STEP wave={w} at_ns={(1000*w+i)*1000000} tokens=8")
+        text = "\n".join(lines)
+        self.assertEqual(tail(text, "mirror"), 1)
+        for bad in (text.replace("routes=1", "routes=0"), text.replace("mirror", "disabled"),
+                    "\n".join(lines[:-1]), text + "\n" + lines[0]):
+            with self.assertRaises(ValueError):
+                tail(bad, "mirror")
+
     def test_guard_and_copy_records_reject_missing_work(self):
         readers = runpy.run_path(str(HERE / "hypercore_results.py"))
         for name, reader, field, count in (
