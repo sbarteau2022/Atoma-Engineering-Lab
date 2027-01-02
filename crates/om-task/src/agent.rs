@@ -341,7 +341,7 @@ impl Recorded {
             .filter(|d| *d != Digest32::ZERO)
             .collect();
         let sent = transcript(dir)?;
-        let facts = om_harness::run_facts(dir).map_err(|e| e.to_string())?;
+        let facts = crate::run::own_lines(dir).map_err(|e| e.to_string())?;
         let checked = if sent.is_empty() && facts.iter().any(|l| l == NO_TRANSCRIPT) {
             Err(NOT_KEPT.to_string())
         } else if sent.is_empty() && !self.finished() {

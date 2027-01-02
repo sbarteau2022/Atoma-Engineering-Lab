@@ -77,6 +77,42 @@ pub fn harness_times(dir: &Path, plan: Digest32) -> Result<Option<Times>, OmErro
     Ok(times)
 }
 
+/// The lines of `run.txt` the run wrote of itself. Where its loop ended in an
+/// error, the error's text stands between the first line and the counts, over
+/// as many lines as it has, and may quote anything: only what follows the
+/// last counts is the run's. Empty when there is no `run.txt`.
+pub(crate) fn own_lines(dir: &Path) -> Result<Vec<String>, OmError> {
+    let facts = om_harness::run_facts(dir)?;
+    if !facts.first().is_some_and(|l| l.starts_with(ERRORED)) {
+        return Ok(facts);
+    }
+    // Read again: `run_facts` stops at a line that starts a summary, which an
+    // errored run does not have and its error's text may.
+    let path = dir.join("run.txt");
+    let bytes = std::fs::read(&path).map_err(|e| {
+        refuse(
+            "cannot read run.txt",
+            format!("path={}, {e}", path.display()),
+        )
+    })?;
+    let lines: Vec<String> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let counts = [
+        "turns_with_a_receipt: ",
+        "entries_minted: ",
+        "http_exchanges: ",
+    ];
+    let at = lines
+        .windows(counts.len())
+        .rposition(|w| w.iter().zip(counts).all(|(l, c)| l.starts_with(c)));
+    Ok(at.map_or(facts, |at| lines[at..].to_vec()))
+}
+
+/// How the first line of the `run.txt` of a run that ended in an error starts.
+const ERRORED: &str = "outcome: none (";
+
 /// The head `found` of the log `file` must be the one `run.txt` names under
 /// `key`, when it names one: a run that did not close names none.
 pub(crate) fn as_named(
@@ -85,7 +121,7 @@ pub(crate) fn as_named(
     found: Option<Digest32>,
     file: &str,
 ) -> Result<(), OmError> {
-    let facts = om_harness::run_facts(dir)?;
+    let facts = own_lines(dir)?;
     let said = facts
         .iter()
         .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "));

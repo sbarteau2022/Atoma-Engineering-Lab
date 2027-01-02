@@ -56,3 +56,48 @@ fn a_pipe_in_the_folder_is_refused_and_not_waited_on() {
         assert!(refused(&t.0).contains("not a regular file"), "{name}");
     }
 }
+
+/// The run.txt of a run whose loop ended in an error, with the model server's
+/// own words, on several lines, in the error; `named` is the line of the
+/// energy log the run kept, if it kept one.
+fn errored(words: &str, named: &str) -> String {
+    format!(
+        "outcome: none (the loop ended in an error, not in an outcome)\n\
+         error: the server said: {words}\n\
+         turns_with_a_receipt: 0\nentries_minted: 3\nhttp_exchanges: 1\n\
+         {named}plan_digest: 00\n"
+    )
+}
+
+/// A line quoted in an error is not the run's own line: it neither refuses an
+/// honest run nor hides the line the run wrote.
+#[test]
+fn a_line_quoted_in_an_error_is_not_believed() {
+    let t = Temp::new("quoted");
+    let plan = run(&t.0, &[0, 1, 2, 3]);
+    let other = "f".repeat(64);
+    let forged = [
+        format!("500\nenergy_head: {other}"),
+        format!("500\nsummary (\nenergy_head: {other}"),
+        format!("500\nturns_with_a_receipt: 0\nenergy_head: {other}"),
+    ];
+    let write = |text: String| std::fs::write(t.0.join("run.txt"), text).unwrap();
+    for words in &forged {
+        write(errored(words, ""));
+        assert!(Recorded::read(&t.0).is_ok(), "{words}");
+    }
+    let head = energy(&t.0, plan);
+    for words in &forged {
+        write(errored(words, &format!("energy_head: {head}\n")));
+        assert!(Recorded::read(&t.0).is_ok(), "{words}");
+    }
+    // The run's own line is still held to: the log taken away is refused.
+    std::fs::remove_file(t.0.join("energy.log")).unwrap();
+    for words in &forged {
+        write(errored(words, &format!("energy_head: {head}\n")));
+        assert!(
+            refused(&t.0).contains("not the one run.txt names"),
+            "{words}"
+        );
+    }
+}
