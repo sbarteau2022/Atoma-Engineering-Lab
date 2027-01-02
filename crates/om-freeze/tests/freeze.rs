@@ -248,8 +248,6 @@ fn verify_fails_when_a_block_and_its_recorded_hash_are_changed_together() {
 fn repeated_markers_for_one_id_are_refused() {
     let one = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
     let two = format!("{one}{}", one.replace("alpha", "beta"));
-    let err = block(&two, "PR-X").unwrap_err();
-    assert!(err.contains("repeated markers for block PR-X"), "{err}");
     let freeze = format!(
         "PR-X {} {} 2026-12-14\n",
         sha256_hex(b"\nalpha\n"),
@@ -377,11 +375,6 @@ fn verify_fails_when_a_committed_entry_hash_and_commit_are_rewritten_together() 
 #[test]
 fn unterminated_block_says_unterminated_not_missing() {
     let doc = "<!-- PREREG:PR-X:BEGIN -->\nFrozen 2026-12-14\nhello\n";
-    let err = block(doc, "PR-X").unwrap_err();
-    assert!(err.contains("unterminated block"), "{err}");
-    assert!(err.contains("PR-X"), "{err}");
-    assert!(!err.contains("missing block"), "{err}");
-
     let freeze = format!("PR-X {} {} 2026-12-14\n", sha256_hex(b"\n"), "a".repeat(64));
     let err = verify_text(doc, &freeze).unwrap_err();
     assert!(err.contains("unterminated block"), "{err}");

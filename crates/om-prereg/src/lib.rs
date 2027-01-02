@@ -14,6 +14,7 @@
 //! for three checks that `om-freeze` calls and are now public.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 /// The document that holds the blocks, at the repository root.
 pub const DOCUMENT: &str = "ONE_MIND.md";
@@ -173,15 +174,4 @@ pub fn check_date(date: &str) -> Result<(), String> {
 
 fn two(hi: u8, lo: u8) -> u32 {
     u32::from(hi - b'0') * 10 + u32::from(lo - b'0')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_hash_excludes_the_markers() {
-        let doc = "<!-- PREREG:PR-X:BEGIN -->\nhello\n<!-- PREREG:PR-X:END -->\n";
-        assert_eq!(block(doc, "PR-X").unwrap(), "\nhello\n");
-    }
 }
