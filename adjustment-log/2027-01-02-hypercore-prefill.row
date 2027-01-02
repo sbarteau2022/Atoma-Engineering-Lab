@@ -1,1 +1,0 @@
-| 2027-01-02 | MLX can pipeline two independent fresh prompts within one plan. Off by default. Driver, eligibility counter, native parity test and hosted startup experiment wired. | See `evidence/hypercore/runtime/PREFILL.txt` for scope and promotion criteria. |

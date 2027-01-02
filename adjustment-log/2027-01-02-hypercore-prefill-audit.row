@@ -1,1 +1,0 @@
-| 2027-01-02 | Check every populated K/V row across uneven fresh prompts, whole-batch fallback and validity of startup measurements. | MLX CPU sanitizer suites and benchmark reader tests. The promotion gate checks each precision separately. |

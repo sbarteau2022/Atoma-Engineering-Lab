@@ -12275,6 +12275,8 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2027-01-02 | HyperCore takes the decode phase from the receipt pass and preserves mature windows across brief restarts. The recorder borrows committed tokens. | `evidence/hypercore/runtime/HISTORY.txt` gives the CPU ablations and the limits of the hosted measurements. |
 | 2027-01-02 | §8.4.88 (packet BOARD-1): every report holds `board.html`, a board that replays the closed record, the agent and our server each on its own clock; `om-report board` writes one alone, `--text` with the run's words. What a side lacks is no access or not recorded, as two kinds. Older reports hold unchanged. | The owner asked for a control board that replays a run and can be questioned. An audit of the drawing found six dials that were other runs' constants and a CPU and GPU split the records do not hold, so the board shows only what the record gives |
 | 2027-01-02 | HyperCore skips unchanged file writes and preserves timestamps on retries. The sustained HTTP comparison exercises live persistence. | `evidence/hypercore/runtime/HISTORY.txt` reports the balanced M1 repeats and the disk worker separately. |
+| 2027-01-02 | Check every populated K/V row across uneven fresh prompts, whole-batch fallback and validity of startup measurements. | MLX CPU sanitizer suites and benchmark reader tests. The promotion gate checks each precision separately. |
+| 2027-01-02 | MLX can pipeline two independent fresh prompts within one plan. Off by default. Driver, eligibility counter, native parity test and hosted startup experiment wired. | See `evidence/hypercore/runtime/PREFILL.txt` for scope and promotion criteria. |
 
 ---
 
