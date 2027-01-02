@@ -92,7 +92,7 @@ const VERSION_FIRST: u16 = 1;
 const HEADER_LEN: usize = 12 + 2 + 1 + 32 + 8;
 /// The most pieces of one reply, and the most requests of one step, a frame
 /// holds.
-pub const MAX_ITEMS: usize = 1 << 20;
+const MAX_ITEMS: usize = 1 << 20;
 const FORM: Form = Form {
     name: "times",
     domain: b"om-times-frame-v1",

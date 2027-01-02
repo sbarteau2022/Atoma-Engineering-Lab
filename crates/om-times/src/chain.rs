@@ -195,7 +195,13 @@ impl Appender {
 }
 
 /// The bytes of one frame and its digest.
-pub fn frame(form: Form, seq: u64, prev: Digest32, at: u64, payload: &[u8]) -> (Vec<u8>, Digest32) {
+pub(crate) fn frame(
+    form: Form,
+    seq: u64,
+    prev: Digest32,
+    at: u64,
+    payload: &[u8],
+) -> (Vec<u8>, Digest32) {
     let len = 8 + 32 + 8 + payload.len();
     let mut out = Vec::with_capacity(4 + len + 32);
     out.extend_from_slice(&(len as u32).to_le_bytes());
