@@ -76,6 +76,7 @@ fn a_date_is_a_day_of_the_calendar() {
         "2024-02-29",
         "2000-02-29",
         "0000-02-29",
+        "0004-02-29",
     ] {
         assert_eq!(check_date(date), Ok(()), "{date}");
     }

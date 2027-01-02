@@ -413,3 +413,121 @@ fn outside(dir: &Path, records: &[PathBuf], out: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{about, word};
+    use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Signal};
+    use om_ir::digest::Digest32;
+
+    /// Every kind of the coordinator's entry, with the word a report gives it
+    /// and whether it names the agent it is about.
+    #[test]
+    fn every_kind_of_the_coordinators_entry_has_its_word() {
+        let (agent, d) = (b"bravo".to_vec(), Digest32([1; 32]));
+        let sent = |body| CoordKind::Sent {
+            agent: agent.clone(),
+            message: d,
+            body,
+            seq: 1,
+        };
+        let took = |body| CoordKind::Took {
+            agent: agent.clone(),
+            message: d,
+            body,
+            seq: 1,
+        };
+        let mut table = vec![
+            (
+                CoordKind::Open {
+                    policy: d,
+                    agents: vec![agent.clone()],
+                },
+                "open",
+                false,
+            ),
+            (
+                CoordKind::Read {
+                    agent: agent.clone(),
+                    run: d,
+                    upto: 1,
+                    head: d,
+                },
+                "read",
+                true,
+            ),
+            (CoordKind::Close { sent: 0, took: 0 }, "close", false),
+            (
+                CoordKind::Asked {
+                    agent: agent.clone(),
+                    proposal: d,
+                    request: d,
+                    reply: None,
+                },
+                "asked",
+                true,
+            ),
+            (
+                CoordKind::Accept {
+                    epoch: 1,
+                    members: Vec::new(),
+                },
+                "accept",
+                false,
+            ),
+            (
+                CoordKind::Governed {
+                    agent: agent.clone(),
+                    signal: Signal::RepeatedCall,
+                    nudge: true,
+                    receipt: d,
+                },
+                "governed",
+                true,
+            ),
+            (
+                CoordKind::Seat {
+                    agent: agent.clone(),
+                    act: d,
+                    seq: 1,
+                },
+                "seat",
+                true,
+            ),
+            (
+                CoordKind::SeatRefused {
+                    agent: agent.clone(),
+                    act: d,
+                    seq: 1,
+                    why: SeatRefusal::NoAgent,
+                },
+                "seat_refused",
+                true,
+            ),
+            (
+                CoordKind::Lost {
+                    agent: agent.clone(),
+                    why: Vec::new(),
+                },
+                "lost",
+                true,
+            ),
+        ];
+        for (body, sent_word, took_word) in [
+            (0x01, "sent_proposal", "took_proposal"),
+            (0x02, "sent_done", "took_done"),
+            (0x11, "sent_nudge", "took_nudge"),
+            (0x12, "sent_order", "took_order"),
+            (0x13, "sent_answer", "took_answer"),
+            (0x14, "sent_cancel", "took_cancel"),
+            (0x7f, "sent_message", "took_message"),
+        ] {
+            table.push((sent(body), sent_word, true));
+            table.push((took(body), took_word, true));
+        }
+        for (kind, said, named) in table {
+            assert_eq!(word(&kind), said, "{kind:?}");
+            assert_eq!(about(&kind), named.then(|| "bravo".into()), "{kind:?}");
+        }
+    }
+}

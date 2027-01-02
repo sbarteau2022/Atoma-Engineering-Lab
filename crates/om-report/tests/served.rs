@@ -1,0 +1,159 @@
+//! A sealed run reported with the records of the servers that answered it:
+//! om-seal's two recorded server runs, each with a times log written here, so
+//! that every number a report takes from one is known.
+//!
+//! Provenance: written in this repository (2027-01-02, crate audit).
+
+// om-seal's writer of a sealed harness run. Its `fixture` paths are that
+// crate's own, so the folders are found here.
+#[path = "../../om-seal/tests/common/mod.rs"]
+mod seal;
+
+use om_report::{check, compile};
+use om_seal::{LoopRun, ServerRun};
+use om_times::{Side, What, Writer};
+use seal::{unrecorded, write_loop, Call, TempDir};
+use std::path::{Path, PathBuf};
+
+/// A copy of the server run `name` under `at`, and the call it served.
+fn server(at: &Path, name: &str) -> (PathBuf, Call) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../om-seal/tests/fixtures")
+        .join(name);
+    let dir = at.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in std::fs::read_dir(fixture.join("server")).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+    }
+    let run = ServerRun::open(&dir).unwrap();
+    let frame = &run.edge.frames[0];
+    let call = Call {
+        at: Some((run.id.record, frame.ticket)),
+        request_id: Some(frame.edge_id),
+        request: std::fs::read(fixture.join("request.bin")).unwrap(),
+    };
+    (dir, call)
+}
+
+fn ticket(call: &Call) -> u64 {
+    call.at.unwrap().1
+}
+
+fn admitted(ticket: u64) -> What {
+    What::Admitted { ticket }
+}
+
+fn step(plan: u64, tokens: &[(u64, u32)]) -> What {
+    What::Step {
+        plan,
+        status: 0,
+        engine: None,
+        tokens: tokens.to_vec(),
+    }
+}
+
+/// Writes the server's times log again, each frame some milliseconds after
+/// the one before, and gives when each was written.
+fn times(dir: &Path, said: &[(u64, What)]) -> Vec<u64> {
+    let identity = ServerRun::open(dir).unwrap().id.identity;
+    std::fs::remove_file(dir.join("times.log")).unwrap();
+    let mut log = Writer::create(dir, Side::Server, identity).unwrap();
+    for (after, what) in said {
+        std::thread::sleep(std::time::Duration::from_millis(*after));
+        log.append(what).unwrap();
+    }
+    log.close().unwrap();
+    let read = om_times::read(dir).unwrap().unwrap();
+    read.frames.iter().map(|f| f.at).collect()
+}
+
+#[test]
+fn each_call_is_given_its_own_requests_steps() {
+    let t = TempDir::new("report-served");
+    let ((a, one), (b, two)) = (server(&t.0, "a"), server(&t.0, "b"));
+    let (ta, tb) = (ticket(&one), ticket(&two));
+    let other = ta + 7;
+    // Another request runs beside the first. A step that gives a request no
+    // token is none of its steps, and may name one the log never admitted.
+    let at = times(
+        &a,
+        &[
+            (20, admitted(ta)),
+            (1, admitted(other)),
+            (30, step(1, &[(ta, 2), (other, 5), (999, 0)])),
+            (10, step(2, &[(ta, 0), (other, 1)])),
+            (5, step(3, &[(ta, 3)])),
+            (50, step(4, &[(ta, 4)])),
+            (20, What::Ended { ticket: ta }),
+            (1, What::Ended { ticket: other }),
+        ],
+    );
+    let bt = times(
+        &b,
+        &[
+            (25, admitted(tb)),
+            (15, step(1, &[(tb, 11)])),
+            (5, What::Ended { ticket: tb }),
+        ],
+    );
+    let run = t.0.join("loop");
+    write_loop(&run, &[one, two, unrecorded()]);
+    let records = [a.clone(), b.clone()];
+    let out = t.0.join("out");
+    compile(&run, &records, &out).unwrap();
+    check(&run, &records, &out).unwrap();
+
+    let log = std::fs::read_to_string(out.join("agents/loop.json")).unwrap();
+    let mut gaps = [at[4] - at[2], at[5] - at[4]];
+    gaps.sort_unstable();
+    let [short, long] = gaps;
+    let first = format!(
+        r#"{{"ticket": {ta}, "tokens": 9, "first_token_ns": {}, "ended_ns": {}, "gap_ns": {{"count": 2, "median": {short}, "p95": {long}, "longest": {long}}}}}"#,
+        at[2] - at[0],
+        at[6] - at[0],
+    );
+    let second = format!(
+        r#"{{"ticket": {tb}, "tokens": 11, "first_token_ns": {}, "ended_ns": {}, "gap_ns": {{"absent": "#,
+        bt[1] - bt[0],
+        bt[2] - bt[0],
+    );
+    // The log breaks a long object over lines.
+    let tight = |text: &str| text.split_whitespace().collect::<String>();
+    assert!(tight(&log).contains(&tight(&first)), "{first}\n{log}");
+    assert!(tight(&log).contains(&tight(&second)), "{second}\n{log}");
+
+    let servers = records.map(|d| ServerRun::open(&d).unwrap());
+    let body = om_seal::build(&LoopRun::open(&run).unwrap(), &servers).unwrap();
+    let sealed = format!(r#""seal_body": "{}""#, body.digest());
+    assert!(log.contains(&sealed), "{sealed}\n{log}");
+}
+
+#[test]
+fn a_record_that_does_not_fit_the_seal_is_refused() {
+    let t = TempDir::new("report-unfit");
+    let ((a, one), (b, two)) = (server(&t.0, "a"), server(&t.0, "b"));
+    let (ta, tb) = (ticket(&one), ticket(&two));
+    let run = t.0.join("loop");
+    write_loop(&run, &[one, two]);
+    let both = [a.clone(), b];
+    let refused = |records: &[PathBuf]| {
+        let out = t.0.join("out");
+        let why = compile(&run, records, &out).unwrap_err();
+        assert!(!out.exists(), "{why}");
+        why
+    };
+    // One server's record is not given.
+    let why = refused(&both[..1]);
+    assert!(why.contains("no given directory holds"), "{why}");
+    // The times log does not hold the call's request.
+    times(&a, &[(1, admitted(ta + 7)), (1, step(1, &[(ta + 7, 1)]))]);
+    let why = refused(&both);
+    assert!(why.contains("lacks a request of its record"), "{why}");
+    // It gives tokens to, or ends, a request it never admitted.
+    for stray in [step(1, &[(tb + 9, 1)]), What::Ended { ticket: tb + 9 }] {
+        times(&a, &[(1, admitted(ta)), (1, stray)]);
+        let why = refused(&both);
+        assert!(why.contains("never admitted"), "{why}");
+    }
+}

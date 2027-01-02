@@ -652,6 +652,13 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
     om_report::compile(&first, &[], &report).unwrap();
     let task = std::fs::read_to_string(report.join("task.json")).unwrap();
     assert!(task.contains("\"verdict\": \"failed\""), "{task}");
+    // Both agents' closed records are read: none is taken for stopped.
+    assert_eq!(
+        task.matches("\"outcome\": \"finished\"").count(),
+        2,
+        "{task}"
+    );
+    assert!(!task.contains("stopped before it closed"), "{task}");
     let page = std::fs::read_to_string(report.join("index.html")).unwrap();
     let why = "merge is not-run, not merged; slices not succeeded: packet-b";
     assert!(page.contains(why), "{page}");
