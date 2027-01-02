@@ -1529,7 +1529,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: NVIDIA's own library by its system name, as before. For whom: a developer against a damaged or edited record. Held by: bounds, chains, one schema. If a layer fails: a named refusal of one file, or a figure that is absent with its reason. Off by: nothing. Shown by: `crates/om-telemetry/tests/`, `crates/om-times/tests/`, `crates/om-energy/tests/`. Left and stated: a library that blocks while it is being loaded holds the loader's lock, and no wait inside the process can end that.
 
-**41 to 43. `om-task`, `om-report`, `om-prereg` (audited together on main `f79a6b8e`).** 3,064, 1,093 and 187 lines of source before, 3,154, 1,207 and 184 after; 4, 1 and 3 dependents. They write the report of a finished task, compile and check it, and hold the form of a frozen preregistration. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+**41 to 43. `om-task`, `om-report`, `om-prereg` (audited together on main `f79a6b8e`).** 3,064, 1,093 and 187 lines of source before, 3,154, 1,325 and 184 after (a test table inside `om-report` counted); 4, 1 and 3 dependents. They write the report of a finished task, compile and check it, and hold the form of a frozen preregistration. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1549,7 +1549,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Independent review.* One round, then one round of fixes that no second reviewer read. It found the two readings of a merge above, the step table, an edited report that could call itself of an earlier form, and eight faults it planted that no test noticed. Nothing was wrong in the escaping of names or in the same bytes from the same record.
 
-*Planted faults.* GITHUBNUMBERS
+*Planted faults.* On GitHub, after the new tests: 4 of 533 (`om-task`), 29 of 137 (`om-report`) and 1 of 74 (`om-prereg`) went unnoticed by the crate's own tests; before them `om-task` had 306 of 519. The 30 of the last two were tried again with further tests: 3 are left, in how a dispatch is read, and the suite of `om-harness-model`, which can record a dispatch, notices each. The 4 change no answer a real run can give.
 
 *Math certificate.* `om-task` and `om-prereg` have no float; cost is exact in pico-USD. `om-report` prints the step table of a server in `f64`, with conversions, one multiplication and divisions alone, which IEEE 754 makes the same everywhere; it decides nothing, and integer arithmetic would have moved kept results. The crate is therefore not in `scripts/checks/crate_math.toml`.
 
