@@ -1,0 +1,1 @@
+| 2027-01-02 | HyperCore takes the decode phase from the receipt pass and preserves mature windows across brief restarts. The recorder borrows committed tokens. | `evidence/hypercore/runtime/HISTORY.txt` gives the CPU ablations and the limits of the hosted measurements. |

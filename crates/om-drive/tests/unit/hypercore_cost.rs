@@ -168,3 +168,22 @@ fn departures_break_same_width_runs_and_age_other_routes() {
     }
     assert_eq!(core.routes().count(), 0);
 }
+
+#[test]
+fn the_two_samples_at_a_boundary_are_left_out_and_a_short_window_has_no_p99() {
+    let mut c = HyperCore::new(Digest32([1; 32]), None);
+    for gap in [999, 5000, 100] {
+        c.observe(
+            Some(Shape {
+                width: 2,
+                context: 900,
+            }),
+            Sample {
+                gap,
+                ..Sample::default()
+            },
+        );
+    }
+    let s = c.watch.read().unwrap();
+    assert_eq!((s.samples, s.mean_token_ns, s.p99_gap_ns), (1, 50, 0));
+}

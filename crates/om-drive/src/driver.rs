@@ -294,7 +294,8 @@ impl Driver {
         lane: Option<crate::lane::DraftLane>,
     ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels.clone(), lane)?;
+        let mut pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels.clone(), lane)?;
+        pipe.observe_decode(true);
         let hypercore = crate::hypercore::HyperCore::new(pipe.identity_digest(), kernels);
         Ok(Driver {
             #[cfg(feature = "test-seam")]
@@ -598,6 +599,7 @@ impl Driver {
     #[cfg(feature = "test-seam")]
     pub fn disable_observation_for_test(&mut self) {
         self.skip_observation = true;
+        self.pipe.observe_decode(false);
     }
 
     fn observing(&self) -> bool {
@@ -780,11 +782,6 @@ impl Driver {
         let engine = if timed { executed.stamps() } else { None };
         self.executor_ns = engine.and_then(|e| e.exec_end.checked_sub(e.start));
         let stamps = self.times.is_some().then_some(engine);
-        let shape = if self.observing() {
-            self.pipe.decode_shape(&ran_plan)
-        } else {
-            None
-        };
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
@@ -819,7 +816,7 @@ impl Driver {
             Ran::Result { result, produced } => {
                 let tokens_out = produced.len() as u32;
                 if tokens_out == sequences {
-                    self.shape = shape;
+                    self.shape = self.pipe.decode_shape();
                 }
                 self.produced.extend(produced);
                 match self.apply(InputEvent::StepResult(result))? {

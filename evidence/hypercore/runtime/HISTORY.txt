@@ -85,3 +85,62 @@ Our graph keeps measured observations separate from candidate selection.
 A faster candidate needs matched trials and correctness evidence before
 promotion. No tensor program search or learned cost model is claimed.
 https://www.usenix.org/conference/osdi20/presentation/zheng
+
+Follow-up audit, same day
+
+The store now prefers the largest unexpired sample window per route and
+uses the most recent of equal sizes. It never refreshes an older window's
+timestamp on a shorter session. In addition to the two-process restart
+test, check that a file appears during live service before the first drain.
+
+CPU release data and commands
+
+Use python3 -IB scripts/bench/hypercore_observer.py to read steps.txt
+and fusion.txt. Each line gives process, block, mirror enabled, step count,
+sum of step durations in ns, and empirical p99 in ns. Pin the release
+binary to two logical CPUs and run full_step_ablation --ignored --nocapture.
+Each process checks identical outputs across 36 driver instances. The first
+quartet warms the process. Each remaining quartet has the same 780 steps
+per instance, covering 768 tokens from twelve requests. Compare the sum of
+the middle enabled readings with the sum of the two outer disabled readings.
+
+steps.txt contains six processes at 2568574f. For fusion.txt alternate the
+same binary (A) and the build that shares phase detection with the recorder
+(B) in ABBA BAAB ABBA order. The latter also borrows committed tokens and
+reserves output space once at first emission. Matched adjacent processes
+provide a check on enabled A vs enabled B at equal block positions.
+
+Median paired percent change and nominal 95% sign intervals, 48 blocks
+each. Negative favors lower time. Multiple blocks share a process and
+host. Correlated noise can make these descriptive intervals optimistic.
+
+                                      step time                 p99
+initial mirror vs disabled       +0.57 [-2.69, 1.64]   -0.69 [-8.39, 3.70]
+repeat A mirror vs disabled      -0.06 [-2.04, 2.50]   -0.53 [-9.89, 3.81]
+fused B mirror vs disabled       -0.42 [-1.79, 2.85]   -1.00 [-8.31, 4.18]
+B mirror vs A mirror             +1.08 [-4.12,10.39]   +2.28 [-11.61,50.35]
+
+These results leave a regression possible. The implementation removes
+a redundant plan walk, a request lookup per decode row and a temporary
+token vector per emitting sequence. It demonstrates no full-step speedup.
+No worker or disk traffic ran in the CPU ablation. The real HTTP test
+covers the worker independently. Never infer accelerator speed or a zero
+overhead guarantee from this fixture.
+
+Hosted M1 observer smoke test at 2568574f
+
+Run 53259325593 on the public writer-m1 workflow. The 4-bit and 8-bit
+jobs both passed receipt and token equality and replay. All runs used
+width 8, 64 prompt and 64 generated tokens, four waves of eight requests.
+Compare the mean of two mirror runs with two disabled runs in ABBA order.
+Each p99 is computed over 252 within-wave gaps before averaging across
+processes. Timing includes journaling, while mirror observation excludes
+the server disk worker. The CSVs came from the job logs with CRLF hashes
+checked against shasum output before LF normalization.
+
+observer-4.csv  +5.77% tokens/s   -0.45% p99 gap
+observer-8.csv  +0.58% tokens/s  +33.67% p99 gap
+
+The 8-bit controls alone varied from 132.47 to 87.07 ms p99. A single
+quartet cannot separate order and host effects from an observer penalty.
+Use both ABBA and BAAB on the fused build and check interior p99 separately.

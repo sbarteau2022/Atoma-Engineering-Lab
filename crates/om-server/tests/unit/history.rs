@@ -42,3 +42,65 @@ fn corrupt_foreign_expired_and_contended_history_is_isolated() {
     assert!(Writer::open(&dir, key, Watch::default()).is_err());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn short_restarts_cannot_erase_or_extend_a_mature_window() {
+    let band = Band::of(Phase::Decode, 1, 100).unwrap().id().0;
+    let full = Row {
+        width: 1,
+        band,
+        samples: 128,
+        observations: 160,
+        mean_ns_per_token: 72,
+        p99_gap_ns: Some(97),
+        saved_unix_s: 1000,
+    };
+    let mut rows = Rows::from([((1, band), full)]);
+    let short = Row {
+        samples: 1,
+        observations: 1,
+        p99_gap_ns: None,
+        saved_unix_s: 1001,
+        ..full
+    };
+    retain_window(&mut rows, short);
+    assert_eq!(rows[&(1, band)], full);
+    let later = Row {
+        saved_unix_s: 1000 + TTL,
+        ..short
+    };
+    retain_window(&mut rows, later);
+    assert_eq!(rows[&(1, band)], later);
+}
+
+#[test]
+fn valid_checksum_does_not_override_structure_checks() {
+    let band = Band::of(Phase::Decode, 1, 100).unwrap().id().0;
+    let row = Row {
+        width: 1,
+        band,
+        samples: 1,
+        observations: 1,
+        mean_ns_per_token: 72,
+        p99_gap_ns: None,
+        saved_unix_s: 1000,
+    };
+    for invalid in [
+        vec![row, row],
+        vec![Row { width: 9, ..row }],
+        vec![Row {
+            p99_gap_ns: Some(2),
+            ..row
+        }],
+        vec![Row { samples: 15, ..row }],
+    ] {
+        let data = serde_json::to_vec(&invalid).unwrap();
+        let mut bytes = Sha256::new()
+            .chain_update(Digest32::ZERO.0)
+            .chain_update(&data)
+            .finalize()
+            .to_vec();
+        bytes.extend(data);
+        assert!(decode(&bytes, Digest32::ZERO, 1000).is_none());
+    }
+}

@@ -79,6 +79,16 @@ waves = runpy.run_path(str(HERE / "hypercore_wave_budget.py"))
 
 
 class ArchivedTests(unittest.TestCase):
+    def test_ablation_reader_rejects_wrong_arms_and_incomplete_blocks(self):
+        reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
+        blocks = reader["blocks"]
+        lines = (reader["DATA"] / "fusion.txt").read_text().splitlines()
+        self.assertEqual(len(list(blocks(lines, 12))), 96)
+        for bad in (lines[1:], [lines[1], *lines[1:]], [*lines[:-1], "12 8 false 780 10 20"]):
+            with self.assertRaises(ValueError):
+                list(blocks(bad, 12))
+
+
     def test_metal_decision_and_wave_budget_reproduce(self):
         folder = DATA.parent / "twins"
         with (folder / "twins.csv").open() as f:
@@ -122,7 +132,11 @@ class ArchivedTests(unittest.TestCase):
             for i in range(64):
                 lines.append(f"STEP wave={w} at_ns={(1000*w+i)*1000000} tokens=8")
         text = "\n".join(lines)
-        self.assertEqual(tail(text, "mirror"), 1)
+        self.assertEqual(tail(text, "mirror"), [1, 60, 1])
+        drains = "\n".join([lines[0]] + [
+            f"STEP wave={w} at_ns={(1000*w+i+(50 if i == 63 else 0))*1000000} tokens=8"
+            for w in range(4) for i in range(64)])
+        self.assertEqual(tail(drains, "mirror"), [51, 63, 1])
         for bad in (text.replace("routes=1", "routes=0"), text.replace("mirror", "disabled"),
                     "\n".join(lines[:-1]), text + "\n" + lines[0]):
             with self.assertRaises(ValueError):
