@@ -725,7 +725,10 @@ async fn bridge(
             },
         };
         batch.push(first);
-        while batch.len() < 64 {
+        // Only the bridge appends. Leave overflow queued for the next
+        // pass so a short final batch can consume the last available slots.
+        let limit = b.edge.lock().map_or(0, |w| w.batch_limit());
+        while batch.len() < limit {
             let Ok(sub) = submissions.try_recv() else {
                 break;
             };

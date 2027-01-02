@@ -79,9 +79,10 @@
 //!   a head someone holds ([`EdgeLog::head`], which the seal binds).
 //! - **Only admitted requests.** A request the edge refused before the
 //!   driver (a full queue, a body over a limit) has no ticket and no frame.
-//! - **The cost.** One append and one sync per admitted request, on the
-//!   bridge task, before the request's first token can reach its client. Not
-//!   measured.
+//! - **The cost.** One append and sync per batch of up to 64 ready admissions
+//!   on a blocking worker. The bridge waits for durability before forwarding
+//!   any token from the batch. A crash can leave a whole prefix and one
+//!   incomplete frame. A batch is not an atomic unit of recovery.
 
 use crate::auth::RouteClass;
 use crate::engine::Asked;
@@ -361,6 +362,15 @@ impl EdgeWriter {
 
     pub fn takes(&self) -> Result<(), OmError> {
         self.takes_n(1)
+    }
+
+    /// Bound the bridge's drain before any submission reaches the driver.
+    pub(crate) fn batch_limit(&self) -> usize {
+        if self.torn {
+            return 0;
+        }
+        let room = MAX_RECORD_BYTES.saturating_sub(self.end) / EDGE_FRAME_LEN as u64;
+        room.min(64) as usize
     }
 
     fn takes_n(&self, n: usize) -> Result<(), OmError> {
@@ -826,6 +836,22 @@ mod tests {
         assert!(e.contains("frame=2"), "{e}");
     }
 
+    #[test]
+    fn group_commit_preserves_the_chain_across_batches_and_a_torn_final_frame() {
+        let d = tmp("group");
+        let mut w = EdgeWriter::create(&d.0, id().record).unwrap();
+        assert_eq!(w.batch_limit(), 64);
+        let entries: Vec<_> = (1..=64).map(|i| (i, i, asked(i, b"x"), [1u32])).collect();
+        assert!(w.append_batch(&entries[..0]).unwrap().is_none());
+        assert_eq!(w.append_batch(&entries).unwrap().unwrap().seq, 64);
+        w.append(65, 65, asked(65, b"x"), &[1]).unwrap();
+        let bytes = std::fs::read(d.0.join(FILE_EDGE_LOG)).unwrap();
+        assert_eq!(bytes, forged(&(1..=65).map(decided).collect::<Vec<_>>()));
+        let cut = decode_edge_log(&bytes[..bytes.len() - 1]).unwrap();
+        assert_eq!(cut.frames.len(), 64);
+        assert_ne!(cut.torn, 0);
+    }
+
     /// A frame that would pass the most a record's file may be is refused:
     /// the log would no longer be read.
     #[test]
@@ -833,7 +859,13 @@ mod tests {
         let d = tmp("full");
         let mut w = EdgeWriter::create(&d.0, id().record).unwrap();
         w.end = MAX_RECORD_BYTES - EDGE_FRAME_LEN as u64;
+        assert_eq!(w.batch_limit(), 1);
+        assert!(w
+            .append_batch(&[(1, 1, asked(1, b"x"), [1]), (2, 2, asked(2, b"x"), [1])])
+            .is_err());
+        assert_eq!(w.batch_limit(), 1);
         w.append(1, 1, asked(1, b"last"), &[1]).unwrap();
+        assert_eq!(w.batch_limit(), 0);
         let said = w.append(2, 2, asked(2, b"over"), &[1]).unwrap_err();
         assert!(said.to_string().contains("takes no more"), "{said}");
     }
