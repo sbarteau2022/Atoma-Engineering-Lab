@@ -188,6 +188,7 @@ pub struct BackendInfo {
 /// driver thread watches it.
 #[derive(Clone, Default)]
 pub struct Liveness {
+    pub(crate) prior: crate::history::Prior,
     pub(crate) hypercore: Option<om_drive::hypercore::Watch>,
     engine: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     record: RecordClosed,
@@ -214,6 +215,7 @@ impl Liveness {
         Self {
             engine: Some(Arc::new(read)),
             hypercore: None,
+            prior: Default::default(),
             record: RecordClosed::default(),
         }
     }

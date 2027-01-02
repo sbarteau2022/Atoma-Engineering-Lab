@@ -973,6 +973,9 @@ impl Pipeline {
     pub(crate) fn decode_shape(&self, plan: &StepPlan) -> Option<crate::hypercore::Shape> {
         use om_engine_ir::kernel::ContextOctave;
         let width = u32::try_from(plan.seqs().len()).ok()?;
+        if width > 8 {
+            return None;
+        }
         let context = plan.seqs().first()?.context_len.checked_add(1)?;
         for s in plan.seqs() {
             if s.draft_count != 0

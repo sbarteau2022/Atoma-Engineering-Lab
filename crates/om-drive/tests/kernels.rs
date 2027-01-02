@@ -537,11 +537,13 @@ fn hypercore_reuses_the_attached_bindings_across_requests_and_replays() {
     )
     .unwrap();
     let watch = d.hypercore().watch();
+    watch.track_routes();
     let mut previous = 0;
     for id in 1..=2 {
         d.submit(request(id, prompt(id as u32, 9), 24)).unwrap();
         run_checked(&mut d).unwrap();
         let snapshot = watch.read().unwrap();
+        assert!(watch.history().contains(&snapshot));
         assert_eq!(snapshot.bound_operations, 2);
         assert_eq!(
             d.hypercore().bindings(snapshot.band),

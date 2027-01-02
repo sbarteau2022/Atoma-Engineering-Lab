@@ -80,6 +80,14 @@ fn serve(
     say: bool,
 ) -> Digest32 {
     let trace = say && std::env::var_os("OM_WRITER_BOUNDARY").is_some();
+    let watch = driver.hypercore().watch();
+    let arm = std::env::var("OM_WRITER_OBSERVER").unwrap_or_default();
+    match arm.as_str() {
+        "disabled" => driver.disable_observation_for_test(),
+        "mirror" => watch.track_routes(),
+        "" => {}
+        _ => panic!("unknown observer arm"),
+    }
     driver.attach_journal(run, 1).unwrap();
     let mut tokens = Sha256::new();
     let mut delivered = 0u64;
@@ -137,6 +145,11 @@ fn serve(
     driver.shutdown(ShutdownMode::Drain).unwrap();
     let closed = driver.finish(run).unwrap();
     let wall = now();
+    if say && !arm.is_empty() {
+        let routes = watch.history().len();
+        assert_eq!(routes > 0, arm == "mirror");
+        println!("OBSERVER arm={arm} routes={routes}");
+    }
     // Off the clock. A receipt's own digest leaves its times out; the log's
     // head covers them, so it differs between any two runs.
     let core = std::fs::read(run.join(om_drive::run::FILE_CORE)).unwrap();

@@ -296,7 +296,8 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # 27300 -> 27500 with packet SSD-ON (ONE_MIND.md §3.4.5.6), 2026-12-29: the default folder of restore points, how it is turned
 # off and its end with the run, half of it a test. The count is 27,385.
 # 2026-12-31, 27500 -> 27550 for owner-visible HyperCore snapshot.
-src_lines = 27550
+# 27550 -> 27650, 2027-01-02: bounded private HyperCore history worker and owner readback.
+src_lines = 27650
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 # 3600 -> 3750, crate audit, 2027-01-02: `om-loop index --ask`, the caller the typed questions lacked, and the check of a

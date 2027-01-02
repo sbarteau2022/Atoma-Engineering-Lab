@@ -9,7 +9,10 @@ use om_core::ir::KernelChoice;
 use om_engine_ir::{ids::Phase, kernel::Band};
 use om_intel::pressure::{alternative, Cost, Slowdown};
 use om_ir::digest::Digest32;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
 
 const WIDTHS: usize = 8;
 const OCTAVES: usize = 33;
@@ -49,16 +52,49 @@ pub struct Snapshot {
     pub probe_qmv_twins: bool,
 }
 
+#[derive(Default)]
+struct Shared {
+    latest: Mutex<Option<Snapshot>>,
+    valid: AtomicBool,
+    history: OnceLock<Box<[Mutex<Option<Snapshot>>]>>,
+}
 #[derive(Clone, Default)]
-pub struct Watch(Arc<Mutex<Option<Snapshot>>>);
+pub struct Watch(Arc<Shared>);
 impl Watch {
     pub fn read(&self) -> Option<Snapshot> {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner())
+        let slot = self.0.latest.lock().unwrap_or_else(|p| p.into_inner());
+        (*slot).filter(|_| self.0.valid.load(Ordering::Acquire))
     }
-    fn publish(&self, value: Option<Snapshot>) {
-        // A slow reader may miss a snapshot. Never stall the engine for it.
-        if let Ok(mut slot) = self.0.try_lock() {
-            *slot = value;
+    /// Enable a bounded mirror for a background reader. No allocations in observe.
+    pub fn track_routes(&self) {
+        self.0
+            .history
+            .get_or_init(|| (0..WIDTHS * OCTAVES).map(|_| Mutex::new(None)).collect());
+    }
+    /// Includes inactive routes. Historical comparisons only, never live advice.
+    pub fn history(&self) -> Vec<Snapshot> {
+        self.0
+            .history
+            .get()
+            .into_iter()
+            .flat_map(|slots| slots.iter())
+            .filter_map(|slot| *slot.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect()
+    }
+    fn invalidate(&self) {
+        self.0.valid.store(false, Ordering::Release);
+    }
+    fn publish(&self, index: usize, value: Snapshot) {
+        if let Some(slots) = self.0.history.get() {
+            if let Ok(mut slot) = slots[index].try_lock() {
+                *slot = Some(value);
+            }
+        }
+        if let Ok(mut slot) = self.0.latest.try_lock() {
+            *slot = Some(value);
+            self.0.valid.store(true, Ordering::Release);
+        } else {
+            self.invalidate();
         }
     }
 }
@@ -83,6 +119,7 @@ struct Node {
     visits: u64,
     last: u64,
     gaps: Vec<u64>,
+    total: u128,
     summary: Option<Snapshot>,
     pressure: [u64; 4],
     readings: u64,
@@ -102,6 +139,7 @@ impl Node {
     fn push(&mut self, at: u64, s: Sample) {
         if at.saturating_sub(self.last) > STALE {
             self.gaps.clear();
+            self.total = 0;
             self.visits = 0;
             self.summary = None;
             self.pressure = [0; 4];
@@ -120,8 +158,10 @@ impl Node {
         if self.gaps.len() < WINDOW {
             self.gaps.push(s.gap);
         } else {
-            self.gaps[self.visits as usize % WINDOW] = s.gap;
+            let old = std::mem::replace(&mut self.gaps[self.visits as usize % WINDOW], s.gap);
+            self.total -= u128::from(old);
         }
+        self.total += u128::from(s.gap);
         self.visits = self.visits.saturating_add(1);
         for (total, n) in self
             .pressure
@@ -133,31 +173,18 @@ impl Node {
     }
     fn measure(&mut self, width: u32, band: Band, bound_operations: usize) -> Snapshot {
         let n = self.gaps.len();
-        let mut ordered = [0; WINDOW];
-        ordered[..n].copy_from_slice(&self.gaps);
-        ordered[..n].sort_unstable();
-        let mean_token_ns = (self.gaps.iter().map(|v| u128::from(*v)).sum::<u128>()
-            / n as u128
-            / u128::from(width)) as u64;
-        // Same empirical quantile as om-report. Never label a short window p99.
-        let p99_gap_ns = if n == WINDOW {
-            ordered[(WINDOW - 1) * 99 / 100]
-        } else {
-            0
-        };
-        let mut slowdown = false;
+        let mean_token_ns = (self.total / (n as u128 * u128::from(width))) as u64;
+        let (mut p99_gap_ns, mut slowdown) = (0, false);
         if n == WINDOW {
-            // Ring order begins at the next slot to overwrite.
             let mut ring = [0; WINDOW];
-            for (i, x) in ring.iter_mut().enumerate() {
-                *x = self.gaps[(self.visits as usize + i) % WINDOW];
-            }
+            let (head, tail) = self.gaps.split_at(self.visits as usize % WINDOW);
+            ring[..tail.len()].copy_from_slice(tail);
+            ring[tail.len()..].copy_from_slice(head);
             let (before, recent) = ring.split_at_mut(WINDOW - REFRESH as usize);
-            before.sort_unstable();
-            recent.sort_unstable();
-            slowdown = self
-                .detector
-                .update(before[before.len() / 2], recent[recent.len() / 2]);
+            let median = |v: &mut [u64]| *v.select_nth_unstable(v.len() / 2).1;
+            slowdown = self.detector.update(median(before), median(recent));
+            // Both selections only permute the samples. Reuse them for the exact tail.
+            p99_gap_ns = *ring.select_nth_unstable((WINDOW - 1) * 99 / 100).1;
         }
         let mut advice = Advice::Collect;
         if n == WINDOW {
@@ -276,11 +303,21 @@ impl HyperCore {
         Some((index, self.sites[index]?))
     }
 
+    /// Keep the last interior reading for the completed route. Never let
+    /// a new request inherit its settling state, even at the same width.
+    pub(crate) fn depart(&mut self, shape: Option<Shape>) {
+        self.tick = self.tick.saturating_add(1);
+        let old = self.previous.take();
+        if old.is_none() || old != shape.and_then(|s| self.site(s)).map(|p| p.0) {
+            self.watch.invalidate();
+        }
+    }
+
     pub(crate) fn observe(&mut self, shape: Option<Shape>, sample: Sample) {
         self.tick = self.tick.saturating_add(1);
         let Some((index, band)) = shape.and_then(|s| self.site(s)) else {
             self.previous = None;
-            self.watch.publish(None);
+            self.watch.invalidate();
             return;
         };
         // Exclude the two boundary samples seen in the M1 step ledger.
@@ -290,20 +327,20 @@ impl HyperCore {
             self.transitions = self.transitions.saturating_add(1);
             self.nodes[index].last_candidate = None;
             self.nodes[index].detector = Slowdown::default();
-            self.watch.publish(None);
+            self.watch.invalidate();
             return;
         }
         if std::mem::take(&mut self.settling) {
             return;
         }
         let width = (index % WIDTHS + 1) as u32;
-        let count = self.bindings(band).map_or(0, |ops| ops.len());
         let node = &mut self.nodes[index];
         node.push(self.tick, sample);
         if node.visits != 1 && !node.visits.is_multiple_of(REFRESH) {
             return;
         }
-        let mut now = node.measure(width, band, count);
+        let count = self.bindings(band).map_or(0, |ops| ops.len());
+        let mut now = self.nodes[index].measure(width, band, count);
         if now.samples == WINDOW {
             // A tentative width needs two consecutive readings, at least
             // 5% lower wall cost/token, and no increase in the tail.
@@ -339,7 +376,7 @@ impl HyperCore {
                     .any(|op| op.variant == om_engine_ir::kernel::KernelVariant::RtQmvRows.id())
             });
         self.nodes[index].summary = Some(now);
-        self.watch.publish(Some(now));
+        self.watch.publish(index, now);
     }
 }
 
@@ -487,3 +524,7 @@ mod tests {
         assert!(s.slowdown && s.advice == Advice::InspectRecord && !s.probe_qmv_twins);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/hypercore_cost.rs"]
+mod cost_tests;

@@ -54,21 +54,47 @@ def parse(text, prompt, new, mode):
                       median(v[-1] for v in gaps), *previous]
 
 
+def observer_tail(text, arm):
+    marker = [line for line in text.splitlines() if line.startswith("OBSERVER ")]
+    if len(marker) != 1 or not marker[0].startswith(f"OBSERVER arm={arm} routes="):
+        raise ValueError("missing observer measurement")
+    routes = int(marker[0].split("routes=")[1])
+    if not (routes == 0 if arm == "disabled" else 0 < routes <= 264):
+        raise ValueError("wrong observer arm")
+    gaps = []
+    last = {}
+    for line in text.splitlines():
+        if line.startswith("STEP "):
+            step = dict(x.split("=", 1) for x in line.split()[1:])
+            wave, at = step["wave"], int(step["at_ns"])
+            if wave in last:
+                gaps.append(at - last[wave])
+            last[wave] = at
+    if len(last) != 4 or len(gaps) != 252 or min(gaps) <= 0:
+        raise ValueError("incomplete observer trace")
+    return sorted(gaps)[(len(gaps) - 1) * 99 // 100] / 1e6
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "model", "out"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--observer", action="store_true", help="ABBA observer overhead with fixed overlap")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     rows = []
-    for prompt, new in ((64, 64), (62, 64), (66, 64), (64, 62), (64, 66)):
+    cases = [(64, 64)] if args.observer else [(64, 64), (62, 64), (66, 64), (64, 62), (64, 66)]
+    arms = ("disabled", "mirror", "mirror", "disabled") if args.observer else ("on", "guard", "off", "off", "guard", "on")
+    for prompt, new in cases:
         identities = set()
-        for i, mode in enumerate(("on", "guard", "off", "off", "guard", "on")):
-            path = args.out / f"p{prompt}-n{new}-{i}-{mode}.txt"
+        for i, arm in enumerate(arms):
+            mode = "on" if args.observer else arm
+            path = args.out / f"p{prompt}-n{new}-{i}-{arm}.txt"
             with tempfile.TemporaryDirectory() as tmp, path.open("w") as log:
                 env = dict(os.environ, OM_WRITER_MODEL=str(args.model.resolve()), OM_WRITER_RUN=tmp,
                            OM_WRITER_WIDTH="8", OM_WRITER_COMPLETIONS="32", OM_WRITER_VERIFY="1",
-                           OM_WRITER_PROMPT=str(prompt), OM_WRITER_NEW=str(new), OM_WRITER_BOUNDARY=mode)
+                           OM_WRITER_PROMPT=str(prompt), OM_WRITER_NEW=str(new), OM_WRITER_BOUNDARY=mode,
+                           OM_WRITER_OBSERVER=arm if args.observer else "")
                 subprocess.run([str(args.binary.resolve()), "--ignored", "--nocapture", "--test-threads=1"],
                                cwd="crates/om-drive", stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
             text = path.read_text()
@@ -81,11 +107,17 @@ def main():
             identities.add(identity)
             if len(identities) != 1:
                 raise ValueError(f"token or receipt mismatch at {path}")
-            rows.append([prompt, new, i, mode, *values])
+            if args.observer:
+                values.append(observer_tail(text, arm))
+            rows.append([prompt, new, i, arm, *values])
             print("verified", *rows[-1], flush=True)
     with (args.out / "diagnostic.csv").open("w", newline="") as out:
         writer = csv.writer(out)
-        writer.writerow("prompt new position overlap first_ms middle_ms last_ms enqueued used dropped ttft_ms tokens_s".split())
+        header = "prompt new position overlap first_ms middle_ms last_ms enqueued used dropped ttft_ms tokens_s".split()
+        if args.observer:
+            header[3] = "observer"
+            header.append("p99_gap_ms")
+        writer.writerow(header)
         writer.writerows(rows)
 
 
