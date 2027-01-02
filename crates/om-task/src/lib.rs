@@ -86,9 +86,9 @@ pub struct Task {
 /// of it has no price.
 const FORMAT: &str = "om-report task v2";
 
-/// What is said of a report of version 1: it is not compared, being neither
-/// changed nor broken.
-pub const EARLIER: &str = "compiled by an earlier form; compile it again from its record";
+/// What is said of a report of version 1: it is not compared, so nothing is
+/// known of whether it is as it was compiled.
+pub const EARLIER: &str = "says it is of an earlier form, which this build cannot compare; compile it again from its record";
 
 /// Whether these are the bytes of a `task.json` of version 1.
 pub fn earlier_form(task_json: &[u8]) -> bool {
@@ -97,6 +97,16 @@ pub fn earlier_form(task_json: &[u8]) -> bool {
         said.map(str::to_string)
     });
     format.as_deref() == Some("om-report task v1")
+}
+
+/// The bytes of a `SHA256SUMS` file over `files`: one line for each, its
+/// digest, two spaces and its name, in name order.
+pub fn sums(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    files
+        .iter()
+        .map(|(name, bytes)| format!("{}  {name}\n", om_harness::sha256(bytes)))
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// Why a task has no decision log.
@@ -127,11 +137,8 @@ impl Task {
             out.insert(prices::FILE_PRICES.into(), p.bytes.clone());
         }
         out.insert("index.html".into(), page::page(self, prices)?.into_bytes());
-        let mut sums = String::new();
-        for (name, bytes) in &out {
-            sums += &format!("{}  {name}\n", om_harness::sha256(bytes));
-        }
-        out.insert("SHA256SUMS".into(), sums.into_bytes());
+        let sums = sums(&out);
+        out.insert("SHA256SUMS".into(), sums);
         Ok(out)
     }
 

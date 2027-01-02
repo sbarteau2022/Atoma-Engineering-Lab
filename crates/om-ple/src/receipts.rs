@@ -592,11 +592,8 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         "replay.sh".into(),
         script(&had(&facts, "program")).into_bytes(),
     );
-    let mut sums = String::new();
-    for (name, bytes) in &out {
-        let _ = writeln!(sums, "{}  {name}", sha256(bytes));
-    }
-    out.insert("SHA256SUMS".into(), sums.into_bytes());
+    let sums = om_task::sums(&out);
+    out.insert("SHA256SUMS".into(), sums);
     Ok(out)
 }
 
@@ -633,6 +630,20 @@ fn replay_group(at: &Path, agents: &str) -> Result<usize, String> {
     } else {
         Err("it did not close".to_string())
     }
+}
+
+/// The `SHA256SUMS` of `files` with each file of the report as it is kept
+/// under `kept`, or none where one cannot be read. It is what a folder whose
+/// report is of an earlier form holds, if nothing else of it changed.
+fn sums_as_kept(files: &BTreeMap<String, Vec<u8>>, kept: &Path) -> Option<Vec<u8>> {
+    let mut as_kept = files.clone();
+    as_kept.remove("SHA256SUMS");
+    for (name, bytes) in &mut as_kept {
+        if name.starts_with("report/") {
+            *bytes = read(&kept.join(name)).ok()?;
+        }
+    }
+    Some(om_task::sums(&as_kept))
 }
 
 /// Replays the record in `dir` and compares its receipts, and with `handed` the
@@ -680,7 +691,11 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
                     there.and_then(|t| {
                         if t == *bytes {
                             Ok("compiled again, byte for byte".to_string())
-                        } else if earlier && (name.starts_with("report/") || name == "SHA256SUMS") {
+                        } else if earlier
+                            && (name.starts_with("report/")
+                                || name == "SHA256SUMS"
+                                    && sums_as_kept(&files, &dir.join(FOLDER)).as_ref() == Some(&t))
+                        {
                             Err(om_task::EARLIER.to_string())
                         } else {
                             Err("the record gives other bytes".to_string())

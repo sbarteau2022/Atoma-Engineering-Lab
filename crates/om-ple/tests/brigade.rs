@@ -821,11 +821,14 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
     // A report of the earlier form is named as that, not as other bytes.
     let task = kept[0].join("receipts/report/task.json");
     let text = std::fs::read_to_string(&task).unwrap();
-    std::fs::write(
-        &task,
-        text.replace("om-report task v2", "om-report task v1"),
-    )
-    .unwrap();
+    let old = text.replace("om-report task v2", "om-report task v1");
+    std::fs::write(&task, &old).unwrap();
+    // Such a folder's SHA256SUMS holds the digests of the files as kept.
+    let sums_at = kept[0].join("receipts/SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_at).unwrap();
+    let of = |text: &str| format!("{}  report/task.json", om_harness::sha256(text.as_bytes()));
+    assert!(sums.contains(&of(&text)), "{sums}");
+    std::fs::write(&sums_at, sums.replace(&of(&text), &of(&old))).unwrap();
     let said = om_ple::receipts::replay(&kept[0], None)
         .unwrap_err()
         .join("\n");
@@ -834,6 +837,16 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
         said.contains(&named) && !said.contains("NOT SAME"),
         "{said}"
     );
+    assert!(said.contains("earlier  receipts/SHA256SUMS: "), "{said}");
+    // SHA256SUMS is no file of the report: a line of it that is not the kept
+    // one's is other bytes, whatever the report says of itself.
+    let mut other = std::fs::read(&sums_at).unwrap();
+    other[0] = if other[0] == b'0' { b'1' } else { b'0' };
+    std::fs::write(&sums_at, other).unwrap();
+    let said = om_ple::receipts::replay(&kept[0], None)
+        .unwrap_err()
+        .join("\n");
+    assert!(said.contains("NOT SAME receipts/SHA256SUMS: "), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

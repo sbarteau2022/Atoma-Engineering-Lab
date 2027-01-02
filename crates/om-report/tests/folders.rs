@@ -57,6 +57,38 @@ fn a_report_of_an_earlier_form_is_named_and_not_called_broken() {
     let line = line(&t.0, "run.report");
     let named = format!("\tearlier-form ({})\t", om_task::EARLIER);
     assert!(line.contains(&named), "{line}");
+    // Nothing of it was compared, so no fact of it is listed, and the words
+    // do not say that it is whole.
+    assert!(line.ends_with(&format!("{named}-")), "{line}");
+    assert!(om_task::EARLIER.starts_with("says it is "), "{line}");
+}
+
+/// A report that says it is of an earlier form is still held to a record
+/// that is there and verifies, and may hold no file of no report.
+#[test]
+fn an_earlier_form_does_not_excuse_the_record_or_a_file_of_no_report() {
+    let (t, record, report) = reported("excused");
+    edit(
+        &report.join("task.json"),
+        "om-report task v2",
+        "om-report task v1",
+    );
+    std::fs::write(report.join("more.txt"), "").unwrap();
+    let why = check(&record, &[], &report).unwrap_err();
+    assert!(why.contains("a file it did not write"), "{why}");
+    std::fs::remove_file(report.join("more.txt")).unwrap();
+
+    let none = check(&t.0.join("none"), &[], &report).unwrap_err();
+    assert!(!none.contains("earlier form"), "{none}");
+    let log = record.join("loop.log");
+    let mut bytes = std::fs::read(&log).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&log, bytes).unwrap();
+    let why = check(&record, &[], &report).unwrap_err();
+    assert!(!why.contains("earlier form"), "{why}");
+    let line = line(&t.0, "run.report");
+    assert!(line.contains("\tdoes-not-hold ("), "{line}");
 }
 
 /// RPT-2: a link to equal bytes is not the report's file.
@@ -125,11 +157,26 @@ fn an_edit_does_not_turn_a_broken_report_into_one_that_needs_records() {
     assert!(line.contains("\tdoes-not-hold ("), "{line}");
 }
 
+/// The folder `name` under `t`, or none where the file system takes only
+/// UTF-8 names, as APFS does: it must then refuse with EILSEQ and no other.
+fn named(t: &Temp, name: &[u8]) -> Option<PathBuf> {
+    let path = t.0.join(OsStr::from_bytes(name));
+    match std::fs::create_dir(&path) {
+        Ok(()) => Some(path),
+        Err(e) => {
+            assert_eq!(e.raw_os_error(), Some(92), "{e}");
+            None
+        }
+    }
+}
+
 /// RPT-5.
 #[test]
 fn a_name_that_is_not_utf8_is_a_folder_like_any_other() {
     let t = Temp::new("bytes");
-    let record = t.0.join(OsStr::from_bytes(b"run\xff"));
+    let Some(record) = named(&t, b"run\xff") else {
+        return;
+    };
     run(&record, &[0, 1, 2, 3]);
     let said = Command::new(env!("CARGO_BIN_EXE_om-report"))
         .arg("compile")
@@ -141,17 +188,46 @@ fn a_name_that_is_not_utf8_is_a_folder_like_any_other() {
     assert_eq!(said.status.code(), Some(0), "{said:?}");
 }
 
+/// A report whose name is not UTF-8 is held to its record and listed, with
+/// the name shown as it can be and on one line.
+#[test]
+fn a_report_whose_name_is_not_utf8_is_listed() {
+    let t = Temp::new("bytes-listed");
+    let Some(record) = named(&t, b"run\xff\n") else {
+        return;
+    };
+    run(&record, &[0, 1, 2, 3]);
+    compile(
+        &record,
+        &[],
+        &t.0.join(OsStr::from_bytes(b"run\xff\n.report")),
+    )
+    .unwrap();
+    let listed = index(&t.0).unwrap();
+    assert!(listed.starts_with("reports: 1\n"), "{listed}");
+    let line = line(&t.0, "run\u{fffd} .report");
+    assert!(line.contains("\tholds sums="), "{line}");
+    assert_eq!(listed.lines().count(), 2, "{listed}");
+}
+
 /// RPT-6: a write that fails leaves nothing, and the next compile is not refused.
 #[test]
 fn a_compile_that_cannot_write_takes_away_what_it_wrote() {
     let t = Temp::new("full");
     let (record, out) = (t.0.join("run"), t.0.join("out"));
     run(&record, &[0, 1, 2, 3]);
-    // No file may pass 10 kB, which the page does; the signal is ignored so
-    // that the write answers with an error.
+    // A limit on the size of a file that the first file written stays under
+    // and the page passes. `ulimit -f` counts in blocks of 512 bytes in some
+    // shells and of 1024 in others, so both readings of 12 must do so.
+    let whole = t.0.join("whole");
+    compile(&record, &[], &whole).unwrap();
+    let size = |name: &str| std::fs::metadata(whole.join(name)).unwrap().len();
+    assert!(size("agents/loop.json") < 12 * 512);
+    assert!(size("index.html") > 12 * 1024);
+    // The signal is ignored, so that the write answers with an error.
     let said = Command::new("sh")
         .arg("-c")
-        .arg("trap '' XFSZ; ulimit -f 20; exec \"$0\" compile \"$1\" --out \"$2\"")
+        .arg("trap '' XFSZ; ulimit -f 12; exec \"$0\" compile \"$1\" --out \"$2\"")
         .arg(env!("CARGO_BIN_EXE_om-report"))
         .args([&record, &out])
         .output()

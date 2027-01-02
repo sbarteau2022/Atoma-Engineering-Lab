@@ -338,9 +338,6 @@ fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
 /// A report compiled with a price list holds it as `prices.txt`, and is
 /// checked with that list.
 pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, String> {
-    if bytes(&out.join("task.json")).is_ok_and(|t| om_task::earlier_form(&t)) {
-        return Err(om_task::EARLIER.to_string());
-    }
     let kept = out.join(FILE_PRICES);
     let prices = match std::fs::symlink_metadata(&kept) {
         Err(_) => None,
@@ -350,6 +347,11 @@ pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, St
     let found = names(out, "")?;
     if let Some(extra) = found.iter().find(|n| !files.contains_key(*n)) {
         return Err(fault("the report holds a file it did not write", extra));
+    }
+    // Only now, with the record verified: an earlier form gives other bytes
+    // without being changed, so its files are not compared.
+    if bytes(&out.join("task.json")).is_ok_and(|t| om_task::earlier_form(&t)) {
+        return Err(om_task::EARLIER.to_string());
     }
     for (name, want) in &files {
         let have = bytes(&out.join(name)).map_err(|e| {

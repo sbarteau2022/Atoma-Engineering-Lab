@@ -15,20 +15,26 @@
 //! Provenance: written in this repository (packet AGG-2, 2026-12-25).
 
 use om_seal::LoopRun;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 /// What follows a record's name in its report's name.
 const SUFFIX: &str = ".report";
 
 /// The record a report folder's name stands beside, or `None` when the name
-/// is not a report's.
-fn record_name(report: &str) -> Option<&str> {
-    let (record, rest) = report.rsplit_once(SUFFIX)?;
+/// is not a report's. A name need not be UTF-8.
+fn record_name(report: &OsStr) -> Option<&OsStr> {
+    let name = report.as_bytes();
+    let at = name
+        .windows(SUFFIX.len())
+        .rposition(|w| w == SUFFIX.as_bytes())?;
+    let (record, rest) = (&name[..at], &name[at + SUFFIX.len()..]);
     let stage_ok = rest.is_empty()
         || rest
-            .strip_prefix(".govern-")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    (!record.is_empty() && stage_ok).then_some(record)
+            .strip_prefix(b".govern-")
+            .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit));
+    (!record.is_empty() && stage_ok).then_some(OsStr::from_bytes(record))
 }
 
 fn text<'a>(node: &'a om_json::Node, key: &str) -> Option<&'a str> {
@@ -128,10 +134,10 @@ fn compiled_with_record(record: &Path, report: &Path) -> bool {
 /// hold without its records is listed as `needs-record`: whether it holds is
 /// for `om-report check` with those records, which the folder does not name.
 pub fn index(root: &Path) -> Result<String, String> {
-    let mut names: Vec<String> = std::fs::read_dir(root)
+    let mut names: Vec<OsString> = std::fs::read_dir(root)
         .map_err(|e| format!("cannot read {}: {e}", root.display()))?
         .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
+        .map(|e| e.file_name())
         .filter(|n| record_name(n).is_some())
         .collect();
     names.sort();
@@ -140,6 +146,7 @@ pub fn index(root: &Path) -> Result<String, String> {
         let report = root.join(name);
         let record = root.join(record_name(name).unwrap_or_default());
         let folder = std::fs::symlink_metadata(&report).is_ok_and(|m| m.is_dir());
+        let mut earlier = false;
         let holds = if !folder {
             "does-not-hold (it is not a folder)".to_string()
         } else if std::fs::symlink_metadata(&record).is_err() {
@@ -147,7 +154,10 @@ pub fn index(root: &Path) -> Result<String, String> {
         } else {
             match crate::check(&record, &[], &report) {
                 Ok(sums) => format!("holds sums={sums}"),
-                Err(why) if why == om_task::EARLIER => format!("earlier-form ({why})"),
+                Err(why) if why == om_task::EARLIER => {
+                    earlier = true;
+                    format!("earlier-form ({why})")
+                }
                 Err(_) if compiled_with_record(&record, &report) => {
                     "needs-record (compiled with --record; \
                      check it with `om-report check` and its server records)"
@@ -156,11 +166,14 @@ pub fn index(root: &Path) -> Result<String, String> {
                 Err(why) => format!("does-not-hold ({why})"),
             }
         };
+        // Nothing of a report of an earlier form was compared.
         let facts = match folder {
+            true if earlier => "-".to_string(),
             true => facts(&report).unwrap_or_else(|why| format!("unread ({why})")),
             false => "unread".to_string(),
         };
-        out += &format!("{}\t{}\t{}\n", plain(name), plain(&holds), plain(&facts));
+        let shown = plain(&name.to_string_lossy());
+        out += &format!("{shown}\t{}\t{}\n", plain(&holds), plain(&facts));
     }
     Ok(out)
 }
@@ -168,14 +181,21 @@ pub fn index(root: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::record_name;
+    use std::ffi::OsStr;
 
     #[test]
     fn report_names_and_their_records() {
-        assert_eq!(record_name("run.report"), Some("run"));
-        assert_eq!(record_name("task.report.govern-6"), Some("task"));
-        assert_eq!(record_name("a.report.b"), None);
-        assert_eq!(record_name("task.report.govern-"), None);
-        assert_eq!(record_name(".report"), None);
-        assert_eq!(record_name("run"), None);
+        assert_eq!(
+            record_name(OsStr::new("run.report")),
+            Some(OsStr::new("run"))
+        );
+        assert_eq!(
+            record_name(OsStr::new("task.report.govern-6")),
+            Some(OsStr::new("task"))
+        );
+        assert_eq!(record_name(OsStr::new("a.report.b")), None);
+        assert_eq!(record_name(OsStr::new("task.report.govern-")), None);
+        assert_eq!(record_name(OsStr::new(".report")), None);
+        assert_eq!(record_name(OsStr::new("run")), None);
     }
 }
