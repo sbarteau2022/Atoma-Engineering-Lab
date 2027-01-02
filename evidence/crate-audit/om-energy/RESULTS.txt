@@ -1,0 +1,38 @@
+om-energy: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e, on a cloud machine with no RAPL counter
+and no GPU.
+
+STATUS: no independent review. The fixes were checked by tests and by planted faults. No hardware counter was read.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  NOT CHECKED: no machine with RAPL was reached. Shown on a tree laid out as the kernel's: psys is not added, and where only psys is there the
+    figure is absent with its reason.
+A2  HOLDS. 200,000 random sequences, release: 115,094 gave a sum that agrees with the 128-bit model, 84,906 were absent; no panic.
+A3  HOLDS, with a stand-in library. Each of the five calls made never to return: start and stop together end under 9 s, one wait of 5 s, and
+    the log says why the GPU is absent.
+A4  HOLDS. See PLANTED FAULTS.
+List B is a forecast and stands open.
+
+FIXES
+Id      Before                                                          After
+ENE-1   psys was added to the packages (10 J and 25 J gave 35 J)        only zones named package- are added; others are listed with why not
+ENE-2   a pipe held read for ever                                       the shared bounded reader
+ENE-3   an NVML call that did not return held start and stop            waited for at most 5 s, then not called again in this process
+ENE-4   a second library path was answered by the first library         refused with the reason
+ENE-5   a GPU name with no zero byte was read past its buffer           read within the buffer
+ENE-6   the log's code was a copy of om-times'                          om_times::chain
+Recorder::check and Recorder::sources served tests alone and are removed.
+The tests of ENE-1, ENE-2, ENE-3 and ENE-5 fail on the code before.
+
+BYTES: energy.log version 1 as before: a log made by the code of f79a6b8e is pinned and made again byte for byte.
+SIZE: shipped 1,018 lines, now 896; tests 166, now 631.
+
+MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Every step and sum is a checked u64.
+
+PLANTED FAULTS (this machine, nvml.rs with a stand-in built by cc). The first run left 45 of 117 unnoticed. With the tests added for them:
+4 of 113 unnoticed and 1 out of time (a cut of text that never ends). The four: used() with >= in place of > for a range of 0, which no input
+can tell apart; RTLD_NOW joined to RTLD_LOCAL, which is 0, by another operator; and halt and drop made empty, after which the reading
+thread still ends because its sender is dropped, only not waited for, which the log does not show.
+
+LIMITS, stated: a RAPL counter that falls is taken as one wrap, so a counter set back over a suspend can add up to a whole range. The GPU's
+count and the package's are the whole device's, not the run's. An NVML call that never returns leaves its thread behind.

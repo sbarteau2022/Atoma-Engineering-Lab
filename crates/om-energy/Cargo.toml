@@ -14,7 +14,7 @@ unsafe_code = "deny"
 
 [dependencies]
 om-ir = { path = "../om-ir" }
-om-private = { path = "../om-private" }
-sha2 = "0.10.9"
+# The chained frame, the bounded reader and the wall clock.
+om-times = { path = "../om-times" }
 # dlopen and dlsym, for NVML.
 libc = "0.2.191"
