@@ -67,6 +67,9 @@ pub struct Task {
     pub agents: Vec<Agent>,
     /// What became of the dispatch's merge.
     pub merge: Option<String>,
+    /// For a dispatch, the slices that did not succeed; none for a task that
+    /// is not a dispatch, whose `merge` is no status of one.
+    pub failed_slices: Option<Vec<String>>,
     /// The chain of the coordinator that watched every agent, or why there is
     /// not one such chain.
     pub coordinator: Had<Digest32>,
@@ -78,8 +81,9 @@ pub struct Task {
     pub governed: Result<Verified, String>,
 }
 
-/// `task.json`'s `format`. Version 2: a refused merge is not a pass, and a cost
-/// is absent where any part of it has no price.
+/// `task.json`'s `format`. Version 2: a dispatch passes only when it merged,
+/// the verdict covers the governed record, and a cost is absent where any part
+/// of it has no price.
 const FORMAT: &str = "om-report task v2";
 
 /// What is said of a report of version 1: it is not compared, being neither

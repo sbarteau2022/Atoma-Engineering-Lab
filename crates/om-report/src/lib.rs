@@ -155,6 +155,7 @@ pub fn read(dir: &Path, records: &[PathBuf]) -> Result<Task, String> {
     Ok(Task {
         head,
         merge: None,
+        failed_slices: None,
         coordinator: Err(ALONE.into()),
         order: order_of(std::slice::from_ref(&agent)),
         agents: vec![agent],
@@ -204,6 +205,14 @@ fn dispatched(
     Ok(Task {
         head: proven.head,
         merge: Some(proven.merge),
+        failed_slices: Some(
+            proven
+                .slices
+                .iter()
+                .filter(|(name, _)| !proven.trees.iter().any(|(done, ..)| done == name))
+                .map(|(name, _)| name.clone())
+                .collect(),
+        ),
         coordinator,
         order,
         agents,

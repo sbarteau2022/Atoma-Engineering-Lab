@@ -6,6 +6,7 @@ mod common;
 
 use common::{run, run_after, Temp};
 use om_harness::ir::harness::Digest32;
+use om_harness_model::govern::{Review, Rollback, RolledBack, Verified};
 use om_task::agent::{Agent, Recorded};
 use om_task::prices::Prices;
 use om_task::{order_of, Task};
@@ -20,6 +21,7 @@ fn task(dir: &Path, merge: Option<&str>) -> Task {
     Task {
         head: Digest32([1; 32]),
         merge: merge.map(str::to_string),
+        failed_slices: merge.map(|_| Vec::new()),
         coordinator: Err("none".into()),
         order: order_of(std::slice::from_ref(&agent)),
         agents: vec![agent],
@@ -29,7 +31,11 @@ fn task(dir: &Path, merge: Option<&str>) -> Task {
 
 /// The files of the task in `dir` as text: task.json and the page.
 fn files(dir: &Path, merge: Option<&str>, prices: Option<&Prices>) -> (String, String) {
-    let all = task(dir, merge).files_priced(prices).unwrap();
+    text(&task(dir, merge), prices)
+}
+
+fn text(task: &Task, prices: Option<&Prices>) -> (String, String) {
+    let all = task.files_priced(prices).unwrap();
     let text = |name: &str| String::from_utf8(all[name].clone()).unwrap();
     (text("task.json"), text("index.html"))
 }
@@ -48,12 +54,122 @@ fn a_task_whose_merge_was_refused_has_not_passed() {
     let (json, page) = files(&t.0, Some("refused"), None);
     assert!(json.contains("\"verdict\": \"failed\""), "{json}");
     assert!(json.contains("\"om-report task v2\""), "{json}");
-    assert!(page.contains("failed: the merge was refused"), "{page}");
+    assert!(
+        page.contains("failed: the dispatch's merge is refused"),
+        "{page}"
+    );
     let (json, _) = files(&t.0, Some("merged"), None);
     assert!(
         json.contains("\"verdict\": \"finished_unverified\""),
         "{json}"
     );
+}
+
+/// A dispatch passes only when its merge is `merged`. A slice refused at its
+/// submission leaves `not-run`, and every agent's own loop finished.
+#[test]
+fn a_dispatch_that_did_not_merge_has_failed() {
+    let t = Temp::new("not-run");
+    run(&t.0, &[0, 1, 2, 3]);
+    for word in ["not-run", "a word not known yet"] {
+        let mut task = task(&t.0, Some(word));
+        task.failed_slices = Some(vec!["packet-b".into(), "packet-c".into()]);
+        let (json, page) = text(&task, None);
+        assert!(json.contains("\"verdict\": \"failed\""), "{word}: {json}");
+        let why = format!(
+            "the dispatch's merge is {word}, not merged; slices not succeeded: packet-b packet-c"
+        );
+        assert!(page.contains(&why), "{page}");
+    }
+}
+
+/// A governed record of `reviews`, not integrated.
+fn governed(reviews: &[bool]) -> Verified {
+    let review = |accept: bool| Review {
+        reviewer: "r".into(),
+        reviewer_model: None,
+        dispatch_head: Digest32([2; 32]),
+        accept,
+        predictions: Vec::new(),
+        attempts: Vec::new(),
+        findings: Vec::new(),
+        points: Vec::new(),
+    };
+    Verified {
+        head: Digest32([3; 32]),
+        head_behind: false,
+        prereg: "P-1".into(),
+        predictions: 0,
+        dispatched: true,
+        handbacks: 0,
+        points: Vec::new(),
+        reviews: reviews.iter().map(|&a| ("r".to_string(), a)).collect(),
+        integrated: false,
+        claimed: Vec::new(),
+        reviewed: reviews.iter().map(|&a| review(a)).collect(),
+        rollback: None,
+    }
+}
+
+/// The verdict covers the governed record: a rollback or a last review that
+/// rejects fails the task, and without an integration the review is not done.
+#[test]
+fn the_verdict_covers_the_governed_record() {
+    let t = Temp::new("governed-verdict");
+    run(&t.0, &[0, 1, 2, 3]);
+    let mut integrated = governed(&[false, true]);
+    integrated.integrated = true;
+    let rolled = |finished: bool| {
+        let mut v = governed(&[true]);
+        v.integrated = !finished;
+        v.rollback = Some(RolledBack {
+            entry: 5,
+            file: Rollback {
+                by: "owner".into(),
+                cause: "regression".into(),
+                evidence: "why.txt".into(),
+            },
+            finished,
+        });
+        v
+    };
+    let (rolled_back, started) = (rolled(true), rolled(false));
+    let cases = [
+        (
+            governed(&[]),
+            "finished_unverified",
+            "the governed review is not done",
+        ),
+        (
+            governed(&[true]),
+            "finished_unverified",
+            "the governed review is not done",
+        ),
+        (
+            governed(&[false, true]),
+            "finished_unverified",
+            "the governed review is not done",
+        ),
+        (
+            governed(&[true, false]),
+            "failed",
+            "the last review rejects the work",
+        ),
+        (rolled_back, "failed", "the integration was rolled back"),
+        (started, "failed", "the integration was rolled back"),
+        (integrated, "finished_unverified", "with no verifier"),
+    ];
+    for (record, verdict, why) in cases {
+        let mut task = task(&t.0, Some("merged"));
+        task.governed = Ok(record);
+        let (json, page) = text(&task, None);
+        assert!(
+            json.contains(&format!("\"verdict\": \"{verdict}\"")),
+            "{why}: {json}"
+        );
+        assert!(page.contains(why), "{why}\n{page}");
+        assert!(json.contains("a governed dispatch"), "{json}");
+    }
 }
 
 /// TSK-3: one reply of two reports cached input, the other says nothing.

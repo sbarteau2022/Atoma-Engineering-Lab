@@ -576,6 +576,7 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let task = Task {
         head,
         merge: Some(format!("{} integrations by the lead", integrated.count())),
+        failed_slices: None,
         coordinator: Err(format!(
             "{} coordinators watched one group of agents each: receipt.json",
             of(&board, "coordinator").count()

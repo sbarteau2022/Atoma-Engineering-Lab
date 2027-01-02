@@ -647,6 +647,14 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
     assert!(rec.contains("kind merge\nstatus not-run\ncause slices failed: packet-b\n"));
     assert!(!first.join("merged").exists());
     assert_eq!(verify(&first).unwrap().merge, "not-run");
+    // Both loops finished, and the task still has not passed.
+    let report = dir.path().join("report");
+    om_report::compile(&first, &[], &report).unwrap();
+    let task = std::fs::read_to_string(report.join("task.json")).unwrap();
+    assert!(task.contains("\"verdict\": \"failed\""), "{task}");
+    let page = std::fs::read_to_string(report.join("index.html")).unwrap();
+    let why = "merge is not-run, not merged; slices not succeeded: packet-b";
+    assert!(page.contains(why), "{page}");
     let head1 = head_of(&first);
     let first_record = record(&first);
 
