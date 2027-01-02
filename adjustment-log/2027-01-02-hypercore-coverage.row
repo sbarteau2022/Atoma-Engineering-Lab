@@ -1,1 +1,0 @@
-| 2027-01-02 | Keep private HyperCore tests inside the certified source tree and run six public memory checks as integration tests. | Math coverage and crate size limits unchanged. |

@@ -12135,6 +12135,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2027-01-02 | Review of #352. Bound edge.log batches by remaining space before driver admission, check full group bytes and torn recovery, independently derive both width pins against reuse v4 and include PLAN-1 options in usage. | No change to the receipt writer or kernel dispatch. |
 | 2027-01-02 | HyperCore M1 crossover and wave analysis. Keep the incumbent in all 15 cells. Separate endpoint latency from interior throughput and add the opt-in overlap and page diagnostic. | Evidence and experiment in `evidence/hypercore/twins/RESULTS.txt`. No inference switch or writer promotion. |
 | 2027-01-02 | HyperCore terminal guard. At depth one without drafts, optionally suppress the next whole pass when one row reaches its hard output cap. | Off by default. Matched M1 replay protocol in `evidence/hypercore/twins/BOUNDARY.txt`. |
+| 2027-01-02 | Keep private HyperCore tests inside the certified source tree and run six public memory checks as integration tests. | Math coverage and crate size limits unchanged. |
 
 ---
 
