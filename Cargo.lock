@@ -3559,6 +3559,7 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-private",
+ "unicode-general-category",
 ]
 
 [[package]]

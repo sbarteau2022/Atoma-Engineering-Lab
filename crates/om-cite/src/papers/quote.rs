@@ -1,20 +1,41 @@
 //! Where a quote stands in a text, and which numbers it gives (CITE-1).
 //!
 //! A quote may not begin or end inside a word or a number of the text. A word
-//! is a run of letters and digits, with the marks that combine with them and
-//! the characters that join without being seen (a soft hyphen).
+//! is a run of letters and digits with what is not seen apart from them: the
+//! marks that combine and the format characters that join (a soft hyphen, a
+//! joiner), by their Unicode general category, in any script. Nothing parts a
+//! quote from such a mark or joiner that follows it.
 //!
-//! A number is what the text writes of it: a minus (`-` or U+2212) or a plus
-//! that does not follow a letter, a digit, a closing bracket, `%` or another
-//! dash; a point before the first digit that follows no letter or digit;
-//! digits, with groups of a comma and exactly three digits dropped (`1,024`
-//! is `1024`); any further points with digits; and, after at most one point,
-//! an exponent (`e-3`, `^4`, `^{-3}`). So `3.5.1` is one number and `3.5` is
-//! not in it, `3-5` is two numbers, and a plus is the same as no sign.
+//! A number is what the text writes of it:
+//!
+//! - a minus (`-` or U+2212) or a plus that does not follow a letter, a digit,
+//!   a closing bracket, `%`, another dash or `+/`. A Chinese or Japanese
+//!   letter is not counted: those scripts write no space before a number. A
+//!   plus is the same as no sign.
+//! - a point or a middle dot before the first digit that follows no letter,
+//!   digit or point. So `..5` is no point number.
+//! - digits, with groups of a comma (`,` or `{,}`) and exactly three digits
+//!   dropped (`1,024` is `1024`). After a leading point commas group nothing.
+//!   A list with commas and no space (`128,256`) reads as one number: it
+//!   cannot be told from groups, and refusing is the safe side.
+//! - any further points or middle dots with digits. So `3.5.1` is one number
+//!   and `3.5` is not in it, and `3-5` is two numbers. A middle dot is kept as
+//!   written, since it may be a product.
+//! - a power of ten by which it is multiplied (`×`, `x`, `*`, a middle dot,
+//!   `\times` or `\cdot`, then `10` and its power), read as `e` notation: so
+//!   `1.5 × 10^{-3}` is `1.5e-3`. Or else, after at most one point, `e-3`, or
+//!   powers: `^4`, `^{-3}`, `^(-3)`, `**-3` and superscripts, all read as
+//!   `^`. A power has its points too: `10^11.5` is one number.
+//!
+//! Not read, so a quote may part them: a power that is not digits (`10^n`),
+//! spaces about `^` or before its bracket, a superscript with a point, markup
+//! other than the above (`<sup>`, `\textsuperscript`), a decimal comma and
+//! thousands parted by a space or an apostrophe.
 //!
 //! Provenance: written in this repository (2027-01-02, the crate sweep).
 
 use std::ops::Range;
+use unicode_general_category::{get_general_category, GeneralCategory as Category};
 
 /// One number of a line: the bytes it takes, and what it says, written one way.
 struct Number {
@@ -22,17 +43,44 @@ struct Number {
     is: String,
 }
 
-fn in_word(c: char) -> bool {
-    c.is_alphanumeric()
-        || matches!(c,
-            '\u{ad}' | '\u{200c}' | '\u{200d}' | '\u{2060}'
-            | '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
-            | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+/// The most characters of a word or a number that a refusal gives back.
+const SHOWN: usize = 80;
+
+/// A mark that combines with what stands before it, or a character that joins
+/// without being seen.
+fn unseen(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        Category::NonspacingMark
+            | Category::SpacingMark
+            | Category::EnclosingMark
+            | Category::Format
+    )
 }
 
-/// Whether a `-` or `+` after `c` joins or subtracts and is no sign.
-fn before_no_sign(c: char) -> bool {
-    in_word(c) || "%)]}+-\u{2010}\u{2011}\u{2012}\u{2013}\u{2014}\u{2212}".contains(c)
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || unseen(c)
+}
+
+/// The letters of Chinese and Japanese, and the marks of the kana.
+fn han_or_kana(c: char) -> bool {
+    matches!(c,
+        '\u{3005}' | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Whether the `-` or `+` that ends `head` joins or subtracts and is no sign.
+fn no_sign(head: &str) -> bool {
+    let mut before = head.chars().rev().skip(1);
+    let joins = |c: char| {
+        (in_word(c) && !han_or_kana(c))
+            || "%)]}+-\u{2010}\u{2011}\u{2012}\u{2013}\u{2014}\u{2212}".contains(c)
+    };
+    match before.next() {
+        Some('/') => before.next() == Some('+'),
+        c => c.is_some_and(joins),
+    }
 }
 
 /// The digits of `text` from `from` on.
@@ -42,30 +90,125 @@ fn digits(text: &str, from: usize) -> &str {
     &tail[..end.unwrap_or(tail.len())]
 }
 
-/// The exponent that begins at `at`, written one way, and where it ends.
-fn exponent(text: &str, at: usize) -> Option<(String, usize)> {
-    let mut tail = text.get(at..)?.chars();
-    let mark = tail.next()?.to_ascii_lowercase();
-    if mark != 'e' && mark != '^' {
+/// `text` without the first of `marks` that begins it.
+fn strip<'a>(text: &'a str, marks: &[&str]) -> Option<&'a str> {
+    marks.iter().find_map(|m| text.strip_prefix(m))
+}
+
+/// A sign at the start of `tail`: the `-` it says, and what follows it.
+fn sign(tail: &str) -> (&'static str, &str) {
+    match strip(tail, &["-", "\u{2212}"]) {
+        Some(rest) => ("-", rest),
+        None => ("", tail.strip_prefix('+').unwrap_or(tail)),
+    }
+}
+
+/// The group of exactly three digits, after its comma, at the start of `tail`,
+/// and what follows it.
+fn group(tail: &str) -> Option<(&str, &str)> {
+    let rest = strip(tail, &[",", "{,}"])?;
+    let group = digits(rest, 0);
+    (group.len() == 3).then(|| (group, &rest[3..]))
+}
+
+/// The digits of a power at the start of `tail`, with their groups and points,
+/// written one way, and what follows them.
+fn pointed(tail: &str) -> Option<(String, &str)> {
+    let point = if tail.starts_with('.') { "." } else { "" };
+    let mut rest = &tail[point.len()..];
+    let whole = digits(rest, 0);
+    if whole.is_empty() {
         return None;
     }
-    let braced = mark == '^' && tail.as_str().starts_with('{');
-    if braced {
-        tail.next();
+    let mut out = format!("{point}{whole}");
+    rest = &rest[whole.len()..];
+    while let Some((three, after)) = group(rest).filter(|_| point.is_empty()) {
+        out.push_str(three);
+        rest = after;
     }
-    let minus = tail.as_str().starts_with(['-', '\u{2212}']);
-    if minus || tail.as_str().starts_with('+') {
-        tail.next();
+    while let Some(after) = strip(rest, &[".", "\u{b7}"]) {
+        let part = digits(after, 0);
+        if part.is_empty() {
+            break;
+        }
+        out.push_str(&rest[..rest.len() - after.len()]);
+        out.push_str(part);
+        rest = &after[part.len()..];
     }
-    let from = text.len() - tail.as_str().len();
-    let power = digits(text, from);
-    let mut end = from + power.len();
-    if power.is_empty() || (braced && text.as_bytes().get(end) != Some(&b'}')) {
-        return None;
+    Some((out, rest))
+}
+
+/// Superscript digits, with their sign, at the start of `tail`.
+fn raised(tail: &str) -> Option<(String, &str)> {
+    const DIGITS: &str =
+        "\u{2070}\u{b9}\u{b2}\u{b3}\u{2074}\u{2075}\u{2076}\u{2077}\u{2078}\u{2079}";
+    let (minus, body) = match tail.strip_prefix('\u{207b}') {
+        Some(rest) => ("-", rest),
+        None => ("", tail.strip_prefix('\u{207a}').unwrap_or(tail)),
+    };
+    let mut power = minus.to_string();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        let Some(digit) = DIGITS.chars().position(|d| d == c) else {
+            break;
+        };
+        power.push(char::from(b'0' + digit as u8));
+        rest = &rest[c.len_utf8()..];
     }
-    end += usize::from(braced);
-    let sign = if minus { "-" } else { "" };
-    Some((format!("{mark}{sign}{power}"), end))
+    (rest.len() < body.len()).then_some((power, rest))
+}
+
+/// The power at the start of `tail`, however written, and what follows it.
+fn power(tail: &str) -> Option<(String, &str)> {
+    let Some(tail) = strip(tail, &["^", "**"]) else {
+        return raised(tail);
+    };
+    let (close, body) = match tail.chars().next() {
+        Some('{') => ("}", tail[1..].trim_start()),
+        Some('(') => (")", tail[1..].trim_start()),
+        _ => ("", tail),
+    };
+    let (minus, body) = sign(body);
+    let (power, mut rest) = pointed(body)?;
+    if !close.is_empty() {
+        rest = rest.trim_start().strip_prefix(close)?;
+    }
+    Some((format!("{minus}{power}"), rest))
+}
+
+/// A multiplication by a power of ten at the start of `tail`: the power, and
+/// what follows it.
+fn times_ten(tail: &str) -> Option<(String, &str)> {
+    const TIMES: [&str; 7] = [
+        "\u{d7}", "\\times", "\\cdot", "x", "*", "\u{b7}", "\u{22c5}",
+    ];
+    let tail = strip(tail.trim_start(), &TIMES)?;
+    power(tail.trim_start().strip_prefix("10")?)
+}
+
+/// What raises or scales a number at the start of `tail`, written one way, and
+/// what follows it. `points` is how many the number has.
+fn scale(tail: &str, points: usize) -> (String, &str) {
+    if let Some((power, rest)) = times_ten(tail) {
+        return (format!("e{power}"), rest);
+    }
+    let mut out = String::new();
+    let mut tail = tail;
+    if points > 1 {
+        return (out, tail);
+    }
+    if let Some(body) = strip(tail, &["e", "E"]) {
+        let (minus, body) = sign(body);
+        if let Some((power, rest)) = pointed(body) {
+            return (format!("e{minus}{power}"), rest);
+        }
+    }
+    while let Some((power, rest)) = power(tail) {
+        out.push('^');
+        out.push_str(&power);
+        tail = rest;
+    }
+    (out, tail)
 }
 
 /// The numbers of `text`, in its order, none over another.
@@ -78,42 +221,47 @@ fn numbers(text: &str) -> Vec<Number> {
         let mut end = start + digits(text, start).len();
         let whole = &text[start..end];
         let mut before = text[..start].chars().rev();
-        let point =
-            before.next() == Some('.') && !before.next().is_some_and(|c| in_word(c) || c == '.');
-        let mut is = String::new();
-        if point {
-            start -= 1;
-            is.push('.');
-        }
-        let mut before = text[..start].chars().rev();
-        let sign = before
+        let point = before
             .next()
+            .filter(|c| matches!(c, '.' | '\u{b7}'))
+            .filter(|_| !before.next().is_some_and(|c| in_word(c) || c == '.'));
+        let mut is = String::new();
+        if let Some(point) = point {
+            start -= point.len_utf8();
+            is.push(point);
+        }
+        let sign = text[..start]
+            .chars()
+            .next_back()
             .filter(|c| matches!(c, '-' | '+' | '\u{2212}'));
-        if let Some(sign) = sign.filter(|_| !before.next().is_some_and(before_no_sign)) {
+        if let Some(sign) = sign.filter(|_| !no_sign(&text[..start])) {
             start -= sign.len_utf8();
             if sign != '+' {
                 is.insert(0, '-');
             }
         }
         is.push_str(whole);
-        while !point && b.get(end) == Some(&b',') && digits(text, end + 1).len() == 3 {
-            is.push_str(digits(text, end + 1));
-            end += 4;
+        while let Some((three, rest)) = group(&text[end..]).filter(|_| point.is_none()) {
+            is.push_str(three);
+            end = text.len() - rest.len();
         }
-        let mut points = usize::from(point);
-        while b.get(end) == Some(&b'.') && !digits(text, end + 1).is_empty() {
-            let part = digits(text, end + 1);
-            is.push('.');
+        let mut points = usize::from(point.is_some());
+        while times_ten(&text[end..]).is_none() {
+            let Some(rest) = strip(&text[end..], &[".", "\u{b7}", "\u{22c5}"]) else {
+                break;
+            };
+            let part = digits(rest, 0);
+            if part.is_empty() {
+                break;
+            }
+            is.push_str(&text[end..text.len() - rest.len()]);
             is.push_str(part);
-            end += 1 + part.len();
+            end = text.len() - rest.len() + part.len();
             points += 1;
         }
-        if points <= 1 {
-            if let Some((power, after)) = exponent(text, end) {
-                is.push_str(&power);
-                end = after;
-            }
-        }
+        let (scaled, rest) = scale(&text[end..], points);
+        is.push_str(&scaled);
+        end = text.len() - rest.len();
         out.push(Number { at: start..end, is });
         at = end;
     }
@@ -130,9 +278,20 @@ fn cut<'a>(line: &str, found: &'a [Number], at: usize) -> Option<Option<&'a Numb
         }
     }
     let (head, tail) = line.split_at(at);
-    let word =
-        head.chars().next_back().is_some_and(in_word) && tail.chars().next().is_some_and(in_word);
-    word.then_some(None)
+    let (before, after) = (head.chars().next_back()?, tail.chars().next()?);
+    (unseen(after) || (in_word(before) && in_word(after))).then_some(None)
+}
+
+/// `text` as a refusal gives it back: the start of it and how much is left
+/// out, so that the reply stays under the call's grant.
+fn shown(text: &str) -> String {
+    match text.char_indices().nth(SHOWN) {
+        None => format!("\"{text}\""),
+        Some((cut, _)) => {
+            let left = text[cut..].chars().count();
+            format!("\"{}\" and {left} characters more", &text[..cut])
+        }
+    }
 }
 
 /// The refusal for a quote whose `edge` is at a cut.
@@ -147,7 +306,8 @@ fn refused(line: &str, at: usize, number: Option<&Number>, edge: &str) -> String
         }
     };
     format!(
-        "the quote {edge} inside the {what} \"{text}\"; begin and end it between words and numbers"
+        "the quote {edge} inside the {what} {}; begin and end it between words and numbers",
+        shown(text)
     )
 }
 
@@ -218,6 +378,8 @@ pub(super) fn same_numbers(quoted: &[String], statement: &str) -> Result<(), Str
         if quoted.contains(&n.is) {
             continue;
         }
+        // A statement is at most 600 bytes; the quote's number is not longer
+        // than the quote.
         let said = &statement[n.at];
         return Err(match quoted.iter().find(|q| q.strip_prefix('-') == Some(&n.is)) {
             Some(minus) => format!(

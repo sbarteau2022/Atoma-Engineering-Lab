@@ -36,14 +36,18 @@
 //! in the manifest so that its digests are pinned, and is refused by both
 //! calls.
 //!
-//! A text, the manifest and a run's `papers.txt` are each a regular file, not
-//! reached by a link, and read no further than their bound.
+//! A text, the manifest and a run's `papers.txt` are each a regular file, not a
+//! link at the last part of its path, and read no further than their bound. A
+//! link in the folders above (the library's own, its `texts`) is followed: the
+//! digests hold the texts.
 //!
 //! # Stated limits
 //!
-//! - The number rule reads ASCII digits only: a number written in words, in
-//!   superscript digits or as one character (a half) is not seen. Units and
-//!   the percent sign are not held.
+//! - The number rule reads ASCII digits, and superscripts as powers: a number
+//!   written in words or as one character (a half) is not seen. Units and the
+//!   percent sign are not held. A list with commas and no space
+//!   (`128,256,512`) reads as one number, and `3,5` as two. The other ways a
+//!   number can be written that are not read are named in [`quote`].
 //! - A quote found more than once is recorded at its first place that cuts
 //!   nothing.
 //! - The library is read from disk at each call: a file changed under a run
@@ -103,7 +107,7 @@ const PAPER_SCHEMA: &str = "paper(first:int[1..1000000],last:int[1..1000000],pap
 const CITE_SCHEMA: &str = "cite(paper:str[96],quote:str[1200],statement:str[600])";
 
 const PAPER_ABOUT: &str = "Read the pinned paper library. `paper` is the id of a text, or `index` for the list of texts (id, lines, licence, title). `first` and `last` are the line numbers wanted, counted from 1; each line of a text is one paragraph. The first line of the reply names the text and the lines shown; the rest is the text, byte for byte.";
-const CITE_ABOUT: &str = "Record one sourced statement. `paper` is the id of a text, `quote` is 40 to 1200 bytes copied byte for byte from one line of that text, beginning and ending between words and numbers, never inside one, and `statement` is one sentence of your own, at most 600 bytes, that the quote alone supports. Every number in the statement must stand in the quote as it is written there, with its sign, its exponent and every point: \"3\" is not \"-3\", \"5\" is not \"1e5\", \"3.5\" is not \"3.5.1\". A quote that is not in the text or that cuts a word or a number, or a number that is not in the quote, is refused and nothing is recorded. A second reader judges each recorded statement against its quote.";
+const CITE_ABOUT: &str = "Record one sourced statement. `paper` is the id of a text, `quote` is 40 to 1200 bytes copied byte for byte from one line of that text, beginning and ending between words and numbers, never inside one, and `statement` is one sentence of your own, at most 600 bytes, that the quote alone supports. Every number in the statement must stand in the quote as it is written there, with its sign, its exponent and every point: \"3\" is not \"-3\", \"5\" is not \"1e5\", \"3.5\" is not \"3.5.1\". A list of numbers with commas and no space, \"128,256,512\", reads as one number. A quote that is not in the text or that cuts a word or a number, or a number that is not in the quote, is refused and nothing is recorded. A second reader judges each recorded statement against its quote.";
 
 /// One text of the library, as the manifest states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,7 +123,7 @@ pub struct Text {
 
 impl Text {
     /// The paper this is a text of: the id before its last `/`.
-    pub fn paper(&self) -> &str {
+    pub(crate) fn paper(&self) -> &str {
         self.id.rsplit_once('/').map_or("", |(p, _)| p)
     }
 }
@@ -294,7 +298,7 @@ impl Library {
     }
 
     /// Every text of the manifest, ascending by id, held-out ones too.
-    pub fn texts(&self) -> &[Text] {
+    pub(crate) fn texts(&self) -> &[Text] {
         &self.texts
     }
 
@@ -305,12 +309,12 @@ impl Library {
             .map(|at| &self.texts[at])
     }
 
-    pub fn title(&self, paper: &str) -> Option<&str> {
+    pub(crate) fn title(&self, paper: &str) -> Option<&str> {
         self.titles.get(paper).map(String::as_str)
     }
 
     /// Whether the paper of `text` is held out of every run.
-    pub fn held_out(&self, text: &Text) -> bool {
+    pub(crate) fn held_out(&self, text: &Text) -> bool {
         self.held_out.contains(text.paper())
     }
 
@@ -399,7 +403,13 @@ impl Library {
 
     /// What `paper` answers: a first line that names what is shown, then the
     /// lines `first ..= last`, cut at whole lines to stay within `max` bytes.
-    pub fn show(&self, paper: &str, first: i64, last: i64, max: u64) -> Result<String, String> {
+    pub(crate) fn show(
+        &self,
+        paper: &str,
+        first: i64,
+        last: i64,
+        max: u64,
+    ) -> Result<String, String> {
         if first < 1 || last < first {
             return Err(format!(
                 "first={first} and last={last} are not line numbers with first <= last, counted from 1"
@@ -724,11 +734,14 @@ pub fn write_run_file(run_dir: &Path, lib_dir: &Path, manifest: Digest32) -> Res
         .filter(|d| !d.contains('\n'))
         .ok_or_else(|| format!("{} is not a UTF-8 path of one line", dir.display()))?;
     let path = run_dir.join(FILE_RUN_PAPERS);
-    std::fs::write(
-        &path,
-        format!("{RUN_FIRST_LINE}\ndir {dir}\nmanifest {manifest}\n"),
-    )
-    .map_err(|e| format!("{} cannot be written ({e})", path.display()))
+    let cannot = |e| format!("{} cannot be written ({e})", path.display());
+    // A link, a pipe or another account's file at the name is refused. A file
+    // that an earlier start of this run left is made again; anything that
+    // cannot be removed, the writer refuses as taken.
+    om_private::own(&path)?;
+    let _ = std::fs::remove_file(&path);
+    let named = format!("{RUN_FIRST_LINE}\ndir {dir}\nmanifest {manifest}\n");
+    om_private::write_new_own(&path, named.as_bytes()).map_err(cannot)
 }
 
 /// Reads `RUN/papers.txt`: the library's directory and manifest digest, or

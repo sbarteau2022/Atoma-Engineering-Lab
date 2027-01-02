@@ -2,15 +2,19 @@ om-cite: what the predictions became, and what the fixes showed. 2027-01-02.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e. Times on a cloud machine of 4 CPUs with
 other work running, so they are read as ratios.
 
-STATUS: not reviewed by a second reader. Checked by tests, by a second reading of the rule written apart from it (by the same author) and by
-planted faults. No model was asked anything.
+STATUS: one independent review was finished and answered (AFTER THE REVIEW, below). What was fixed after it was checked by tests, by a fuzz
+against the rule of f79a6b8e and by planted faults, not by a second reviewer. No model was asked anything. The sections above AFTER THE
+REVIEW report the state before the review; SIZE and LIMITS are of the last commit.
 
 WHICH BUILD ENROLS A RUN MADE AT eb08ff30
 The rule for a quote and its numbers is the same at the freeze commit of PR-DISTILL-X1 (eb08ff30) and at f79a6b8e (the crate differs in comments
-alone). So a run made at eb08ff30 is enrolled under the rule it was made under by any build from eb08ff30 to f79a6b8e. A later build applies the
-tighter rule of CT-1 and CT-2, and refuses the whole enrolment of a run one of whose recorded citations cuts a word or a number, or states a
-number that the quote does not write. Placement (`om-place 1`) was built after eb08ff30: to place such a run's atoms takes a build of that range
-that has it, f79a6b8e for one.
+alone), and the harness that replays the run is unchanged. So a build from eb08ff30 to f79a6b8e enrols such a run with the same atoms and the
+same ids. `enrol` did change in that range, in three ways. (1) It places each atom (`om-place 1`) and stops the whole enrolment before anything
+is written if one cannot be placed; for a sourced statement that is a text over 16,777,216 bytes (the largest of the paper library is
+692,331). (2) It reads the run's plan, head and log without following a link at them. (3) It dropped its own check that a stated cause and
+change are not empty, which the loop makes when the run is made. A later build than f79a6b8e applies the tighter rule of CT-1 and CT-2 and
+refuses the whole enrolment of a run one of whose recorded citations cuts a word or a number, or states a number that the quote does not
+write.
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. 100,000 random spans: `cite` and a second reading of the rule in Python agree on every one (17,552 accepted, 54,845 refused at the
@@ -37,7 +41,7 @@ CT-6  dead code, two copies of two helpers, public items no other     removed, o
 BYTES: the manifest and items formats, the scheme names, the three tool schemas, the judge's task text and the answer line of `cite` are as
 before, so executor and tool identities and atom ids are as before. The description `cite` is offered with has changed (it states the new
 rule), which changes the request bytes of a new run. Nothing in the tree pins it. What is accepted has changed: less.
-SIZE: src 1,588 lines, now 1,804 (quote.rs, 232 of them, holds the rule); tests/ none, now 669. Inline tests of the number reader moved out.
+SIZE: src 1,588 lines on f79a6b8e, now 1,967 (quote.rs, 394 of them, holds the rule); tests/ none, now 916.
 TIME: one cite on a text of 700 KB 1.2 ms found, 1.6 ms absent, 8 ms in the worst case tried. On 16 MB 26 ms found, 38 ms absent and 206 ms when
 every place of the quote cuts a word (48 ms was the worst tried before). Linear in the text.
 
@@ -50,7 +54,35 @@ end). The six change nothing a caller can see: four move the start or the end of
 and no digit; one keeps the line feed in the text a cut is judged on; one is the bound on a file that grows while it is read. The second run
 tried only the places of the first run's list, not the whole crate again.
 
-LIMITS, stated: a number in words, in superscripts or as one character is not seen; units and the percent sign are not held. "1 024" is two
-numbers, "3,100" is 3100. A quote of whole words may leave out a "not" before it. A word is a run of letters and digits, so a quote may end at
-"can" of "can't" or begin at "significant" of "non-significant", and an en dash written for a minus is not read as a sign. In text without
-spaces between words (Chinese, Japanese) a quote can begin and end only at punctuation. U+2028 and an order in a statement reach the judge.
+AFTER THE REVIEW (2027-01-02, same day)
+Id    Before                                                          After
+R-1   HIGH. "10^11" and "5" both passed from `10^11.5`                a power has its points and its groups: one number
+R-2   a quote could end inside `10^{ -3 }`, `10**-3`, superscripts,   each is one number; the ways to write one power, and a mantissa
+      `1{,}024`, `1.5×10^{-3}`, `3·5`                                 times a power of ten, read one way
+R-3   a quote could part a virama, U+3099, a Thai tone mark or        marks and format characters by Unicode general category
+      U+FEFF from its word                                            (unicode-general-category, in the lock already for om-transduce)
+R-4   "-3" after a Japanese or Chinese letter was 3; "+/-0.3" was -0.3  a sign there; no sign after "+/"
+R-5   a refusal gave back a word of any length; past the grant the    80 characters and the count left out. (Read, not run: a transport
+      model was told only that the call failed                        reply over the grant is an executor fault; the run goes on, the model
+                                                                      is not told why.)
+R-6   seven planted faults passed the tests                           each noticed (planted again)
+R-7   `papers.txt` was written through a link and into a pipe         refused by name; the bytes are as before
+R-8   `Library::texts`, `title`, `held_out`, `show`, `Text::paper`    crate only
+
+FUZZ against the rule of f79a6b8e, 200,000 spans. 58 pass now that did not: 57 hold one writing of a number in the statement and another in
+the quote (a superscript and `^`, `×10^` and `e`, `**`, brackets, `{,}`), of which 3 the script could not sort by itself and were read by
+hand; 1 has commas after a leading point (`%.1,024` gives `024`), which is meant: they group nothing there.
+
+PLANTED FAULTS after the review (cargo-mutants, quote.rs and `write_run_file`, the crate's tests). quote.rs: 170 planted, 168 that build, 6
+unnoticed (3.6 %), 22 out of time (loops). Five of the six move a byte past a line feed or keep it, and change nothing a caller sees; the
+sixth is noticed by a test added since. `write_run_file`: 5 planted, 1 unnoticed in a branch that has since been removed.
+After that run one fault of the reader itself was found and mended: a long chain of powers (`2^2^2...`) was written anew at each link, 114 s in a
+debug build on a line of 2 MB, now under 1 s.
+
+LIMITS, stated: a number in words or as one character is not seen; units and the percent sign are not held. "1 024" is two numbers, "3,100" and
+"128,256,512" are one, "3,5" is two. Not read as one number, so a quote may part them: a power that is not digits (`10^n`), spaces about `^` or
+before its bracket, a superscript with a point, other markup (`<sup>`, `\textsuperscript`), thousands parted by a space or an apostrophe. A
+quote of whole words may leave out a "not" before it. A word is a run of letters, digits and marks, so a quote may end at "can" of "can't" or
+begin at "significant" of "non-significant", and an en dash written for a minus is not read as a sign. In text without spaces between words
+(Chinese, Japanese, Thai) a quote can begin and end only at punctuation or a space. A zero-width space is a format character and counts as
+joining, so a quote neither ends before one nor parts the letters about it. U+2028 and an order in a statement reach the judge.

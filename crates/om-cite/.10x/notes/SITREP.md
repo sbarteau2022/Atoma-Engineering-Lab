@@ -25,3 +25,5 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 
 **After the fixes.** CT-1 to CT-6 mended; the rule is in `src/papers/quote.rs`. Measured: `evidence/crate-audit/om-cite/RESULTS.txt`.
 **Open.** A word is a run of letters and digits, so a quote may end at "can" of "can't" or begin after the hyphen of "non-significant"; an en dash written for a minus is not read as a sign.
+
+**After the independent review (2027-01-02).** R-1 to R-8 mended: exponents keep their points and groups, the writings of a power read one way, marks and joiners by general category, signs after Japanese and Chinese letters, short refusals, `papers.txt` not written through a link or a pipe. See RESULTS.

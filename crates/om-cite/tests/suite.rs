@@ -348,6 +348,19 @@ fn an_items_file_has_line_feeds_alone() {
     );
 }
 
+/// What the tool `paper` answers, within `max` bytes.
+fn paper_says(lib: Library, paper: &str, first: u32, last: u32, max: u64) -> Option<String> {
+    let args = format!(r#"{{"first":{first},"last":{last},"paper":"{paper}"}}"#);
+    let limits = CallLimits {
+        wall_millis: 1000,
+        max_output_bytes: max,
+    };
+    match PapersTransport::new(lib).call(&paper_tool(), args.as_bytes(), &limits) {
+        Ok(TransportReply::Returned(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
+}
+
 /// The refusal for the manifest `text ID SHA 10 1 CC0-1.0 https://x` with one field changed, or the lines after it.
 fn manifest(lines: &str) -> Result<Library, String> {
     let t = Temp::new();
@@ -362,7 +375,7 @@ fn a_manifest_line_out_of_form_is_refused_where_it_stands() {
         format!("text {id} {zero} {len} {count} {licence} {url}\n")
     };
     let good = line("p/abstract", "10", "1", "CC0-1.0", "https://x");
-    assert_eq!(manifest(&good).unwrap().texts().len(), 1);
+    manifest(&good).unwrap();
     let long_id = format!("{}/abstract", "a".repeat(400));
     let long_licence = "L".repeat(33);
     let long_url = format!("https://{}", "x".repeat(505));
@@ -420,10 +433,8 @@ fn a_manifest_line_out_of_form_is_refused_where_it_stands() {
         assert!(e.contains("line 2: ") && e.contains(why), "{bad}: {e}");
     }
     let title = |t: &str| manifest(&format!("{good}title p {t}\n"));
-    assert_eq!(
-        title(&"t".repeat(300)).unwrap().title("p").unwrap().len(),
-        300
-    );
+    let index = paper_says(title(&"t".repeat(300)).unwrap(), "index", 1, 9, 4096).unwrap();
+    assert!(index.contains(&"t".repeat(300)), "{index}");
     for bad in ["t".repeat(301), String::new(), "a\tb".to_string()] {
         let e = title(&bad).unwrap_err();
         assert!(e.contains("line 3: the title"), "{e}");
@@ -451,13 +462,13 @@ fn a_text_with_an_empty_line_or_a_control_is_refused_and_a_sound_one_is_counted(
 fn a_reply_is_cut_at_whole_lines_and_a_long_line_on_a_character() {
     // A line's room is its bytes, its line feed and 200 for the header.
     let (_t, lib, _) = library("abcdefghij\nklmnopqrst\n");
-    let shown = |max| lib.show(ID, 1, 2, max).unwrap();
+    let shown = |max| paper_says(lib.clone(), ID, 1, 2, max).unwrap();
     assert!(shown(222).starts_with("p/abstract lines 1-2 of 2 (CC0-1.0)\n"));
     assert!(shown(221).starts_with("p/abstract lines 1-1 of 2 (CC0-1.0), cut at the reply's size"));
     // A line too long for the reply: 300 bytes of the room are the header's.
     let long = "\u{e9}".repeat(400);
     let (_t, lib, _) = library(&format!("first\n{long}\n"));
-    let said = lib.show(ID, 2, 2, 501).unwrap();
+    let said = paper_says(lib, ID, 2, 2, 501).unwrap();
     assert_eq!(
         said,
         format!(
@@ -666,4 +677,240 @@ fn the_judge_takes_two_calls_an_item_of_one_tool() {
     ] {
         assert!(judge::decode(bad).is_err(), "{bad:?}");
     }
+}
+
+/// `quote` cited in full with `statement`, over a library that holds it as its one line.
+fn whole(quote: &str, statement: &str) -> Result<(), String> {
+    let (_t, lib, _) = library(&format!("{quote}\n"));
+    cite(&lib, ID, quote, statement).map(|_| ())
+}
+
+#[test]
+fn an_exponent_keeps_its_points() {
+    for (written, base, tail) in [
+        ("10^11.5", "10^11", "5"),
+        ("3e2.5", "3e2", "5"),
+        ("10^-3.5", "10^-3", "5"),
+        ("2^0.5", "2^0", "5"),
+        ("10^{-3.5}", "10^-3", "5"),
+    ] {
+        let line = format!("{BEFORE} the value {written} held, {AFTER}.");
+        whole(&line, &format!("The value is {written} here.")).unwrap();
+        // The same where the statement ends with the number.
+        whole(&line, &format!("It is {written}")).unwrap();
+        for part in [base, tail] {
+            assert!(
+                whole(&line, &format!("The value is {part} here.")).is_err(),
+                "{written} taken as {part}"
+            );
+        }
+    }
+}
+
+/// A quote ends nowhere inside one of `written`, and a statement may give it in any of
+/// `same` and in none of `other`.
+fn one_number(written: &str, same: &[&str], other: &[&str]) {
+    let line = format!("{BEFORE} the value {written} held, {AFTER}.");
+    for s in same.iter().chain([&written]) {
+        whole(&line, &format!("The value is {s} here."))
+            .unwrap_or_else(|e| panic!("{written} as {s}: {e}"));
+    }
+    for s in other {
+        assert!(
+            whole(&line, &format!("The value is {s} here.")).is_err(),
+            "{written} taken as {s}"
+        );
+    }
+    let from = line.find(written).unwrap();
+    let (_t, lib, _) = library(&format!("{line}\n"));
+    for at in written.char_indices().skip(1).map(|(i, _)| from + i) {
+        let e = cite(&lib, ID, &line[..at], "So.").unwrap_err();
+        assert!(e.contains("inside the number"), "{:?}: {e}", &line[..at]);
+    }
+}
+
+#[test]
+fn the_writings_of_a_power_are_one_number() {
+    let same = [
+        "10^-3",
+        "10^{-3}",
+        "10^(-3)",
+        "10**-3",
+        "10\u{207b}\u{b3}",
+        "10^{ -3 }",
+    ];
+    for written in same {
+        one_number(written, &same, &["10", "-3", "3", "10^3", "1e-3"]);
+    }
+    one_number("10\u{b9}\u{2070}", &["10^10", "10^{10}"], &["10^1", "10"]);
+    let same = [
+        "1.5e-3",
+        "1.5\u{d7}10^{-3}",
+        "1.5 \u{d7} 10^-3",
+        "1.5 \\times 10^{-3}",
+        "1.5x10**-3",
+        "1.5 \u{b7} 10\u{207b}\u{b3}",
+        "1.5*10^(-3)",
+        "1.5\\cdot10^{-3}",
+    ];
+    for written in same {
+        one_number(written, &same, &["1.5", "10^-3", "1.5e3"]);
+    }
+    one_number("3\u{b7}5", &[], &["3", "5", "3.5"]);
+    one_number("1{,}024", &["1024", "1,024"], &["1", "024"]);
+    // A point or a middle dot that follows no letter or digit leads a number.
+    one_number("\u{b7}05", &[], &["05", "0.05"]);
+}
+
+#[test]
+fn a_quote_does_not_part_a_mark_or_a_joiner_from_what_stands_before_it() {
+    for (word, cut_after) in [
+        // A virama, which is no letter and holds two to one another.
+        ("\u{915}\u{94d}\u{937}", "\u{915}"),
+        // A Japanese voicing mark, and a Thai tone mark.
+        ("\u{304b}\u{3099}", "\u{304b}"),
+        ("\u{e01}\u{e48}", "\u{e01}"),
+        ("in\u{feff}significant", "in"),
+        ("in\u{200c}significant", "in"),
+        ("in\u{200d}significant", "in"),
+        ("in\u{2060}significant", "in"),
+        ("x\u{20d7}", "x"),
+        // After a sign that is no letter, too.
+        ("=\u{338}", "="),
+    ] {
+        let line = format!("{BEFORE} the word {word} stood, {AFTER}.");
+        let (_t, lib, _) = library(&format!("{line}\n"));
+        let end = line.find(word).unwrap() + cut_after.len();
+        let e = cite(&lib, ID, &line[..end], "So.").unwrap_err();
+        assert!(e.contains("inside the word"), "{word:?}: {e}");
+        cite(&lib, ID, &line, "So.").unwrap();
+    }
+}
+
+#[test]
+fn a_minus_is_a_sign_where_nothing_joins_it_to_what_stands_before() {
+    // Japanese and Chinese write no space before a number.
+    for before in [
+        "\u{5ea6}",
+        "\u{306f}",
+        "\u{30c8}",
+        "\u{ff84}",
+        "\u{304b}\u{3099}",
+    ] {
+        let line = format!("{BEFORE} {before}-3 held, {AFTER}.");
+        whole(&line, "It is -3.").unwrap_or_else(|e| panic!("{before:?}: {e}"));
+        assert!(whole(&line, "It is 3.").is_err(), "{before:?}");
+    }
+    // Nothing is taken for a sign after a letter, a digit, a closing bracket, a
+    // percent sign or a dash.
+    for before in [
+        "a", "5", "%", ")", "]", "}", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}",
+        "\u{2212}", "\u{d55c}",
+    ] {
+        let line = format!("{BEFORE} {before}-3 held, {AFTER}.");
+        whole(&line, "It is 3.").unwrap_or_else(|e| panic!("{before:?}: {e}"));
+        assert!(whole(&line, "It is -3.").is_err(), "{before:?}");
+    }
+    for margin in ["+/-0.3", "+/\u{2212}0.3"] {
+        let line = format!("{BEFORE} the margin 5 {margin} held, {AFTER}.");
+        whole(&line, "The margin is 0.3.").unwrap();
+        assert!(whole(&line, "The margin is -0.3.").is_err());
+    }
+}
+
+#[test]
+fn two_points_lead_no_number_and_commas_after_a_leading_point_group_nothing() {
+    let line = format!("{BEFORE} the range 0..5 held, {AFTER}.");
+    whole(&line, "It ends at 5.").unwrap();
+    assert!(whole(&line, "It is .5 here.").is_err());
+    let line = format!("{BEFORE} the entry .1,024 held, {AFTER}.");
+    whole(&line, "The entry is 024.").unwrap();
+    assert!(whole(&line, "The entry is .1024.").is_err());
+}
+
+/// A word of any length is not given back whole: a refusal stays under the grant, over
+/// which the run would be told nothing of why.
+#[test]
+fn a_refusal_shows_the_start_of_a_long_word_or_number() {
+    let word = "\u{e9}".repeat(20_000);
+    let number = "7".repeat(20_000);
+    let line = format!(
+        "{BEFORE} {word} and, after a while in which nothing at all happened, {number} were seen."
+    );
+    let (_t, lib, _) = library(&format!("{line}\n"));
+    let mut transport = PapersTransport::new(lib);
+    let limits = CallLimits {
+        wall_millis: 1000,
+        max_output_bytes: 12 << 10,
+    };
+    for (end, shows) in [
+        (line.find(&word).unwrap() + 2, "\u{e9}".repeat(80)),
+        (line.find(&number).unwrap() + 2, "7".repeat(80)),
+    ] {
+        // From the last space that leaves a quote long enough.
+        let from = line[..end - 45].rfind(' ').unwrap() + 1;
+        let quote = &line[from..end];
+        let args = format!(r#"{{"paper":"{ID}","quote":"{quote}","statement":"So."}}"#);
+        let reply = transport.call(&cite_tool(), args.as_bytes(), &limits);
+        let Ok(TransportReply::Failed(why)) = reply else {
+            panic!("{reply:?}")
+        };
+        let why = String::from_utf8(why).unwrap();
+        assert!(why.len() < 600, "{} bytes", why.len());
+        assert!(
+            why.contains(&format!("\"{shows}\" and 19920 characters more")),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn the_run_file_is_not_written_through_a_link_or_into_a_pipe() {
+    let (t, lib, _) = library("A line.\n");
+    let run = Temp::new();
+    let path = run.0.join("papers.txt");
+    let other = run.0.join("other");
+    std::fs::write(&other, "kept").unwrap();
+    std::os::unix::fs::symlink(&other, &path).unwrap();
+    let e = write_run_file(&run.0, &t.0, lib.manifest()).unwrap_err();
+    assert!(e.contains("is a link"), "{e}");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "kept");
+    mkfifo(&path);
+    let (dir, at, manifest) = (t.0.clone(), run.0.clone(), lib.manifest());
+    refused_at_once("a pipe at papers.txt", move || {
+        write_run_file(&at, &dir, manifest).is_err()
+    });
+    // A file that an earlier start of the run left is written again, byte for byte.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, "left over").unwrap();
+    write_run_file(&run.0, &t.0, lib.manifest()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!(
+            "om-run-papers 1\ndir {}\nmanifest {}\n",
+            std::fs::canonicalize(&t.0).unwrap().display(),
+            lib.manifest()
+        )
+    );
+}
+
+#[test]
+fn a_power_takes_groups_of_three_digits_too() {
+    one_number(
+        "10^1,024",
+        &["10^1024", "10^{1,024}"],
+        &["024", "10^1", "1024"],
+    );
+}
+
+/// A chain of powers is read in one pass: writing it anew at each link took over a
+/// minute for this line.
+#[test]
+fn a_long_chain_of_powers_is_read_quickly() {
+    let chain = format!("2{}", "^2".repeat(1_000_000));
+    let line = format!("{BEFORE} the value {chain} held, {AFTER}.");
+    let (_t, lib, _) = library(&format!("{line}\n"));
+    let from = std::time::Instant::now();
+    cite(&lib, ID, &line[..BEFORE.len()], "So.").unwrap();
+    assert!(from.elapsed().as_secs() < 20, "{:?}", from.elapsed());
 }
