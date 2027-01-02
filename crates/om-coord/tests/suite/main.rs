@@ -29,4 +29,5 @@ use om_coord::coordinator;
 
 mod answer_unit;
 mod coord;
+mod log_pipe;
 mod plan_first;
