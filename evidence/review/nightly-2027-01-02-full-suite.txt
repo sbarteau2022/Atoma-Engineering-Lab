@@ -1,0 +1,15 @@
+Night review 2027-01-02: full end-to-end suite
+Provenance: written by the night review run, 2027-01-02.
+
+Tonight's 07:00 UTC schedule had not fired by 08:22 UTC (as on earlier nights; it runs ~14:45 UTC),
+so the full run was dispatched by hand on main 03233c203b before any merge:
+  gate.yml workflow_dispatch run 53271690389: success, 12/12 jobs
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/53271690389
+  Job "fmt / clippy / test / freeze": 6198 passed, 0 failed, 71 ignored (summed from its printed lines).
+  Native engine suites (portable) and (MLX CPU): success. Metal text and Apple compile: success
+  (compiled, not run on Metal).
+Last scheduled run: 53158597975 (2027-01-01 15:26 UTC, b74d2b8b) success.
+What the workflow does not run: nothing found; its native job runs run_tests.sh plain and with the
+MLX CPU root. Integration failures: none.
+Merged tonight: PR 354 (5d063997), then this branch. A post-merge full run is dispatched after the
+last merge; its id is in the night's report.

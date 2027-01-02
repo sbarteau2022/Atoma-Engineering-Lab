@@ -166,7 +166,7 @@ pub fn check_date(date: &str) -> Result<(), String> {
     let month = two(b[5], b[6]);
     let day = two(b[8], b[9]);
     let year = two(b[0], b[1]) * 100 + two(b[2], b[3]);
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let length = match month {
         2 => 28 + u32::from(leap),
         4 | 6 | 9 | 11 => 30,

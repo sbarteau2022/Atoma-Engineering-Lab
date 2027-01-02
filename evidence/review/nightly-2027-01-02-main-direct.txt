@@ -1,0 +1,38 @@
+Night review 2027-01-02: Stewart's direct commits to main of 2027-01-01/02 (no pull request)
+Provenance: written by the night review run, 2027-01-02 (cloud Linux, 4 cores, toolchain 1.100.1).
+
+Scope. Main moved b74d2b8b -> 03233c20. Besides PRs 349-353 (reviewed in their own threads), nine
+commits were pushed straight to main and are reviewed here:
+  92a258a9 64a5fceb d8bee215 7cb48118 1d52d0ff ef31e60e 5f4efd85 2568574f 18ec39e8
+  (om-ple, om-drive, om-server, native/rt MLX executor and copy, bench scripts, workflows).
+
+Checks at 03233c20 (own CARGO_TARGET_DIR):
+  cargo test -p om-prereg -p om-drive -p om-server -p om-ple: 1074 passed, 0 failed, 30 ignored.
+  cargo clippy (same crates, --all-targets, -D warnings): refused om-prereg/src/lib.rs:169
+    (clippy::manual_is_multiple_of under 1.100.1); fixed in this branch, then clean.
+  cargo fmt --check: clean. scripts/bench/test_hypercore.py: 10 passed, 8 subtests passed.
+  Native suites (test_mlx_step_program incl. the new copy test): covered by tonight's full run
+    53271690389, MLX CPU half, green. Metal: not measured on Metal (no Mac).
+
+Mutants, one at a time:
+  om-server history.rs (HyperCore timing history), cargo test -p om-server --lib history:
+  H1 p99 gap of 0 accepted                           SURVIVED -> fixed, CAUGHT
+  H2 row cap 264 lifted                              SURVIVED, equivalent: 8 widths x 33 decode
+     bands is 264 distinct keys, so a longer list must hold a duplicate or an invalid row,
+     which the loop refuses; the file read is already capped at 64 KiB.
+  H3 zero samples accepted                           SURVIVED -> fixed, CAUGHT
+  H4 a prefill band accepted                         SURVIVED -> fixed, CAUGHT
+  H5 width 0 accepted                                SURVIVED -> fixed, CAUGHT
+  H6 observations not tied to samples                CAUGHT
+  H7 a stale prior row served by Prior::matching      SURVIVED -> fixed, CAUGHT
+  om-ple quantity.rs verify_rule / valid_rule, cargo test -p om-ple:
+  P1 reported status not reconciled                  CAUGHT
+  P2 an open (unchecked) line not refused            SURVIVED, OPEN (no test written tonight)
+  P3 quote sign ignored                              not a mutant (did not build)
+  P4 a negative band width taken as a valid rule     SURVIVED, OPEN (no test written tonight)
+
+Fixes on submit/night-fixes-2027-01-02:
+  1. crates/om-prereg/src/lib.rs:169: is_multiple_of (same values; u32).
+  2. crates/om-server/tests/unit/history.rs: four structure cases added to
+     valid_checksum_does_not_override_structure_checks, and a_prior_row_past_its_window_is_not_served.
+Left for the next night: P2 and P4 (om-ple/src/quantity.rs:286 and :271) need tests.
