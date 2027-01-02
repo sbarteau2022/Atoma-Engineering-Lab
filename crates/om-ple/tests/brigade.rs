@@ -847,6 +847,16 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
         .unwrap_err()
         .join("\n");
     assert!(said.contains("NOT SAME receipts/SHA256SUMS: "), "{said}");
+    // A receipt that is no file of the report is not excused by its form.
+    let findings = kept[0].join("receipts/Adversarial_Audit_Findings.json");
+    let mut bytes = std::fs::read(&findings).unwrap();
+    bytes.push(b' ');
+    std::fs::write(&findings, bytes).unwrap();
+    let said = om_ple::receipts::replay(&kept[0], None)
+        .unwrap_err()
+        .join("\n");
+    let named = "NOT SAME receipts/Adversarial_Audit_Findings.json: ";
+    assert!(said.contains(named), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
