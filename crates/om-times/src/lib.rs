@@ -2,8 +2,7 @@
 //! happened.
 //!
 //! Provenance: written in this repository (2026-12-25, packet TAP, ONE_MIND.md
-//! §8.4.64). The chained frame is the one of `om_gate`'s decision log and of
-//! `om-server`'s `edge.log`. No source file is carried.
+//! §8.4.64). The chained frame is [`chain`]'s. No source file is carried.
 //!
 //! # Why its own file
 //!
@@ -32,13 +31,10 @@
 //! Integers are little endian; a tag of 0 is never written.
 //!
 //! ```text
-//! log    = header frame*
+//! log    = header frame*            (the frame is [`chain`]'s)
 //! header = "om-times-log" (12 bytes) version:u16 (2; 1 is read) side:u8 (1 server, 2 harness)
 //!          beside:32 unix_ms:u64
-//! frame  = len:u32 body digest:32
-//! body   = seq:u64 (1, 2, ...) prev:32 at:u64 kind:u8 fields
-//! digest = SHA-256( "om-times-frame-v1" 0x00 || body )
-//! prev   = the digest of the frame before; of the first, SHA-256(header)
+//! domain = "om-times-frame-v1"
 //! kinds  = 1 admitted  ticket:u64
 //!          2 step      plan:u64 status:i32 engine n:u32 ( ticket:u64 tokens:u32 )*
 //!          3 ended     ticket:u64
@@ -69,16 +65,23 @@
 //!   system's hands when [`Writer::append`] returns, so a killed process
 //!   loses at most the frame it was writing; a machine that loses power can
 //!   lose more. [`Writer::close`] syncs.
+//! - **A cut is not told from some damage.** A changed length in the middle
+//!   of a whole log can make what follows look like one frame cut short. A
+//!   caller that knows the run ended must require [`Times::closed`], no
+//!   [`Times::torn`] bytes, and [`Times::head`] as it was kept elsewhere.
+//! - **At most [`chain::LARGEST_LOG`] bytes** are written, and read.
 //! - **No text.** No prompt, reply, argument, path or key is in a frame: a
 //!   request is its digest.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
+pub mod chain;
+
+use chain::{Appender, Cut, Form};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::Instant;
 
 /// The file's name in a run directory and in a run folder.
 pub const FILE_TIMES: &str = "times.log";
@@ -87,24 +90,18 @@ const VERSION: u16 = 2;
 /// The oldest version read: it holds no frame of kind 6 or 7.
 const VERSION_FIRST: u16 = 1;
 const HEADER_LEN: usize = 12 + 2 + 1 + 32 + 8;
-const FRAME_DOMAIN: &[u8] = b"om-times-frame-v1";
-/// `seq`, `prev`, `at` and the kind.
-const BODY_MIN: usize = 8 + 32 + 8 + 1;
 /// The most pieces of one reply, and the most requests of one step, a frame
 /// holds.
 pub const MAX_ITEMS: usize = 1 << 20;
-const MAX_BODY: usize = BODY_MIN + 128 + MAX_ITEMS * 12;
+const FORM: Form = Form {
+    name: "times",
+    domain: b"om-times-frame-v1",
+    lost: "the run is no longer timed",
+    max_body: 49 + 128 + MAX_ITEMS * 12,
+};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
-    OmError::Refused(format!("times: {what} ({detail})"))
-}
-
-fn sha(parts: &[&[u8]]) -> Digest32 {
-    let mut h = Sha256::new();
-    for p in parts {
-        h.update(p);
-    }
-    Digest32(h.finalize().into())
+    FORM.refuse(what, detail)
 }
 
 /// Who wrote a log.
@@ -352,17 +349,7 @@ fn encode_what(what: &What, out: &mut Vec<u8>) -> Result<(), OmError> {
 }
 
 /// A times log being written.
-pub struct Writer {
-    file: File,
-    path: PathBuf,
-    opened: Instant,
-    seq: u64,
-    prev: Digest32,
-    last_at: u64,
-    /// Why nothing more is written: the first failure, kept.
-    broken: Option<OmError>,
-    closed: bool,
-}
+pub struct Writer(Appender);
 
 impl Writer {
     /// Makes `times.log` in `dir`, which must not hold one. The file is this
@@ -378,11 +365,7 @@ impl Writer {
         version: u16,
     ) -> Result<Writer, OmError> {
         let path = dir.join(FILE_TIMES);
-        let unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| u64::try_from(d.as_millis()).ok())
-            .ok_or_else(|| refuse("the wall clock stands before 1970", path.display()))?;
+        let unix_ms = chain::unix_ms(FORM, &path)?;
         let mut header = Vec::with_capacity(HEADER_LEN);
         header.extend_from_slice(MAGIC);
         header.extend_from_slice(&version.to_le_bytes());
@@ -392,24 +375,7 @@ impl Writer {
         });
         header.extend_from_slice(&beside.0);
         header.extend_from_slice(&unix_ms.to_le_bytes());
-        let failed = |e: std::io::Error| {
-            refuse(
-                "the log cannot be made",
-                format!("path={}, error=\"{e}\"", path.display()),
-            )
-        };
-        let mut file = om_private::new_own(&path).map_err(failed)?;
-        file.write_all(&header).map_err(failed)?;
-        Ok(Writer {
-            file,
-            opened: Instant::now(),
-            seq: 0,
-            prev: sha(&[&header]),
-            last_at: 0,
-            broken: None,
-            closed: false,
-            path,
-        })
+        Appender::create(FORM, path, &header).map(Writer)
     }
 
     /// The reading `at` would have now.
@@ -419,68 +385,24 @@ impl Writer {
 
     /// The reading of a moment; one before the log was opened reads 0.
     pub fn reading(&self, at: Instant) -> u64 {
-        u64::try_from(at.saturating_duration_since(self.opened).as_nanos()).unwrap_or(u64::MAX)
+        self.0.reading(at)
     }
 
     /// Whether the log still takes frames: the failure that ended it, if one
     /// did. A caller asks before it does the next thing worth recording.
     pub fn check(&self) -> Result<(), OmError> {
-        self.broken.clone().map_or(Ok(()), Err)
+        self.0.check()
     }
 
     /// Appends one frame, read now. The first failure ends the log: this
     /// call and every later one return it.
     pub fn append(&mut self, what: &What) -> Result<Digest32, OmError> {
-        self.check()?;
-        let done = self.write(what);
-        if let Err(e) = &done {
-            self.broken = Some(e.clone());
-        }
-        done
-    }
-
-    fn write(&mut self, what: &What) -> Result<Digest32, OmError> {
-        if self.closed {
-            return Err(refuse("the log is closed", self.path.display()));
-        }
-        let at = self.now().max(self.last_at);
-        let mut body = Vec::with_capacity(BODY_MIN + 64);
-        body.extend_from_slice(&(self.seq + 1).to_le_bytes());
-        body.extend_from_slice(&self.prev.0);
-        body.extend_from_slice(&at.to_le_bytes());
-        encode_what(what, &mut body)?;
-        let digest = sha(&[FRAME_DOMAIN, &[0], &body]);
-        let mut frame = Vec::with_capacity(body.len() + 36);
-        frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&body);
-        frame.extend_from_slice(&digest.0);
-        self.file.write_all(&frame).map_err(|e| {
-            refuse(
-                "a frame cannot be written, so the run is no longer timed",
-                format!(
-                    "path={}, frame={}, error=\"{e}\"",
-                    self.path.display(),
-                    self.seq + 1
-                ),
-            )
-        })?;
-        self.seq += 1;
-        self.prev = digest;
-        self.last_at = at;
-        Ok(digest)
+        self.0.append(|body| encode_what(what, body))
     }
 
     /// Appends the closing frame and syncs the file. Returns the head.
     pub fn close(&mut self) -> Result<Digest32, OmError> {
-        let head = self.append(&What::Closed)?;
-        self.closed = true;
-        self.file.sync_all().map_err(|e| {
-            refuse(
-                "the log cannot be synced",
-                format!("path={}, error=\"{e}\"", self.path.display()),
-            )
-        })?;
-        Ok(head)
+        self.0.close(|body| encode_what(&What::Closed, body))
     }
 }
 
@@ -492,7 +414,7 @@ pub struct Times {
     /// The wall clock when the log was opened, milliseconds since 1970.
     pub unix_ms: u64,
     pub frames: Vec<Frame>,
-    /// The last frame's digest; the header's when there is no frame.
+    /// The last whole frame's digest; the header's when there is none.
     pub head: Digest32,
     /// Whether the last frame closes the log.
     pub closed: bool,
@@ -510,143 +432,103 @@ impl Times {
     }
 }
 
-struct Cut<'a> {
-    bytes: &'a [u8],
-    at: usize,
-    frame: u64,
-    version: u16,
+fn opt(c: &mut Cut<'_>) -> Result<Option<u64>, OmError> {
+    match c.u8()? {
+        1 => Ok(None),
+        2 => c.u64().map(Some),
+        _ => Err(c.bad("an unknown tag of an optional reading")),
+    }
 }
 
-impl<'a> Cut<'a> {
-    fn bad(&self, what: &str) -> OmError {
-        refuse(what, format!("frame={}, offset={}", self.frame, self.at))
+fn count(c: &mut Cut<'_>, each: usize) -> Result<usize, OmError> {
+    let n = c.u32()? as usize;
+    // Held to what is there before anything is allocated.
+    if n > MAX_ITEMS || n * each > c.left() {
+        return Err(c.bad("a count says more items than the frame has"));
     }
-    fn take(&mut self, n: usize) -> Result<&'a [u8], OmError> {
-        let got = self
-            .at
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(self.at..end))
-            .ok_or_else(|| self.bad("a frame ends inside a field"))?;
-        self.at += n;
-        Ok(got)
-    }
-    fn u8(&mut self) -> Result<u8, OmError> {
-        Ok(self.take(1)?[0])
-    }
-    fn u32(&mut self) -> Result<u32, OmError> {
-        Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().expect("4 bytes"),
-        ))
-    }
-    fn u64(&mut self) -> Result<u64, OmError> {
-        Ok(u64::from_le_bytes(
-            self.take(8)?.try_into().expect("8 bytes"),
-        ))
-    }
-    fn digest(&mut self) -> Result<Digest32, OmError> {
-        Ok(Digest32(self.take(32)?.try_into().expect("32 bytes")))
-    }
-    fn opt(&mut self) -> Result<Option<u64>, OmError> {
-        match self.u8()? {
-            1 => Ok(None),
-            2 => self.u64().map(Some),
-            _ => Err(self.bad("an unknown tag of an optional reading")),
-        }
-    }
-    fn len(&mut self, each: usize) -> Result<usize, OmError> {
-        let n = self.u32()? as usize;
-        // Held to what is there before anything is allocated.
-        if n > MAX_ITEMS || n * each > self.bytes.len() - self.at {
-            return Err(self.bad("a count says more items than the frame has"));
-        }
-        Ok(n)
-    }
+    Ok(n)
+}
 
-    fn what(&mut self) -> Result<What, OmError> {
-        Ok(match self.u8()? {
-            1 => What::Admitted {
-                ticket: self.u64()?,
-            },
-            2 => {
-                let plan = self.u64()?;
-                let status = self.u32()? as i32;
-                let engine = match self.u8()? {
-                    1 => None,
-                    2 => Some(EngineStamps {
-                        submit: self.u64()?,
-                        start: self.u64()?,
-                        exec_end: self.u64()?,
-                        done: self.u64()?,
-                    }),
-                    _ => return Err(self.bad("an unknown tag of the engine's stamps")),
-                };
-                let n = self.len(12)?;
-                let mut tokens = Vec::with_capacity(n);
-                for _ in 0..n {
-                    tokens.push((self.u64()?, self.u32()?));
-                }
-                What::Step {
-                    plan,
-                    status,
-                    engine,
-                    tokens,
-                }
+fn what(c: &mut Cut<'_>, version: u16) -> Result<What, OmError> {
+    Ok(match c.u8()? {
+        1 => What::Admitted { ticket: c.u64()? },
+        2 => {
+            let plan = c.u64()?;
+            let status = c.u32()? as i32;
+            let engine = match c.u8()? {
+                1 => None,
+                2 => Some(EngineStamps {
+                    submit: c.u64()?,
+                    start: c.u64()?,
+                    exec_end: c.u64()?,
+                    done: c.u64()?,
+                }),
+                _ => return Err(c.bad("an unknown tag of the engine's stamps")),
+            };
+            let n = count(c, 12)?;
+            let mut tokens = Vec::with_capacity(n);
+            for _ in 0..n {
+                tokens.push((c.u64()?, c.u32()?));
             }
-            3 => What::Ended {
-                ticket: self.u64()?,
-            },
-            4 => {
-                let n = self.u32()?;
-                let request = self.digest()?;
-                let sent = self.u64()?;
-                let answered = self.opt()?;
-                let how = usize::from(self.u8()?)
-                    .checked_sub(1)
-                    .and_then(|k| HOWS.get(k))
-                    .copied()
-                    .ok_or_else(|| self.bad("an unknown way a reply came"))?;
-                let cached = self.opt()?;
-                let thinking = self.opt()?;
-                let m = self.len(8)?;
-                let mut pieces = Vec::with_capacity(m);
-                for _ in 0..m {
-                    pieces.push(self.u64()?);
-                }
-                What::Call(Call {
-                    n,
-                    request,
-                    sent,
-                    answered,
-                    how,
-                    cached,
-                    thinking,
-                    pieces,
-                })
+            What::Step {
+                plan,
+                status,
+                engine,
+                tokens,
             }
-            5 => What::Closed,
-            6 if self.version > VERSION_FIRST => What::Stages {
-                plan: self.u64()?,
-                stages: Stages {
-                    planned: self.u64()?,
-                    submit: self.u64()?,
-                    wait: self.u64()?,
-                    record: self.u64()?,
-                    apply: self.u64()?,
-                    journal: self.u64()?,
-                },
+        }
+        3 => What::Ended { ticket: c.u64()? },
+        4 => {
+            let n = c.u32()?;
+            let request = c.digest()?;
+            let sent = c.u64()?;
+            let answered = opt(c)?;
+            let how = usize::from(c.u8()?)
+                .checked_sub(1)
+                .and_then(|k| HOWS.get(k))
+                .copied()
+                .ok_or_else(|| c.bad("an unknown way a reply came"))?;
+            let cached = opt(c)?;
+            let thinking = opt(c)?;
+            let m = count(c, 8)?;
+            let mut pieces = Vec::with_capacity(m);
+            for _ in 0..m {
+                pieces.push(c.u64()?);
+            }
+            What::Call(Call {
+                n,
+                request,
+                sent,
+                answered,
+                how,
+                cached,
+                thinking,
+                pieces,
+            })
+        }
+        5 => What::Closed,
+        6 if version > VERSION_FIRST => What::Stages {
+            plan: c.u64()?,
+            stages: Stages {
+                planned: c.u64()?,
+                submit: c.u64()?,
+                wait: c.u64()?,
+                record: c.u64()?,
+                apply: c.u64()?,
+                journal: c.u64()?,
             },
-            7 if self.version > VERSION_FIRST => What::Memory(Held {
-                active: self.opt()?,
-                cache: self.opt()?,
-                peak: self.opt()?,
-                pages_used: self.u32()?,
-                pages: self.u32()?,
-                states_used: self.u32()?,
-                states: self.u32()?,
-            }),
-            _ => return Err(self.bad("an unknown kind of frame")),
-        })
-    }
+        },
+        7 if version > VERSION_FIRST => What::Memory(Held {
+            active: opt(c)?,
+            cache: opt(c)?,
+            peak: opt(c)?,
+            pages_used: c.u32()?,
+            pages: c.u32()?,
+            states_used: c.u32()?,
+            states: c.u32()?,
+        }),
+        _ => return Err(c.bad("an unknown kind of frame")),
+    })
 }
 
 /// Reads a log: its header, its chain, its numbers and its order. A last
@@ -659,20 +541,14 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
             "offset=0",
         ));
     }
-    let mut c = Cut {
-        bytes,
-        at: 12,
-        frame: 0,
-        version: VERSION,
-    };
-    let version = u16::from_le_bytes([c.u8()?, c.u8()?]);
+    let mut c = Cut::new(FORM, bytes, 12);
+    let version = c.u16()?;
     if !(VERSION_FIRST..=VERSION).contains(&version) {
         return Err(refuse(
             "a version this build does not read",
             format!("version={version}, known={VERSION_FIRST}..={VERSION}"),
         ));
     }
-    c.version = version;
     let side = match c.u8()? {
         1 => Side::Server,
         2 => Side::Harness,
@@ -680,56 +556,12 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
     };
     let beside = c.digest()?;
     let unix_ms = c.u64()?;
-    let mut head = sha(&[&bytes[..HEADER_LEN]]);
     let mut frames: Vec<Frame> = Vec::new();
-    let (mut last_at, mut closed, mut torn) = (0, false, 0);
     let mut calls = 0u32;
-    while c.at < bytes.len() {
-        c.frame += 1;
-        if closed {
-            return Err(c.bad("bytes after the frame that closes the log"));
-        }
-        let left = bytes.len() - c.at;
-        if left < 4 {
-            torn = left;
-            break;
-        }
-        let len = c.u32()? as usize;
-        if !(BODY_MIN..=MAX_BODY).contains(&len) {
-            return Err(c.bad("a frame's length is out of range"));
-        }
-        if left < 4 + len + 32 {
-            torn = left;
-            break;
-        }
-        let body = c.take(len)?;
-        let digest = c.digest()?;
-        if sha(&[FRAME_DOMAIN, &[0], body]) != digest {
-            return Err(c.bad("a frame does not match its digest"));
-        }
-        let mut b = Cut {
-            bytes: body,
-            at: 0,
-            frame: c.frame,
-            version,
-        };
-        let seq = b.u64()?;
-        if seq != c.frame {
-            return Err(b.bad("a frame is out of its place"));
-        }
-        if b.digest()? != head {
-            return Err(b.bad("a frame does not follow the one before it"));
-        }
-        let at = b.u64()?;
-        if at < last_at {
-            return Err(b.bad("a reading goes back"));
-        }
-        let what = b.what()?;
-        if b.at != body.len() {
-            return Err(b.bad("bytes after a frame's last field"));
-        }
+    let end = c.frames(|seq, at, digest, b| {
+        let what = what(b, version)?;
         match (&what, side) {
-            (What::Closed, _) => closed = true,
+            (What::Closed, _) => {}
             (What::Call(call), Side::Harness) => {
                 calls += 1;
                 if call.n != calls {
@@ -756,42 +588,38 @@ pub fn decode(bytes: &[u8]) -> Result<Times, OmError> {
             ) => {}
             _ => return Err(b.bad("a frame of the other side's kind")),
         }
-        last_at = at;
-        head = digest;
+        let closes = what == What::Closed;
         frames.push(Frame {
             seq,
             at,
             what,
             digest,
         });
-    }
+        Ok(closes)
+    })?;
     Ok(Times {
         side,
         beside,
         unix_ms,
         frames,
-        head,
-        closed,
-        torn,
+        head: end.head,
+        closed: end.closed,
+        torn: end.torn,
     })
 }
 
 /// Reads `times.log` of a directory; `None` when it has none.
 pub fn read(dir: &Path) -> Result<Option<Times>, OmError> {
-    let path = dir.join(FILE_TIMES);
-    match std::fs::read(&path) {
-        Ok(bytes) => decode(&bytes).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(refuse(
-            "the log cannot be read",
-            format!("path={}, error=\"{e}\"", path.display()),
-        )),
-    }
+    chain::read_log(FORM, &dir.join(FILE_TIMES))?
+        .map(|bytes| decode(&bytes))
+        .transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
+    use std::path::PathBuf;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("om-times-{}-{name}", std::process::id()));
@@ -936,7 +764,7 @@ mod tests {
         let mut w = Writer::create(&d, Side::Harness, Digest32::ZERO).unwrap();
         w.append(&call(1, 0, vec![])).unwrap();
         // A handle that cannot be written: the file opened to read.
-        w.file = File::open(d.join(FILE_TIMES)).unwrap();
+        w.0.write_to(File::open(d.join(FILE_TIMES)).unwrap());
         let first = w.append(&call(2, 0, vec![])).unwrap_err();
         assert!(first.to_string().contains("no longer timed"), "{first}");
         assert_eq!(w.check().unwrap_err(), first);
@@ -978,14 +806,176 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// A server's log as the writer of f79a6b8e made it, before the chain
+    /// form was shared with `om-energy`.
+    const PINNED: &str = "\
+    6f6d2d74696d65732d6c6f670200010101010101010101010101010101010101010101010101010101010101010101a7\
+    e3c9d3a20100003900000001000000000000002ce83e761e301e0f81cfa3820a102515213b783a36bce6b717a7d1abb6\
+    875686b67600000000000001090000000000000003363478e704a3c887b9932f4698a2a645cd04d9e2c79fb19680d5a2\
+    73db49e86e000000020000000000000003363478e704a3c887b9932f4698a2a645cd04d9e2c79fb19680d5a273db49e8\
+    7693000000000000020100000000000000fbffffff020100000000000000020000000000000003000000000000000400\
+    000000000000010000000900000000000000020000003a001e1bce46651ed564c3adb42be57bfb0b0cde9f49fbc0e851\
+    1c7bf72e65456900000003000000000000003a001e1bce46651ed564c3adb42be57bfb0b0cde9f49fbc0e8511c7bf72e\
+    654550a40000000000000601000000000000000500000000000000060000000000000007000000000000000800000000\
+    00000009000000000000000a00000000000000d04cb9b7471a73a003030bd90bc935d493a2e7551bb27ea1e6fb909a21\
+    fd1761540000000400000000000000d04cb9b7471a73a003030bd90bc935d493a2e7551bb27ea1e6fb909a21fd176199\
+    b400000000000007020a0000000000000001020c000000000000000300000004000000010000000200000014e9b2afbc\
+    bf8e60301b81adf32fb1aa13a3eee28f598e97e990d02ef501246139000000050000000000000014e9b2afbcbf8e6030\
+    1b81adf32fb1aa13a3eee28f598e97e990d02ef501246120ca0000000000000309000000000000001dc7a43d28dc2068\
+    178cbe91372927e13daed8079c335a866c43ba55492679dd3100000006000000000000001dc7a43d28dc2068178cbe91\
+    372927e13daed8079c335a866c43ba55492679dd58d500000000000005f57a592dc6340e0dfa4263382906a4a7dc168a\
+    ff4252b3241e648d219e0127ac";
+
+    /// The header and every frame made again give the same bytes.
+    #[test]
+    fn the_bytes_of_a_log_are_the_ones_written_before() {
+        let pinned: Vec<u8> = (0..PINNED.len() / 2)
+            .map(|i| u8::from_str_radix(&PINNED[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let t = decode(&pinned).unwrap();
+        assert!(t.closed && t.torn == 0 && t.frames.len() == 6);
+        assert_eq!(t.frames[0].what, What::Admitted { ticket: 9 });
+        let mut again = pinned[..HEADER_LEN].to_vec();
+        let first_prev = &pinned[HEADER_LEN + 12..HEADER_LEN + 44];
+        let mut prev = Digest32(first_prev.try_into().unwrap());
+        for f in &t.frames {
+            let mut payload = Vec::new();
+            encode_what(&f.what, &mut payload).unwrap();
+            let (bytes, digest) = chain::frame(FORM, f.seq, prev, f.at, &payload);
+            again.extend_from_slice(&bytes);
+            prev = digest;
+        }
+        assert_eq!(again, pinned);
+        assert_eq!(t.head, prev);
+    }
+
     #[test]
     fn a_count_past_the_frame_allocates_nothing() {
-        let mut c = Cut {
-            bytes: &[0xff, 0xff, 0x0f, 0, 1, 2],
-            at: 0,
-            frame: 1,
-            version: VERSION,
+        let mut c = Cut::new(FORM, &[0xff, 0xff, 0x0f, 0, 1, 2], 0);
+        assert!(count(&mut c, 8).is_err());
+    }
+
+    /// Bytes of an unclosed server's log of no frame, and its head.
+    fn begun(name: &str) -> (Vec<u8>, Digest32) {
+        let d = dir(name);
+        Writer::create(&d, Side::Server, Digest32::ZERO).unwrap();
+        let bytes = std::fs::read(d.join(FILE_TIMES)).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        let head = decode(&bytes).unwrap().head;
+        (bytes, head)
+    }
+
+    #[test]
+    fn a_frame_is_as_long_as_its_kinds_allow() {
+        // The longest body: a step of the most tokens.
+        const LONGEST: u32 = 49 + 128 + (1 << 20) * 12;
+        let (header, _) = begun("lengths");
+        let with = |len: u32| decode(&[&header[..], &len.to_le_bytes()].concat());
+        for out in [0, 48, LONGEST + 1] {
+            let e = with(out).unwrap_err().to_string();
+            assert!(e.contains("out of range"), "{out}: {e}");
+        }
+        for within in [49, LONGEST] {
+            assert_eq!(with(within).unwrap().torn, 4, "{within}");
+        }
+    }
+
+    #[test]
+    fn readings_may_stand_still_and_may_not_go_back() {
+        let (header, head) = begun("readings");
+        // Frames of kind 3, a ticket, which close nothing.
+        let ended = [3, 0, 0, 0, 0, 0, 0, 0, 0];
+        let two = |first: u64, second: u64| {
+            let (a, prev) = chain::frame(FORM, 1, head, first, &ended);
+            let (b, _) = chain::frame(FORM, 2, prev, second, &ended);
+            decode(&[&header[..], &a, &b].concat())
         };
-        assert!(c.len(8).is_err());
+        assert_eq!(two(7, 7).unwrap().frames.len(), 2);
+        let e = two(7, 6).unwrap_err().to_string();
+        assert!(e.contains("a reading goes back"), "{e}");
+        let mut other = header;
+        other[0] ^= 1;
+        let e = decode(&other).unwrap_err().to_string();
+        assert!(e.contains("does not start"), "{e}");
+    }
+
+    #[test]
+    fn a_harness_log_gives_its_calls_back() {
+        let d = dir("calls");
+        let mut w = Writer::create(&d, Side::Harness, Digest32::ZERO).unwrap();
+        let What::Call(mut whole) = call(2, 0, vec![]) else {
+            unreachable!()
+        };
+        whole.how = How::AnsweredWhole;
+        let first = call(1, 0, vec![1, 2]);
+        w.append(&first).unwrap();
+        w.append(&What::Call(whole.clone())).unwrap();
+        w.close().unwrap();
+        let t = read(&d).unwrap().unwrap();
+        let got: Vec<What> = t.calls().map(|(_, c)| What::Call(c.clone())).collect();
+        assert_eq!(got, [first, What::Call(whole)]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_writer_reads_the_time_since_it_was_made() {
+        let d = dir("clock");
+        let w = Writer::create(&d, Side::Server, Digest32::ZERO).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(w.now() >= 2_000_000);
+        let later = Instant::now() + std::time::Duration::from_secs(1);
+        assert!(w.reading(later) >= 1_000_000_000);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_log_is_written_to_the_bound_and_no_further() {
+        // A closing frame: its length, 49 bytes and its digest.
+        const FRAME: u64 = 4 + 49 + 32;
+        for (room, fits) in [(FRAME, true), (FRAME - 1, false)] {
+            let d = dir("bound");
+            let mut w = Writer::create(&d, Side::Server, Digest32::ZERO).unwrap();
+            w.0.length(chain::LARGEST_LOG - room);
+            match w.close() {
+                Ok(_) => assert!(fits),
+                Err(e) => assert!(
+                    !fits && e.to_string().contains("longer than is read"),
+                    "{e}"
+                ),
+            }
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn counts_are_held_to_the_most_a_frame_may_say() {
+        let most = 1usize << 20;
+        let mut out = Vec::new();
+        assert!(put_len(&mut out, most, "tokens").is_ok());
+        assert!(put_len(&mut out, most + 1, "tokens").is_err());
+        let said = |n: usize, each: usize, rest: usize| {
+            let mut bytes = (n as u32).to_le_bytes().to_vec();
+            bytes.resize(4 + rest, 0);
+            count(&mut Cut::new(FORM, &bytes, 0), each).ok()
+        };
+        assert_eq!(said(most, 0, 0), Some(most));
+        assert_eq!(said(most + 1, 0, 0), None);
+        assert_eq!(said(3, 8, 24), Some(3));
+        assert_eq!(said(3, 8, 23), None);
+        // Version 1 has no frame of stages.
+        let d = dir("v1-stages");
+        let mut w = Writer::create_as(&d, Side::Server, Digest32::ZERO, 1).unwrap();
+        let stages = Stages {
+            planned: 1,
+            submit: 2,
+            wait: 3,
+            record: 4,
+            apply: 5,
+            journal: 6,
+        };
+        w.append(&What::Stages { plan: 1, stages }).unwrap();
+        let e = read(&d).unwrap_err().to_string();
+        assert!(e.contains("an unknown kind of frame"), "{e}");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

@@ -1,0 +1,35 @@
+om-times: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: no independent review. The fixes were checked by tests and by planted faults.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The 74 recorded logs that decoded still decode to the same head and frames (38,990 frames). The other 4 files of that name are a
+    program's console text and are refused as before.
+A2  DOES NOT HOLD. The reader was left as it is. 20,000 random damages: 7,606 refused, 12,313 read as Ok with bytes called torn, 5,697 of
+    those with a whole frame among them; none panicked. What the reader says is true (torn, not closed), so a caller of a closed run must
+    require closed, torn 0 and a head kept elsewhere; the crate's text now says so. om-report is repaired outside this crate.
+A3  DOES NOT HOLD. times.log and energy.log share one chain form and keep their bytes, but the two crates' shipped source went from 1,809 lines
+    to 1,863: the bounds, limits and refusals added by the other fixes are more than the sharing saved.
+A4  HOLDS. The server's three frames of a step, release, 7 paired runs: median 1,820 ns before, 1,912 ns after (5 %).
+A5  HOLDS. See PLANTED FAULTS.
+List B is a forecast and stands open.
+
+FIXES
+Id      Before                                                          After
+TIM-1   a pipe held read for ever, a link was followed, any size        om-private's bounded reader: a regular file of at most 4 GiB; no log
+        was read whole                                                  is written longer than that
+TIM-2   a damaged length reads as a cut with most of the log torn       unchanged by decision; said in the crate's text
+TIM-3   the text said the frame is that of two other logs               corrected
+TIM-4   writer, reader and wall clock written here and in om-energy     one module, chain
+The tests of TIM-1 fail on the code before.
+
+BYTES: times.log of versions 1 and 2 as before: a log made by the code of f79a6b8e is pinned and made again byte for byte.
+SIZE: shipped 791 lines, now 967 (the chain form moved here); tests 200, now 421.
+
+MATH CERTIFICATE: no float (clippy::float_arithmetic is denied).
+
+PLANTED FAULTS (this machine). The first run left 28 of 161 unnoticed (17 %). With the tests added for them: 0 of 161.
+
+LIMITS, stated: the chain finds an edit only for one who holds the head from elsewhere. A tail cut by a kill can be long.
