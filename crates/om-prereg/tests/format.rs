@@ -79,6 +79,8 @@ fn a_date_has_a_month_of_1_to_12_and_a_day_of_1_to_31() {
         "2026-01/01",
         "x026-01-01",
         "2026-x1-01",
+        // `:` is the byte after `9`: read as a digit it would make month 10.
+        "2026-0:-01",
         "2026-01-x1",
         "",
     ] {
