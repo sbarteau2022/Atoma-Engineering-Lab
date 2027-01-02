@@ -1,0 +1,22 @@
+om-times: predictions, written before they were measured.
+Written on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What was already seen (so not predictions): crates/om-times/.10x/notes/SITREP.md.
+If this layer fails, a duration in a report is wrong or missing; no record and no replay reads a clock.
+
+LIST A. Checked before the fixes are merged.
+
+A1  The 74 recorded logs that decode today decode to the same head and frames after the fixes. Wrong with one difference.
+A2  20,000 random damages (a byte, a length, a cut at any place) of logs of both versions: none reads as Ok with a whole valid frame among the
+    bytes it calls torn, and none panics. Wrong with one.
+A3  One shared chain form for times.log and energy.log takes the two crates' shipped source together down by at least 80 lines, and both
+    formats keep their bytes. Wrong under 80 or with one byte changed.
+A4  The server's three frames of a step cost within 10 % of the cost before, paired runs. Wrong outside that.
+A5  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Two years out. No paper is the ground of this one; it is a statement about a convention.
+
+B1  The OpenTelemetry GenAI conventions, whose time-to-first-chunk and time-per-output-chunk metrics are in development status today (search
+    summary of secondary pages, not the specification), reach stable status for them by 31 December 2028. The step for us is then a projection
+    of times.log under those names. Wrong if they are not stable by that date.  (50 %)
