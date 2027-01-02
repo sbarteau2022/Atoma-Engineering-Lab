@@ -189,4 +189,29 @@ fn the_board_is_a_page_of_its_own() {
     assert!(page("s.html").contains(r#""agents":[]"#));
     let (code, words) = said(&["board", "server", "--text", "--out", "u.html"], &t.0);
     assert!(code == 1 && words.contains("holds no text"), "{words}");
+    // Night review 2027-01-02: nor does it take a record of its callers.
+    let (code, words) = said(
+        &["board", "server", "--record", "run", "--out", "v.html"],
+        &t.0,
+    );
+    assert!(code == 1 && words.contains("takes no --record"), "{words}");
+    assert!(!t.0.join("v.html").exists());
+}
+
+/// Night review 2027-01-02: words of the run that would end the data's
+/// element stand escaped in it, and are still the run's words.
+#[test]
+fn the_words_of_a_run_cannot_end_the_boards_data() {
+    let t = Temp::new("cli-board-escape");
+    run(&t.0.join("run"), &[0, 1, 2, 3]);
+    let note = "fault: </script><script>alert(1)</script>";
+    std::fs::write(t.0.join("run/run.txt"), format!("{note}\n")).unwrap();
+    let (code, words) = said(&["board", "run", "--text", "--out", "w.html"], &t.0);
+    assert_eq!(code, 0, "{words}");
+    let text = std::fs::read_to_string(t.0.join("w.html")).unwrap();
+    let data = text.split(r#"id="data">"#).nth(1).unwrap();
+    let data = &data[..data.find("</script>").unwrap()];
+    assert!(data.ends_with('}') && !data.contains('<'), "{data}");
+    let escaped = r#"\u003c/script>\u003cscript>alert(1)\u003c/script>"#;
+    assert!(data.contains(escaped), "{data}");
 }
