@@ -23,3 +23,5 @@ Checked: 10,000,000 inputs (any bit pattern, moderate values, edges) and random 
 **Decided (2027-01-02, by the orchestrator of the sweep).** `shared_level` kept. `face`, `Local::decode` and `Ord` on `TileWord` removed. TL-2 said, no byte changed.
 
 **After the fixes.** TL-1 to TL-4 done. Measured: `evidence/crate-audit/om-tile/RESULTS.txt`.
+
+**After the independent review (2027-01-02).** `Local::middle` removed (tests alone called it). A test holds `shared_level` for octaves far apart.

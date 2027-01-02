@@ -34,3 +34,11 @@ fn encode_gives_no_well_that_the_decoder_refuses() {
         }
     }
 }
+
+/// Octaves further apart than a cell has bits: the lower cell is brought up by
+/// 63 places, which leaves only its sign.
+#[test]
+fn a_shared_level_of_octaves_far_apart() {
+    let at = |octave| Well::from_parts(0, octave, [1, 1], [0; 3]).unwrap();
+    assert_eq!(at(-100).shared_level(&at(100)), Some(101));
+}

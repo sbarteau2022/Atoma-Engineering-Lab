@@ -22,14 +22,18 @@ TL-4  `Ord` on `TileWord`, `TileWord::face`, `Local::decode`: no      removed (`
       user outside tests, described nowhere
 
 BYTES: version 1 as before; every address written before is read as before.
-SIZE: src 429 lines, now 424; tests/ none, now 36.
+SIZE: src 429 lines on f79a6b8e, now 407; tests/ none, now 44.
 
-MATH CERTIFICATE: none. The chart functions take and give 64-bit floats, so the crate cannot deny clippy::float_arithmetic (17 lines of float
+MATH CERTIFICATE: none. The chart functions take and give 64-bit floats, so the crate cannot deny clippy::float_arithmetic (14 lines of float
 arithmetic) and is not listed in scripts/checks/crate_math.toml. What is stored is integers, and they are the same on the three machines.
 
 PLANTED FAULTS (this machine, cargo-mutants, crate_faults.sh, the crate's own tests). 156 planted, 152 that build: 4 unnoticed (2.6 %), none
 out of time. The four are in `encode`'s first check of the corner and the height, which since TL-1 the two checks after it repeat: a height that
 is not normal gives a quotient or an octave that is refused, and `from_parts` refuses a corner past the sixth.
+
+AFTER THE REVIEW (2027-01-02, same day): a test of `shared_level` for octaves more than 63 apart (the planted fault that took away its bound
+on the shift passed the tests), and `Local::middle`, which only tests called, is removed: `Local::Middle` is built from its integers. With it
+went the only `round` of the crate. The digest, the evidence and the planted faults above were taken before this.
 
 LIMITS, stated: `decode` takes wells that `encode` never writes (a 64-bit float holds 53 bits of a cell and its fraction). For a negative
 coordinate the stored fraction can be one unit of 2^-32 above the floor of the exact value.

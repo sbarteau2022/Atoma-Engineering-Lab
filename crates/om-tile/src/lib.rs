@@ -11,9 +11,9 @@
 //! well coordinate from its integers, for the store's placement rule, which
 //! computes in integers. It and [`Address::from_bytes`] do use floats here,
 //! to refuse a coordinate that is not finite: only the yes or no is taken, and
-//! it is the same on every machine. The stored bytes are integers; `floor`,
-//! `round` and the four operations are exact by IEEE 754, and no other
-//! function of a platform's library is called.
+//! it is the same on every machine. The stored bytes are integers; `floor` and
+//! the four operations are exact by IEEE 754, and no other function of a
+//! platform's library is called.
 const UNIT: f64 = 4294967296.0;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -56,21 +56,9 @@ pub struct Address {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Local {
+    /// Signed Q1.31. Selection of the bounded middle is the chart's job.
     Middle([i32; 3]),
     Well(Well),
-}
-
-impl Local {
-    /// Signed Q1.31. Selection of the bounded middle is the chart's job.
-    pub fn middle(p: [f64; 3]) -> Option<Self> {
-        let q = p.map(|x| (x * (UNIT / 2.)).round());
-        if q.iter()
-            .any(|&x| !(i32::MIN as f64..=i32::MAX as f64).contains(&x))
-        {
-            return None;
-        }
-        Some(Self::Middle(q.map(|x| x as i32)))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -289,7 +277,7 @@ mod tests {
             tile.push(face).unwrap();
         }
         for local in [
-            Local::middle([0.4, -0.125, 0.]).unwrap(),
+            Local::Middle([858993459, -(1 << 28), 0]),
             Local::Well(Well::encode(5, [-4.2, 2.1, 0.125]).unwrap()),
         ] {
             let a = Address {
@@ -345,11 +333,6 @@ mod tests {
             assert!(Well::encode(1, [0., 0., bad]).is_none());
         }
         assert!(Well::encode(1, [1e40, 0., 1.]).is_none());
-        assert!(Local::middle([f64::NAN; 3]).is_none());
-        assert_eq!(
-            Local::middle([-0.25, 0., 0.125]),
-            Some(Local::Middle([-(1 << 29), 0, 1 << 28]))
-        );
     }
 
     #[test]
