@@ -135,7 +135,7 @@ def main():
                             "--arms", a.arms, "--repeats", str(a.repeats), "--hours", str(a.hours),
                             # Three leads shorten their history at about 100,000 tokens each, which
                             # leaves room in the server's context for subagents.
-                            "--window", "125000", "--plain-image", "--stop-if-empty",
+                            "--window", "125000", "--max-output", "32000", "--effort", "high", "--no-library", "--plain-image", "--stop-if-empty",
                             *(["--in-turn"] if a.in_turn else []), *(["--together"] if a.together else [])],
                            check=True)
         finally:

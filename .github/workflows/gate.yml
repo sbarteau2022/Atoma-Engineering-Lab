@@ -411,6 +411,9 @@ jobs:
       - name: PLE adversarial delivery tests
         run: python3 -I -B scripts/ple/tests/test_delivery.py
 
+      - name: PLE register advice and library passages
+        run: python3 -I -B scripts/ple/tests/test_register.py
+
       - name: PLE release tests
         run: python3 -I -B scripts/ple/tests/test_release.py
 

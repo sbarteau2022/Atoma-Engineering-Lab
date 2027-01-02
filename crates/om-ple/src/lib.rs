@@ -28,6 +28,7 @@ mod evidence;
 pub mod fit;
 pub mod gate;
 pub mod givens;
+pub mod library;
 pub mod mcp;
 pub mod meter;
 pub mod model;

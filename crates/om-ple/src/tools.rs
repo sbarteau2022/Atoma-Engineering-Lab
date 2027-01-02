@@ -78,7 +78,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v8";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v9";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
 /// The place of a finding that says only that a signer did not verify something.
@@ -191,6 +191,7 @@ enum Kind {
     SignOff,
     Team,
     Graph,
+    Library,
     RunProgram,
     RunCheck,
     Certify,
@@ -575,6 +576,14 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("of", one_of(&["code", "context"]), true, "Which graph."),
             ],
         ),
+        Kind::Library => (
+            "library",
+            "Search a small library of public engineering manuals and short practice notes (civil, structural, electrical, mechanical) by words. Ask it how a kind of check or document is done, before you start that part and when a method is in doubt. It holds nothing of this project: the task's documents govern.",
+            vec![
+                param("domain", one_of(&crate::library::DOMAINS), false, "Only this field, when given."),
+                param("query", text(400), true, "Three to ten words of the subject, as a manual would put them."),
+            ],
+        ),
         Kind::RunProgram => (
             "run_program",
             "Run a Python program you wrote, in your copy of the working directory: name files relative to it. The folder /scratch is $HOME there; a file you wrote at /scratch/x.py is run by that path. Nothing it writes leaves your workspace. The result starts with its exit code and ends with the end of its output.",
@@ -746,6 +755,12 @@ impl PleTools {
                 .any(|p| p.to_ascii_lowercase().ends_with(".zip"))
         {
             kinds.push(Kind::Candidate);
+        }
+        // Those who make the work. Who reads or signs it goes by the project.
+        if desk.settings.library.is_some()
+            && packet.as_ref().is_none_or(|p| p.role == Role::Engineer)
+        {
+            kinds.push(Kind::Library);
         }
         if packet.is_none() && (crate::second::wanted(&desk) || crate::second::adaptive(&desk)) {
             kinds.push(Kind::SecondRoute);
@@ -1473,6 +1488,7 @@ impl PleTools {
                     | Call::Document(_)
                     | Call::Engineering(_)
                     | Call::Graph(..)
+                    | Call::Library(..)
                     | Call::Sitrep(None)
                     | Call::Preflight
             );
@@ -1644,6 +1660,10 @@ impl PleTools {
             Call::Delegate(packages, minutes) => delegate(&self.desk, packages, minutes, self.ends),
             Call::SignOff(seats, minutes) => sign_off(&self.desk, seats, minutes, self.ends),
             Call::Graph(of, about) => self.graph(of, about),
+            Call::Library(query, domain) => match &self.desk.settings.library {
+                Some(folder) => crate::library::search(folder, query, domain),
+                None => Err("there is no library here".to_string()),
+            },
             Call::Integrate(package) => workspace::integrate(&self.desk, package),
             Call::Team(ask) => team::order(&self.desk, ask),
             Call::Candidate(action, path, line) => {

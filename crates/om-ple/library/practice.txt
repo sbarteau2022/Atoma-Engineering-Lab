@@ -1,0 +1,113 @@
+# Practice notes. Written in this repository in our own words; no standard's text is copied.
+# Form: @domain | title, then the note, then a blank line.
+
+@all | Register of requirements: one row, one requirement
+Write one row for one requirement: one document, one clause, one value, the items it binds. Cite the document that sets the requirement in this project, by the number on its title block, and the clause, table or note exactly as it is numbered there. Where a project document adopts a clause of a published standard, give each source a row of its own. In the value column give the number the clause itself sets, in the clause's own unit, and as a decimal fraction where it is a percentage (5 % = 0.05); a result you worked from it can follow in the same cell. A coefficient, a limit and the force worked from them are separate facts. Where the clause is a table, name the table in the value as well. Never cite a superseded revision, another building's study, or a document that is not in the project or its library.
+
+@all | Two defensible readings of a requirement
+Where the documents allow two readings, work both and make the design pass both. Do not choose the reading that happens to pass or costs less. If passing both is impossible or plainly unreasonable, take the safer, say which was taken and why, and put the question to the engineer of record. A count or spacing that is ambiguous by one piece is settled by adding the piece.
+
+@all | Margin before optimization
+A design is judged by someone else's analysis, which will differ from yours by a few per cent. Keep every hard limit at or below about 95 % of capacity in your own model, more where the result depends on a modelling choice. First make every hard requirement pass under each reasonable modelling choice, then reduce cost. A saving of one per cent is never worth a hard limit at 99 %.
+
+@all | A verification example proves only what it exercises
+Matching a worked example shows that the parts it uses are right. List what the example does not contain (uneven loads, openings, offsets, several materials, sign changes) and check each of those by a case of your own with a known answer: statics, symmetry, superposition, or a limiting case.
+
+@all | Which document governs
+List the documents with number, revision, date, status and scope. An adopted criteria document governs over a cover sheet or narrative; a later approved revision over an earlier one; a recorded as-built condition over a design drawing for geometry; a site-specific report over a general map. A superseded sheet, a draft, or a study of another building never governs. Record each conflict and its resolution.
+
+@all | Closing checks on any analysis
+Sum of reactions equals sum of applied loads in each direction, and moments balance about one point. Halve the mesh or step and compare. Change one input and see the result move the right way. Compare the governing result with a hand estimate. Check that each reported table was written by the run that made the final design, and not by an earlier one.
+
+@structural | Lateral loads: local pressure, whole-building distribution, local check
+Find pressure piece by piece: split a wall wherever pressure, height, stiffness, opening, joint or direction changes, and give each piece its own area and lever arm for every wind direction. Apply the loads where they act; do not replace an uneven line load by its average, since the total stays the same while reactions, diaphragm shear and chord forces change. Then distribute through the whole diaphragm with the real stiffness of every wall line. Then check each panel, connection and collector on its own, and close equilibrium for the whole building in both directions and in torsion.
+
+@structural | Walls at an angle and return walls
+A wall resists mainly in its own plane. Its stiffness along a direction at angle t to its plane goes with the square of cos t. A wall square to the wind receives pressure but gives almost no direct support; it still resists torsion. A return wall at a corner helps only if the corner connection can carry the force.
+
+@structural | Parapets and walls that stand above the roof
+Pressure or inertia on the part of a wall above the deck acts at a lever arm longer than the deck height, so the roof receives more than that part's own load and the base reaction reverses. Take moments about the base for the whole panel. The seismic weight a wall of height H gives a roof at height h is its unit weight times H squared over 2h.
+
+@structural | Diaphragm design sequence
+Loads to the roof by line; diaphragm flexibility classified; shear by zone; chords from moment over depth; collectors at every line where the wall is shorter than the diaphragm edge, and around openings and re-entrant corners; overstrength where the seismic category asks for it; anchorage of walls to the diaphragm; continuous ties and subdiaphragms; deflection against wall and cladding limits. Envelope flexible and stiff behaviour where the classification is near its limit.
+
+@structural | Overturning of wall panels
+Use the dead load factor of the governing combination for resistance, the panel's own width for the arm, and the shear that panel receives from the analysis rather than an average over the line. Check every panel in every case: short panels next to openings and the end panels of a line often govern. Count a tie-down only if it is scheduled.
+
+@structural | Connection counts
+A maximum spacing applies along the whole length, so the usual count is the length over the spacing, rounded up, plus one. Check the count against strength and take the larger. Check edge distance separately.
+
+@structural | Steel deck diaphragms
+Shear strength and stiffness come from the manufacturer's table for the exact profile, gauge, span, support fastening and side-lap fastening. Use the strength factor that belongs to the table's basis (nominal, ASD or LRFD) once and only once. Stiffness changes with span: read the note on span before using a tabulated value. Gravity, uplift and shear act together at the fasteners.
+
+@structural | Review comments and bid packages
+Answer every review comment by number, change every sheet and table the change touches, cloud and date the change, raise the revision, and check that quantities, schedules and details still agree. Say where a comment was not adopted and why.
+
+@civil | Settlement of spread footings on clay
+Separate immediate, primary consolidation and secondary settlement. Use the net pressure increase at mid-depth of each layer. Split the compression at the preconsolidation pressure: recompression index below it, virgin index above. State the drainage path when time matters. Judge differential settlement and angular distortion between neighbouring footings as well as the total. Check that the groundwater level and footing level are those of the current design.
+
+@civil | Footings or ground improvement
+Compare options on allowable bearing and settlement with the same loads and the same settlement limit, pad by pad. Composite stiffness under aggregate piers depends on area replacement and on the stress taken by the piers. Include mobilization, testing, excavation of unsuitable soil, groundwater and schedule in the cost.
+
+@civil | Compaction acceptance
+Compare field dry density with the laboratory maximum for the same soil and the test method the specification names (standard and modified energy differ). Check moisture content against its window, lift thickness, test frequency and location, and rock correction for oversize particles. A failing test needs rework and a retest at the same place. A passing percentage against the wrong laboratory curve is not a pass.
+
+@civil | Temporary shoring and excavation
+Establish depth, soil type, water, surcharge within the influence zone and adjacent foundations. Use the apparent pressure envelope for braced walls and a triangular one for cantilevers, and do not mix them. Check each excavation stage, including before a brace goes in and after it comes out. Check embedment, base stability, wall bending, wale, brace buckling, anchors with their proof tests, and movement. A revised design needs its changed input traced through every check.
+
+@civil | Emergency spillway check
+Fix the design storm and hazard class first. Route the inflow through storage; do not compare peak inflow with capacity alone. Use a broad-crested or sharp-crested weir coefficient that fits the crest, with effective length reduced for piers and abutments, and the head measured to the energy line. Check freeboard at maximum stage, tailwater, exit velocity and erosion, and assume the principal outlet blocked where the criteria ask for it.
+
+@civil | Drainage and site layout
+Check slopes along and across every path, cover over pipes, separation of utilities, fire lane width and turning, setbacks, accessible routes, and detention volume with the same datum and the same survey. Cut and fill totals need swell and shrinkage stated.
+
+@civil | Engineer's estimate
+Check quantity, unit, unit price, extension and total on each line; then markups in the order the contract applies them (overhead, profit, contingency, bond, tax, escalation) and whether each is on the sum before or after the last. Look for items counted twice, missing general conditions, and prices from another date or region.
+
+@civil | Working over an occupied floor
+Establish the load path for each stage, the capacity of the floor below for stored material and equipment, overhead protection, exclusion zones, hot work, dust, noise, means of egress, and hold points before the next stage. State who stops the work.
+
+@electrical | Voltage drop
+Use the conductor's effective impedance at the load's power factor: R cos f plus X sin f, twice the one-way length for single phase and root three for three phase. Use resistance at operating temperature. Report feeder and branch separately and together against the project's limits, for running and for motor starting.
+
+@electrical | Conductor ampacity
+Start from the table for the insulation and conductor, then apply ambient, bundling or duct-bank factors, and check the terminal temperature limit separately. Continuous loads are taken at 125 %. In duct banks the centre ducts govern, and load factor and soil thermal resistivity matter as much as spacing. Protect the conductor by a device no larger than the rules allow, and size the equipment ground from that device.
+
+@electrical | Medium-voltage cable and conveyance
+Check ampacity, voltage drop, short-circuit withstand of conductor and shield for the clearing time, pulling tension and sidewall pressure, conduit fill and bend radius, and insulation level for the grounding method. Compare routes with losses over the life as well as first cost.
+
+@electrical | Solar interconnection review
+Separate facts of the application from facts of the feeder: aggregate generation on the line section, minimum daytime load, fault current contribution, voltage rise, transformer connection and grounding, and reverse flow through regulators. State which screen fails and what study or change would clear it. A statement about capacity before application is information, not a reservation.
+
+@electrical | Permission to operate and backfeed
+Nothing is energized from both sides until inspection by the authority, the utility's witness test or its waiver, metering, signed agreement and labels are complete. List each condition with its evidence and date. Do not state a date that rests on someone else's open action; state the condition and the time needed after it.
+
+@electrical | Witness tests for inverters
+Test anti-islanding, trip and ride-through settings, return-to-service delay, disconnect visibility and lock, polarity, open-circuit voltage, insulation resistance, ground continuity, phase rotation and meter direction. Give each test its instrument, expected value, tolerance, witness and order, with de-energized tests first. Compare settings with the utility's file and not with the factory default.
+
+@electrical | Takeoffs
+Count by sheet and by type, reconcile with the schedule and the legend, and keep the coordinates of every counted device. Note devices that appear on two sheets. Price only from the price list named and keep its units (each, hundred, thousand feet).
+
+@electrical | Specification sections
+Keep the three-part form, edit every bracketed choice, delete what the project does not have, and make the section list, the submittal register and the drawings agree. Cite the edition the project adopted.
+
+@mechanical | Routing ducts and pipes
+Keep hard clearances from structure, other services, access zones and insulation thickness included. Gravity drains fix their slope first, then large ducts, then pressure pipe, then conduit. Check every pair of segments in three dimensions, including fittings and hangers, and check ends against the connection points. Turns and length cost pressure as well as money.
+
+@mechanical | Life-cycle cost
+Put every alternative on the same study period, base date, discount rate type (real with constant dollars, or nominal with inflated ones) and service. Include first cost, energy and water with their escalation, maintenance, replacement and residual value. Report present value, savings to investment ratio and payback, and test the result against energy price and discount rate. Compare against the same baseline.
+
+@mechanical | Condenser water heat rejection
+Heat rejected is the load plus compressor work. Check the design wet bulb of the site, approach and range, flow and pump head at the new pressure drop, make-up, blowdown from cycles of concentration, drift, freeze protection, noise and plume, and the order of work that keeps the plant running.
+
+@mechanical | Flushing and passivation of cooling water
+Order: pressure test, bypass sensitive equipment, fill with treated water, high-velocity flush until strainers and turbidity are clean, chemical cleaning, rinse to the stated limits, passivation with its hold time, final fill with inhibitor, and sampling. Flush velocity must lift debris in the largest pipe, so the flow is set there, and the pump must deliver it. Check metal compatibility (copper, aluminium, stainless), filters, discharge permits and the volume to drain. Acceptance is by stated limits with laboratory results.
+
+@mechanical | Mesh for large-eddy fire simulation
+Compare the cell size with the characteristic fire diameter, D* = (Q/(rho cp T sqrt(g)))^(2/5), at the heat release rate that matters, also while the fire is small. A ratio of 4 to 16 covers common validation work, and it is a starting point, not proof. Show a refinement study on the quantity the decision rests on, keep cells near cubic, refine near the fire, and align mesh borders. State the cost of halving the cell: about sixteen times.
+
+@mechanical | A solve that does not converge
+Say first what failed: pressure iteration, time step, heat balance or material data. Look at geometry leaks, thin obstructions, sealed volumes without leakage, abrupt ramps and bad units. Do not loosen a tolerance to finish. Until the cause is found the results are not evidence; say which earlier results also rest on the same input.
+
+@mechanical | Validating a simulation against a test
+State the quantities compared and their acceptance before looking at the match. Use the test's own boundary conditions and measured properties. Give experimental uncertainty and model bias separately. Compare the whole curve and the critical value and time. A match reached by tuning is calibration and needs another test to validate it.

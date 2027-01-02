@@ -270,7 +270,11 @@ def main():
     ap.add_argument("--base-url")
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--minutes", type=int, default=45)
-    ap.add_argument("--effort", default="high")
+    ap.add_argument("--effort", default="max",
+                    help="reasoning effort of every harness; max is what the published results used")
+    ap.add_argument("--max-output", type=int, default=64000,
+                    help="the most tokens of one reply, thinking included")
+    ap.add_argument("--no-library", action="store_true", help="run om-ple without its engineering library")
     ap.add_argument("--verified-reset", action=argparse.BooleanOptionalAction, default=False,
                     help="require a checked context readback for all Rust arms")
     ap.add_argument("--arms", default="rust-solo,rust-adaptive,google")
@@ -285,7 +289,8 @@ def main():
     ap.add_argument("--hours", type=float, default=1000, help="start no run that could end later than this")
     ap.add_argument("--stop-if-empty", action="store_true",
                     help="no further repeat after one in which no harness delivered a file")
-    ap.add_argument("--window", type=int, default=262144, help="the context every harness is told it has")
+    ap.add_argument("--window", type=int, default=302144,
+                    help="the context every harness is told it has, the longest reply included")
     ap.add_argument("--plain-image", action="store_true",
                     help="build the task's Dockerfile as it is, where no proxy stands before the package indexes")
     a = ap.parse_args()
@@ -303,7 +308,8 @@ def main():
     arms = a.arms.split(",")
 
     target = LAB / "target" / "release"
-    sh("cargo", "build", "--release", "--locked", "-p", "om-ple", "--bins", "--examples", cwd=LAB)
+    sh("cargo", "build", "--release", "--locked", "-p", "om-ple", *([] if a.no_library else ["--features", "library"]),
+       "--bins", "--examples", cwd=LAB)
     sample = a.kit.resolve() / "sample_submissions" / "custom-openai"
     venv = out / "venv"
     if "google" in arms:
@@ -314,6 +320,9 @@ def main():
         sh("uv", "venv", "-q", "--managed-python", "--python", "3.12.13", out / "readers-venv")
         sh("uv", "pip", "install", "-q", "--python", out / "readers-venv" / "bin" / "python",
            "--require-hashes", "--no-deps", "-r", READERS / "requirements.txt")
+        if not a.no_library:
+            # As entry/install.sh makes it.
+            sh(target / "om-ple", "library", LAB / "crates" / "om-ple" / "library" / "passages.jsonl.z", out / "library")
     ask_model(a.base_url, a.model)
 
     folder, artifacts, workdir = task_of(a.task, a.cache or out.parent / "dataset", not a.no_grader)
@@ -336,13 +345,14 @@ def main():
                 env = {**os.environ, "PORT": str(port), "MODEL_NAME": a.model, "MODEL_BASE_URL": a.base_url,
                        # Both harnesses: the same effort, output limit and size at which history is shortened.
                        "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
-                       "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
-                       "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
+                       "MAX_OUTPUT_TOKENS": str(a.max_output), "OM_PLE_MAX_OUTPUT_TOKENS": str(a.max_output),
+                       "COMPACT_AT_TOKENS": str((a.window - a.max_output) * 878 // 1000), "OM_PLE_CONTEXT_WINDOW": str(a.window),
                        "OM_PLE_SUBAGENTS": subagents,
                        "OM_PLE_VERIFIED_RESET": str(a.verified_reset).lower(),
                        "OM_PLE_ADAPTIVE": str(name.partition(".")[0] == "rust-adaptive").lower(),
                        "OM_PLE_PYTHON": str(out / "readers-venv" / "bin" / "python"),
-                       "OM_PLE_READERS": str(READERS), "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
+                       "OM_PLE_READERS": str(READERS),
+                       "OM_PLE_LIBRARY": "" if a.no_library else str(out / "library"), "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
                 log = open(d / "serve.log", "wb")
                 server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
                 servers.append(server)
@@ -374,6 +384,7 @@ def main():
                 subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
         (out / "results.json").write_text(json.dumps(
             {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes,
+             "max_output": a.max_output, "library": not a.no_library,
              "rust_verified_reset": a.verified_reset, "arms": table}, indent=1))
 
     print("harness", *COLUMNS, sep=" | ", flush=True)

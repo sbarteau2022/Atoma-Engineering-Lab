@@ -48,6 +48,22 @@ STEP checks cover exchange-file structure. Binary STL checks cover length,
 facet count and finite coordinates. ASCII STL has a basic marker check.
 Geometry and tolerances require a task-specific check and a suitable kernel.
 
+## Engineering library
+
+`install.sh` turns `crates/om-ple/library/passages.jsonl.z` into a Qdrant Edge
+search index under `/opt/harness/library`. The lead and its engineers search it
+by words with the `library` tool. It holds pages of public United States
+government manuals (named with edition, address and SHA-256 in `sources.json`)
+and short practice notes written here (`practice.txt`). Copyrighted codes such
+as ASCE 7, the NEC, AISC and ASHRAE are not in it. Nothing of any task is in it.
+Every answer says that the task's own documents govern. If the library cannot be
+opened, the tool says so and the run goes on. `scripts/ple/library_build.py`
+makes the passages again from the documents.
+
+Preflight also reads requirements registers and names rows that another reader
+could not match with their source. That is advice on form: it cannot tell
+whether a row is right or one is missing.
+
 The entry starts solo. Three is the ceiling for parallel engineering packages.
 
 * `OM_PLE_ADAPTIVE=true` unlocks delegation when the latest lead prompt

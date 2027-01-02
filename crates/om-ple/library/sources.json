@@ -1,0 +1,202 @@
+[
+ {
+  "file": "ufc_3_201_01.pdf",
+  "domain": "civil",
+  "title": "UFC 3-201-01 Civil Engineering",
+  "edition": "20 December 2022, Change 1, 1 June 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_201_01_2022_c1.pdf",
+  "sha256": "bf359f474407ab1e872fb07acd4e353b4d7c573b499d6f63e716b5f3dec7121e"
+ },
+ {
+  "file": "ufc_3_210_10_2023.pdf",
+  "domain": "civil",
+  "title": "UFC 3-210-10 Low Impact Development",
+  "edition": "28 August 2023",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_210_10_2023.pdf",
+  "sha256": "3be725b7ebebe4c386de15b179869a600a92a29b4ebfe2bcd400af74d324bc6c"
+ },
+ {
+  "file": "ufc_3_220_01_2012_c3.pdf",
+  "domain": "civil",
+  "title": "UFC 3-220-01 Geotechnical Engineering",
+  "edition": "1 November 2012, Change 3, 1 July 2025",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_220_01_2012_c3.pdf",
+  "sha256": "efd3c33b54980731e12c9415edd95dffb51e4436aa2b5928781ae9c443e5d2ba"
+ },
+ {
+  "file": "ufs_3_220_10_2026.pdf",
+  "domain": "civil",
+  "title": "UFS 3-220-10 Soil Mechanics (DM 7.1)",
+  "edition": "16 January 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufs_3_220_10_2026.pdf",
+  "sha256": "ad7089e37cfe4b8a83fd98cd204f3ad1326271e7da9ee66b8a9b2dd6c8f65c65"
+ },
+ {
+  "file": "ufs_3_220_20_2026.pdf",
+  "domain": "civil",
+  "title": "UFS 3-220-20 Foundations and Earth Structures (DM 7.2)",
+  "edition": "26 March 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufs_3_220_20_2026.pdf",
+  "sha256": "a15b97454fa7e46ad0bea48b80bfd0b8f2a68e916d5bfc3d4c38d17b57365e2d"
+ },
+ {
+  "file": "fhwa_gec4.pdf",
+  "domain": "civil",
+  "title": "FHWA-IF-99-015 Ground Anchors and Anchored Systems (GEC 4)",
+  "edition": "June 1999",
+  "url": "https://www.fhwa.dot.gov/engineering/geotech/pubs/if99015.pdf",
+  "sha256": "2501e171a90a1d169d1f3eba581551ebbe5279775a915bb9fd05fa3b95a1a5f2"
+ },
+ {
+  "file": "fhwa_gec6.pdf",
+  "domain": "civil",
+  "title": "FHWA-SA-02-054 Shallow Foundations (GEC 6)",
+  "edition": "September 2002",
+  "url": "https://www.fhwa.dot.gov/engineering/geotech/pubs/010943.pdf",
+  "sha256": "9a46ef8b0c67875685f101a0f5d45ccb45f4e824985f1bd312455833fa474af1"
+ },
+ {
+  "file": "osha_1926P.xml",
+  "domain": "civil",
+  "title": "29 CFR 1926 Subpart P Excavations",
+  "edition": "eCFR of 1 December 2026",
+  "url": "https://www.ecfr.gov/current/title-29/part-1926/subpart-P",
+  "sha256": "0c2dfa30e0eb09a1822a59fbded5dfb51f543e09112101d2c7cce3cc3ef6a06a"
+ },
+ {
+  "file": "ufc_3_301_01.pdf",
+  "domain": "structural",
+  "title": "UFC 3-301-01 Structural Engineering",
+  "edition": "11 April 2023, Change 6, 30 January 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_301_01_2023_c6.pdf",
+  "sha256": "6e0e63a34719b3323bc3bdd7d4ffb200419c91552bb83bee227979907a4cf908"
+ },
+ {
+  "file": "ufc_3_301_02_2023_c1.pdf",
+  "domain": "structural",
+  "title": "UFC 3-301-02 Design of Risk Category V Structures",
+  "edition": "11 April 2023, Change 1, 25 February 2025",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_301_02_2023_c1.pdf",
+  "sha256": "6e0b00c0bf4edd95c26f892005584b51b7b7c0975ff41e76bab328bb151431e4"
+ },
+ {
+  "file": "osha_1926Q.xml",
+  "domain": "structural",
+  "title": "29 CFR 1926 Subpart Q Concrete and Masonry Construction",
+  "edition": "eCFR of 1 December 2026",
+  "url": "https://www.ecfr.gov/current/title-29/part-1926/subpart-Q",
+  "sha256": "e57ef170de5e37f596bf9937499eac16bdf449129fec0c127ecc6e4ab741082e"
+ },
+ {
+  "file": "osha_1926R.xml",
+  "domain": "structural",
+  "title": "29 CFR 1926 Subpart R Steel Erection",
+  "edition": "eCFR of 1 December 2026",
+  "url": "https://www.ecfr.gov/current/title-29/part-1926/subpart-R",
+  "sha256": "9024b193f4710631b0742df20e83d23bc84907156997a21e31899a845b3817e3"
+ },
+ {
+  "file": "ufc_3_501_01_2024.pdf",
+  "domain": "electrical",
+  "title": "UFC 3-501-01 Electrical Engineering",
+  "edition": "27 November 2024",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_501_01_2024.pdf",
+  "sha256": "d4a059267f7c129bb5ab19dedb7f0390184ca9764d79717cdfb2d67997551857"
+ },
+ {
+  "file": "ufc_3_520_01.pdf",
+  "domain": "electrical",
+  "title": "UFC 3-520-01 Interior Electrical Systems",
+  "edition": "16 January 2025, Change 1, 21 January 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_520_01_2025_c1.pdf",
+  "sha256": "1002a78dcfff00280795769699f69e0dc6beae48f94980fde9a264e7b482878c"
+ },
+ {
+  "file": "ufc_3_540_08_2017.pdf",
+  "domain": "electrical",
+  "title": "UFC 3-540-08 Utility-Scale Renewable Energy Systems",
+  "edition": "23 January 2017",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_540_08_2017.pdf",
+  "sha256": "93753abe167da15c98c6c845a4841c7174dd36b6a57a0e19e2956aea4af8c0ae"
+ },
+ {
+  "file": "ufc_3_550_01.pdf",
+  "domain": "electrical",
+  "title": "UFC 3-550-01 Exterior Electrical Power Distribution",
+  "edition": "1 September 2016, Change 3, 1 November 2019",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_550_01_2016_c3.pdf",
+  "sha256": "6281e4250a63a26b59a03e2e8bd154ede8accfdfe1697fe51debd609134fa080"
+ },
+ {
+  "file": "ufm_3_560_01_2026.pdf",
+  "domain": "electrical",
+  "title": "UFM 3-560-01 Operation and Maintenance: Electrical Safety",
+  "edition": "13 March 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufm_3_560_01_2026.pdf",
+  "sha256": "808583029d98542be77627211ad0fd2d9df1986e8a00491a55c07c58a2a7c80b"
+ },
+ {
+  "file": "ufc_3_575_01_2012_c1.pdf",
+  "domain": "electrical",
+  "title": "UFC 3-575-01 Lightning and Static Electricity Protection Systems",
+  "edition": "1 July 2012, Change 1, 1 October 2021",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_575_01_2012_c1.pdf",
+  "sha256": "4b6429fe9f2ea19486afff83bac3803eed06a92be68060327f7044898b8d3274"
+ },
+ {
+  "file": "osha_1910S.xml",
+  "domain": "electrical",
+  "title": "29 CFR 1910 Subpart S Electrical",
+  "edition": "eCFR of 1 December 2026",
+  "url": "https://www.ecfr.gov/current/title-29/part-1910/subpart-S",
+  "sha256": "c5dc4afe641bbc5628d1e43caa5e8d43f0db96f067051f7063eacc9e2ed7e3c9"
+ },
+ {
+  "file": "ufc_3_401_01_2025_c2.pdf",
+  "domain": "mechanical",
+  "title": "UFC 3-401-01 Mechanical Engineering",
+  "edition": "28 July 2025, Change 2, 14 May 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_401_01_2025_c2.pdf",
+  "sha256": "c227843f6f4fdb15a7144567ac69da13baead550e802c947ea075d6320f28497"
+ },
+ {
+  "file": "ufc_3_410_01_2025_c1.pdf",
+  "domain": "mechanical",
+  "title": "UFC 3-410-01 Heating, Ventilating, and Air Conditioning Systems",
+  "edition": "28 July 2025, Change 1, 23 January 2026",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_410_01_2025_c1.pdf",
+  "sha256": "1927a2df99b58b2628715e8eebf25d6844084033d680091c6bad394e3087af8f"
+ },
+ {
+  "file": "ufc_3_600_01.pdf",
+  "domain": "mechanical",
+  "title": "UFC 3-600-01 Fire Protection Engineering for Facilities",
+  "edition": "8 August 2016, Change 6, 6 May 2021",
+  "url": "https://www.wbdg.org/FFC/DOD/UFC/ufc_3_600_01_2016_c6.pdf",
+  "sha256": "dbfa88597381baee2ce8335f9bab69a1a7e89eeac8a83e29f4e3335b4ec41ffd"
+ },
+ {
+  "file": "fds_user_guide6.pdf",
+  "domain": "mechanical",
+  "title": "NIST SP 1019 Fire Dynamics Simulator User's Guide",
+  "edition": "Sixth Edition, 4 November 2013",
+  "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=913619",
+  "sha256": "d5d793d1faf88ea36bf3dcd1f225c5082a626b2f89455b759792f62f6e511760"
+ },
+ {
+  "file": "nist_hb135_2025.pdf",
+  "domain": "mechanical",
+  "title": "NIST Handbook 135 Life Cycle Costing Manual for the Federal Energy Management Program",
+  "edition": "2025 edition, 12 August 2025",
+  "url": "https://nvlpubs.nist.gov/nistpubs/hb/2025/NIST.HB.135e2025.pdf",
+  "sha256": "bf720c1427bf48cbe471d3acb752dbdfa4aa99f86330df32266ca1af387bf4ad"
+ },
+ {
+  "file": "nist_tn1297.pdf",
+  "domain": "all",
+  "title": "NIST TN 1297 Evaluating and Expressing the Uncertainty of Measurement Results",
+  "edition": "1994",
+  "url": "https://nvlpubs.nist.gov/nistpubs/Legacy/TN/nbstechnicalnote1297.pdf",
+  "sha256": "f2c8e6026d5589a63d492f192b72cd905f554b477a6049532256170aec477e92"
+ }
+]

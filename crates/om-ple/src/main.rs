@@ -9,7 +9,8 @@
 //! never printed. `OM_PLE_RECORDS` names a folder to keep each task's record
 //! in (plan, log and store of every run, which hold the task's text);
 //! without it a record is removed when its task ends. `om-ple replay RECORD`
-//! replays one that was kept.
+//! replays one that was kept. `om-ple library PASSAGES FOLDER` makes the
+//! engineering library ([`om_ple::library`]) when the entry is installed.
 //!
 //! The server listens on every interface, as the kit's container is reached,
 //! and asks no password. On a developer's machine everyone who can reach the
@@ -42,6 +43,7 @@ fn start() -> Result<(Server, TcpListener), String> {
         let path = match key {
             "OM_PLE_PYTHON" => "/opt/harness/venv/bin/python",
             "OM_PLE_READERS" => "/opt/harness/readers",
+            "OM_PLE_LIBRARY" => "/opt/harness/library",
             _ => return None,
         };
         std::path::Path::new(path)
@@ -87,6 +89,19 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((word, rest)) if word == "replay" => return replay(rest),
+        #[cfg(feature = "library")]
+        Some((word, [passages, folder])) if word == "library" => {
+            return match om_ple::library::make(Path::new(passages), Path::new(folder)) {
+                Ok(n) => {
+                    println!("om-ple: a library of {n} passages in {folder}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("om-ple: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some((word, _)) => {
             eprintln!("om-ple: {word:?} is not known; it takes `replay`, or nothing to serve");
             return ExitCode::from(2);
@@ -96,13 +111,14 @@ fn main() -> ExitCode {
     match start() {
         Ok((server, listener)) => {
             eprintln!(
-                "om-ple: serving {} (window={}, max_output={}, images={}, subagents={}, readers={})",
+                "om-ple: serving {} (window={}, max_output={}, images={}, subagents={}, readers={}, library={})",
                 server.settings.model,
                 server.settings.window,
                 server.settings.max_output,
                 server.settings.images,
                 server.settings.subagents,
-                server.settings.readers.is_some()
+                server.settings.readers.is_some(),
+                server.settings.library.is_some()
             );
             server.serve(&listener);
             ExitCode::SUCCESS

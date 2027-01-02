@@ -24,9 +24,15 @@ fi
 
 cd "$src"
 CARGO_NET_RETRY=8 CARGO_TARGET_DIR="$work/target" \
-  cargo build --release --locked -p om-ple
+  cargo build --release --locked -p om-ple --features library
 mkdir -p "$out"
 install -m 0755 "$work/target/release/om-ple" "$out/om-ple"
+
+# The engineering library: the passages of crates/om-ple/library as a search
+# index (LIB-2). Any account may read it; a run opens a copy of its own.
+rm -rf "$out/../library"
+"$out/om-ple" library "$src/crates/om-ple/library/passages.jsonl.z" "$out/../library"
+chmod -R a+rX "$out/../library"
 
 # Document readers (crates/om-ple/readers/om_read): their own Python 3.12 and
 # hash-pinned libraries, so a run does not depend on what a task image has.

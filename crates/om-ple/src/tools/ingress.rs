@@ -30,6 +30,7 @@ pub(super) enum Call<'a> {
     SecondRoute(u64),
     FileGivens(Vec<Reading>),
     Graph(&'a str, &'a str),
+    Library(&'a str, Option<&'a str>),
     Integrate(&'a str),
     Team(Ask<'a>),
     Preflight,
@@ -148,6 +149,7 @@ impl<'a> Envelope<'a> {
                     .collect::<Result<_, _>>()?,
             ),
             Kind::Graph => Call::Graph(f.text("of")?, f.optional_text("about")?.unwrap_or("")),
+            Kind::Library => Call::Library(f.text("query")?, f.optional_text("domain")?),
             Kind::Integrate => Call::Integrate(f.text("package")?),
             Kind::Team => {
                 let name = || {

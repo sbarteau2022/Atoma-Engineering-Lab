@@ -65,8 +65,9 @@ pub struct Settings {
     /// The window the loop plans for, in tokens. It may be under the model's
     /// own: every turn pays for the whole history again.
     pub window: u32,
-    /// `OM_PLE_MAX_OUTPUT_TOKENS`, or else the lesser of 32,000 and a quarter
-    /// of the window, or what the model gives at most where that is less.
+    /// `OM_PLE_MAX_OUTPUT_TOKENS`, or else the lesser of 32,000 (64,000 for
+    /// Claude and Gemini, whose thinking counts against it) and a quarter of
+    /// the window, or what the model gives at most where that is less.
     pub max_output: u32,
     pub images: bool,
     /// Sent as `reasoning_effort` when stated.
@@ -88,6 +89,9 @@ pub struct Settings {
     pub risk_review: bool,
     /// The document readers, when they are installed.
     pub readers: Option<Readers>,
+    /// `OM_PLE_LIBRARY`: the folder of the engineering library
+    /// ([`crate::library`]), where this build can search one.
+    pub library: Option<std::path::PathBuf>,
     /// `OM_PLE_FIRST_USER`: the first user number given to a workspace. What
     /// a workspace left running is ended by its user, so harnesses whose
     /// task containers share one machine's processes need numbers apart.
@@ -110,8 +114,10 @@ impl Settings {
         // (part of the name, window planned for, takes images). The last two from
         // Google Cloud's pages of the models, read 2026-12-30.
         const KNOWN: [(&str, u32, bool); 9] = [
-            ("claude", 200_000, true),
-            ("gemini", 262_144, true),
+            // Wider by what their replies may be longer, so that the history
+            // keeps its room. Both take a million tokens.
+            ("claude", 232_000, true),
+            ("gemini", 302_144, true),
             ("beam", 262_144, false),
             ("nemotron-3.5-super-vl", 262_144, true),
             ("gpt-oss", 131_072, false),
@@ -145,6 +151,8 @@ impl Settings {
         // The one known model that gives less in a reply than is asked for here.
         let most = if name.contains("llama-4-maverick") {
             8_192
+        } else if name.contains("claude") || name.contains("gemini") {
+            64_000.min(window / 4)
         } else {
             32_000.min(window / 4)
         };
@@ -181,6 +189,9 @@ impl Settings {
             risk_review: flag("OM_PLE_RISK_REVIEW")?.unwrap_or(false),
             blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),
             first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
+            library: get("OM_PLE_LIBRARY")
+                .filter(|_| crate::library::BUILT)
+                .map(Into::into),
             readers: get("OM_PLE_PYTHON")
                 .zip(get("OM_PLE_READERS"))
                 .map(|(python, folder)| Readers {
@@ -980,6 +991,8 @@ mod tests {
         assert_eq!((gemma.window, gemma.max_output), (262_144, 32_000));
         let llama = read(&[("MODEL_NAME", "llama-4-maverick"), base]).unwrap();
         assert_eq!((llama.window, llama.max_output), (524_288, 8_192));
+        let gemini = read(&[("MODEL_NAME", "gemini-4-hydrogen"), base]).unwrap();
+        assert_eq!((gemini.window, gemini.max_output), (302_144, 64_000));
         assert!(gemma.images && !llama.images);
         let blind = |v| read(&[("MODEL_NAME", "claude-x"), base, ("OM_PLE_BLIND_CHECK", v)]);
         assert!(!beam.blind_check && blind("true").unwrap().blind_check);

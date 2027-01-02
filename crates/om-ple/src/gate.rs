@@ -121,6 +121,39 @@ fn formats(session: &Session, paths: &[String]) -> (Vec<String>, Vec<String>) {
     (broken, unknown)
 }
 
+/// Advises on the rows of requirements registers among `paths`.
+const REGISTER: &str = include_str!("py/register.py");
+
+/// What another reader could not look up in the registers handed in. Advice
+/// only: it blocks nothing, and where it cannot run it says nothing.
+fn registers(session: &Session, paths: &[String]) -> Vec<String> {
+    let files: Vec<String> = paths
+        .iter()
+        .filter(|p| {
+            let p = p.to_ascii_lowercase();
+            [".zip", ".xlsx", ".csv"].iter().any(|e| p.ends_with(e))
+        })
+        .map(|p| crate::deliverables::quoted(p))
+        .collect();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let command = format!(
+        "python3 -I -S -c {} {}",
+        crate::deliverables::quoted(REGISTER),
+        files.join(" ")
+    );
+    match session.exec(&command, 30) {
+        Ok(r) if r.exit_code == 0 && !r.timed_out && !r.truncated => r
+            .output
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| format!("Register: {l}"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Lead-only observation. Coverage is a routing hint, not proof of compliance.
 pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
     let files = result_files(desk);
@@ -151,6 +184,7 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
             findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
             let (broken, unknown) = formats(session, &present);
             findings.extend(broken);
+            findings.extend(registers(session, &present));
             let (bad, skipped) = crate::delivery::review(desk, session, &present, false);
             findings.extend(bad);
             findings.extend(
@@ -811,6 +845,19 @@ mod tests {
 
     /// A file whose bytes end early, or that no reader of its kind can take,
     /// is named; a good one and one of a kind that is not looked at are not.
+    #[test]
+    fn preflight_names_the_rows_of_a_register_nobody_could_look_up() {
+        let mut lab = crate::stand::desk("Write register.csv");
+        let path = lab.file(
+            "register.csv",
+            b"item,document,clause,value\nA,CR-1,8,5 %\nB,CR-1,9,0.3\n",
+        );
+        lab.change().deliverables = vec![path];
+        let said = preflight(&lab.desk, &lab.desk.session);
+        assert!(said.contains("Register: register.csv row 2: 5 %"), "{said}");
+        assert!(!said.contains("row 3"), "{said}");
+    }
+
     #[test]
     fn a_file_that_is_not_of_its_kind_is_named() {
         let stand = stand::desk("t");

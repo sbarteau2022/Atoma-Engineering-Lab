@@ -55,6 +55,9 @@ const MAX_TOOL_CALLS: u32 = 10_000;
 /// finds them with `mcp_find`.
 const MAX_CATALOGUE_BYTES: usize = 60_000;
 
+/// The part of the window past which older messages leave the history.
+const SHORTEN_PERMILLE: u16 = 800;
+
 const SYSTEM: &str = "\
 You are a senior engineer finishing a real piece of engineering work on your own, inside the task's Linux container. \
 Nobody can answer questions: decide, state your assumption, and go on. Act through tool calls.
@@ -73,6 +76,25 @@ Do not repeat a call that failed without changing something. Never invent data, 
 For multi-part work, use sitrep to track each requirement and governing evidence. Compare issue status, approval, effective date and scope before deciding which revision controls. Distinguish designed from installed conditions. Record disagreements under conflicts. Seek the strongest contrary evidence for safety decisions and near-limit calculations. If offered, use second_route for a material discrepancy or marginal design when time allows. Optional risk review is capped at 15 minutes. Recheck using independent inputs and the worst applicable case.
 After drafting, attach sitrep evidence across requirements using actual excerpts. Include an evidence rule for exact unit-bearing results where possible. For application actions read back the saved state through the task tools. For a memo give the disposition, governing sources and locations, results and margins with units, exceptions and next actions. Make the final answer agree with the delivered files. Never modify a required output schema to suit a harness check.
 Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Use candidate where available to keep a checked ZIP before optimizing, restore if a revision is worse and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+
+/// What whoever makes the work is told of requirements, readings and loads,
+/// after [`SYSTEM`] or [`ENGINEER`]. From the first two runs on real tasks
+/// (2027-01-02): a sound design lost most of its marks because its register
+/// could not be matched with the sources, and another because it took the
+/// reading that passed and kept one per cent in hand. General on purpose: it
+/// names nothing of a task.
+const PRACTICE: &str = "
+
+Requirements, readings and margins:
+- Where a register, matrix or list of requirements is asked for, another reader must be able to look up each row. One requirement in a row: one document, by the number on its title block; the clause, note, table or property as that document numbers or names it; and in the value first what the source itself states, in its own unit, with a percentage also as its decimal fraction (5 % = 0.05), before anything you worked from it. A coefficient, a limit and a result are separate rows. A requirement that stands in a project document and in the standard it adopts gets a row for each. Where the source is a table, name the table in the value. Sources are not only criteria and codes: notes on drawings, properties in a model, schedules, catalogue tables, price lists and the cost limit set requirements too. A requirement that is met and not listed counts as not applied, so go through every governing document once more at the end, clause by clause, and add what is missing. Keep to the limits the task sets on rows, clauses and numbers. Never cite a superseded revision or a document the task does not hold.
+- Where the documents allow two readings, make the work pass both. Never take the reading that happens to pass or costs less. If both cannot be met, take the safer and say so.
+- Your model is not the one you will be judged by. Hold every hard requirement with about 5 % in hand, under each reasonable modelling choice, before you reduce cost. A worked example you reproduce proves only the parts it uses: check by a case of your own what it leaves out.
+- Apply loads where they act, piece by piece wherever pressure, height, stiffness, opening, joint or direction changes, not as an average; share them out through the whole structure with the stiffness of every part; then check each part on its own and close equilibrium for the whole.
+- Wait for a program in the background at most four minutes in one call, and use the time for other work.";
+
+/// Added where there is a library ([`crate::library`]).
+const SHELF: &str = "
+- Before you start a kind of check or document, ask library once or twice how it is done. Its manuals are general: the task's own documents govern, and are the ones to cite.";
 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
@@ -168,6 +190,7 @@ Call finish on its own. Its summary is your report, under 700 words: for each re
 
 /// The system prompt of an agent.
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
+    let shelf = desk.settings.library.as_ref().map_or("", |_| SHELF);
     let Some(packet) = packet else {
         let lead = if desk.settings.adaptive && desk.settings.subagents > 0 {
             "\nWork solo. Use survey, calc, source files and preflight yourself. For conflicting sources, a named $given limit or linked delivery givens, file sitrep and call certify_givens for an independent reading before relying on them. Engineering delegation stays locked until context pressure. Even then, finish solo if the remaining work fits. Only switch for substantial separable work needing fresh context. Keep tightly coupled decisions together."
@@ -177,7 +200,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
             ""
         };
         let again = if second::wanted(desk) { AGAIN } else { "" };
-        return [SYSTEM, lead, again].concat();
+        return [SYSTEM, PRACTICE, shelf, lead, again].concat();
     };
     let seat = match packet.role {
         Role::Engineer => {
@@ -186,7 +209,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
                 .iter()
                 .find(|(name, _)| role.as_deref() == Some(name))
                 .map_or("", |(_, text)| text);
-            return [CHILD, ENGINEER, profile].concat();
+            return [CHILD, ENGINEER, PRACTICE, shelf, profile].concat();
         }
         Role::Reader => return READER.to_string(),
         Role::Second => return AGAINST_ALL.to_string(),
@@ -439,7 +462,7 @@ fn plan(
         result_clip_bytes: 30_000,
         capabilities,
         archive: (!settings.verified_reset).then_some(ArchivePolicy {
-            trigger_permille: 800,
+            trigger_permille: SHORTEN_PERMILLE,
             keep_recent_turns: 10,
             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
         }),
@@ -449,7 +472,7 @@ fn plan(
         policy: RunPolicy {
             lean_reset: settings.verified_reset,
             reset: settings.verified_reset.then_some(ResetPolicy {
-                trigger_permille: 800,
+                trigger_permille: SHORTEN_PERMILLE,
                 budget_permille: 100,
                 readback_limit: 3,
             }),
@@ -904,10 +927,16 @@ pub fn run_agent(
 
 impl Desk {
     /// Keep one reply in reserve and leave room for briefing and integration.
+    /// The history is shortened once it and one reply pass
+    /// [`SHORTEN_PERMILLE`] of the window, so this comes a little before.
     pub fn trigger(&self) -> u64 {
         let window = self.settings.window;
         let reserve = self.settings.max_output.min(window / 2);
-        (3 * u64::from(window - reserve)).div_ceil(4)
+        let (window, reserve) = (u64::from(window), u64::from(reserve));
+        let shortened = (window * u64::from(SHORTEN_PERMILLE) / 1000).saturating_sub(reserve);
+        (3 * (window - reserve))
+            .div_ceil(4)
+            .min(shortened * 97 / 100)
     }
 
     pub fn brigade(&self) -> bool {
@@ -1015,11 +1044,12 @@ mod tests {
         let time = Duration::from_secs(1200);
         assert!(!system(d, None).contains(LEAD));
         for _ in 0..5 {
-            d.session.usage("test", 59_999, 1000, 0);
+            d.session.usage("test", 58_199, 1000, 0);
         }
         d.session.for_child("reader").usage("test", 90_000, 0, 0);
         assert!(!d.can_expand(time));
-        d.session.usage("test", 60_000, 0, 0);
+        // The history is shortened past 60,000: 80,000 less one reply.
+        d.session.usage("test", 58_200, 0, 0);
         assert!(d.can_expand(time));
         assert!(!d.can_expand(Duration::from_secs(599)));
         assert!(!d.brigade());

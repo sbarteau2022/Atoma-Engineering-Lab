@@ -2,7 +2,7 @@
 
 ## Solo and delegated work
 
-The entry starts with one lead. The worker count sets a ceiling for each engineering batch. When the latest lead prompt reaches three quarters of the usable window and at least 600 working seconds remain, the next tool response can invite delegation. Usable space reserves one maximum output, capped at half the configured window. For the rehearsal this gives 172,608 input tokens in a 262,144-token context.
+The entry starts with one lead. The worker count sets a ceiling for each engineering batch. When the latest lead prompt reaches three quarters of the usable window and at least 600 working seconds remain, the next tool response can invite delegation. Usable space reserves one maximum output, capped at half the configured window. It is never later than 97 percent of the point at which the history is shortened. With Gemini's defaults (a 302,144-token context, 64,000 of them kept for one reply) this gives 172,383 input tokens.
 
 The lead should keep a small or tightly coupled remainder. A large prompt permits a handoff, and the lead decides whether a separable package merits it. Once the first engineer starts, checks for package integration and whole-result signatures remain in force. Previously completed solo files still go to final review. Child usage, cumulative tokens, a ZIP name and the number of requested files cannot trigger expansion. The separate blind route remains an explicit option and is off in the entry.
 
