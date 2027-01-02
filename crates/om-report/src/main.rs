@@ -26,6 +26,7 @@
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -39,32 +40,33 @@ struct Args {
     prices: Option<PathBuf>,
 }
 
-fn parse(args: &[String]) -> Result<Args, String> {
+fn parse(args: &[OsString]) -> Result<Args, String> {
     let (verb, rest) = args.split_first().ok_or("a command is needed")?;
-    let check = match verb.as_str() {
-        "compile" => false,
-        "check" => true,
-        other => return Err(format!("no command {other}")),
+    let check = match verb.to_str() {
+        Some("compile") => false,
+        Some("check") => true,
+        _ => return Err(format!("no command {}", verb.to_string_lossy())),
     };
     let (mut run, mut out, mut records, mut prices) = (None, None, Vec::new(), None);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
+        let name = a.to_string_lossy();
         let mut val = || {
-            let v = it.next().ok_or(format!("{a} needs a value"))?;
+            let v = it.next().ok_or(format!("{name} needs a value"))?;
             Ok::<_, String>(PathBuf::from(v))
         };
-        let twice = match a.as_str() {
-            "--out" => out.replace(val()?).is_some(),
-            "--prices" if !check => prices.replace(val()?).is_some(),
-            "--record" => {
+        let twice = match a.to_str() {
+            Some("--out") => out.replace(val()?).is_some(),
+            Some("--prices") if !check => prices.replace(val()?).is_some(),
+            Some("--record") => {
                 records.push(val()?);
                 false
             }
-            flag if flag.starts_with("--") => return Err(format!("no option {flag}")),
-            dir => run.replace(PathBuf::from(dir)).is_some(),
+            Some(flag) if flag.starts_with("--") => return Err(format!("no option {flag}")),
+            _ => run.replace(PathBuf::from(a)).is_some(),
         };
         if twice {
-            return Err(format!("{a} is given twice"));
+            return Err(format!("{name} is given twice"));
         }
     }
     Ok(Args {
@@ -77,8 +79,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(verb @ ("index" | "times")) = args.first().map(String::as_str) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(verb @ ("index" | "times")) = args
+        .first()
+        .map(OsString::as_os_str)
+        .and_then(OsStr::to_str)
+    {
         let [_, root] = args.as_slice() else {
             eprintln!("om-report: {verb} takes one folder\n{USAGE}");
             return ExitCode::from(2);

@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// Nanoseconds, 78 hours.
+const LONGEST: u64 = 1 << 48;
+
 /// One step with its stages: every reading in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -92,6 +95,11 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
     for f in &times.frames {
         match &f.what {
             What::Stages { plan, stages: s } => {
+                // Days of one stage in one step: no server gives it, and
+                // sums of the readings are made without a check.
+                if s.each().iter().any(|ns| *ns > LONGEST) {
+                    return Err("the times log has a stage reading beyond any step".into());
+                }
                 stages.insert(*plan, *s);
                 staged = Some(*plan);
             }
@@ -132,9 +140,9 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
                         e.done.saturating_sub(e.exec_end),
                     ]
                 }),
-                ledger: held_at
-                    .get(plan)
-                    .map_or(0, |at| (at - f.at).saturating_sub(s.apply + s.journal)),
+                ledger: held_at.get(plan).map_or(0, |at| {
+                    at.saturating_sub(f.at).saturating_sub(s.apply + s.journal)
+                }),
             });
         }
         before = Some(f.at);
@@ -142,12 +150,20 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
     Ok((steps, bytes))
 }
 
+/// `num / den` to one decimal, a half away from zero; `den` is above zero.
+fn tenth(num: i128, den: i128) -> String {
+    let t = (num.unsigned_abs() * 10 + den.unsigned_abs() / 2) / den.unsigned_abs();
+    let sign = if num < 0 && t > 0 { "-" } else { "" };
+    format!("{sign}{}.{}", t / 10, t % 10)
+}
+
+/// A mean in microseconds of `ns` nanoseconds over `n`.
 fn us(ns: i128, n: usize) -> String {
-    format!("{:.1}", ns as f64 / n as f64 / 1e3)
+    tenth(ns, 1000 * n as i128)
 }
 
 fn mb(v: u64) -> String {
-    format!("{:.1}", v as f64 / (1 << 20) as f64)
+    tenth(v.into(), 1 << 20)
 }
 
 /// The table of `om-report times`: microseconds a step, means.
@@ -155,6 +171,10 @@ pub fn table(dir: &Path) -> Result<String, String> {
     let times = om_times::read(dir)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("{} holds no times.log", dir.display()))?;
+    // A server run that closed has its manifest, and closed its times log.
+    if !times.closed && dir.join("manifest.bin").exists() {
+        return Err("the server run closed and its times.log did not: frames were cut".into());
+    }
     let (steps, bytes) = read(&times)?;
     if steps.is_empty() {
         return Err(
@@ -176,12 +196,12 @@ pub fn table(dir: &Path) -> Result<String, String> {
         let sum = |f: &dyn Fn(&Step) -> i128| group.iter().map(|s| f(s)).sum::<i128>();
         let mut gaps: Vec<u64> = group.iter().map(|s| s.gap).collect();
         gaps.sort_unstable();
-        let at = |q: usize| gaps[(n - 1) * q / 100] as f64 / 1e3;
+        let at = |q: usize| us(gaps[(n - 1) * q / 100].into(), 1);
         let gap = sum(&|s| i128::from(s.gap));
         let uncovered = sum(&|s| s.uncovered());
         let _ = write!(
             out,
-            "{streams:>7} {n:>6} {:>8} {:>8.1} {:>8.1}",
+            "{streams:>7} {n:>6} {:>8} {:>8} {:>8}",
             us(gap, n),
             at(50),
             at(99)
@@ -193,11 +213,11 @@ pub fn table(dir: &Path) -> Result<String, String> {
                 us(sum(&|s| i128::from(s.stages.each()[i])), n)
             );
         }
-        let covered = 100.0 * (gap - uncovered) as f64 / gap.max(1) as f64;
+        let covered = tenth(100 * (gap - uncovered), gap.max(1));
         let ledger = sum(&|s| i128::from(s.ledger));
         let _ = write!(
             out,
-            " {:>10} {covered:>7.1}% {:>8}  |",
+            " {:>10} {covered:>7}% {:>8}  |",
             us(uncovered, n),
             us(ledger, n)
         );

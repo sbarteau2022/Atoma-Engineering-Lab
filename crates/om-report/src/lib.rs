@@ -44,6 +44,8 @@
 //! Provenance: written in this repository (packet REPORT, 2026-12-25). No
 //! source file is carried.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 pub mod index;
 pub mod ledger;
 mod served;
@@ -52,13 +54,24 @@ pub use om_task::prices::{Prices, FILE_PRICES};
 
 /// Reads and parses a price list (packet ENERGY-1).
 pub fn read_prices(path: &Path) -> Result<Prices, String> {
-    let bytes = std::fs::read(path).map_err(|e| {
+    // A link the user names is followed; what it leads to is read as any file.
+    let found = path.canonicalize().and_then(|p| bytes(&p));
+    let bytes = found.map_err(|e| {
         fault(
             "the price list cannot be read",
             format!("path={}, error=\"{e}\"", path.display()),
         )
     })?;
     Prices::parse(&bytes)
+}
+
+/// The bytes of the regular file at `path`, at most 4 GiB of them. A link is
+/// refused, and a pipe is not waited on.
+fn bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut all = Vec::new();
+    let file = om_harness::open_to_read(path, 1 << 32)?;
+    file.take(1 << 32).read_to_end(&mut all)?;
+    Ok(all)
 }
 
 use om_ares::view::{EventBody, EventSource};
@@ -69,6 +82,7 @@ use om_seal::ServerRun;
 use om_task::agent::{fault, Agent, Recorded};
 use om_task::{order_of, By, Entry, Task, ALONE, UNGOVERNED};
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 fn about(kind: &CoordKind) -> Option<String> {
@@ -286,18 +300,34 @@ pub fn compile_priced(
         om_private::NotKept::Refused(why) => why,
     })?;
     om_private::keep(&out.join("agents"))?;
-    for (name, bytes) in &files {
+    write(out, &files)?;
+    Ok(om_harness::sha256(&files["SHA256SUMS"]))
+}
+
+/// Writes each file whole and durably, `SHA256SUMS` last. If one cannot be
+/// written, those this call made are removed, so the next compile is not
+/// refused.
+fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    const SUMS: &str = "SHA256SUMS";
+    let first = files.keys().map(String::as_str).filter(|n| *n != SUMS);
+    let mut made = Vec::new();
+    for name in first.chain([SUMS]) {
         let path = out.join(name);
-        let bad = |e| {
-            fault(
+        if let Err(e) = om_private::write_new_own(&path, &files[name]) {
+            // The failed write is the error to report; what cannot be removed
+            // is refused by name at the next compile.
+            for path in made {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = std::fs::remove_dir(out.join("agents"));
+            return Err(fault(
                 "cannot write the report",
                 format!("file={name}, error=\"{e}\""),
-            )
-        };
-        let mut f = om_private::new_own(&path).map_err(bad)?;
-        std::io::Write::write_all(&mut f, bytes).map_err(bad)?;
+            ));
+        }
+        made.push(path);
     }
-    Ok(om_harness::sha256(&files["SHA256SUMS"]))
+    Ok(())
 }
 
 /// Compiles the report again and holds the one in `out` to it, byte for byte
@@ -315,20 +345,20 @@ pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, St
     if let Some(extra) = found.iter().find(|n| !files.contains_key(*n)) {
         return Err(fault("the report holds a file it did not write", extra));
     }
-    for (name, bytes) in &files {
-        let have = std::fs::read(out.join(name)).map_err(|e| {
+    for (name, want) in &files {
+        let have = bytes(&out.join(name)).map_err(|e| {
             fault(
                 "a file of the report cannot be read",
                 format!("{name}: {e}"),
             )
         })?;
-        if have != *bytes {
+        if have != *want {
             return Err(fault(
                 "a file of the report is not what the record gives",
                 format!(
                     "file={name}, have={}, record={}",
                     om_harness::sha256(&have),
-                    om_harness::sha256(bytes)
+                    om_harness::sha256(want)
                 ),
             ));
         }
