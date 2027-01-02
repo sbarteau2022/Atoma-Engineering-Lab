@@ -1529,6 +1529,41 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: NVIDIA's own library by its system name, as before. For whom: a developer against a damaged or edited record. Held by: bounds, chains, one schema. If a layer fails: a named refusal of one file, or a figure that is absent with its reason. Off by: nothing. Shown by: `crates/om-telemetry/tests/`, `crates/om-times/tests/`, `crates/om-energy/tests/`. Left and stated: a library that blocks while it is being loaded holds the loader's lock, and no wait inside the process can end that.
 
+**41 to 43. `om-task`, `om-report`, `om-prereg` (audited together on main `f79a6b8e`).** 3,064, 1,093 and 187 lines of source before, 3,154, 1,207 and 184 after; 4, 1 and 3 dependents. They write the report of a finished task, compile and check it, and hold the form of a frozen preregistration. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| TSK-1 | high | A task whose merge was refused, or never ran, could be reported as `passed`; so could one whose review rejected it or whose integration was rolled back | the verdict reads the merge and the governed record (rules in §8.4.83) |
+| TSK-3 | medium | A cost was written though the cached tokens in it had no price | absent, with its reason |
+| TSK-4 | medium | The time to compile grew with the square of the decisions: 13.8 s for 70,000 | 0.24 s |
+| TSK-5 | medium | An `energy.log` put in place of the run's own was accepted, and a deleted one read as never kept | held to the head in `run.txt` |
+| TSK-8, RPT-2 | medium | A pipe in a run or report folder held the compile or the check for ever | refused by name |
+| RPT-1 | medium | `om-report index` listed every ungoverned report as governed | listed as ungoverned |
+| RPT-4 | low | An edited report could pass as one that only needs its server record | asked of the run, not of the report |
+| RPT-6 | low | A write that failed left part of a report, which blocked the next compile | taken away again; `SHA256SUMS` is written last |
+| From the review | high | The fix of the step table printed 33 of 72 kept tables otherwise | the formulas it had; all 78 logs that could be read print as before |
+
+*What changes for a user.* Reports are version 2, and the page states the summary that only `task.json` had. A report or an `om-ple` receipt made by an earlier build is named as of an earlier form and has to be compiled again from its record; every kind of record kept here was, and only the lines named in the results differ. Newly refused: a replaced or deleted `energy.log`, a price list with a day that is not in the calendar or a source with no host, a time beyond any clock.
+
+*Predictions checked* (`evidence/crate-audit/om-{task,report,prereg}/`, preregistered). 1,002 reports with one change each: every one refused. 100,000 price lists, 10,000 time logs and 100,000 preregistrations and freeze files: no panic. Of 81 files of a dispatch replaced by a pipe, one at a time, none held the compile. Two were wrong: the bytes of `task.json` changed (version 2 was decided after the prediction), and 21 % of the planted faults of `om-report` went unnoticed where 10 % was the bound.
+
+*Independent review.* One round, then one round of fixes that no second reviewer read. It found the two readings of a merge above, the step table, an edited report that could call itself of an earlier form, and eight faults it planted that no test noticed. Nothing was wrong in the escaping of names or in the same bytes from the same record.
+
+*Planted faults.* GITHUBNUMBERS
+
+*Math certificate.* `om-task` and `om-prereg` have no float; cost is exact in pico-USD. `om-report` prints the step table of a server in `f64`, with conversions, one multiplication and divisions alone, which IEEE 754 makes the same everywhere; it decides nothing, and integer arithmetic would have moved kept results. The crate is therefore not in `scripts/checks/crate_math.toml`.
+
+*Trust boundary (R23).* A run folder, a server record and a report folder may be edited or planted in by whoever can write them; a price list is written by a person.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A run or dispatch folder | the chain against its head; regular files only | the logs beside it against `run.txt` | a folder written whole by its owner |
+| A report to check | compiled again from the record, byte for byte | the set of files held | a report of an earlier form, which is called not compared |
+| A price list | form, calendar, host | its digest in every cost | a wrong price, with its source beside it |
+| A name from a run | escaped in the page, control characters taken out of the index | names limited to ASCII where they are made | text |
+
+*Security card (§3.9).* Opens: nothing. For whom: the reader of a report, against an edited record or report. Held by: compiling again, digests, one way to open a file. If a layer fails: a refusal that names the file. Off by: nothing. Shown by: `crates/om-task/tests/`, `crates/om-report/tests/`, `crates/om-prereg/tests/`. Left and stated: where a loop ended in an error, `run.txt` holds the error's own line breaks; the reader takes only what follows the last counts.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
@@ -11074,7 +11109,7 @@ It found a fault in `baseline.py` too. This grader leaves its score in `reward.j
 - *Energy* (new base crate `om-energy`). A file `energy.log` beside the run, never in its record, chained as `times.log` is (§8.4.64; one module, `om_times::chain`, since 2027-01-02), its header holding the plan digest it stands beside. Only counters the hardware keeps are read, never power times time: each RAPL package zone (a zone `intel-rapl:N` named `package-…`; sub-zones, and the platform zone `psys` that holds the packages, are listed and not added, so nothing counts twice; wrap at `max_energy_range_uj` handled) and each NVIDIA GPU's count from NVML's `nvmlDeviceGetTotalEnergyConsumption` (mJ since the driver loaded; `libnvidia-ml.so.1` loaded with dlopen in `nvml.rs`, the crate's only unsafe code, denied elsewhere). *Changed from the first build*, which asked `nvidia-smi --query-gpu=total_energy_consumption`: on a Kaggle T4 (driver 580, read 2026-12-28) nvidia-smi answers "is not a valid field to query". A thread reads them at start, every 5 s and at close. A call to NVML that does not return is waited for 5 s and then not made again in that process (2027-01-02); a library that blocks while it is being loaded cannot be bounded from inside the process. What cannot be read is written in the header with its reason (no powercap, root only, no NVML, macOS until its source is built); a run there has energy absent with those reasons, never zero. `om-loop` starts it on every run, by default; `run.txt` gains `energy_head`, or `energy: not whole: ...`.
 - *The model's name* (`model.name` beside the run, `om_harness_model::meter`): the name the loop asked for, held to the port's identity. A report refuses a name file whose identity is not the run's.
 - *Cost* (`om_task::prices`, `om-report compile --prices FILE`, or `om-prices.txt` beside `om-loop` and `om-report` for the compile at a dispatch's close). A dated list, one line per model: the date it was read, its https source, and integer prices in micro-USD per million tokens (pico-USD per token) for input, output, optionally cached input, and thinking (`in_output` or its own price). Cost is tokens times price in integers, exact. A model not on the list, a cached or thinking price with no such count, or no list at all is absent with the reason. The list is copied into the report folder and its digest is in each cost, so `check` reads the same list.
-- *Summary* (`summary` in `task.json`): agents, time in the task (first start to last end, and the agents' times added), model and tool calls with tool calls by ending, tokens, cost, energy and the verdict: `passed` when every agent finished and a verifier passed each, `failed` when any gate failed, `finished_unverified` otherwise. Energy of a dispatch is absent: its agents run on one machine at once, so a counter's window holds all of them and adding the agents' readings would count it twice.
+- *Summary* (`summary` in `task.json`): agents, time in the task (first start to last end, and the agents' times added), model and tool calls with tool calls by ending, tokens, cost, energy and the verdict with its reason, by the first of these rules that holds (since 2027-01-02; before, the merge and the review were not read): `failed` for a dispatch whose merge is not `merged`, the reason naming the merge's word and the slices that did not succeed; `failed` for a governed task that was rolled back or whose last review rejects it; `failed` for no agent, an agent with no record, or one that did not finish; `finished_unverified` for a governed task that is not integrated, or an agent whose finish no verifier passed; `passed` otherwise. A grader's score is no part of it. Reports are version 2 since then: a report of version 1 is called of an earlier form once its record verifies, and is compiled again from that record. Energy of a dispatch is absent: its agents run on one machine at once, so a counter's window holds all of them and adding the agents' readings would count it twice.
 
 **Not seen by agents.** No tool, message or instruction names the energy log, the name file or the price list; they stand in the run's folder outside the jail, as the times log does (rulings of §8.4.64 and the subagent budget rule: subagents see neither telemetry nor token or cost budgets).
 
