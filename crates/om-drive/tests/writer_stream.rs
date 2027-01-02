@@ -8,6 +8,10 @@
 //! five logs are inside it. A wave nobody times runs first, in a run of its
 //! own, so that both arms start with their kernels built.
 //!
+//! For a separate diagnostic, OM_WRITER_BOUNDARY=on or off sets overlap
+//! and records cumulative overlap counters after every step. These lines
+//! add work inside the measurement. Leave it unset for the writer gate.
+//!
 //! Provenance: written in this repository.
 #![cfg(feature = "mlx")]
 
@@ -75,6 +79,7 @@ fn serve(
     run: &Path,
     say: bool,
 ) -> Digest32 {
+    let trace = say && std::env::var_os("OM_WRITER_BOUNDARY").is_some();
     driver.attach_journal(run, 1).unwrap();
     let mut tokens = Sha256::new();
     let mut delivered = 0u64;
@@ -101,9 +106,18 @@ fn serve(
                 })
                 .unwrap();
         }
+        let mut step = 0;
         while !driver.core().is_idle() {
             driver.step().unwrap();
             let (at, handoff, got) = (now(), driver.handoff_ns(), driver.take_produced());
+            if trace {
+                let o = driver.overlap().unwrap();
+                lines.push(format!(
+                    "BOUNDARY wave={wave} step={step} on={} held={} enqueued={} used={} dropped={}",
+                    o.on, o.held, o.enqueued, o.used, o.dropped
+                ));
+                step += 1;
+            }
             for (id, token) in &got {
                 tokens.update(id.to_le_bytes());
                 tokens.update(token.to_le_bytes());
@@ -163,8 +177,19 @@ fn writer_stream() {
     let Executor::Mlx(source) = &mut spec.executor else {
         unreachable!()
     };
-    (source.overlap, source.state_residency) = (true, true);
+    source.overlap = match std::env::var("OM_WRITER_BOUNDARY").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("on") => true,
+        Ok("off") => false,
+        _ => panic!("OM_WRITER_BOUNDARY must be on or off"),
+    };
+    source.state_residency = true;
     let pages = width * (prompt + new).div_ceil(PAGE) + width;
+    // Keep the pool identical as the diagnostic crosses position 128.
+    let pages = if std::env::var_os("OM_WRITER_BOUNDARY").is_some() {
+        pages.max(4 * width)
+    } else {
+        pages
+    };
     let open = || Driver::open(config(&spec, width, pages), &spec, identity.clone()).unwrap();
     serve(
         open(),

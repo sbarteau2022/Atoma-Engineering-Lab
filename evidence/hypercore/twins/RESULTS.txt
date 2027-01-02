@@ -1,0 +1,88 @@
+HyperCore | Metal crossover and wave timing | 2027-01-02
+Provenance: written in this repository. All reported measurements below
+come from hosted runs. The two studies have different workloads.
+
+Metal decision (PREREG.txt)
+
+Keep few. No cell qualifies for a dispatch trial. Generic took 1.73% to
+22.79% longer at the median of the paired block ratios and won at most
+5 of 12 blocks in a cell. All eight native checks passed. Timed outputs
+matched the MLX single-row oracle bit for bit. 15 cells x 12 blocks x 4
+positions x 16 products = 11,520 warm products. These are repeated matrix
+products including host setup and synchronization on a virtual Apple M1.
+They do not measure GPU-only time, a serving workload or another GPU.
+
+Source and system are in machine.txt. Actions run 53023633559 attempt 4,
+artifact 18428963579, SHA-256 of the artifact:
+04da8ec8c328aa52c5ac37cb03c42834867af8926481ffc3842cdf459eb5385f
+Rescore run 53219120909 verified the download. SHA-256 of the files:
+dc294da7a90130e5b0d4bcbf9c2c1759f99d78c1687147f136589aa37cd72a3e  machine.txt
+7a4f8553fa90ae61bc123aa5676505bfcd0a09651b7dbf898d1996776ef575f2  twins.csv
+
+Exploratory timing analysis (waves.csv)
+
+The first and last intervals together are 2 of 63 gaps per wave. At eight
+streams they account for a median 100% (4-bit) and 87.5% (8-bit) of the
+baseline gaps at or above each process's p99. Dropping only the first
+interval for diagnosis leaves 65.77 and 69.28 ms p99. The interior alone
+has 41.17 and 44.11 ms p99. This is a partition of existing observations.
+There is no measured latency improvement. The first interval is delivery
+one to delivery two, distinct from time to first token. Even after wave
+zero, 93.3% and 100% of first gaps exceed the corresponding process's
+later-gap p99 (median across processes). Startup alone does not explain it.
+
+Inputs are the 96 processes from writer/m1 (run 53030841913). Each ran
+128 requests in closed waves, 64 prompt and 64 generated tokens. Token and
+receipt digests must match within each precision and width. Width four uses
+the first four prompts of eight. Compare arms only within each cell. The
+driver uses FcfsLazyLru and bypasses HTTP. PR #352 changes fcfs-reuse and
+the admission log, distinct from the timed receipt writer. It contributes
+no measured speedup to this analysis. Lane and width rule hashes changed.
+Use the same revision for both arms of new comparisons.
+
+Each row reports medians over 12 processes or matched pairs. Percentiles
+use sorted index floor(0.99 * (n-1)), including ties in tail membership.
+Middle means 61 intervals excluding the first and last. Observed gain is
+100 * (baseline wall / arm wall - 1). For the first-only scenario replace
+the first interval by the mean of the other 62, and for both replace each
+endpoint by the mean of the 61 interior gaps in that wave. Keep prompt,
+close and all other time intact, including embedded writer costs. Never
+add the writer delta a second time. No scenario assumes an actual fix.
+
+At eight streams the writer candidate alone gained 0.565% and 0.303%.
+With both endpoints modeled at interior cost, total modeled gains would
+be 2.811% and 2.464%. For 5% throughput the remaining reduction as a
+fraction of interior time is (modeled wall - baseline wall / 1.05) divided
+by interior time, or 2.731% and 3.166%. Boundary work is attractive for
+tail latency. Roughly 74% of the wall lies in the interior. That is where
+a sustained throughput gain must be sought. Keep the writer gate closed.
+
+Reproduce from the repository root
+
+  D=evidence/hypercore/twins
+  python3 -IB scripts/bench/hypercore_twins.py "$D/twins.csv" | diff - "$D/summary.csv"
+  python3 -IB scripts/bench/hypercore_wave_budget.py | diff - "$D/waves.csv"
+  python3 -IB scripts/bench/test_hypercore.py
+
+Next diagnostic (not yet measured)
+
+On MLX with OM_MLX_ROOT set, build the release test binary and use the
+executable path cargo prints. Use a fresh output directory per checkpoint.
+
+  cargo test --release --locked -p om-drive --features mlx --test writer_stream --no-run
+  python3 -IB scripts/bench/hypercore_boundaries.py BIN MODEL_DIR NEW_OUT
+
+For each (prompt,new) in (64,64), (62,64), (66,64), (64,62), (64,66),
+run overlap on/off/off/on with 32 pages, state residency on and 4 waves
+of 8. Check full replay, identical tokens and receipt identities per cell.
+Inspect the raw BOUNDARY counters paired with STEP timestamps. Does the
+spike move with page allocation or stay with first/last delivery? Is it
+present without overlap? A 66-token prompt adds a prefill step. Compare
+within cells first. Tracing, extra prefill and short runs preclude scoring.
+
+Only after attribution, test any proposed improvement alone and jointly
+with the writer in balanced order against a fixed baseline. Measure each
+addition against its parent as well. Preserve the original throughput,
+tail, memory and correctness gates. Repeat on mixed arrivals via the server
+to include admission batching, slow clients and preemption. Check time to
+first token and final drain to detect cost moving across the boundaries.

@@ -1,9 +1,11 @@
 """Provenance: written here for the HyperCore profile and crossover readers.
 Run with python3 -IB scripts/bench/test_hypercore.py.
 """
+import csv
 from io import StringIO
 from pathlib import Path
 import runpy
+import tarfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -71,6 +73,52 @@ class RouteTests(unittest.TestCase):
                         text.replace("generic", "few", 1), text.replace(",95", ",0", 1)):
             with self.assertRaises(ValueError):
                 score(StringIO(invalid))
+
+
+waves = runpy.run_path(str(HERE / "hypercore_wave_budget.py"))
+
+
+class ArchivedTests(unittest.TestCase):
+    def test_metal_decision_and_wave_budget_reproduce(self):
+        folder = DATA.parent / "twins"
+        with (folder / "twins.csv").open() as f:
+            decisions = score(f)
+        data = waves["load"](waves["ROOT"])
+        for name, rows in (("summary", decisions), ("waves", waves["summarize"](data))):
+            with (folder / (name + ".csv")).open() as f:
+                self.assertEqual(list(csv.reader(f))[1:], [list(map(str, row)) for row in rows])
+        data[8, 8, 12, "candidate"]["identity"] = None
+        with self.assertRaisesRegex(ValueError, "tokens or receipts"):
+            list(waves["summarize"](data))
+
+    def test_boundary_reader_accounts_for_extra_prefill_and_demands_replay(self):
+        parse = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["parse"]
+        # Small parser fixture only. Each wave has one prefill with no output.
+        rows = []
+        for i in range(20):
+            w, step = divmod(i, 5)
+            rows.append(f"BOUNDARY wave={w} step={step} on=true held=false enqueued={i} used={i} dropped=0")
+            rows.append(f"STEP wave={w} at_ns={(i + 1) * 1000000} tokens={8 if step else 0}")
+        rows.append("DONE width=8 waves=4 completions=32 tokens=128 manifest=m "
+                    "tokens_sha256=t receipts_sha256=r receipts=160")
+        rows.append("VERIFIED manifest=m")
+        text = "\n".join(rows)
+        self.assertEqual(parse(text, 66, 4, "on")[1], [1, 1, 1, 19, 19, 0])
+        for bad in (text.replace("VERIFIED manifest=m", "VERIFIED manifest=x"),
+                    text.replace("used=1 ", "used=2 "), text.replace("tokens=0", "tokens=8"),
+                    text.replace("on=true", "on=false"), text.replace("step=4", "step=3")):
+            with self.assertRaises(ValueError):
+                parse(bad, 66, 4, "on")
+
+    def test_bad_wave_or_close_is_refused(self):
+        with tarfile.open(waves["ROOT"] / "traces-4bit.tar.xz", "r:xz") as archive:
+            text = archive.extractfile("writer-4bit/b4-w8-p01-base.txt").read().decode()
+        waves["process"](text, 8)
+        for before, after in (("STEP ", "DROP "), ("wave=0 at_ns=", "wave=1 at_ns="),
+                              ("tokens=8 ", "tokens=4 "), ("receipts=8320", "receipts=8319"),
+                              ("wall_ns=", "wall_ns=0 old="), ("DONE ", "DROP ")):
+            with self.assertRaises(ValueError, msg=before):
+                waves["process"](text.replace(before, after, 1), 8)
 
 
 if __name__ == "__main__":

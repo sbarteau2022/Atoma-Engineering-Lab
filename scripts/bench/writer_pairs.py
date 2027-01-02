@@ -33,6 +33,7 @@ def one(binary, model, width, out, a):
     work = out.with_suffix(".run")
     env = dict(os.environ, OM_WRITER_MODEL=str(model), OM_WRITER_RUN=str(work), OM_WRITER_WIDTH=str(width),
                OM_WRITER_COMPLETIONS=str(a.completions), OM_WRITER_PROMPT=str(a.prompt), OM_WRITER_NEW=str(a.new))
+    env.pop("OM_WRITER_BOUNDARY", None)  # keep diagnostic work out of scored runs
     with open(out, "w", encoding="utf-8") as said:
         child = subprocess.Popen([binary, "--ignored", "--nocapture", "--test-threads=1"], env=env, stdout=said,
                                  stderr=subprocess.STDOUT, cwd="crates/om-drive")

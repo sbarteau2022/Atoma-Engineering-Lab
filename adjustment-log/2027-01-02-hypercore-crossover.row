@@ -1,0 +1,1 @@
+| 2027-01-02 | HyperCore M1 crossover and wave analysis. Keep the incumbent in all 15 cells. Separate endpoint latency from interior throughput and add the opt-in overlap and page diagnostic. | Evidence and experiment in `evidence/hypercore/twins/RESULTS.txt`. No inference switch or writer promotion. |
