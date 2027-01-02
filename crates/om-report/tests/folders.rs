@@ -346,3 +346,35 @@ fn the_times_log_of_a_closed_server_run_must_be_closed() {
     let why = om_report::ledger::table(&t.0).unwrap_err();
     assert!(why.contains("its times.log did not"), "{why}");
 }
+
+/// BOARD-1: a report made before the board still holds; one whose board was
+/// taken away or changed does not.
+#[test]
+fn a_report_from_before_the_board_holds_and_one_that_lost_its_board_does_not() {
+    let (t, record, report) = reported("board");
+    let board = report.join("board.html");
+    let whole = std::fs::read(&board).unwrap();
+    let text = String::from_utf8(whole.clone()).unwrap();
+    assert!(text.contains(r#""no_access""#) && !text.contains(r#""words":{"calls""#));
+
+    std::fs::remove_file(&board).unwrap();
+    let why = check(&record, &[], &report).unwrap_err();
+    assert!(why.contains("file=SHA256SUMS"), "{why}");
+    // The listing as it was made then names no board.
+    let sums = report.join("SHA256SUMS");
+    let listed = std::fs::read_to_string(&sums).unwrap();
+    let before: String = listed
+        .lines()
+        .filter(|l| !l.ends_with("  board.html"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(before, listed);
+    std::fs::write(&sums, before).unwrap();
+    check(&record, &[], &report).unwrap();
+
+    std::fs::write(&sums, listed).unwrap();
+    std::fs::write(&board, [&whole[..], b" "].concat()).unwrap();
+    let why = check(&record, &[], &report).unwrap_err();
+    assert!(why.contains("file=board.html"), "{why}");
+    drop(t);
+}

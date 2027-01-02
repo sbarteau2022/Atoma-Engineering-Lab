@@ -151,7 +151,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-tile` | harness | the tile address of the TIT experiments: a face walk and well coordinates, with its stored bytes |
 | `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
 | `om-freeze` | tools | preregistration freezer and the document and code gates |
-| `om-report` | tools | the report of a finished run, checked byte for byte |
+| `om-report` | tools | the report of a finished run, checked byte for byte, with a board that replays it |
 | `om-reuse` | tools | memory reuse, lookup and geometry analyses over recorded sessions |
 | `om-seal` | tools | the run seal binding a loop run to the server runs that served it |
 

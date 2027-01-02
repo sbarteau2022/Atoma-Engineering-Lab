@@ -1,0 +1,51 @@
+Night review 2027-01-02: PR 354 (BOARD-1, om-report board page)
+Provenance: written by the night review run, 2027-01-02 (cloud Linux, 4 cores, toolchain 1.100.1).
+
+Merged up to: main 03233c203b (merge commit f0b4c0ee on the PR branch, no conflict).
+PR head before the review: 59f50172bd; its scoped CI run 53259520088 was green.
+
+Scoped checks at the new head (own CARGO_TARGET_DIR):
+  cargo fmt --check -p om-report -p om-task -p om-harness-model: clean.
+  cargo clippy -p om-report -p om-task -p om-harness-model --all-targets --no-deps -D warnings: clean.
+    Without --no-deps, 1.100.1 refuses om-prereg/src/lib.rs:169 (manual_is_multiple_of), a
+    crate this PR does not touch; fixed apart on submit/night-fixes-2027-01-02.
+  cargo test -p om-report -p om-task: 70 passed, 0 failed, 0 ignored (as summed from the printed lines).
+  cargo test -p om-harness-model --test suite -- dispatch report aggregate (direct user of
+    om-report): 48 passed, 0 failed, 490 filtered out.
+  scripts/checks/board_page.py (headless Chromium): board pages: ok, 22 recorded runs in order.
+  om-freeze verify: 28 entries ok; check holes, boundary, doc, claims, wiring, prov syn,
+    intake parity: ok. fold_log --check-pr origin/main: exit 0. check_readme: README OK.
+  §8.8 inventory: holds no om-report row (named as drift in ONE_MIND's own docs audit); the
+    packet is recorded in §8.4.88, so there is no row to update.
+  Metal: nothing in this PR runs on Metal.
+
+Mutants, one at a time, against cargo test -p om-report and then board_page.py:
+  M1  check: always drop the board from what is expected            CAUGHT (folders.rs)
+  M2  data: '<' left unescaped                                       SURVIVED -> fixed, CAUGHT
+  M3  board of a server log accepts --record                         SURVIVED -> fixed, CAUGHT
+  M4  engine wait measured from done, not start                      SURVIVED -> fixed, CAUGHT
+  M5  an end bounded by the next reading marked "not read again"     CAUGHT (board_page.py)
+  M6  an untimed given server said "no access"                       CAUGHT (served.rs)
+  M7  a missing reading written as 0, not -1                         CAUGHT (board_page.py)
+  M8  a retried call read from the turn's start                      CAUGHT (board_page.py)
+  M9  memory peak dropped                                            SURVIVED -> fixed, CAUGHT
+  M10 --text of a dispatch reads words from the top folder, not the
+      agent's slice                                                  SURVIVED -> fixed, CAUGHT
+      (om-harness-model dispatch::a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach)
+
+Findings and fixes (commit bbbfbda6):
+  1. crates/om-report/src/board.rs data(): "no byte can end the element" was tested only on
+     data with no '<' in it. New test cli.rs the_words_of_a_run_cannot_end_the_boards_data puts
+     "</script><script>..." in run.txt and holds it escaped in the --text page.
+  2. crates/om-report/src/lib.rs board_alone(): the refusal of --record for a server's times
+     log had no test. cli.rs the_board_is_a_page_of_its_own now holds it and that no file is
+     written.
+  3. crates/om-report/src/board.rs server(): the three engine gaps and the held-memory row were
+     untested (the fixture steps had no engine stamps). New served.rs
+     the_board_holds_the_engine_times_and_the_memory_of_a_step.
+  4. crates/om-report/src/lib.rs board_alone(): the dispatch path of --text (words from
+     slices/NAME/run) had no test. The harness dispatch test now writes that page and holds
+     both agents' words.
+  No code change was needed; every finding was a missing test.
+
+CERTIFIED: PR 354 at bbbfbda6c7aa6d8d66cd23fe68c39184267f263bb8be8851d09127bd99c83fbb

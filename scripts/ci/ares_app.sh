@@ -15,3 +15,6 @@ said=$(OM_ARES_APP="$out/page" cargo test --package om-harness-model --test suit
   --ignored --exact app_page::a_person_works_a_run_in_the_page --nocapture 2>&1 | tee /dev/stderr)
 # A run of no test is not a pass.
 grep -q '^test result: ok. 1 passed' <<<"$said"
+# The board of a report (packet BOARD-1): what it shows of two recorded runs, against the records.
+cargo build --package om-report
+python3 -I -B scripts/checks/board_page.py target/debug/om-report

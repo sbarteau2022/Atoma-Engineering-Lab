@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Every request of a server's times log, by ticket.
-fn by_ticket(times: &Times) -> Result<BTreeMap<u64, Served>, String> {
+pub(crate) fn by_ticket(times: &Times) -> Result<BTreeMap<u64, Served>, String> {
     let mut admitted: BTreeMap<u64, u64> = BTreeMap::new();
     let mut last: BTreeMap<u64, u64> = BTreeMap::new();
     let mut out: BTreeMap<u64, Served> = BTreeMap::new();
