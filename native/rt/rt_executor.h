@@ -101,6 +101,10 @@ public:
     virtual void set_overlap(bool on) {
         if (on) fail(RT_UNSUPPORTED, "this executor has no overlapped step");
     }
+    virtual void enable_prefill_pipeline() {
+        fail(RT_UNSUPPORTED, "this executor has no prefill pipeline");
+    }
+    virtual uint64_t prefill_pipelined() const { return 0; }
     // Packet DRAFT-M1, rt_engine_set_tops and rt_engine_hold_ahead.
     virtual void set_tops(bool on) {
         if (on) fail(RT_UNSUPPORTED, "this executor does not say what its rows ranked next");

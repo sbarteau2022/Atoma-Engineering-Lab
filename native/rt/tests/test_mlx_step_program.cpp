@@ -516,6 +516,34 @@ RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
     }
 }
 
+RT_TEST(fresh_prefill_pipeline_preserves_outputs_and_requires_explicit_opt_in) {
+    if (std::string(rt::kMlxBackendName) == "mlx-cuda") return;
+    const std::string shard = write_checkpoint(29);
+    auto go = [&](bool pipe, bool hold, uint32_t prompt_len, uint64_t expected) {
+        Open o(shard);
+        Driver d(o.model, kPageTokens, o.factory());
+        rt_error err{};
+        auto* e = d.engine();
+        CHECK(rt_engine_enable_prefill_pipeline(e, &err) == RT_UNSUPPORTED);
+        CHECK(rt_engine_set_overlap(e, 1, &err) == RT_OK);
+        CHECK(rt_engine_set_state_residency(e, 1, &err) == RT_OK);
+        if (pipe) CHECK(rt_engine_enable_prefill_pipeline(e, &err) == RT_OK);
+        if (hold) CHECK(rt_engine_hold_ahead(e, 1, &err) == RT_OK);
+        auto outcome = run(o, d, {{1}, {2, 3, 4}, {5, 6}}, prompt_len, 2);
+        uint64_t count = 99;
+        CHECK(rt_engine_prefill_pipelined(e, &count, &err) == RT_OK);
+        CHECK(count == expected);
+        CHECK(rt_engine_enable_prefill_pipeline(e, &err) == RT_BUSY);
+        return outcome;
+    };
+    for (uint32_t len : {1u, 5u, 64u, 65u}) {
+        auto baseline = go(false, false, len, 0);
+        auto piped = go(true, false, len, len >= 2 && len <= 64 ? 3 : 0);
+        CHECK(baseline.emitted == piped.emitted && baseline.state == piped.state);
+    }
+    go(true, true, 5, 0);
+}
+
 // This tiny checkpoint uses gather attention. Its multi-row arm runs off Metal.
 // Keep prior snapshots allocated as om-drive does. Freeing them on each advance
 // invalidates every held pass and would never test a successful handoff.

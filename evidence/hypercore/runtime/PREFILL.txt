@@ -1,0 +1,37 @@
+Fresh prompt pipeline experiment, 2027-01-02
+Provenance: written in this repository before running the M1 comparison.
+
+Question
+Can the worker issue prompt i+1 before waiting for i and committing its
+state? Baseline runs each fresh sequence to completion, synchronizing the
+MLX stream after each one. The candidate has at most two graphs in flight
+on that same stream. Each sequence keeps its own graph and commits in plan
+order. No request crosses a plan boundary. This changes no decode policy.
+
+Call Driver::enable_prefill_pipeline before the first step, with MLX
+overlap enabled. Opt-in only. Library or pinned math, CPU or Metal,
+unprofiled. The entire batch must qualify. Two through eight independent
+greedy prompts, each 2 through 64 query tokens at context zero, no input
+snapshot, draft, ranks or emitted logits. Hold suppresses the optimization.
+A pipeline count is an issue before the prior commit, not proof of concurrent
+GPU execution. Numerical, state and receipt integrity are required.
+
+Protocol
+Run writer-m1 with prefill=true. Pinned 4-bit and 8-bit checkpoints,
+separate processes, serial A and pipeline B in ABBA BAAB order. Both arms
+keep the HyperCore mirror, ordinary decode overlap, checkpoint every step,
+same page pool, and four waves of eight requests with 64 prompt and 64
+generated tokens each. An independent untimed warmup runs first. Require
+matching token and receipt identities and successful replay for every run.
+Reject silent fallbacks. B must issue exactly 28 prompts behind another,
+A zero. Retain TTFT, wall tokens/s, all-gap and interior gap p99, allocator
+peak when reported, and median wait, record and journal costs across waves
+for prompt step 0 and decode steps 1 through 3. The externally sampled
+STEP clock is after checkpoint, unlike the times.log Step frame.
+
+Compare adjacent B/A ratios, reversing the order within alternating pairs.
+A candidate for further rollout must reduce median paired TTFT at least
+5% in each precision, improve TTFT in three of four pairs per precision,
+and avoid a median throughput or p99 regression in either precision.
+Inspect peak memory separately. Four pairs alone cannot justify a default
+change. No claim of shifting the first decode gap follows from TTFT.

@@ -1206,6 +1206,28 @@ int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err) {
     });
 }
 
+int32_t rt_engine_enable_prefill_pipeline(rt_engine* engine, rt_error* err) {
+    static const char kSite[] = "rt_engine_enable_prefill_pipeline";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, "engine is shutting down");
+        if (engine->submitted != 0) rt::fail(RT_BUSY, "prefill pipeline must be enabled before the first submission");
+        if (!engine->overlap) rt::fail(RT_UNSUPPORTED, "prefill pipeline requires overlap");
+        engine->executor->enable_prefill_pipeline();
+    });
+}
+
+int32_t rt_engine_prefill_pipelined(const rt_engine* engine, uint64_t* count, rt_error* err) {
+    static const char kSite[] = "rt_engine_prefill_pipelined";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!count) return null_arg(err, kSite, "count");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *count = engine->executor->prefill_pipelined();
+    });
+}
+
 int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* err) {
     static const char kSite[] = "rt_engine_set_step_program";
     if (!engine) return null_arg(err, kSite, "engine");

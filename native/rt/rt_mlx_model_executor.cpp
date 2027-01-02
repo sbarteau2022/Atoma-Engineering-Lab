@@ -670,6 +670,15 @@ public:
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
                  ExecOutput& out) override;
+    void enable_prefill_pipeline() override {
+#if defined(RT_MLX_DEVICE_CUDA)
+        fail(RT_UNSUPPORTED, "prefill pipeline has no CUDA measurement");
+#else
+        if (fixed_ || profile_) fail(RT_UNSUPPORTED, "prefill pipeline requires unprofiled library math");
+        prefill_pipeline_ = true;
+#endif
+    }
+    uint64_t prefill_pipelined() const override { return prefill_pipelined_.load(std::memory_order_relaxed); }
     void set_overlap(bool on) override {
         if (on && fixed_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no overlapped step (FX-5a serves the lazy step "
@@ -3811,6 +3820,8 @@ private:
     // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the held pass: a step runs on
     // the engine's worker, the end of a sequence comes from the caller's thread. Nobody waits for the device or runs a
     // step while holding it.
+    bool prefill_pipeline_ = false;
+    std::atomic<uint64_t> prefill_pipelined_{0};
     bool overlap_ = false;
     mutable std::mutex ahead_mu_;
     mutable RowRoute ahead_route_;
@@ -4052,6 +4063,49 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
                          prof.next_build_ms, prof.next_enqueue_ms, route.generic4, route.few4, route.generic8,
                          route.few8, route.exact, route.library, route.cuda, route.signature().c_str());
         }
+    }
+    // Fresh prompts have no K/V or recurrent inputs. Their output slots
+    // are disjoint by plan validation. Issue the next graph before waiting
+    // for the prior one, preserving per-sequence arithmetic and commit order.
+    // Keep only two in flight and drain the stream before leaving the plan.
+    if (prefill_pipeline_ && overlap_ && !hold_ && !tops_ && n >= 2 && n <= kQmvRowsMax &&
+        alone.size() == n && std::all_of(plan.seqs.begin(), plan.seqs.end(), [](const rt_seq_plan& s) {
+            return s.context_len == 0 && s.snapshot_in.generation == 0 && s.query_len >= 2 && s.query_len <= 64 &&
+                   s.draft_count == 0 && !s.emit_logits && s.sample.kind == RT_SAMPLE_GREEDY;
+        })) {
+        drop_ahead();
+        struct PendingPrompt {
+            size_t index;
+            StepIn input;
+            StepGraph graph;
+        };
+        std::optional<PendingPrompt> pending;
+        auto finish = [&] {
+            if (!pending) return;
+            auto& p = *pending;
+            guard({p.index}, {}, [&] {
+                for (mx::array& o : p.graph.outs) o.wait();
+                uint64_t bytes = 0;
+                commit(plan, p.input, p.graph, pages, snapshots, out.seqs[p.index], bytes);
+            });
+            pending.reset();
+        };
+        for (size_t i : alone) {
+            std::optional<PendingPrompt> next;
+            if (guard({i}, {}, [&] {
+                    auto input = prepare(plan, i, pages, snapshots);
+                    auto graph = build_step(embed(input.tokens), 0, input.plan->query_len, true, input.blocks,
+                                            nullptr, pages, snapshots, nullptr);
+                    mx::async_eval(graph.outs);
+                    next.emplace(PendingPrompt{i, std::move(input), std::move(graph)});
+                }) && pending)
+                prefill_pipelined_.fetch_add(1, std::memory_order_relaxed);
+            finish();
+            pending = std::move(next);
+        }
+        finish();
+        mx::synchronize(*s_);
+        return;
     }
     for (size_t i : alone)
         guard({i}, {}, [&] {

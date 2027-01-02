@@ -80,6 +80,12 @@ fn serve(
     say: bool,
 ) -> Digest32 {
     let trace = say && std::env::var_os("OM_WRITER_BOUNDARY").is_some();
+    let startup = std::env::var("OM_WRITER_PREFILL").unwrap_or_default();
+    match startup.as_str() {
+        "pipeline" => driver.enable_prefill_pipeline().unwrap(),
+        "" | "serial" => {}
+        _ => panic!("unknown prefill arm"),
+    }
     let watch = driver.hypercore().watch();
     let arm = std::env::var("OM_WRITER_OBSERVER").unwrap_or_default();
     match arm.as_str() {
@@ -142,9 +148,32 @@ fn serve(
         }
         assert!(waiting.is_empty(), "a request of wave {wave} got no token");
     }
+    let pipelined = (!startup.is_empty()).then(|| driver.prefill_pipelined().unwrap());
     driver.shutdown(ShutdownMode::Drain).unwrap();
     let closed = driver.finish(run).unwrap();
     let wall = now();
+    if let Some(count) = pipelined.filter(|_| say) {
+        let times = om_times::read(run).unwrap().unwrap();
+        let mut peak = None;
+        let mut step = 0;
+        for frame in &times.frames {
+            match &frame.what {
+                om_times::What::Memory(held) => peak = peak.max(held.peak),
+                om_times::What::Stages { stages: s, .. } => {
+                    println!(
+                        "COST step={step} wait={} record={} journal={}",
+                        s.wait, s.record, s.journal
+                    );
+                    step += 1;
+                }
+                _ => {}
+            }
+        }
+        println!(
+            "PREFILL arm={startup} pipelined={count} peak={}",
+            peak.unwrap_or(0)
+        );
+    }
     if say && !arm.is_empty() {
         let routes = watch.history().len();
         assert_eq!(routes > 0, arm == "mirror");

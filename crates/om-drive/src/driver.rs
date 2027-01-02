@@ -1025,6 +1025,16 @@ impl Driver {
         self.pipe.enable_terminal_guard()
     }
 
+    /// Experimental MLX overlap within a fresh prompt batch. Call before the first step.
+    pub fn enable_prefill_pipeline(&mut self) -> Result<(), OmError> {
+        self.pipe.engine.enable_prefill_pipeline()
+    }
+
+    /// Prompts submitted before committing the preceding prompt.
+    pub fn prefill_pipelined(&self) -> Result<u64, OmError> {
+        self.pipe.engine.prefill_pipelined()
+    }
+
     /// What became of the steps the engine enqueued ahead (packet S-7b).
     pub fn overlap(&self) -> Result<OverlapStats, OmError> {
         self.pipe.engine.overlap_stats()

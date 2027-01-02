@@ -5,6 +5,10 @@ name: writer-m1
 on:
   workflow_dispatch:
     inputs:
+      prefill:
+        description: "Replay-verified fresh prompt pipeline vs serial with identical decode"
+        type: boolean
+        default: false
       observer:
         description: "Run replay-verified HyperCore disabled vs mirrored ABBA"
         type: boolean
@@ -64,17 +68,17 @@ jobs:
           echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Trace verified wave boundaries
-        if: inputs.boundaries || inputs.observer
+        if: inputs.boundaries || inputs.observer || inputs.prefill
         run: |
           mkdir "$RUNNER_TEMP/out"
           cargo test --release --locked -p om-drive --features mlx --test writer_stream --no-run --message-format=json > "$RUNNER_TEMP/build.json"
           bin=$(jq -ser '[.[] | select(.target.name == "writer_stream" and .executable != null) | .executable] | if length == 1 then .[0] else error("expected one test binary") end' "$RUNNER_TEMP/build.json")
-          python3 -IB scripts/bench/hypercore_boundaries.py ${{ inputs.observer && '--observer' || '' }} "$bin" "$RUNNER_TEMP/model" "$RUNNER_TEMP/out/boundaries"
+          python3 -IB scripts/bench/hypercore_boundaries.py ${{ inputs.prefill && '--prefill' || inputs.observer && '--observer' || '' }} "$bin" "$RUNNER_TEMP/model" "$RUNNER_TEMP/out/boundaries"
           cat "$RUNNER_TEMP/out/boundaries/diagnostic.csv"
           shasum -a 256 "$RUNNER_TEMP/out/boundaries/diagnostic.csv"
 
       - name: Twelve pairs a cell, the arms by turns
-        if: ${{ !inputs.boundaries && !inputs.observer }}
+        if: ${{ !inputs.boundaries && !inputs.observer && !inputs.prefill }}
         env:
           BITS: ${{ matrix.bits }}
         run: |

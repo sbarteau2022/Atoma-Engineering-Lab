@@ -822,6 +822,12 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
  * struct, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
 
+/* Optional MLX prefill pipeline. Enable before submitting anything. Active
+ * only under overlap on eligible independent prompts. At most two graphs
+ * may be live. The count is prompts submitted behind a preceding graph. */
+int32_t rt_engine_enable_prefill_pipeline(rt_engine* engine, rt_error* err);
+int32_t rt_engine_prefill_pipelined(const rt_engine* engine, uint64_t* count, rt_error* err);
+
 /* The sequence takes no more steps, whatever the cause. A pass enqueued ahead
  * with it is discarded whole. The device may still be reading its pages on
  * return; what it reads goes nowhere, so the caller may reuse them at once.

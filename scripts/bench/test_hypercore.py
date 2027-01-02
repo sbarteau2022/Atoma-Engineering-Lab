@@ -154,6 +154,17 @@ class ArchivedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(bad, 66, 4, "on")
 
+    def test_prefill_pipeline_requires_real_queues_and_complete_costs(self):
+        read = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["prefill_cost"]
+        rows = ["PREFILL arm=pipeline pipelined=28 peak=1536"]
+        rows += [f"COST step={i} wait={i * 1000000} record=2000000 journal=3000000" for i in range(256)]
+        text = "\n".join(rows)
+        self.assertEqual(read(text, "pipeline"), [28, 1536, 96, 2, 3, 97, 2, 3, 98, 2, 3, 99, 2, 3])
+        for wrong in [text.replace("pipelined=28", "pipelined=0"), text.replace("pipeline ", "serial "),
+                      text.replace("step=255 ", "step=1 "), "\n".join(rows[:-1]), text + "\n" + rows[0]]:
+            with self.assertRaises(ValueError):
+                read(wrong, "pipeline")
+
     def test_observer_tail_excludes_wave_boundaries_and_requires_the_requested_arm(self):
         tail = runpy.run_path(str(HERE / "hypercore_boundaries.py"))["observer_tail"]
         lines = ["OBSERVER arm=mirror routes=1"]

@@ -79,28 +79,54 @@ def observer_tail(text, arm):
     return [gaps[index] / 1e6, index % 63 + 1, interior[(len(interior)-1)*99//100] / 1e6]
 
 
+def prefill_cost(text, arm):
+    def fields(tag):
+        return [dict(x.split("=", 1) for x in line.split()[1:])
+                for line in text.splitlines() if line.startswith(tag + " ")]
+
+    marker, = fields("PREFILL")
+    count = int(marker["pipelined"])
+    if marker["arm"] != arm or count != {"serial": 0, "pipeline": 28}[arm]:
+        raise ValueError("unexpected prefill pipeline count")
+    costs = fields("COST")
+    if [int(c["step"]) for c in costs] != list(range(256)):
+        raise ValueError("missing stage costs")
+    # The observed gap includes the current checkpoint and the current record.
+    def cost(step, key):
+        return median(int(c[key]) for c in costs[step::64]) / 1e6
+
+    return [count, int(marker["peak"]) or "", *(cost(i, k) for i in range(4)
+                                               for k in ("wait", "record", "journal"))]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "model", "out"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--observer", action="store_true", help="ABBA and BAAB observer overhead with fixed overlap")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--prefill", action="store_true", help="fresh prompt pipeline vs serial")
+    experiment.add_argument("--observer", action="store_true", help="ABBA and BAAB observer overhead with fixed overlap")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     rows = []
-    cases = [(64, 64)] if args.observer else [(64, 64), (62, 64), (66, 64), (64, 62), (64, 66)]
+    fixed = args.observer or args.prefill
+    cases = [(64, 64)] if fixed else [(64, 64), (62, 64), (66, 64), (64, 62), (64, 66)]
     arms = ("disabled", "mirror", "mirror", "disabled") if args.observer else ("on", "guard", "off", "off", "guard", "on")
     if args.observer:
         arms += ("mirror", "disabled", "disabled", "mirror")
+    if args.prefill:
+        arms = tuple("serial" if c == "A" else "pipeline" for c in "ABBABAAB")
     for prompt, new in cases:
         identities = set()
         for i, arm in enumerate(arms):
-            mode = "on" if args.observer else arm
+            mode = "on" if fixed else arm
             path = args.out / f"p{prompt}-n{new}-{i}-{arm}.txt"
             with tempfile.TemporaryDirectory() as tmp, path.open("w") as log:
                 env = dict(os.environ, OM_WRITER_MODEL=str(args.model.resolve()), OM_WRITER_RUN=tmp,
                            OM_WRITER_WIDTH="8", OM_WRITER_COMPLETIONS="32", OM_WRITER_VERIFY="1",
                            OM_WRITER_PROMPT=str(prompt), OM_WRITER_NEW=str(new), OM_WRITER_BOUNDARY=mode,
-                           OM_WRITER_OBSERVER=arm if args.observer else "")
+                           OM_WRITER_OBSERVER=arm if args.observer else "mirror" if args.prefill else "",
+                           OM_WRITER_PREFILL=arm if args.prefill else "")
                 subprocess.run([str(args.binary.resolve()), "--ignored", "--nocapture", "--test-threads=1"],
                                cwd="crates/om-drive", stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
             text = path.read_text()
@@ -113,16 +139,21 @@ def main():
             identities.add(identity)
             if len(identities) != 1:
                 raise ValueError(f"token or receipt mismatch at {path}")
-            if args.observer:
-                values.extend(observer_tail(text, arm))
+            if fixed:
+                values.extend(observer_tail(text, arm if args.observer else "mirror"))
+            if args.prefill:
+                values.extend(prefill_cost(text, arm))
             rows.append([prompt, new, i, arm, *values])
             print("verified", *rows[-1], flush=True)
     with (args.out / "diagnostic.csv").open("w", newline="") as out:
         writer = csv.writer(out)
         header = "prompt new position overlap first_ms middle_ms last_ms enqueued used dropped ttft_ms tokens_s".split()
-        if args.observer:
-            header[3] = "observer"
+        if fixed:
+            header[3] = "observer" if args.observer else "prefill"
             header.extend(["p99_gap_ms", "p99_step", "interior_p99_ms"])
+        if args.prefill:
+            header.extend(["pipelined", "peak_bytes"])
+            header.extend(f"{k}{i}_ms" for i in range(4) for k in ("wait", "record", "journal"))
         writer.writerow(header)
         writer.writerows(rows)
 

@@ -1060,6 +1060,13 @@ mod sys {
             out: *mut abi::rt_overlap_stats,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_enable_prefill_pipeline(engine: *mut RtEngine, err: *mut abi::rt_error)
+            -> i32;
+        fn rt_engine_prefill_pipelined(
+            engine: *const RtEngine,
+            count: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_rows_get(
             engine: *const RtEngine,
             passes: *mut u64,
@@ -1676,6 +1683,15 @@ mod sys {
     ) -> i32 {
         // SAFETY: `h` is live; `out` and `err` are exclusive references.
         unsafe { rt_engine_overlap_get(h.engine.as_ptr(), out, err) }
+    }
+
+    pub fn enable_prefill_pipeline(h: &Handle, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as set_overlap.
+        unsafe { rt_engine_enable_prefill_pipeline(h.engine.as_ptr(), err) }
+    }
+    pub fn prefill_pipelined(h: &Handle, count: &mut u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: h is live, count and err are exclusive.
+        unsafe { rt_engine_prefill_pipelined(h.engine.as_ptr(), count, err) }
     }
 
     pub fn rows_get(h: &Handle, passes: &mut u64, rows: &mut u64, err: &mut abi::rt_error) -> i32 {
@@ -2617,6 +2633,20 @@ impl Engine {
     /// Whether the next step is ranked ([`Engine::set_tops`]).
     pub fn ranks(&self) -> bool {
         self.tops
+    }
+
+    /// Enable bounded fresh-prompt overlap before the first submission.
+    pub fn enable_prefill_pipeline(&mut self) -> Result<(), OmError> {
+        self.call("enable_prefill_pipeline", sys::enable_prefill_pipeline)
+    }
+
+    /// Prompts submitted while their predecessor had yet to commit.
+    pub fn prefill_pipelined(&self) -> Result<u64, OmError> {
+        let mut count = 0;
+        self.call("prefill_pipelined", |h, err| {
+            sys::prefill_pipelined(h, &mut count, err)
+        })?;
+        Ok(count)
     }
 
     /// While on, the engine enqueues no step ahead of the caller
