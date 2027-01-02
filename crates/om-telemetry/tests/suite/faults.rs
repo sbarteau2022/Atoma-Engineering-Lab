@@ -338,3 +338,137 @@ fn a_folder_that_is_not_one_run_is_refused() {
         .contains("not a run folder"));
     assert!(!db.exists());
 }
+
+/// TEL-2. What the rows alone do not show: a key taken away and every row
+/// of the table doubled, a flag that is no flag, and anything added to the
+/// schema.
+#[test]
+fn a_changed_schema_a_doubled_row_and_a_flag_that_is_none_are_found() {
+    let doubled = "CREATE TABLE copy AS SELECT * FROM decision; DROP TABLE decision;
+        CREATE TABLE decision AS SELECT * FROM copy; INSERT INTO decision SELECT * FROM copy;
+        DROP TABLE copy";
+    for (statement, why) in [
+        (doubled, "schema is not the one this build makes"),
+        ("CREATE TABLE extra (a)", "(object=extra)"),
+        ("ALTER TABLE run ADD COLUMN extra", "(object=run)"),
+        ("CREATE INDEX extra ON run (plan)", "(object=extra)"),
+        ("CREATE VIEW extra AS SELECT 1", "(object=extra)"),
+        (
+            "CREATE TRIGGER extra AFTER INSERT ON run BEGIN DELETE FROM run; END",
+            "(object=extra)",
+        ),
+        ("DROP INDEX decision_by_kind", "(object=decision_by_kind)"),
+        (
+            "PRAGMA ignore_check_constraints = 1; UPDATE input SET cancelled = 7",
+            "neither 0 nor 1 (field=input.cancelled, value=7)",
+        ),
+        (
+            "PRAGMA ignore_check_constraints = 1; UPDATE turn SET replied = 2",
+            "neither 0 nor 1 (field=turn.replied, value=2)",
+        ),
+    ] {
+        let root = TempDir::new("schema");
+        let (db, folders) = indexed(&root);
+        sql(&db, statement);
+        let err = verify(&db, &paths(&folders)).unwrap_err().to_string();
+        assert!(err.contains(why), "{statement}: {err}");
+    }
+    // The export reads every copy there is, not one of each.
+    let root = TempDir::new("doubled");
+    let (db, _) = indexed(&root);
+    let rows = || Database::open(&db).unwrap().contents().unwrap().decisions;
+    let once = rows().len();
+    sql(&db, doubled);
+    assert_eq!(rows().len(), 2 * once);
+}
+
+/// TEL-3. Several first writers of one file.
+#[test]
+fn writers_that_make_the_file_at_once_all_succeed() {
+    let root = TempDir::new("together");
+    let folder = echo_then_finish(root.path(), "r");
+    for round in 0..40 {
+        let db = root.path().join(format!("{round}.db"));
+        let barrier = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        index(&folder, &db)
+                    })
+                })
+                .collect();
+            let done: Vec<_> = writers
+                .into_iter()
+                .map(|w| w.join().unwrap().unwrap())
+                .collect();
+            assert_eq!(done.iter().filter(|d| d.written).count(), 1);
+        });
+    }
+}
+
+#[test]
+fn a_writer_that_does_not_end_is_waited_for_and_named() {
+    let root = TempDir::new("busy");
+    let (db, folders) = indexed(&root);
+    let holder = Connection::open(&db).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let err = index(&folders[0], &db).unwrap_err().to_string();
+    assert!(
+        err.contains("another writer held the file") && err.contains("wait=10 s"),
+        "{err}"
+    );
+}
+
+/// TEL-4.
+#[test]
+fn a_name_that_keeps_nothing_is_refused() {
+    let root = TempDir::new("nothing");
+    let folder = echo_then_finish(root.path(), "r");
+    for name in [":memory:", ""] {
+        let err = index(&folder, Path::new(name)).unwrap_err().to_string();
+        assert!(err.contains("kept nowhere"), "{name:?}: {err}");
+    }
+}
+
+/// TEL-1. On a thread of its own: a read that waits for a pipe's writer
+/// fails the test instead of holding it.
+#[test]
+fn a_pipe_a_link_and_a_file_over_the_bound_in_a_folder_are_not_read() {
+    let root = TempDir::new("nonregular");
+    let good = echo_then_finish(root.path(), "good");
+    for file in ["loop.head", "plan.bin"] {
+        for (kind, why) in [
+            ("pipe", "it is a pipe"),
+            ("link", "it is a link"),
+            ("long", "longer than"),
+        ] {
+            let folder = root.path().join(format!("{kind}-{file}"));
+            copy_dir(&good, &folder);
+            let path = folder.join(file);
+            fs::remove_file(&path).unwrap();
+            match kind {
+                "pipe" => assert!(std::process::Command::new("mkfifo")
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()),
+                "link" => std::os::unix::fs::symlink(good.join(file), &path).unwrap(),
+                // Sparse: no disk is used.
+                _ => fs::File::create(&path)
+                    .unwrap()
+                    .set_len(om_harness::MAX_OUTPUT_LIMIT + 1)
+                    .unwrap(),
+            }
+            let db = root.path().join("t.db");
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(index(&folder, &db).map_err(|e| e.to_string())));
+            let err = told
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("the read does not wait")
+                .unwrap_err();
+            assert!(err.contains(why), "{kind} {file}: {err}");
+        }
+    }
+}

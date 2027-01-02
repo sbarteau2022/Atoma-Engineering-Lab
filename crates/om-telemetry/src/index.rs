@@ -12,7 +12,7 @@
 
 use crate::project::project_folder;
 use crate::rows::Projection;
-use crate::schema::{db_err, open_for_write, open_read_only, refuse};
+use crate::schema::{check_schema, db_err, open_for_write, open_read_only, refuse};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use rusqlite::{Connection, TransactionBehavior};
@@ -105,8 +105,10 @@ pub struct Verified {
 /// the file holds, table by table. A row the folders give and the file lacks
 /// is lost; a row the file holds and the folders do not give is invented
 /// (this includes a whole run with no folder among those named); a row that
-/// differs is both. The first failure names the table, the counts and the
-/// first row of each kind. The file is opened read-only.
+/// differs is both, and a row held twice is invented once. The first failure
+/// names the table, the counts and the first row of each kind. A schema that
+/// is not the one this build makes is refused too. The file is opened
+/// read-only.
 pub fn verify(db: &Path, run_folders: &[&Path]) -> Result<Verified, OmError> {
     let mut want = Projection::default();
     for folder in run_folders {
@@ -114,6 +116,7 @@ pub fn verify(db: &Path, run_folders: &[&Path]) -> Result<Verified, OmError> {
     }
     want.normalize();
     let conn = open_read_only(db)?;
+    check_schema(&conn)?;
     let got = Projection::load(&conn, None)?;
     diff("run", &want.runs, &got.runs)?;
     diff("input", &want.inputs, &got.inputs)?;
@@ -132,7 +135,7 @@ pub fn verify(db: &Path, run_folders: &[&Path]) -> Result<Verified, OmError> {
     })
 }
 
-/// Compares two sorted, duplicate-free lists of rows.
+/// Compares two sorted lists of rows, the first free of duplicates.
 fn diff<T: Ord + Debug>(table: &str, want: &[T], got: &[T]) -> Result<(), OmError> {
     let (mut i, mut j) = (0, 0);
     let (mut lost, mut invented) = (0usize, 0usize);

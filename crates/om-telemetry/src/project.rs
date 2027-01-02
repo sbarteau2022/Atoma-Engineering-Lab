@@ -91,7 +91,6 @@ use om_harness::ir::harness_loop::{
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 fn summary_label_name(label: SummaryLabel) -> &'static str {
@@ -327,8 +326,10 @@ fn hex_digest(text: &str, path: &Path) -> Result<Digest32, OmError> {
     om_ir::digest::unhex(text).map(Digest32).ok_or_else(bad)
 }
 
+/// A regular file of the folder, not reached by a link, of at most the bytes
+/// the harness's own store reads.
 fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
-    fs::read(path).map_err(|e| {
+    om_private::read_regular(path, om_harness::MAX_OUTPUT_LIMIT).map_err(|e| {
         refuse(
             "cannot read a run folder file",
             format!("path={}, error=\"{e}\"", path.display()),
@@ -1402,6 +1403,7 @@ mod tests {
             InputPoint::AfterTool(1),
             InputPoint::BeforeWait(1),
             InputPoint::BeforeEnd(1),
+            InputPoint::AwaitAnswer(1),
         ];
         let keys: std::collections::BTreeSet<_> =
             points.iter().map(|p| point_key(3, *p).1).collect();
@@ -1422,6 +1424,11 @@ mod tests {
             NoticeRole::Archived(1),
             NoticeRole::Reset(1),
             NoticeRole::Pinned(3),
+            NoticeRole::Nudge(1),
+            NoticeRole::Redesign(1),
+            NoticeRole::Answer(1),
+            NoticeRole::Untyped,
+            NoticeRole::Core,
         ];
         let words: BTreeSet<&str> = roles.iter().map(|r| notice_name(*r).0).collect();
         assert_eq!(words.len(), roles.len());

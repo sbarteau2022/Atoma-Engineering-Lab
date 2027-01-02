@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The one bounded reader of a file in a folder others write to.
+om-private = { path = "../om-private" }
 # The one third-party dependency (packet OBS-1, harness-r22 card section 7).
 # Bundled SQLite, no other feature; the exact version is the one the card
 # measured (evidence/harness/r22-probe/sqlite/Cargo.lock).

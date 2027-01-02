@@ -159,8 +159,9 @@
 //! decision kind this build does not know is refused when it is read.
 
 use om_ir::OmError;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use std::path::Path;
+use std::time::Duration;
 
 /// The schema version this build writes and reads.
 pub const SCHEMA_VERSION: u32 = 11;
@@ -172,8 +173,17 @@ pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("telemetry: {what} ({detail})"))
 }
 
+/// The longest another writer of the file is waited for.
+pub(crate) const BUSY_WAIT: Duration = Duration::from_secs(10);
+
 pub(crate) fn db_err(what: &'static str) -> impl Fn(rusqlite::Error) -> OmError + Copy {
-    move |e| refuse(what, format!("sqlite=\"{e}\""))
+    move |e| match e.sqlite_error_code() {
+        Some(ErrorCode::DatabaseBusy) => refuse(
+            "another writer held the file for longer than it is waited for",
+            format!("wait={} s, {what}, sqlite=\"{e}\"", BUSY_WAIT.as_secs()),
+        ),
+        _ => refuse(what, format!("sqlite=\"{e}\"")),
+    }
 }
 
 const DDL: &str = "
@@ -341,33 +351,86 @@ fn check_header(conn: &Connection, path: &Path) -> Result<bool, OmError> {
     Ok(false)
 }
 
+fn open(path: &Path, flags: OpenFlags) -> Result<Connection, OmError> {
+    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(
+        |e| {
+            refuse(
+                "cannot open the file",
+                format!("path={}, sqlite=\"{e}\"", path.display()),
+            )
+        },
+    )?;
+    conn.busy_timeout(BUSY_WAIT)
+        .map_err(db_err("cannot set the wait for another writer"))?;
+    Ok(conn)
+}
+
 /// Opens (creating it if there is none) a telemetry file for writing. A new
 /// or empty file gets the schema; any other file must already be version
-/// [`SCHEMA_VERSION`] and ours.
+/// [`SCHEMA_VERSION`] and ours. The look and the making are one transaction,
+/// so of several first writers one makes the schema and the others find it.
 pub(crate) fn open_for_write(path: &Path) -> Result<Connection, OmError> {
-    let conn = Connection::open_with_flags(
+    // SQLite keeps nothing of a database under either name.
+    if path.as_os_str().is_empty() || path.as_os_str() == ":memory:" {
+        return Err(refuse(
+            "the name is no file, and what is written to it is kept nowhere",
+            format!("path=\"{}\"", path.display()),
+        ));
+    }
+    let mut conn = open(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| {
-        refuse(
-            "cannot open the file",
-            format!("path={}, sqlite=\"{e}\"", path.display()),
-        )
-    })?;
-    if check_header(&conn, path)? {
-        // One batch, so a file is never left with part of a schema.
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_err("cannot begin a transaction"))?;
+    if check_header(&tx, path)? {
         let batch = format!(
-            "BEGIN;\n{DDL}\nPRAGMA application_id = {APPLICATION_ID};\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
+            "{DDL}\nPRAGMA application_id = {APPLICATION_ID};\nPRAGMA user_version = {SCHEMA_VERSION};"
         );
-        conn.execute_batch(&batch)
+        tx.execute_batch(&batch)
             .map_err(db_err("cannot create the schema"))?;
     }
+    tx.commit().map_err(db_err("cannot commit"))?;
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(db_err("cannot enable foreign keys"))?;
     Ok(conn)
+}
+
+/// Every table, index, view and trigger of a file, as the text that made it.
+fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>, OmError> {
+    let what = db_err("cannot read the schema");
+    let mut stmt = conn
+        .prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+        .map_err(what)?;
+    let found = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(what)?
+        .collect::<Result<_, _>>()
+        .map_err(what)?;
+    Ok(found)
+}
+
+/// Refuses a file whose schema is not the one this build makes: a key or a
+/// check taken away, or something added, changes what a query can answer.
+pub(crate) fn check_schema(conn: &Connection) -> Result<(), OmError> {
+    let made = Connection::open_in_memory().map_err(db_err("cannot make the schema"))?;
+    made.execute_batch(DDL)
+        .map_err(db_err("cannot make the schema"))?;
+    let (want, got) = (objects(&made)?, objects(conn)?);
+    if want == got {
+        return Ok(());
+    }
+    let name = want
+        .iter()
+        .find(|o| !got.contains(o))
+        .or_else(|| got.iter().find(|o| !want.contains(o)))
+        .map(|o| o.1.as_str())
+        .unwrap_or_default();
+    Err(refuse(
+        "the file's schema is not the one this build makes",
+        format!("object={}", name.escape_debug()),
+    ))
 }
 
 /// Opens an existing telemetry file read-only. A missing file is refused; the
@@ -379,16 +442,7 @@ pub(crate) fn open_read_only(path: &Path) -> Result<Connection, OmError> {
             format!("path={}", path.display()),
         ));
     }
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| {
-        refuse(
-            "cannot open the file",
-            format!("path={}, sqlite=\"{e}\"", path.display()),
-        )
-    })?;
+    let conn = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     if check_header(&conn, path)? {
         return Err(refuse(
             "the file holds no schema: it is not a telemetry file",

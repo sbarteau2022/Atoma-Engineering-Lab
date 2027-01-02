@@ -1,0 +1,40 @@
+om-telemetry: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: no independent review. The fixes were checked by tests; planted faults for this crate are GitHub's run, not made yet.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. The 23 recorded run folders project to the same rows before and after: the printed form of all 23 is the same 686,997 bytes.
+A2  HOLDS. An index of the 23 folders, 1,000 single edits (a value, a row added or dropped, a table rebuilt with one row twice, a table,
+    column, index, trigger or view added, a column renamed): verify refused all 1,000. 212 further tries changed nothing and are not counted.
+A3  NOT TRIED: its condition did not come. The typed questions were wired to `om-loop index --ask`, not deleted. Shipped source went up,
+    from 3,405 lines to 3,612.
+A4  DOES NOT HOLD. verify of the 23 folders, release, 25 rounds of the two builds in turn: 2.80 ms before, 3.27 ms after (median of the
+    paired ratios 1.17). With the schema check taken out it is 2.83 ms (1.01), so the check is the cost: about 0.45 ms a call, whatever the
+    number of folders, for making the expected schema in memory. It stays, since TEL-2 needs it.
+List B is a forecast and stands open.
+
+FIXES
+Id      Before                                                            After
+TEL-1   a pipe in a run folder held index and verify for ever; a large    om-private's bounded reader: a regular file only, and no more than
+        plan.bin was read whole before it was refused                     the harness's largest output
+TEL-2   verify passed every row twice, cancelled = 7, an added table      rows are compared as they are, a flag is 0 or 1, and the schema is the
+        or column                                                         one this build makes
+TEL-3   84 of 160 first indexings at once failed                          one immediate transaction; a writer is waited for 10 s and then named
+TEL-4   ":memory:" and "" were written and kept nothing                   refused
+TEL-5   text said no duration is projected; two tests listed too little   corrected
+TEL-6   six typed questions and three row types for tests alone           three questions of the command; runs and runs_with_decision removed
+TEL-7   a second, unbounded way to read a run folder                      om-private's reader in its place
+The five tests of TEL-1 to TEL-4 fail on the code before.
+
+BYTES: schema version 11, every table, index and row as before. No run folder is written.
+Kept though nothing reads it now: the index tool_call_by_disposition (dropping it is a new schema version).
+SIZE: shipped 3,405 lines, now 3,612; tests 1,772, now 1,992.
+
+MATH CERTIFICATE: no float outside tests (clippy::float_arithmetic is denied).
+
+PLANTED FAULTS: left to GitHub.
+
+LIMITS, stated: verify compares what the file holds with what the folders give; it does not sign either. A text of the file is shown by --ask
+with control characters escaped, by Rust's escape_debug (om-harness-model's escaper is above this crate and cannot be used from it).

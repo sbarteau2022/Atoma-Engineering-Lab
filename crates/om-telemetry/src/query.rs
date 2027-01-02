@@ -1,14 +1,15 @@
-//! Questions across runs, as typed functions.
+//! Questions across runs: the reader of `om-loop index --ask`, and of the
+//! export.
 //!
 //! Provenance: written in this repository (packet OBS-1, 2026-12-18,
 //! `evidence/review/harness-r22.txt` section 4.2, "views answer the
 //! questions F-4(a) cannot"). No source file is carried.
 //!
-//! A caller gives values (a decision kind, a word of the closed vocabulary)
-//! and gets rows back; no caller writes SQL, and every value is bound as a
+//! A question takes values (a decision kind, a word of the closed vocabulary)
+//! and gives rows back; no caller writes SQL, and every value is bound as a
 //! parameter, never spliced into text. The handle is read-only.
 
-use crate::rows::{DecisionKind, Projection, RunRow};
+use crate::rows::{kind_of, DecisionKind, Projection};
 use crate::schema::{db_err, open_read_only, refuse};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -23,7 +24,7 @@ pub struct Database {
 /// One decision, with the clock reading the loop acted on when the chain
 /// holds one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DecisionRecord {
+pub(crate) struct DecisionRecord {
     pub run_id: Digest32,
     pub entry_seq: u64,
     pub ordinal: u32,
@@ -39,7 +40,7 @@ pub struct DecisionRecord {
 
 /// How many decisions of one kind and choice, and in how many runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DecisionCount {
+pub(crate) struct DecisionCount {
     pub kind: DecisionKind,
     pub choice: String,
     pub runs: u64,
@@ -48,7 +49,7 @@ pub struct DecisionCount {
 
 /// How many calls of one tool in one run ended one way.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolOutcomeCount {
+pub(crate) struct ToolOutcomeCount {
     pub run_id: Digest32,
     /// `None` for calls to a name the plan does not offer.
     pub tool_name: Option<String>,
@@ -110,30 +111,25 @@ impl Database {
         Projection::load(&self.conn, None)
     }
 
-    /// Every run, by head.
-    pub fn runs(&self) -> Result<Vec<RunRow>, OmError> {
-        Ok(Projection::load(&self.conn, None)?.runs)
-    }
-
-    /// Every decision of `kind`, in every run, with its choice: the question
-    /// "where did the loop refuse a call" is `CallRefused`.
-    pub fn decisions_by_kind(&self, kind: DecisionKind) -> Result<Vec<DecisionRecord>, OmError> {
+    /// Every decision of `kind` and, when `choice` is given, that choice, in
+    /// every run: "where was a call refused for budget" is `CallRefused` with
+    /// `call_budget`.
+    pub(crate) fn decisions(
+        &self,
+        kind: DecisionKind,
+        choice: Option<&str>,
+    ) -> Result<Vec<DecisionRecord>, OmError> {
         rows(
             &self.conn,
             "SELECT d.run_id, d.entry_seq, d.ordinal, d.turn, d.kind, d.choice, d.arg, d.receipt, i.elapsed_millis
              FROM decision d
              LEFT JOIN input i ON i.run_id = d.run_id AND i.entry_seq = d.input_seq
-             WHERE d.kind = ?1
+             WHERE d.kind = ?1 AND (?2 IS NULL OR d.choice = ?2)
              ORDER BY d.run_id, d.entry_seq, d.ordinal",
-            params![kind.name()],
+            params![kind.name(), choice],
             |r| {
                 let word: String = r.get(4).map_err(db_err("cannot read a row"))?;
-                let kind = DecisionKind::from_name(&word).ok_or_else(|| {
-                    refuse(
-                        "the file holds a decision kind this build does not know",
-                        format!("kind={word}"),
-                    )
-                })?;
+                let kind = kind_of(&word)?;
                 let seq: i64 = r.get(1).map_err(db_err("cannot read a row"))?;
                 let ordinal: i64 = r.get(2).map_err(db_err("cannot read a row"))?;
                 let turn: Option<i64> = r.get(3).map_err(db_err("cannot read a row"))?;
@@ -163,19 +159,14 @@ impl Database {
 
     /// How many decisions of each kind and choice the file holds, and in how
     /// many runs.
-    pub fn decision_counts(&self) -> Result<Vec<DecisionCount>, OmError> {
+    pub(crate) fn decision_counts(&self) -> Result<Vec<DecisionCount>, OmError> {
         rows(
             &self.conn,
             "SELECT kind, choice, count(DISTINCT run_id), count(*) FROM decision GROUP BY kind, choice ORDER BY kind, choice",
             [],
             |r| {
                 let word: String = r.get(0).map_err(db_err("cannot read a row"))?;
-                let kind = DecisionKind::from_name(&word).ok_or_else(|| {
-                    refuse(
-                        "the file holds a decision kind this build does not know",
-                        format!("kind={word}"),
-                    )
-                })?;
+                let kind = kind_of(&word)?;
                 Ok(DecisionCount {
                     kind,
                     choice: r.get(1).map_err(db_err("cannot read a row"))?,
@@ -186,24 +177,8 @@ impl Database {
         )
     }
 
-    /// The runs with at least one decision of `kind` and, when `choice` is
-    /// given, that choice: "every run where a call was refused for budget" is
-    /// `(CallRefused, Some("call_budget"))`.
-    pub fn runs_with_decision(
-        &self,
-        kind: DecisionKind,
-        choice: Option<&str>,
-    ) -> Result<Vec<Digest32>, OmError> {
-        rows(
-            &self.conn,
-            "SELECT DISTINCT run_id FROM decision WHERE kind = ?1 AND (?2 IS NULL OR choice = ?2) ORDER BY run_id",
-            params![kind.name(), choice],
-            |r| digest(r, 0),
-        )
-    }
-
     /// Calls per run, per tool and per way they ended.
-    pub fn tool_call_outcomes(&self) -> Result<Vec<ToolOutcomeCount>, OmError> {
+    pub(crate) fn tool_call_outcomes(&self) -> Result<Vec<ToolOutcomeCount>, OmError> {
         rows(
             &self.conn,
             "SELECT run_id, tool_name, disposition, detail, count(*) FROM tool_call GROUP BY run_id, tool_name, disposition, detail ORDER BY run_id, tool_name, disposition, detail",
@@ -221,7 +196,7 @@ impl Database {
     }
 
     /// The digests one decision was chosen from, by role.
-    pub fn decision_digests(
+    pub(crate) fn decision_digests(
         &self,
         run_id: &Digest32,
         entry_seq: u64,

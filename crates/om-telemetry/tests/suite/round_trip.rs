@@ -8,7 +8,8 @@ use om_harness::ir::harness_loop::EntryKind;
 use om_harness::LoopLog;
 use om_ir::digest::Digest32;
 use om_telemetry::{
-    index, index_all, project_folder, verify, Database, DecisionKind, Projection, SCHEMA_VERSION,
+    index, index_all, project_folder, verify, Database, DecisionKind, DecisionRow, Projection,
+    SCHEMA_VERSION,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -25,6 +26,15 @@ fn hex(text: &str) -> Digest32 {
         *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
     }
     Digest32(out)
+}
+
+fn rows(db: &Path) -> Projection {
+    Database::open(db).unwrap().contents().unwrap()
+}
+
+/// The decisions of one kind, in every run.
+fn of(t: &Projection, kind: DecisionKind) -> Vec<&DecisionRow> {
+    t.decisions.iter().filter(|d| d.kind == kind).collect()
 }
 
 /// The verified chain of a folder, read by the harness's own code, not by
@@ -219,10 +229,7 @@ fn the_rows_say_what_the_runs_did() {
     let two = retries_and_refusals(root.path(), "two");
     index(&two, &db).unwrap();
     let t = Database::open(&db).unwrap().contents().unwrap();
-    let retried = Database::open(&db)
-        .unwrap()
-        .decisions_by_kind(ModelRetry)
-        .unwrap();
+    let retried = of(&t, ModelRetry);
     assert_eq!(retried.len(), 1, "only the second run retried a model call");
     let run_two = t
         .runs
@@ -281,26 +288,23 @@ fn the_rows_say_what_the_runs_did() {
     // A model that fails for good: gave up, outcome says which failure.
     let three = model_fails(root.path(), "three");
     index(&three, &db).unwrap();
-    let db_ = Database::open(&db).unwrap();
-    let gave_up = db_.decisions_by_kind(ModelGaveUp).unwrap();
+    let t = rows(&db);
+    let gave_up = of(&t, ModelGaveUp);
     assert_eq!(gave_up.len(), 1);
     assert_eq!(gave_up[0].choice, "auth");
-    assert!(db_
-        .runs()
-        .unwrap()
+    assert!(t
+        .runs
         .iter()
         .any(|r| r.outcome.as_deref() == Some("model_failed_auth")));
 
     // A verifier that refuses, then passes.
     let four = verified_finish(root.path(), "four");
     index(&four, &db).unwrap();
-    let refused = db_.decisions_by_kind(FinishRefused).unwrap();
-    assert_eq!(refused.len(), 1);
-    let mut accepted: Vec<_> = db_
-        .decisions_by_kind(FinishAccepted)
-        .unwrap()
+    let t = rows(&db);
+    assert_eq!(of(&t, FinishRefused).len(), 1);
+    let mut accepted: Vec<_> = of(&t, FinishAccepted)
         .into_iter()
-        .map(|d| d.choice)
+        .map(|d| d.choice.as_str())
         .collect();
     accepted.sort();
     assert_eq!(
@@ -312,10 +316,11 @@ fn the_rows_say_what_the_runs_did() {
     // An archive step and a recall.
     let five = archived(root.path(), "five");
     index(&five, &db).unwrap();
-    let archived_steps = db_.decisions_by_kind(Archive).unwrap();
+    let t = rows(&db);
+    let archived_steps = of(&t, Archive);
     assert_eq!(archived_steps.len(), 1);
     assert_eq!(archived_steps[0].arg, Some(4));
-    assert_eq!(db_.decisions_by_kind(RecallServed).unwrap().len(), 1);
+    assert_eq!(of(&t, RecallServed).len(), 1);
 }
 
 #[test]
