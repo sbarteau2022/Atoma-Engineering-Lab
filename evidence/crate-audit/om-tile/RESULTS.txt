@@ -1,8 +1,8 @@
 om-tile: what the predictions became, and what the fixes showed. 2027-01-02.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e, on a cloud machine of 4 CPUs.
 
-STATUS: not reviewed by a second reader. Checked by tests, by 10,000,000 inputs on three machines, by the recorded evidence and by planted
-faults.
+STATUS: one independent review (30,000,000 inputs, old code against new; no fault in what the code does). What was done after it is at the end.
+Checked by tests, by 10,000,000 inputs on three machines, by the recorded evidence and by planted faults.
 
 PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. On 10,000,000 inputs the old `encode` returned 2,459,883 wells and the new one 2,457,410. The 2,473 it no longer returns are
