@@ -44,8 +44,6 @@
 //! Provenance: written in this repository (packet REPORT, 2026-12-25). No
 //! source file is carried.
 
-#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
-
 pub mod index;
 pub mod ledger;
 mod served;

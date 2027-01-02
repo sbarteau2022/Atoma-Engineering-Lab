@@ -4,7 +4,7 @@
 
 use om_report::ledger::table;
 use om_times::{EngineStamps, Held, Side, Stages, Times, What, Writer};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn folder(tag: &str) -> PathBuf {
@@ -172,4 +172,73 @@ fn a_reading_at_the_limit_is_read() {
     w.close().unwrap();
     assert!(table(&d).is_ok());
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The folders under `at` that hold a times.log.
+fn logged(at: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(at).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            logged(&path, found);
+        } else if path.file_name().is_some_and(|n| n == "times.log") {
+            found.push(at.to_path_buf());
+        }
+    }
+}
+
+/// Every table in the `ledger.txt` and `summary.txt` files under `at`, from
+/// its first line to its last.
+fn committed(at: &Path, found: &mut Vec<(PathBuf, String)>) {
+    for entry in std::fs::read_dir(at).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            committed(&path, found);
+        } else if path.ends_with("ledger.txt") || path.ends_with("summary.txt") {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut table: Option<String> = None;
+            for line in text.split_inclusive('\n') {
+                if line.starts_with("microseconds a step, means") {
+                    table = Some(String::new());
+                }
+                if let Some(t) = &mut table {
+                    *t += line;
+                }
+                if line.starts_with("  saved states:") {
+                    found.extend(table.take().map(|t| (path.clone(), t)));
+                }
+            }
+        }
+    }
+}
+
+/// A recorded result may not change: each table of the twelve `ledger.txt`
+/// and `summary.txt` files under `evidence` is still printed, byte for byte,
+/// from a log kept under `evidence`. They were printed before the header got
+/// its line on steps run ahead, which is taken out of what is printed now.
+/// `state-add` and `tables.txt` hold tables whose logs are not kept.
+#[test]
+fn every_kept_table_is_still_printed_from_a_kept_log() {
+    let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence");
+    let (mut logs, mut kept) = (Vec::new(), Vec::new());
+    logged(&evidence, &mut logs);
+    committed(&evidence, &mut kept);
+    let printed: std::collections::BTreeSet<String> = logs
+        .iter()
+        .filter_map(|d| table(d).ok())
+        .map(|t| {
+            let lines = t.split_inclusive('\n');
+            lines
+                .filter(|l| !l.starts_with("with a step run ahead"))
+                .collect()
+        })
+        .collect();
+    let lost: std::collections::BTreeSet<&PathBuf> = kept
+        .iter()
+        .filter(|(_, table)| !printed.contains(table))
+        .map(|(file, _)| file)
+        .collect();
+    assert_eq!(kept.len(), 144, "the kept tables");
+    assert!(lost.is_empty(), "tables no log prints any more: {lost:#?}");
 }

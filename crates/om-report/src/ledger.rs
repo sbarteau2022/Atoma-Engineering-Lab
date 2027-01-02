@@ -7,6 +7,14 @@
 //! account cost. Then the bytes the
 //! engine held and the two pools, over the run.
 //!
+//! The table's means, shares and megabytes are f64, and the crate for that
+//! reason does not refuse float arithmetic: tables of this form are kept as
+//! results under `evidence/`, and a recorded result may not change. Every
+//! machine prints the same text from the same log. The inputs are integers;
+//! each number is made of conversions to f64, one multiplication and
+//! divisions, each rounded as IEEE 754 says with no other choice, and Rust
+//! prints an f64 with its own code, not the C library's.
+//!
 //! Provenance: written in this repository (packet STEP-LEDGER, 2026-12-28,
 //! `evidence/times/step-ledger/PREREG.txt`).
 
@@ -150,20 +158,13 @@ pub fn read(times: &Times) -> Result<(Vec<Step>, Bytes), String> {
     Ok((steps, bytes))
 }
 
-/// `num / den` to one decimal, a half away from zero; `den` is above zero.
-fn tenth(num: i128, den: i128) -> String {
-    let t = (num.unsigned_abs() * 10 + den.unsigned_abs() / 2) / den.unsigned_abs();
-    let sign = if num < 0 && t > 0 { "-" } else { "" };
-    format!("{sign}{}.{}", t / 10, t % 10)
-}
-
 /// A mean in microseconds of `ns` nanoseconds over `n`.
 fn us(ns: i128, n: usize) -> String {
-    tenth(ns, 1000 * n as i128)
+    format!("{:.1}", ns as f64 / n as f64 / 1e3)
 }
 
 fn mb(v: u64) -> String {
-    tenth(v.into(), 1 << 20)
+    format!("{:.1}", v as f64 / (1 << 20) as f64)
 }
 
 /// The table of `om-report times`: microseconds a step, means.
@@ -196,12 +197,12 @@ pub fn table(dir: &Path) -> Result<String, String> {
         let sum = |f: &dyn Fn(&Step) -> i128| group.iter().map(|s| f(s)).sum::<i128>();
         let mut gaps: Vec<u64> = group.iter().map(|s| s.gap).collect();
         gaps.sort_unstable();
-        let at = |q: usize| us(gaps[(n - 1) * q / 100].into(), 1);
+        let at = |q: usize| gaps[(n - 1) * q / 100] as f64 / 1e3;
         let gap = sum(&|s| i128::from(s.gap));
         let uncovered = sum(&|s| s.uncovered());
         let _ = write!(
             out,
-            "{streams:>7} {n:>6} {:>8} {:>8} {:>8}",
+            "{streams:>7} {n:>6} {:>8} {:>8.1} {:>8.1}",
             us(gap, n),
             at(50),
             at(99)
@@ -213,11 +214,11 @@ pub fn table(dir: &Path) -> Result<String, String> {
                 us(sum(&|s| i128::from(s.stages.each()[i])), n)
             );
         }
-        let covered = tenth(100 * (gap - uncovered), gap.max(1));
+        let covered = 100.0 * (gap - uncovered) as f64 / gap.max(1) as f64;
         let ledger = sum(&|s| i128::from(s.ledger));
         let _ = write!(
             out,
-            " {:>10} {covered:>7}% {:>8}  |",
+            " {:>10} {covered:>7.1}% {:>8}  |",
             us(uncovered, n),
             us(ledger, n)
         );
