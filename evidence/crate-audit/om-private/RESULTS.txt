@@ -52,3 +52,9 @@ Now: 207, 31 not noticed, none out of time. Each was looked at:
       its rights, and a file system that keeps no modes.
 
 NOT DONE: on macOS the lists of folders above are not read. NFSv4 and CIFS lists are not read. No network file system was tried.
+
+LATER REVIEW (of the reader moved here from om-harness)
+Found: "file/" and "file/." opened the file, where the system refuses them. Done: a name written as a folder's is left as it is; the
+test failed before.
+Planted faults on read.rs alone, on this machine: a condition that decided nothing was taken out and one test added; of 27, 2 are not
+noticed (| changed to ^ between flags that share no bit: the same number) and 1 runs out of time (the open then waits for a pipe).

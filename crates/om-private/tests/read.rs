@@ -65,6 +65,29 @@ fn what_is_not_a_regular_file_is_refused_and_named() {
         read_regular(&d.join("nothing"), 100).unwrap_err().kind(),
         ErrorKind::NotFound
     );
+    // A regular file's own failure is passed on: here an open told neither
+    // to read nor to write.
+    assert_eq!(
+        open_regular(&d.join("file"), &mut OpenOptions::new(), 100)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_file_named_as_a_folder_is_not_opened() {
+    let d = dir("slash");
+    fs::write(d.join("file"), b"x").unwrap();
+    std::os::unix::fs::symlink(d.join("file"), d.join("link")).unwrap();
+    for name in ["file/", "file/.", "file//", "link/"] {
+        let path = d.join("").into_os_string().into_string().unwrap() + name;
+        for write in [false, true] {
+            let why = refused(Path::new(&path), write);
+            assert!(why.starts_with("Not a directory"), "{name}: {why}");
+        }
+    }
     fs::remove_dir_all(d).unwrap();
 }
 

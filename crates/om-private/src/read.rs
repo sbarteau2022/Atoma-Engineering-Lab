@@ -15,7 +15,8 @@
 
 use crate::plain;
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{Error, ErrorKind, Read, Result};
+use std::io::{Error, Read, Result};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::Path;
 
@@ -49,19 +50,24 @@ fn too_long(len: u64, limit: u64) -> Error {
 /// their custom flags are replaced. A file can still grow: read no further
 /// than `largest`.
 pub fn open_regular(path: &Path, options: &mut OpenOptions, largest: u64) -> Result<File> {
-    let path = plain(path);
+    // A name written as a folder's is left as it is, for the system to
+    // refuse a file by it: made plain it would name the file.
+    let bytes = path.as_os_str().as_bytes();
+    let path = match bytes.ends_with(b"/") || bytes.ends_with(b"/.") {
+        true => path.to_path_buf(),
+        false => plain(path),
+    };
     options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
     let file = match options.open(&path) {
         Ok(file) => file,
         // A link, a socket, and a pipe or folder opened to write fail the
         // open, each with an error that does not say which it was.
-        Err(e) if e.kind() != ErrorKind::NotFound => {
+        Err(e) => {
             return Err(match std::fs::symlink_metadata(&path) {
                 Ok(named) if !named.is_file() => not_regular(&named),
                 _ => e,
             })
         }
-        Err(e) => return Err(e),
     };
     let opened = file.metadata()?;
     if !opened.is_file() {
