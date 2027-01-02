@@ -157,3 +157,40 @@ fn a_record_that_does_not_fit_the_seal_is_refused() {
         assert!(why.contains("never admitted"), "{why}");
     }
 }
+
+/// BOARD-1: with the server's record the board holds its frames, each at the
+/// log's own reading; with an untimed one it says not recorded, and with none
+/// no access.
+#[test]
+fn the_board_holds_the_servers_frames_or_says_which_kind_of_lack() {
+    let t = TempDir::new("report-board");
+    let (a, one) = server(&t.0, "a");
+    let ticket = ticket(&one);
+    let at = times(
+        &a,
+        &[
+            (2, admitted(ticket)),
+            (3, step(1, &[(ticket, 1)])),
+            (3, step(2, &[(ticket, 3)])),
+            (1, What::Ended { ticket }),
+        ],
+    );
+    let run = t.0.join("loop");
+    write_loop(&run, &[one]);
+    let page = |name: &str, records: &[PathBuf]| {
+        let out = t.0.join(name);
+        compile(&run, records, &out).unwrap();
+        check(&run, records, &out).unwrap();
+        let text = std::fs::read_to_string(out.join("board.html")).unwrap();
+        text.split_whitespace().collect::<String>()
+    };
+    let records = [a.clone()];
+    let text = page("timed", &records);
+    let request = format!("[[{ticket},{},{},{},4]]", at[0], at[1], at[3]);
+    let steps = format!("[[{},[0,1],[]],[{},[0,3],[]]]", at[1], at[2]);
+    assert!(text.contains(&format!(r#""requests":{request}"#)), "{text}");
+    assert!(text.contains(&format!(r#""steps":{steps}"#)), "{text}");
+    assert!(page("none", &[]).contains(r#""servers":{"no_access":"#));
+    std::fs::remove_file(a.join("times.log")).unwrap();
+    assert!(page("untimed", &records).contains(r#""servers":[{"not_recorded":"#));
+}
