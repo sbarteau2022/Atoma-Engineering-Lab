@@ -57,8 +57,8 @@ use om_harness::ir::harness_loop::{ParamDecl, ParamType, ToolDecl, ToolOffer, To
 use om_harness::tool::{tool_id, ToolTransport, TransportReply};
 use om_harness::{sha256, CallLimits, Executor, ToolExecutor};
 use om_ir::OmError;
+use om_private::read_regular;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 mod quote;
@@ -134,18 +134,6 @@ pub struct Library {
     held_out: BTreeSet<String>,
 }
 
-/// The bytes of the regular file at `path`, not reached by a link, if it
-/// holds at most `max`.
-fn read_file(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let file = om_harness::open_to_read(path, max)?;
-    file.take(max + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max {
-        return Err(std::io::Error::other("the file grew while it was read"));
-    }
-    Ok(bytes)
-}
-
 fn id_ok(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID
@@ -170,7 +158,7 @@ impl Library {
     /// Opens the library in `dir`: reads and checks its manifest.
     pub fn open(dir: &Path) -> Result<Library, String> {
         let path = dir.join(FILE_MANIFEST);
-        let bytes = read_file(&path, MAX_FILE)
+        let bytes = read_regular(&path, MAX_FILE)
             .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
         let bad = |line: usize, why: &str| {
             format!(
@@ -334,7 +322,7 @@ impl Library {
             .join(DIR_TEXTS)
             .join(format!("{}.txt", text.sha256));
         // No further than the manifest says: a longer file is refused unread.
-        let bytes = read_file(&path, text.bytes)
+        let bytes = read_regular(&path, text.bytes)
             .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
         let wrong = |why: String| format!("the text {} is not the manifest's: {why}", text.id);
         if bytes.len() as u64 != text.bytes {
@@ -747,7 +735,7 @@ pub fn write_run_file(run_dir: &Path, lib_dir: &Path, manifest: Digest32) -> Res
 /// none when the run had no library.
 fn read_run_file(run_dir: &Path) -> Result<Option<(PathBuf, Digest32)>, String> {
     let path = run_dir.join(FILE_RUN_PAPERS);
-    let text = match read_file(&path, MAX_RUN_FILE) {
+    let text = match read_regular(&path, MAX_RUN_FILE) {
         Ok(b) => String::from_utf8(b).map_err(|_| format!("{} is not UTF-8", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{} cannot be read ({e})", path.display())),

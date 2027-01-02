@@ -190,10 +190,10 @@ src_lines = 1600
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
 # + om-harness and om-telemetry, crate audit, 2027-01-02: both read a run folder through the one bounded reader. - om-energy:
 # its log is written by om-times' chain.
-# + om-coord and om-task, same audit: they call that reader by its own crate; om-harness no longer hands it on.
+# + om-cite, om-coord and om-task, same audit: they call that reader by its own crate; om-harness no longer hands it on.
 # + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
 # + om-memory, crate audit MEM-5, 2026-12-29: the memory folder holds what past runs said.
-dependents = ["om-ares", "om-coord", "om-core", "om-drive", "om-gate", "om-harness", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-task", "om-telemetry", "om-times"]
+dependents = ["om-ares", "om-cite", "om-coord", "om-core", "om-drive", "om-gate", "om-harness", "om-harness-model", "om-hosted", "om-memory", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-task", "om-telemetry", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.

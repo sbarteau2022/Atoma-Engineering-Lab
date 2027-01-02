@@ -3558,6 +3558,7 @@ dependencies = [
  "om-harness",
  "om-ir",
  "om-json",
+ "om-private",
 ]
 
 [[package]]
