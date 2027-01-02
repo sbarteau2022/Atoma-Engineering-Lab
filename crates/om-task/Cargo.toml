@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+# The day a price was read is a day.
+om-prereg = { path = "../om-prereg" }
 om-json = { path = "../om-json" }
 om-times = { path = "../om-times" }
 # The machine's energy over a run (packet ENERGY-1).

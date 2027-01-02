@@ -72,19 +72,34 @@ pub fn requests(dir: &Path) -> Result<Vec<PathBuf>, OmError> {
 /// the one `run.txt` names, when that names one.
 pub fn harness_times(dir: &Path, plan: Digest32) -> Result<Option<Times>, OmError> {
     let times = times_beside(dir, Side::Harness, plan)?;
+    let head = times.as_ref().map(|t| t.head);
+    as_named(dir, "times_head", head, "times.log")?;
+    Ok(times)
+}
+
+/// The head `found` of the log `file` must be the one `run.txt` names under
+/// `key`, when it names one: a run that did not close names none.
+pub(crate) fn as_named(
+    dir: &Path,
+    key: &str,
+    found: Option<Digest32>,
+    file: &str,
+) -> Result<(), OmError> {
     let facts = om_harness::run_facts(dir)?;
-    let said = facts.iter().find_map(|l| l.strip_prefix("times_head: "));
-    let found = times.as_ref().map(|t| t.head.to_string());
+    let said = facts
+        .iter()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "));
+    let found = found.map(|head| head.to_string());
     match said {
         Some(said) if found.as_deref() != Some(said) => Err(refuse(
-            "times.log is not the one run.txt names: it was cut, changed or taken away",
+            &format!("{file} is not the one run.txt names: it was cut, changed or taken away"),
             format!(
                 "dir={}, said={said}, found={}",
                 dir.display(),
                 found.as_deref().unwrap_or("none")
             ),
         )),
-        _ => Ok(times),
+        _ => Ok(()),
     }
 }
 

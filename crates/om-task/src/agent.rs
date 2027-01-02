@@ -10,11 +10,15 @@ use om_ir::digest::Digest32;
 use om_telemetry::{DecisionKind, DecisionRow, ModelCallRow, Projection, ToolCallRow};
 use om_times::{Call, How, Times};
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::Path;
 
 /// Packet DEC-1: decisions and findings belong to the task, not to one
 /// agent: a governed dispatch's review rules on all of it.
 const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
+
+/// Milliseconds, 8,900 years: far past any reading, and small enough to add.
+const LATEST: u64 = 1 << 48;
 
 /// A refusal by name, with what it is about.
 pub fn fault(what: &str, detail: impl std::fmt::Display) -> String {
@@ -231,6 +235,12 @@ impl Recorded {
     /// times log are verified first; anything that does not hold is an error
     /// and not a gap in the report.
     pub fn read(dir: &Path) -> Result<Recorded, String> {
+        // `om-harness` opens these by name: a pipe there would hold the compile forever.
+        for name in ["run.txt", "from.txt"] {
+            if std::fs::metadata(dir.join(name)).is_ok_and(|m| !m.is_file()) {
+                return Err(fault("not a regular file", name));
+            }
+        }
         let rows = om_telemetry::project_folder(dir).map_err(|e| e.to_string())?;
         let mut calls = rows.model_calls.clone();
         calls.sort_by_key(|c| (c.turn, c.attempt));
@@ -240,7 +250,10 @@ impl Recorded {
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
         let run = &rows.runs[0];
-        let energy = match om_energy::read(dir).map_err(|e| e.to_string())? {
+        let energy = om_energy::read(dir).map_err(|e| e.to_string())?;
+        let head = energy.as_ref().map(|e| e.head);
+        crate::run::as_named(dir, "energy_head", head, "energy.log").map_err(|e| e.to_string())?;
+        let energy = match energy {
             None => Err(NO_ENERGY.to_string()),
             Some(e) if e.beside != run.plan => {
                 return Err(fault(
@@ -274,6 +287,16 @@ impl Recorded {
             energy,
             model_name,
         };
+        // Later sums of these readings are made without a check.
+        let read = r.rows.inputs.iter().map(|i| i.elapsed_millis);
+        let began = r.times.as_ref().map(|t| t.unix_ms);
+        if read
+            .chain(began)
+            .chain(r.origin.map(|o| o.start.elapsed))
+            .any(|ms| ms > LATEST)
+        {
+            return Err(fault("a time in the record is beyond any clock", LATEST));
+        }
         r.requests_checked = r.hold_times(dir)?;
         r.tools().iter().try_for_each(|t| ending(t).map(drop))?;
         Ok(r)
@@ -393,8 +416,10 @@ impl Recorded {
     /// The reading of the loop's clock a decision was taken on.
     pub fn when(&self, d: &DecisionRow) -> Option<u64> {
         let seq = d.input_seq?;
-        let of = |i: &&om_telemetry::InputRow| i.entry_seq == seq;
-        self.rows.inputs.iter().find(of).map(|i| i.elapsed_millis)
+        // The rows are in the chain's order.
+        let of = |i: &om_telemetry::InputRow| i.entry_seq;
+        let at = self.rows.inputs.binary_search_by_key(&seq, of).ok()?;
+        Some(self.rows.inputs[at].elapsed_millis)
     }
 
     /// First and last reading of the loop's clock.
@@ -513,15 +538,14 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    // Only a regular file is read: a named pipe left where an exchange
-    // belongs would hold the compile, and with it the run, forever.
+    // Only a regular file is read, and no link to one: a pipe left where an
+    // exchange belongs would hold the compile forever.
     let digest = |p: &std::path::PathBuf| {
-        let kind = std::fs::symlink_metadata(p)?.file_type();
-        if !kind.is_file() {
-            let what = format!("{} is not a regular file", p.display());
-            return Err(std::io::Error::other(what));
-        }
-        std::fs::read(p).map(|b| om_harness::sha256(&b))
+        let mut bytes = Vec::new();
+        om_harness::open_to_read(p, 1 << 32)
+            .and_then(|f| f.take(1 << 32).read_to_end(&mut bytes))
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", p.display())))?;
+        Ok(om_harness::sha256(&bytes))
     };
     // A run killed before its end has no transcript folder: no request.
     if !dir.join("transcript").exists() {

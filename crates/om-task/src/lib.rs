@@ -20,6 +20,8 @@
 //! Provenance: split from `crates/om-report` (packet REPORT, 2026-12-25) on
 //! 2026-12-28. No source file is carried.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
 pub mod agent;
 pub mod json;
 mod page;
