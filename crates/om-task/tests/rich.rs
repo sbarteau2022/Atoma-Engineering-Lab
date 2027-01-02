@@ -286,7 +286,12 @@ fn done(ended: Ended) -> Dispatched {
 /// 10, 20, 500, 30, 40 and 5 ms (605), the one wait 150 ms and the gate 70 ms
 /// twice.
 fn alpha(dir: &Path) -> LoopPlan {
-    let now = Now::default();
+    alpha_at(dir, 0)
+}
+
+/// [`alpha`] on a loop's clock that already reads `start` when it begins.
+fn alpha_at(dir: &Path, start: u64) -> LoopPlan {
+    let now = Now::new(Cell::new(start));
     let shell = |script: &str| call("shell", "script", said(script));
     let first = (1..=5).map(|i| shell(&format!("s{i}"))).collect();
     let second = vec![
@@ -667,6 +672,7 @@ fn a_dispatch_of_every_ending() {
     let other = "model other read 2026-12-27 source https://example.org/o input 1000000 output 1000000 cached 1000000 thinking 3000000";
     let prices = Prices::parse(format!("om-prices v1\n{line}\n{other}\n").as_bytes()).unwrap();
     let page = held("dispatch", &task, Some(&prices));
+    assert_eq!(task.files().unwrap(), task.files_priced(None).unwrap());
 
     // By hand, for alpha: input 1,000 + 2,000 + 3,000 + 4,000, of which the
     // cache gave 40 + 60 + 80 + 100; output 10 + 20 + 30 + 40.
@@ -801,6 +807,395 @@ fn a_dispatch_half_timed_with_a_run_started_from_a_turn() {
             "started from turn 2 of the run 0202020202020202020202020202020202020202020202020202020202020202",
         ],
     );
+}
+
+/// A task of the agents given: not a dispatch, so no merge, and not governed.
+fn task_of(agents: Vec<Agent>) -> Task {
+    Task {
+        head: Digest32([1; 32]),
+        merge: None,
+        failed_slices: None,
+        coordinator: Err("the task had no coordinator".into()),
+        order: order_of(&agents),
+        agents,
+        governed: Err("the task was not governed".into()),
+    }
+}
+
+fn file(task: &Task, name: &str) -> String {
+    String::from_utf8(task.files().unwrap().remove(name).unwrap()).unwrap()
+}
+
+/// The part of the page from `from` to the next `to`.
+fn part<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
+    let at = page.find(from).unwrap_or_else(|| panic!("no {from}"));
+    let end = page[at..].find(to).unwrap();
+    &page[at..at + end]
+}
+
+/// The run in `dir`, of [`alpha`]'s plan, timed and read.
+fn timed_alpha(dir: &Path, start: u64, calls: &[Timed]) -> Recorded {
+    std::fs::create_dir_all(dir).unwrap();
+    let plan = alpha_at(dir, start);
+    times(dir, &plan, calls, true);
+    read(dir, 0)
+}
+
+/// The words a gate and an executor put on a call that the runs above do not.
+#[test]
+fn a_gated_call_and_a_returned_one_are_placed() {
+    let t = Temp::new("rich-endings");
+    alpha(&t.0);
+    let mut r = read(&t.0, 0);
+    let words = [
+        ("ran", "tool_returned"),
+        ("ran", "tool_returned"),
+        ("gated", "executor_failed"),
+        ("gated", "executor_failed"),
+        ("gated", "executor_failed"),
+        ("gated", "no_grant"),
+        ("gated", "grant_exhausted"),
+        ("gated", "executor_not_attached"),
+        ("gated", "tool_not_offered"),
+        ("refused", "finish_beside_others"),
+        ("refused", "finish_beside_others"),
+        ("refused", "finish_beside_others"),
+        ("refused", "finish_beside_others"),
+    ];
+    assert_eq!(r.rows.tool_calls.len(), words.len());
+    for (call, (disposition, detail)) in r.rows.tool_calls.iter_mut().zip(words) {
+        call.disposition = disposition.into();
+        call.detail = Some(detail.into());
+    }
+    let task = task_of(vec![agent("loop", Ok(r))]);
+    has(
+        &file(&task, "task.json"),
+        &[
+            r#""tool_calls_by_ending": {"passed": 2, "refused_for_form": 4, "refused_for_right": 4, "refused_by_rule": 0, "ran_and_failed": 3, "timed_out": 0}"#,
+        ],
+    );
+    let mut task = task;
+    let Ok(r) = &mut task.agents[0].record else {
+        unreachable!()
+    };
+    r.rows.tool_calls[0].disposition = "gated".into();
+    assert!(task.files().unwrap_err().contains("does not place"));
+}
+
+/// Why a call of a run started from a turn of another has no timing: the
+/// earlier run's calls are in that run's log.
+#[test]
+fn a_call_with_no_timing_says_why() {
+    let t = Temp::new("rich-untimed");
+    let mut r = timed_alpha(&t.0, 0, &ALPHA_CALLS);
+    r.origin = Some(Origin {
+        run: Digest32([2; 32]),
+        turn: 2,
+        start: TurnStart {
+            entry: 9,
+            shared: Digest32([3; 32]),
+            calls: 5,
+            elapsed: 850,
+        },
+    });
+    let why = |task: &Task, words: &str| {
+        let log = file(task, "agents/loop.json");
+        let words = format!(r#""first_token_ns": {{"absent": "{words}"#);
+        log.matches(&words).count()
+    };
+    let mut task = task_of(vec![agent("loop", Ok(r))]);
+    // Of five calls two are of turn 1, before the turn this run began at.
+    assert_eq!(why(&task, "it was made by the run"), 2);
+    assert_eq!(why(&task, "the loop could not ask"), 3);
+    let Ok(r) = &mut task.agents[0].record else {
+        unreachable!()
+    };
+    r.times = None;
+    assert_eq!(why(&task, "the run was not timed"), 5);
+}
+
+/// Where the loop's clock began changes nothing a picture or a total shows,
+/// and two agents' lanes stand by the machine's clock.
+#[test]
+fn the_pictures_do_not_depend_on_where_the_loops_clock_began() {
+    let t = Temp::new("rich-shift");
+    // The first request was sent 4 ms after the log was opened.
+    const LATE: [Timed; 5] = [
+        (4_000, How::NoReply, &[], None, None),
+        (4_100, How::NoReply, &[], None, None),
+        (4_200, How::NoReply, &[], None, None),
+        (4_300, How::NoReply, &[], None, None),
+        (4_400, How::NoReply, &[], None, None),
+    ];
+    let pictures = |name: &str, start: u64, opened: u64| {
+        let late = timed_alpha(&t.0.join(format!("{name}-a")), start, &LATE);
+        let mut early = timed_alpha(&t.0.join(format!("{name}-b")), 0, &ALPHA_CALLS);
+        for r in early.times.iter_mut() {
+            r.unix_ms = OPENED + opened;
+        }
+        let mut late = late;
+        for r in late.times.iter_mut() {
+            r.unix_ms += opened;
+        }
+        let task = task_of(vec![agent("late", Ok(late)), agent("early", Ok(early))]);
+        let page = file(&task, "index.html");
+        let lanes = part(&page, "What each agent was doing over time", "</svg>");
+        let split = part(&page, "How each agent's time divides", "</table>");
+        let from_to = part(&page, "<dt>From start to end</dt>", "<dt>Record</dt>");
+        let json = file(&task, "task.json");
+        let wall = part(&json, "\"wall\"", ",").to_string();
+        (format!("{lanes}{split}{from_to}"), wall, page)
+    };
+    let (at_zero, wall, page) = pictures("zero", 0, 0);
+    // The earlier start is the log's own opening, not 4 ms before it.
+    let late = timed_alpha(&t.0.join("one"), 0, &LATE);
+    has(
+        &file(&task_of(vec![agent("late", Ok(late))]), "task.json"),
+        &["\"started_unix\": 1700000000004"],
+    );
+    assert_eq!(pictures("later-clock", 5_000, 0).0, at_zero);
+    assert_eq!(pictures("later-day", 0, 1_000_000).0, at_zero);
+    // Each run takes 2,305 ms; one began 4 ms after the other.
+    assert_eq!(wall, "\"wall\": 2309");
+    assert_eq!(pictures("later-clock-2", 5_000, 0).1, wall);
+    has(
+        &page,
+        &[
+            // One clock for both, and two rows of 30 in the second picture.
+            "The agents stand on one clock",
+            "<svg viewBox=\"0 0 1000 92\" role=\"img\" aria-label=\"How each agent's time divides\"",
+        ],
+    );
+}
+
+/// A first token that came milliseconds after its request splits the bar of
+/// the model call, and a lane that starts days later is marked in hours.
+#[test]
+fn the_timeline_splits_a_model_call_and_marks_hours() {
+    let t = Temp::new("rich-timeline");
+    const SLOW: [Timed; 5] = [
+        (5, How::Streamed, &[3_005], None, None),
+        (3_100, How::NoReply, &[], None, None),
+        (3_200, How::NoReply, &[], None, None),
+        (3_300, How::NoReply, &[], None, None),
+        (3_400, How::NoReply, &[], None, None),
+    ];
+    let first = timed_alpha(&t.0.join("a"), 0, &SLOW);
+    let mut second = timed_alpha(&t.0.join("b"), 0, &ALPHA_CALLS);
+    for times in second.times.iter_mut() {
+        times.unix_ms += 40 * 3_600_000;
+    }
+    let task = task_of(vec![agent("a", Ok(first)), agent("b", Ok(second))]);
+    let page = file(&task, "index.html");
+    let lanes = part(&page, "What each agent was doing over time", "</svg>");
+    has(
+        lanes,
+        &[
+            "<rect class=\"before\"",
+            ">6 h 00 min</text>",
+            ">36 h 00 min</text>",
+        ],
+    );
+}
+
+/// The marks of decisions no run above took.
+#[test]
+fn an_attempt_and_a_redesign_are_marked() {
+    use om_telemetry::DecisionKind;
+    let t = Temp::new("rich-marks");
+    let mut r = timed_alpha(&t.0, 0, &ALPHA_CALLS);
+    let on_clock: Vec<usize> = (0..r.rows.decisions.len())
+        .filter(|i| r.rows.decisions[*i].input_seq.is_some())
+        .collect();
+    let [passed, failed, steer] = [on_clock[0], on_clock[1], on_clock[2]];
+    for (i, kind, choice) in [
+        (passed, DecisionKind::Attempt, "passed"),
+        (failed, DecisionKind::Attempt, "failed"),
+        (steer, DecisionKind::Redesign, "asked"),
+    ] {
+        r.rows.decisions[i].kind = kind;
+        r.rows.decisions[i].choice = choice.into();
+    }
+    let task = task_of(vec![agent("loop", Ok(r))]);
+    let page = file(&task, "index.html");
+    for (told, class) in [("passed", "flag"), ("failed", "flag bad")] {
+        let tip = format!("data-t=\"attempt: {told}&#10;");
+        let mark = page.split("<path ").find(|m| m.contains(&tip));
+        let class = format!("class=\"{class}\" ");
+        assert!(
+            mark.is_some_and(|m| m.starts_with(&class)),
+            "{told}: {mark:?}"
+        );
+    }
+    has(
+        &page,
+        &["data-what=\"steer\"><td>loop</td>", "<td>redesign: asked"],
+    );
+    has(
+        &file(&task, "task.json"),
+        &[r#""gate_passed": 1, "gate_failed": 1"#],
+    );
+}
+
+/// What the page says of a run with no call, of two runs that are no
+/// dispatch, and of a machine with no counter; and of no agent at all.
+#[test]
+fn the_page_of_the_rare_cases() {
+    let t = Temp::new("rich-rare");
+    let dirs = ["a", "b"].map(|n| t.0.join(n));
+    let quiet = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        beta(dir);
+        read(dir, 0)
+    };
+    let mut first = quiet(&dirs[0]);
+    first.energy = Ok(om_energy::Energy {
+        beside: first.run().plan,
+        unix_ms: 0,
+        sources: Vec::new(),
+        missing: Vec::new(),
+        readings: Vec::new(),
+        head: Digest32([0; 32]),
+        closed: true,
+        torn: 0,
+    });
+    let mut task = task_of(vec![
+        agent("first", Ok(first)),
+        agent("second", Ok(quiet(&dirs[1]))),
+    ]);
+    let page = file(&task, "index.html");
+    has(
+        &page,
+        &[
+            "<dt>Agents</dt><dd>2, of which 2 closed their record</dd>",
+            "<dt>first</dt><dd>",
+            "<dt>second</dt><dd>",
+            "<dt>Tool calls</dt><dd>0<br>Passed: 0</dd>",
+        ],
+    );
+    assert!(page.contains("first: not known: "), "{page}");
+    // One finding more that blocks and is fixed than blocks and is open.
+    let mut v = governed(false);
+    v.reviewed[0].findings.retain(|f| f.0 != "F3");
+    task.governed = Ok(v);
+    has(
+        &file(&task, "index.html"),
+        &["5 findings, 2 blocking and open"],
+    );
+    task.agents.clear();
+    task.governed = Err("the task was not governed".into());
+    has(
+        &file(&task, "index.html"),
+        &["failed: the task has no agent"],
+    );
+}
+
+/// A run of one model call has a dot and no line to draw.
+#[test]
+fn one_model_call_draws_no_line() {
+    let t = Temp::new("rich-one");
+    let now = Now::default();
+    let mut model = Model(
+        now.clone(),
+        VecDeque::from([(80, reply(100, 1, Vec::new()))]),
+    );
+    let mut tools = Tools(now.clone(), VecDeque::new());
+    let plan = plan(false, 1);
+    let mut store = DirStore::open(t.0.join("store")).unwrap();
+    let run = run_loop(&plan, &mut model, &mut tools, &mut Clock(now), &mut store).unwrap();
+    keep(&t.0, &plan, &run.log);
+    let task = task_of(vec![agent("loop", Ok(read(&t.0, 0)))]);
+    let page = file(&task, "index.html");
+    has(&page, &["Prompt tokens of each model call of loop"]);
+    assert!(!page.contains("<path class=\"under\""));
+}
+
+/// A reply and a call that took no time on the loop's clock are read.
+#[test]
+fn a_stretch_of_no_time_is_not_a_clock_gone_back() {
+    let t = Temp::new("rich-instant");
+    let now = Now::default();
+    let shell = call("shell", "script", said("s"));
+    let mut model = Model(
+        now.clone(),
+        VecDeque::from([
+            (0, reply(1, 1, vec![shell])),
+            (
+                0,
+                reply(1, 1, vec![call("finish", "summary", said("done"))]),
+            ),
+        ]),
+    );
+    let mut tools = Tools(now.clone(), VecDeque::from([(0, done(Ended::Exited(0)))]));
+    let plan = plan(true, 4);
+    let mut store = DirStore::open(t.0.join("store")).unwrap();
+    let mut gate = Gate(now.clone(), 1);
+    let run = run_loop_verified(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut Clock(now.clone()),
+        &mut store,
+        &mut gate,
+    )
+    .unwrap();
+    keep(&t.0, &plan, &run.log);
+    let task = task_of(vec![agent("loop", Ok(read(&t.0, 0)))]);
+    has(
+        &file(&task, "agents/loop.json"),
+        &[r#""model": 0, "tools": 70, "waiting": 0, "loop_itself": 0"#],
+    );
+}
+
+/// A times log with a call too few or too many for the chain's attempts, and
+/// a transcript taken from a closed run that does not say it keeps none.
+#[test]
+fn a_times_log_that_does_not_fit_the_chain_is_refused() {
+    let t = Temp::new("rich-fit");
+    let six = [ALPHA_CALLS.as_slice(), &ALPHA_CALLS[4..]].concat();
+    for (name, calls) in [("few", &ALPHA_CALLS[..4]), ("many", &six[..])] {
+        let dir = t.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = alpha(&dir);
+        times(&dir, &plan, calls, true);
+        std::fs::remove_dir_all(dir.join("transcript")).unwrap();
+        let line = format!("{}\n", om_task::agent::NO_TRANSCRIPT);
+        std::fs::write(dir.join("run.txt"), line).unwrap();
+        let why = Recorded::read(&dir).err().unwrap();
+        assert!(why.contains("one call for each model attempt"), "{why}");
+    }
+    let dir = t.0.join("silent");
+    std::fs::create_dir_all(&dir).unwrap();
+    let plan = alpha(&dir);
+    times(&dir, &plan, &ALPHA_CALLS, true);
+    std::fs::remove_dir_all(dir.join("transcript")).unwrap();
+    let why = Recorded::read(&dir).err().unwrap();
+    assert!(why.contains("not the transcript's requests"), "{why}");
+}
+
+/// A side file that stands beside another run.
+#[test]
+fn what_stands_beside_another_run_is_refused() {
+    let t = Temp::new("rich-beside");
+    let plan = alpha(&t.0);
+    // The energy log kept here stands beside alpha's plan.
+    let other = t.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    beta(&other);
+    std::fs::copy(expected().join("energy.log"), other.join("energy.log")).unwrap();
+    let why = Recorded::read(&other).err().unwrap();
+    assert!(why.contains("another run's plan"), "{why}");
+    let model = om_harness::sha256(b"another model");
+    om_harness_model::meter::write_model_name(&t.0, model, "m").unwrap();
+    let why = Recorded::read(&t.0).err().unwrap();
+    assert!(why.contains("another model identity"), "{why}");
+
+    times(&t.0, &plan, &ALPHA_CALLS, true);
+    let beside = om_harness::sha256(&plan.encode());
+    let read = |side, beside| om_task::run::times_beside(&t.0, side, beside);
+    assert!(read(Side::Harness, beside).unwrap().is_some());
+    assert!(read(Side::Harness, Digest32([0; 32])).is_err());
+    assert!(read(Side::Server, beside).is_err());
 }
 
 /// Makes `tests/expected/energy.log` again: run by hand when the plan of

@@ -226,3 +226,12 @@ fn the_page_states_the_summary_with_what_it_lacks() {
     assert!(page.contains("<dt>Cost</dt><dd>not known: agent loop: no price list was given"));
     assert!(!page.contains("no dated price list is kept yet"), "{page}");
 }
+
+/// The bytes that say they are a report of version 1, and no others.
+#[test]
+fn an_earlier_form_is_told_by_its_format_alone() {
+    let form = |v: &str| format!("{{\"format\": \"{v}\"}}").into_bytes();
+    assert!(om_task::earlier_form(&form("om-report task v1")));
+    assert!(!om_task::earlier_form(&form("om-report task v2")));
+    assert!(!om_task::earlier_form(b"not json"));
+}
