@@ -9,6 +9,7 @@ Provenance: written in this repository for om-ple, 2027-01-02.
 """
 import csv
 import io
+import json
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -99,9 +100,24 @@ def advice(doc, clause, value):
         yield "the value is a sentence; begin with the number, limit or name the clause sets"
 
 
+def plain(text):
+    return re.sub(r"[^a-z0-9.]+", " ", text.lower()).strip()
+
+
+def has(row, document, value):
+    """Whether a row gives this value from this document, loosely: the first long word of its file name is enough."""
+    doc, _, val = map(plain, row)
+    stem = plain(re.sub(r"\.[A-Za-z0-9]{1,5}$", "", document.rsplit("/", 1)[-1]))
+    marks = [w for w in stem.split() if len(w) > 2 or w.isdigit()]
+    named = document == "brief" or not marks or any(w in doc.split() for w in marks)
+    return named and f" {plain(value)} " in f" {val} "
+
+
 def main():
     said, more = 0, 0
-    for path in sys.argv[1:]:
+    # The constraints on file, each [id, document, value]; none is a register's own affair.
+    held, rows_seen = json.loads(sys.argv[1]), []
+    for path in sys.argv[2:]:
         try:
             with open(path, "rb") as f:
                 data = f.read((64 << 20) + 1)
@@ -114,6 +130,7 @@ def main():
                     if not any(row):
                         continue
                     cells = [row[c] if c < len(row) else "" for c in cols]
+                    rows_seen.append(cells)
                     for why in advice(*cells):
                         if said < MOST_SAID:
                             print(f"{name.rsplit('/', 1)[-1]} row {n}: {why}")
@@ -124,6 +141,9 @@ def main():
             continue
     if more:
         print(f"and {more} more of these")
+    absent = [i for i, document, value in held if not any(has(r, document, value) for r in rows_seen)]
+    if rows_seen and absent:
+        print(f"no row seems to give these constraints on file, by document and value: {', '.join(absent)}")
 
 
 if __name__ == "__main__":

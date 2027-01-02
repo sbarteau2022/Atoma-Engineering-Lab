@@ -2237,3 +2237,85 @@ fn a_finish_without_the_second_route_is_refused_and_then_said_openly() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// What the lead filed as a hard constraint stays before it when the messages
+/// it was read in are archived, and an unsettled one holds up the finish.
+#[test]
+fn hard_constraints_outlive_a_shortened_history() {
+    const FILED: &str = "service deflection at most: 25 mm [criteria.txt, 4.2]";
+    let place = Place::new("held");
+    std::fs::write(
+        place.at("criteria.txt"),
+        "4.2 Deflection shall not exceed 25 mm at service load.\n",
+    )
+    .unwrap();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let refused =
+            answers(body).any(|(_, s)| s.contains("constraints you filed are not settled"));
+        let settled = answers(body).any(|(_, s)| s.contains("H1 met"));
+        let (status, stream) = match n {
+            0 => call(
+                &id,
+                "constraints",
+                json!({"entries": [
+                    {"id": "H1", "rule": "service deflection at most", "value": "25", "unit": "mm",
+                     "document": "criteria.txt", "clause": "4.2", "quote": "shall not exceed 25 mm"},
+                    {"id": "H2", "rule": "deflection", "value": "30", "unit": "mm",
+                     "document": "criteria.txt", "clause": "4.2", "quote": "shall not exceed 30 mm"}]}),
+            ),
+            1..=14 => call(
+                &id,
+                "bash",
+                json!({"command": format!("echo {n} > out.txt")}),
+            ),
+            _ if refused && !settled => call(
+                &id,
+                "constraints",
+                json!({"entries": [{"id": "H1", "state": "met", "shown_by": "out.txt: 21 mm"}]}),
+            ),
+            _ => call(&id, "finish", json!({"summary": "Done."})),
+        };
+        let used = if n == 13 { "250000" } else { "100" };
+        (
+            status,
+            stream.replace(
+                r#""prompt_tokens":100"#,
+                &format!(r#""prompt_tokens":{used}"#),
+            ),
+        )
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "0")], true);
+    send(&mut ws, place.task(7200, "Write out.txt."));
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let first = results(&asked[1])[0];
+    assert!(
+        first.contains("1 filed, 1 refused") && first.contains("REFUSED H2"),
+        "{first}"
+    );
+    let pointers: Vec<&str> = asked
+        .iter()
+        .filter_map(|b| {
+            let mut told = b["messages"].as_array().unwrap().iter();
+            told.find_map(|m| {
+                let text = m["content"].as_str().unwrap_or_default();
+                (m["role"] == "user" && text.contains("were archived unchanged")).then_some(text)
+            })
+        })
+        .collect();
+    assert!(pointers.len() > 2, "{logs}");
+    assert!(pointers[0].contains(FILED), "{}", pointers[0]);
+    // The same bytes until the history is shortened again, for the cache.
+    assert!(pointers.iter().all(|p| *p == pointers[0]));
+    // The messages it was filed in are gone from the later requests.
+    let last = asked.last().unwrap();
+    assert!(!results(last).iter().any(|r| r.contains("REFUSED H2")));
+    assert!(results(last).iter().any(|r| r.contains("H1 met")), "{logs}");
+    let record = records_after(ws, &dir).remove(0);
+    let board = std::fs::read_to_string(record.join("board.jsonl")).unwrap();
+    assert!(board.contains(r#""event":"pinned""#) && board.contains(r#""event":"constraint""#));
+    let report = std::fs::read_to_string(record.join("receipts/SITREP.md")).unwrap();
+    assert!(report.contains("Hard constraint H1 met"), "{report}");
+    om_ple::receipts::replay(&record, None).unwrap();
+}

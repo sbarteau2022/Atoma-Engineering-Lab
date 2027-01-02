@@ -524,6 +524,8 @@ struct Held {
     limits: Vec<crate::documents::Limit>,
     /// The files the survey read.
     surveyed: Vec<String>,
+    /// The hard constraints, in the order first filed.
+    constraints: Vec<crate::constraints::Constraint>,
     /// The givens the auditor is reading now.
     asked: Vec<String>,
     /// What the auditor read for each given, the last one last.
@@ -787,6 +789,35 @@ impl Board {
             );
         }
         Some(text)
+    }
+
+    /// Files a hard constraint, or puts it in the place of the one of its id.
+    pub(crate) fn constrain(&self, c: crate::constraints::Constraint) -> Result<(), String> {
+        self.note(
+            "constraint",
+            &[
+                ("id", &c.id),
+                ("state", &c.state),
+                ("rule", &c.rule),
+                ("value", &c.value),
+                ("unit", &c.unit),
+                ("document", &c.document),
+                ("clause", &c.clause),
+                ("quote", &c.quote),
+                ("shown_by", &c.shown_by),
+                ("found", if c.found { "yes" } else { "no" }),
+            ],
+        )?;
+        let mut held = self.held();
+        match held.constraints.iter_mut().find(|old| old.id == c.id) {
+            Some(old) => *old = c,
+            None => held.constraints.push(c),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn constraints(&self) -> Vec<crate::constraints::Constraint> {
+        self.held().constraints.clone()
     }
 
     pub(crate) fn limits(&self) -> Vec<crate::documents::Limit> {

@@ -7,6 +7,7 @@
 use super::fields::{Field, Fields};
 use super::{Desk, Kind};
 use crate::board::{findings, Finding, Package, Seat, Sitrep};
+use crate::constraints::Change;
 use crate::givens::Reading;
 use crate::meter::Allocation;
 use crate::team::Ask;
@@ -31,6 +32,7 @@ pub(super) enum Call<'a> {
     FileGivens(Vec<Reading>),
     Graph(&'a str, &'a str),
     Library(&'a str, Option<&'a str>),
+    Constraints(Vec<Change>),
     Integrate(&'a str),
     Team(Ask<'a>),
     Preflight,
@@ -150,6 +152,12 @@ impl<'a> Envelope<'a> {
             ),
             Kind::Graph => Call::Graph(f.text("of")?, f.optional_text("about")?.unwrap_or("")),
             Kind::Library => Call::Library(f.text("query")?, f.optional_text("domain")?),
+            Kind::Constraints => Call::Constraints(
+                f.list("entries")?
+                    .iter()
+                    .map(Change::read)
+                    .collect::<Result<_, _>>()?,
+            ),
             Kind::Integrate => Call::Integrate(f.text("package")?),
             Kind::Team => {
                 let name = || {

@@ -126,7 +126,7 @@ const REGISTER: &str = include_str!("py/register.py");
 
 /// What another reader could not look up in the registers handed in. Advice
 /// only: it blocks nothing, and where it cannot run it says nothing.
-fn registers(session: &Session, paths: &[String]) -> Vec<String> {
+fn registers(session: &Session, paths: &[String], held: &str) -> Vec<String> {
     let files: Vec<String> = paths
         .iter()
         .filter(|p| {
@@ -139,8 +139,9 @@ fn registers(session: &Session, paths: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let command = format!(
-        "python3 -I -S -c {} {}",
+        "python3 -I -S -c {} {} {}",
         crate::deliverables::quoted(REGISTER),
+        crate::deliverables::quoted(held),
         files.join(" ")
     );
     match session.exec(&command, 30) {
@@ -184,7 +185,11 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
             findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
             let (broken, unknown) = formats(session, &present);
             findings.extend(broken);
-            findings.extend(registers(session, &present));
+            findings.extend(registers(
+                session,
+                &present,
+                &crate::constraints::rows(desk),
+            ));
             let (bad, skipped) = crate::delivery::review(desk, session, &present, false);
             findings.extend(bad);
             findings.extend(
@@ -198,6 +203,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
                     .map(|p| format!("Check with its reader: {p}")),
             );
         }
+    }
+    if desk.board.constraints().is_empty() {
+        if !desk.deliverables.is_empty() {
+            findings.push("No hard constraint is filed: go through the governing documents and file what they set with constraints".to_string());
+        }
+    } else if let Some(why) = crate::constraints::unsettled(desk) {
+        findings.push(format!("Hard constraints not settled: {why}"));
     }
     for ((scope, seat), filed) in desk.board.all_filed() {
         for f in filed.findings.iter().filter(|f| f.blocks()) {
@@ -558,6 +570,13 @@ impl FinishGate {
                 self.unresolved_evidence = Some(why.clone());
                 self.waive(&format!("with unresolved requirement evidence: {why}"));
             }
+        }
+        if let Some(why) = crate::constraints::unsettled(&desk) {
+            let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+            if !late && self.may("constraints", REFUSALS) {
+                return Some(format!("The task is not finished: these hard constraints you filed are not settled ({why}). Check each against the files handed in, mend what fails, and file its state with what showed it. One that cannot be met is said plainly in the deliverable and the summary; then call finish again."));
+            }
+            self.waive(&format!("with hard constraints not settled ({why})"));
         }
         if let Some(why) = self.second(&desk) {
             return Some(why);

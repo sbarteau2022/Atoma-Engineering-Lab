@@ -93,7 +93,7 @@ pub struct Given {
     pub standing: Standing,
 }
 
-fn field(node: &Node, key: &str) -> String {
+pub(crate) fn field(node: &Node, key: &str) -> String {
     let text = node.get(key).and_then(|m| m.value.as_str()).unwrap_or("");
     text.trim().to_string()
 }
@@ -102,7 +102,7 @@ fn field(node: &Node, key: &str) -> String {
 /// however they are called. A name with a folder or an ending is a file. The
 /// quote is looked for in the instructions, so a file taken for them is found
 /// out.
-fn source_field(node: &Node) -> String {
+pub(crate) fn source_field(node: &Node) -> String {
     let source = field(node, "document");
     let words = source.to_lowercase();
     let named = [

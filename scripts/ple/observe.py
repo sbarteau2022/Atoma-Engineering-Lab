@@ -40,6 +40,9 @@ def timing_matches(row, call):
     if (row[0] != "tool" or ms != 0 or not isinstance(took, dict)
             or not took.get("absent", "").startswith("the loop read its clock on one side")):
         return False
+    # A reply cut off at its limit is refused before the clock is read.
+    if row[5] == "reply_truncated":
+        return call["ending"] == "refused_for_form" and call["disposition"] == "refused"
     if row[5] == "readback_due" or (row[5] == "readback_wrong" and call["tool"] == "restate"):
         return call["ending"] == "refused_by_rule" and call["disposition"] == "refused"
     return (row[5] == "" and call["tool"] == "restate" and call["ending"] == "passed"

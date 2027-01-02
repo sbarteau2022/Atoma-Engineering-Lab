@@ -48,6 +48,7 @@ pub enum Kind {
     Evidence,
     Brief,
     Limit,
+    Constraint,
 }
 
 impl Kind {
@@ -67,6 +68,7 @@ impl Kind {
             Kind::Claim => "unverified claim",
             Kind::Open => "open",
             Kind::Limit => "unverified limit",
+            Kind::Constraint => "hard constraint",
             Kind::Brief => "unverified brief excerpt",
             Kind::Evidence => "delivery claim",
             Kind::Deliverable => "requested output",
@@ -321,6 +323,17 @@ impl Graph {
                 Kind::Limit,
                 &format!("limit-{}", n + 1),
                 &description,
+                edges,
+            );
+        }
+        for c in board.constraints() {
+            let mut edges = vec![(Edge::Serves, 0)];
+            let path = crate::packet::absolute(&desk.task.workdir, &c.document);
+            edges.extend(inputs.get(&path).map(|&i| (Edge::Reads, i)));
+            graph.add(
+                Kind::Constraint,
+                &c.id,
+                &format!("{} {}", c.state, c.said()),
                 edges,
             );
         }
@@ -627,6 +640,9 @@ pub fn live(desk: &crate::plan::Desk) -> String {
     }
     if let Some(coverage) = board.limit_coverage() {
         let _ = writeln!(out, "{coverage}");
+    }
+    for c in board.constraints() {
+        let _ = writeln!(out, "Hard constraint {}", c.render());
     }
     out.push_str(&board.render());
     let graph = Graph::lead(desk);

@@ -78,7 +78,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v9";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v10";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
 /// The place of a finding that says only that a signer did not verify something.
@@ -192,6 +192,7 @@ enum Kind {
     Team,
     Graph,
     Library,
+    Constraints,
     RunProgram,
     RunCheck,
     Certify,
@@ -261,7 +262,7 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     }
     // A subagent is told what it may read and need not look for it.
     if role.is_none() {
-        out.push(Kind::Find);
+        out.extend([Kind::Find, Kind::Constraints]);
     }
     out.push(Kind::Engineering);
     if readers {
@@ -583,6 +584,21 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("domain", one_of(&crate::library::DOMAINS), false, "Only this field, when given."),
                 param("query", text(400), true, "Three to ten words of the subject, as a manual would put them."),
             ],
+        ),
+        Kind::Constraints => (
+            "constraints",
+            "Keep the hard constraints of the task: every limit, capacity, criterion, fixed value and prohibition the result is held to, from every governing source. File them as you read, before you design, several in one call. A script looks for each quote in its document and refuses one that is not there. The list is shown to you again whenever older messages leave your context, and it is what a register of requirements is written from. An entry of an id already filed takes its place; to change only how one stands give id, state and shown_by. With no entries it shows the list.",
+            vec![param("entries", list(ParamType::Object { props: vec![
+                param("clause", text(256), false, "The clause, note, table, cell or property, as the document numbers or names it."),
+                param("document", text(1024), false, "The file it stands in; brief for the task's instructions."),
+                param("id", text(32), true, "A short id, for example H1."),
+                param("quote", text(1024), false, "The words that hold the value, copied exactly from one line or cell."),
+                param("rule", text(512), false, "What must hold, of what, in which case: at most, at least, equal to, not allowed."),
+                param("shown_by", text(512), false, "For met or unmet: the calc line, or the file and place, and the result with its margin. For void: why it does not apply."),
+                param("state", one_of(&crate::constraints::STATES), false, "How it stands now; open when left out."),
+                param("unit", text(64), false, "Its unit, if any."),
+                param("value", text(256), false, "The number alone as the source writes it, or the word or name it sets."),
+            ]}, "One constraint.", 60), false, "New or changed entries.")],
         ),
         Kind::RunProgram => (
             "run_program",
@@ -1489,6 +1505,7 @@ impl PleTools {
                     | Call::Engineering(_)
                     | Call::Graph(..)
                     | Call::Library(..)
+                    | Call::Constraints(..)
                     | Call::Sitrep(None)
                     | Call::Preflight
             );
@@ -1660,6 +1677,7 @@ impl PleTools {
             Call::Delegate(packages, minutes) => delegate(&self.desk, packages, minutes, self.ends),
             Call::SignOff(seats, minutes) => sign_off(&self.desk, seats, minutes, self.ends),
             Call::Graph(of, about) => self.graph(of, about),
+            Call::Constraints(changes) => crate::constraints::file(&self.desk, changes),
             Call::Library(query, domain) => match &self.desk.settings.library {
                 Some(folder) => crate::library::search(folder, query, domain),
                 None => Err("there is no library here".to_string()),

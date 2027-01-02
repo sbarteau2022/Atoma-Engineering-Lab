@@ -60,6 +60,13 @@ Every answer says that the task's own documents govern. If the library cannot be
 opened, the tool says so and the run goes on. `scripts/ple/library_build.py`
 makes the passages again from the documents.
 
+The lead files the hard constraints of a task with the `constraints` tool while
+it reads. A script looks for each quote in its document and refuses one that is
+not there; it cannot tell that a constraint is missing or does not apply. The
+list, and the givens of a filed report, are shown again with the pointer that
+takes the place of archived messages, so they outlive a shortened history.
+Preflight and the first finishes name those not settled.
+
 Preflight also reads requirements registers and names rows that another reader
 could not match with their source. That is advice on form: it cannot tell
 whether a row is right or one is missing.

@@ -36,7 +36,7 @@ use crate::stream::{assemble, events, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
 use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{
-    CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
+    CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, NoticeRole, ToolOffer,
 };
 use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_model::stream::{piece_ends, Details};
@@ -222,6 +222,12 @@ pub struct StreamPort {
     // Filter only the provider presentation. The immutable plan still
     // authorizes and records each call, including attempts at hidden tools.
     pub(crate) adaptive_lead: Option<(std::sync::Arc<crate::plan::Desk>, Instant)>,
+    /// The lead's desk: what it filed as hard constraints is shown again
+    /// with the newest pointer to archived messages ([`crate::constraints`]).
+    pub(crate) pins: Option<std::sync::Arc<crate::plan::Desk>>,
+    /// The number of that pointer and what was shown with it. It is made once
+    /// for each, so that the requests up to the next one begin alike.
+    pinned: Option<(u32, String)>,
     /// Pictures of a request the endpoint took.
     taken: HashSet<String>,
     /// Pictures it refused: said to be left out, and not sent again.
@@ -347,6 +353,8 @@ impl StreamPort {
             named: 0,
             offered: Vec::new(),
             adaptive_lead: None,
+            pins: None,
+            pinned: None,
             taken: HashSet::new(),
             refused: HashSet::new(),
             silent: false,
@@ -507,6 +515,13 @@ impl StreamPort {
         };
         match message {
             Message::System(t) => plain("system", t),
+            Message::Notice {
+                role: NoticeRole::Archived(n) | NoticeRole::Reset(n),
+                text: t,
+            } if self.pinned.as_ref().is_some_and(|(at, _)| at == n) => {
+                let (_, kept) = self.pinned.as_ref().expect("just seen");
+                plain("user", &[t.as_slice(), kept.as_bytes()].concat())
+            }
             Message::User(t) | Message::Notice { text: t, .. } => plain("user", t),
             Message::ToolResult { call_id, text: t } => {
                 let mut fields = plain("tool", t)?;
@@ -873,6 +888,36 @@ impl ModelPort for StreamPort {
 }
 
 impl StreamPort {
+    /// Takes down what is to be shown with the newest pointer to archived
+    /// messages, when it is new.
+    fn pin(&mut self, request: &ModelRequest) {
+        let Some(desk) = &self.pins else { return };
+        let newest = request.messages.iter().rev().find_map(|m| match m {
+            Message::Notice {
+                role: NoticeRole::Archived(n) | NoticeRole::Reset(n),
+                ..
+            } => Some(*n),
+            _ => None,
+        });
+        let Some(n) = newest else { return };
+        if self.pinned.as_ref().is_some_and(|(at, _)| *at == n) {
+            return;
+        }
+        let kept = crate::constraints::pinned(desk).unwrap_or_default();
+        self.session.log(&format!(
+            "om-ple: history shortened ({n}), {} bytes of constraints and givens shown again",
+            kept.len()
+        ));
+        // The loop's record holds the pointer without this, so the board does.
+        if let Err(e) = desk
+            .board
+            .note("pinned", &[("with", &n.to_string()), ("text", &kept)])
+        {
+            self.session.log(&format!("om-ple: {e}"));
+        }
+        self.pinned = Some((n, kept));
+    }
+
     /// Asks for one call of the loop, changed and asked again where that
     /// can mend it.
     fn asked(
@@ -911,6 +956,7 @@ impl StreamPort {
                 }
             }
         }
+        self.pin(request);
         let mut ends = Instant::now() + Duration::from_millis(wall_millis);
         if let Some(cutoff) = self.cutoff {
             ends = ends.min(cutoff);

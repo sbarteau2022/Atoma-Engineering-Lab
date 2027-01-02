@@ -195,6 +195,26 @@ def take(container, artifacts, out):
     return None, None, None
 
 
+def observed(container, out, binaries):
+    """Has observe.py audit the run's record against the files handed in, and
+    gives its verdict. The report is observability.json; a run is never lost to it."""
+    try:
+        record, = (out / "records").iterdir()
+        facts = json.loads((record / "facts.json").read_text())
+        for line in facts["files"].splitlines() if isinstance(facts["files"], str) else []:
+            path = line.split("  ", 1)[1]
+            there = out / "handed" / pathlib.PurePosixPath(path).relative_to(facts["workdir"])
+            there.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["docker", "cp", f"{container}:{path}", there], capture_output=True, check=True)
+        done = subprocess.run([sys.executable, "-I", "-B", LAB / "scripts" / "ple" / "observe.py", record, out / "handed",
+                               "--bin", binaries], capture_output=True, text=True, timeout=400, check=False)
+        (out / "observability.json").write_text(done.stdout)
+        said = json.loads(done.stdout)
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as e:
+        return {"status": "error", "problems": [str(e)]}
+    return {"status": said["status"], "replayed": said.get("replay_verified"), "problems": said["problems"]}
+
+
 def grade(tag, folder, container, artifact, file, out):
     """Runs the task's grader on `file`, or on nothing if there is none."""
     judge = f"{container}-grade"
@@ -310,6 +330,7 @@ def main():
     target = LAB / "target" / "release"
     sh("cargo", "build", "--release", "--locked", "-p", "om-ple", *([] if a.no_library else ["--features", "library"]),
        "--bins", "--examples", cwd=LAB)
+    sh("cargo", "build", "--release", "--locked", "-p", "om-telemetry", "--example", "run_times", cwd=LAB)
     sample = a.kit.resolve() / "sample_submissions" / "custom-openai"
     venv = out / "venv"
     if "google" in arms:
@@ -373,6 +394,11 @@ def main():
                 r = json.loads((d / "result.json").read_text())
                 file, r["sha256"], r["artifact"] = take(box, artifacts, d)
                 r["delivered"] = file is not None
+                if name.startswith("rust"):
+                    # The telemetry of the run, compiled before anything is graded.
+                    r["telemetry"] = observed(box, d, target)
+                    print(f"{name}: telemetry {r['telemetry']['status']}, replay verified: {r['telemetry'].get('replayed')}, "
+                          f"{len(r['telemetry']['problems'])} to review in {d}/observability.json", flush=True)
                 here = graded(folder, a.no_grader)
                 r["score"] = grade(tag, folder, box, r["artifact"] or artifacts[0], file, d) if here else None
                 table[name] = r

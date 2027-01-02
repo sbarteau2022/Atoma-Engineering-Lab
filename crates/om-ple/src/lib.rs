@@ -17,6 +17,7 @@
 pub mod board;
 pub mod certify;
 pub mod code;
+pub mod constraints;
 pub mod context;
 pub mod coordinate;
 pub mod delegate;

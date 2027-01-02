@@ -189,6 +189,7 @@ fn a_model_with_no_eyes_is_offered_none() {
             "edit_file",
             "calc",
             "find_files",
+            "constraints",
             "engineering_verify",
             "graph",
             "recall"

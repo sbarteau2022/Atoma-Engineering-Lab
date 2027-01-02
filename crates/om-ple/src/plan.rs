@@ -73,7 +73,7 @@ Long commands: give bash a timeout, or start them in the background with their o
 Long tasks: older messages may leave context, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
-For multi-part work, use sitrep to track each requirement and governing evidence. Compare issue status, approval, effective date and scope before deciding which revision controls. Distinguish designed from installed conditions. Record disagreements under conflicts. Seek the strongest contrary evidence for safety decisions and near-limit calculations. If offered, use second_route for a material discrepancy or marginal design when time allows. Optional risk review is capped at 15 minutes. Recheck using independent inputs and the worst applicable case.
+For multi-part work, use constraints, and sitrep where it is offered, to track each requirement and governing evidence. Compare issue status, approval, effective date and scope before deciding which revision controls. Distinguish designed from installed conditions. Record disagreements under conflicts. Seek the strongest contrary evidence for safety decisions and near-limit calculations. If offered, use second_route for a material discrepancy or marginal design when time allows. Optional risk review is capped at 15 minutes. Recheck using independent inputs and the worst applicable case.
 After drafting, attach sitrep evidence across requirements using actual excerpts. Include an evidence rule for exact unit-bearing results where possible. For application actions read back the saved state through the task tools. For a memo give the disposition, governing sources and locations, results and margins with units, exceptions and next actions. Make the final answer agree with the delivered files. Never modify a required output schema to suit a harness check.
 Run preflight after writing your first usable archive and before every revision so the last structurally sound ZIP can be recovered. Check required members and engineering values yourself. Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Use candidate where available to keep a checked ZIP before optimizing, restore if a revision is worse and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
 
@@ -91,6 +91,10 @@ Requirements, readings and margins:
 - Your model is not the one you will be judged by. Hold every hard requirement with about 5 % in hand, under each reasonable modelling choice, before you reduce cost. A worked example you reproduce proves only the parts it uses: check by a case of your own what it leaves out.
 - Apply loads where they act, piece by piece wherever pressure, height, stiffness, opening, joint or direction changes, not as an average; share them out through the whole structure with the stiffness of every part; then check each part on its own and close equilibrium for the whole.
 - Wait for a program in the background at most four minutes in one call, and use the time for other work.";
+
+/// Added for the lead, who keeps them ([`crate::constraints`]).
+const HOLD: &str = "
+- Fix the hard constraints before you design. Read every governing document first, and file what each sets with constraints as you read it, with the words of its source: limits, capacities, fixed values, prohibitions, the cost limit, and what notes, schedules, tables and models set. Then check the values you take as givens the same way, against the document and revision that govern. Settle each constraint with what showed it, again after every change of the design, and write any register the task asks for from this list.";
 
 /// Added where there is a library ([`crate::library`]).
 const SHELF: &str = "
@@ -200,7 +204,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
             ""
         };
         let again = if second::wanted(desk) { AGAIN } else { "" };
-        return [SYSTEM, PRACTICE, shelf, lead, again].concat();
+        return [SYSTEM, PRACTICE, HOLD, shelf, lead, again].concat();
     };
     let seat = match packet.role {
         Role::Engineer => {
@@ -824,6 +828,9 @@ pub fn run_agent(
         shelf,
         Some(cutoff),
     )?;
+    if packet.is_none() {
+        model.pins = Some(desk.clone());
+    }
     if packet.is_none() && settings.adaptive && settings.subagents > 0 {
         model.adaptive_lead = Some((desk.clone(), started + work));
     }

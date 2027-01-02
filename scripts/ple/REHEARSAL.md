@@ -99,6 +99,8 @@ For an existing trusted task, retain records using OM_PLE_RECORDS before startin
 python3 -I -B scripts/ple/observe.py RECORD HANDED --bin target/debug > observability.json
 ```
 
+`scripts/ple/baseline.py` does this by itself after each of its own harness's runs, before anything is graded, and leaves `observability.json` beside the run. The entry as evaluated compiles its receipts and writes them to the log, and then removes the record.
+
 Inspect each agent’s `post_tool_cache` for first requests following tool execution.
 Retries are excluded. Missing provider counts appear under `absent`. If no
 paired usage is reported, hit and token totals are null. Cache marks alone

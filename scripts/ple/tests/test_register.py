@@ -19,11 +19,11 @@ LIBRARY = LAB / "crates/om-ple/library"
 HEAD = "Requirement,Document,Clause,Value,Items"
 
 
-def said(name, data):
+def said(name, data, held=()):
     with tempfile.TemporaryDirectory() as d:
         file = pathlib.Path(d) / name
         file.write_bytes(data)
-        done = subprocess.run([sys.executable, "-I", "-S", CHECK, file], capture_output=True, text=True, check=True)
+        done = subprocess.run([sys.executable, "-I", "-S", CHECK, json.dumps(held), file], capture_output=True, text=True, check=True)
     return done.stdout.splitlines()
 
 
@@ -43,6 +43,15 @@ class Register(unittest.TestCase):
             self.assertEqual(len(found), 1, row)
             self.assertIn(word, found[0])
             self.assertTrue(found[0].startswith("register.csv row 2: "))
+
+    def test_a_constraint_on_file_that_no_row_gives_is_named(self):
+        rows = f"{HEAD}\nTorsion,Criteria CR-1,8,5 % = 0.05,walls\nGap,CR-1,9,12 mm,joints\n".encode()
+        held = [["H1", "a/CR-1_Criteria_Rev2.pdf", "5"], ["H2", "a/CR-1_Criteria_Rev2.pdf", "12"],
+                ["H3", "a/CR-1_Criteria_Rev2.pdf", "2"], ["H4", "a/WT-7_Wind.pdf", "12"]]
+        found = said("register.csv", rows, held)
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].endswith(": H3, H4"), found)
+        self.assertEqual(said("other.csv", b"case,value\nA,5\n", held), [])
 
     def test_a_workbook_in_an_archive_is_read_and_other_tables_are_not(self):
         cell = lambda ref, text: f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
