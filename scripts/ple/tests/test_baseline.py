@@ -91,6 +91,24 @@ class Take(unittest.TestCase):
     def test_nothing_was_written(self):
         self.assertEqual(baseline.take("box", ["/work/model.txt"], self.dir / "out"), (None, None, None))
 
+    def test_a_stub_nobody_changed_is_not_handed_in(self):
+        stub = {hashlib.sha256(b"# write me\n").hexdigest()}
+        (self.box / "work" / "model.txt").write_bytes(b"# write me\n")
+        self.assertEqual(baseline.take("box", ["/work/model.txt"], self.dir / "out", stub), (None, None, None))
+        (self.box / "work" / "model.txt").write_bytes(b"a model\n")
+        (self.dir / "second").mkdir()
+        file, _, _ = baseline.take("box", ["/work/model.txt"], self.dir / "second", stub)
+        self.assertEqual(file.read_bytes(), b"a model\n")
+
+    def test_a_run_that_money_ended_is_cut_off(self):
+        out = self.dir / "out"
+        (out / "serve.log").write_bytes(b"")
+        (out / "transcript.log").write_bytes(b"run closes\n")
+        self.assertFalse(baseline.cut_off(out))
+        for words in (b"spend cap reached: 17.6", b"You have reached your specified API usage limits."):
+            (out / "transcript.log").write_bytes(b"the model endpoint said " + words)
+            self.assertTrue(baseline.cut_off(out))
+
     def test_a_task_may_name_two_places_and_the_file_is_in_the_second(self):
         (self.box / "work" / "deep").mkdir()
         (self.box / "work" / "deep" / "model.txt").write_bytes(b"deep\n")

@@ -58,6 +58,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -183,17 +184,46 @@ def ask_model(base, model):
         sys.exit(f"the model endpoint refused a small call: {e.code} {e.read()[:500]!r}")
 
 
-def take(container, artifacts, out):
+# What ends a run for want of money: the cap of whoever pays, or the limit or
+# the balance of the account behind the key.
+NO_MONEY = (b"spend cap reached", b"API usage limits", b"credit balance is too low")
+
+
+def cut_off(folder):
+    """Whether money ended the run that left its logs in `folder`. The client
+    may see only a harness that is done."""
+    logs = b"".join((folder / f).read_bytes() for f in ("serve.log", "transcript.log") if (folder / f).exists())
+    return any(words in logs for words in NO_MONEY)
+
+
+def shipped(tag, artifacts):
+    """The SHA-256 of what the task's own image holds at each of `artifacts`: a
+    stub that comes with a task is not what a run hands in."""
+    box = f"ple-shipped-{os.getpid()}"
+    sh("docker", "create", "--name", box, tag, stdout=subprocess.DEVNULL)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            return {digest for i, artifact in enumerate(artifacts)
+                    for digest in [take(box, [artifact], pathlib.Path(folder) / str(i))[1]] if digest}
+    finally:
+        subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
+
+
+def take(container, artifacts, out, shipped=()):
     """What the container holds at the first of `artifacts` that is there, its
-    SHA-256 and which one it was."""
+    SHA-256 and which one it was. What the task shipped and nobody changed is
+    not taken."""
     held = out / "submission"
-    held.mkdir()
+    held.mkdir(parents=True)
     file = held / "file"
     for artifact in artifacts:
         # -L: what a link names, and not the link.
         got = subprocess.run(["docker", "cp", "-L", f"{container}:{artifact}", file], capture_output=True, check=False)
         if got.returncode == 0:
-            return file, hashlib.sha256(file.read_bytes()).hexdigest(), artifact
+            digest = hashlib.sha256(file.read_bytes()).hexdigest()
+            if digest not in shipped:
+                return file, digest, artifact
+            file.unlink()
     return None, None, None
 
 
@@ -352,6 +382,7 @@ def main():
 
     folder, artifacts, workdir = task_of(a.task, a.cache or out.parent / "dataset", not a.no_grader)
     tag = image(a.task, folder, out, a.plain_image)
+    stubs = shipped(tag, artifacts)
 
     ours = [target / "om-ple"]
     commands = {"rust-solo": (ours, "0"), "rust-team": (ours, brigade()), "rust-adaptive": (ours, brigade()),
@@ -396,12 +427,12 @@ def main():
             for name, (box, d, _) in running.items():
                 sh("docker", "stop", "-t", "1", box, stdout=subprocess.DEVNULL)
                 r = json.loads((d / "result.json").read_text())
-                file, r["sha256"], r["artifact"] = take(box, artifacts, d)
+                file, r["sha256"], r["artifact"] = take(box, artifacts, d, stubs)
                 r["delivered"] = file is not None
                 # A run the payer's own limit ended is not a finished one, whatever the client saw.
-                r["cut_off"] = any(b"spend cap reached" in (d / f).read_bytes() for f in ("serve.log", "transcript.log"))
+                r["cut_off"] = cut_off(d)
                 if r["cut_off"]:
-                    print(f"{name}: CUT OFF by the spend cap; not a fair score", flush=True)
+                    print(f"{name}: CUT OFF, the money ended; not a fair score", flush=True)
                 if name.startswith("rust"):
                     # The telemetry of the run, compiled before anything is graded.
                     r["telemetry"] = observed(box, d, target)
