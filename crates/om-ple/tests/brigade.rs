@@ -818,6 +818,22 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
     );
     let said = om_ple::receipts::replay(&kept[0], Some(&place.dir));
     assert!(said.is_ok(), "{said:#?}");
+    // A report of the earlier form is named as that, not as other bytes.
+    let task = kept[0].join("receipts/report/task.json");
+    let text = std::fs::read_to_string(&task).unwrap();
+    std::fs::write(
+        &task,
+        text.replace("om-report task v2", "om-report task v1"),
+    )
+    .unwrap();
+    let said = om_ple::receipts::replay(&kept[0], None)
+        .unwrap_err()
+        .join("\n");
+    let named = format!("earlier  receipts/report/task.json: {}", om_task::EARLIER);
+    assert!(
+        said.contains(&named) && !said.contains("NOT SAME"),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

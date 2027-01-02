@@ -760,13 +760,15 @@ impl Agent {
     }
 }
 
-const FORMAT: &str = "om-report agent v1";
+const FORMAT: &str = "om-report agent v2";
 
 impl Recorded {
     /// What the run's model calls cost by the list, in pico-dollars, and the
     /// log's `cost` member.
     pub fn cost(&self, prices: Option<&Prices>) -> (Had<u64>, Json) {
         let [i, o, t, c] = self.tokens().map(|(_, v)| v);
+        // Also what some replies reported when others did not.
+        let hits = self.timed().filter_map(|(_, call)| call?.cached);
         cost_json(
             &self.model_name,
             prices,
@@ -775,6 +777,7 @@ impl Recorded {
                 output: o,
                 thinking: t,
                 cached: c,
+                cached_reported: hits.fold(0, u64::saturating_add),
             },
         )
     }

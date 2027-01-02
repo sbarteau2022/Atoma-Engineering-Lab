@@ -643,6 +643,7 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
         whole &= held.is_ok();
         said.push(match held {
             Ok(how) => format!("same     {what}: {how}"),
+            Err(why) if why == om_task::EARLIER => format!("earlier  {what}: {why}"),
             Err(why) => format!("NOT SAME {what}: {why}"),
         });
     };
@@ -668,6 +669,9 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
     match compile(dir) {
         Err(e) => hold("the receipts".into(), Err(e)),
         Ok(files) => {
+            // Kept report bytes of an earlier form differ without being changed.
+            let task = read(&dir.join(FOLDER).join("report/task.json"));
+            let earlier = task.is_ok_and(|t| om_task::earlier_form(&t));
             for (name, bytes) in &files {
                 let there = read(&dir.join(FOLDER).join(name));
                 hold(
@@ -675,6 +679,8 @@ pub fn replay(dir: &Path, handed: Option<&Path>) -> Result<Vec<String>, Vec<Stri
                     there.and_then(|t| {
                         if t == *bytes {
                             Ok("compiled again, byte for byte".to_string())
+                        } else if earlier && (name.starts_with("report/") || name == "SHA256SUMS") {
+                            Err(om_task::EARLIER.to_string())
                         } else {
                             Err("the record gives other bytes".to_string())
                         }

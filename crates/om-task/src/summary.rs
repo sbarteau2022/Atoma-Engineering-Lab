@@ -133,7 +133,7 @@ impl Task {
             (
                 "pass",
                 Json::Obj(vec![
-                    ("verdict", self.verdict().into()),
+                    ("verdict", self.verdict().0.into()),
                     ("means", PASS_MEANS.into()),
                     (
                         "agents_finished",
@@ -154,22 +154,35 @@ impl Task {
     }
 
     /// `passed`, `failed`, or `finished_unverified` (every loop finished, and
-    /// one finish was taken without a verifier's pass).
-    fn verdict(&self) -> &'static str {
-        let mut unverified = false;
+    /// one finish was taken without a verifier's pass), and why. A merge that
+    /// was refused is `failed`, whatever the agents did.
+    pub(crate) fn verdict(&self) -> (&'static str, String) {
+        if self.merge.as_deref() == Some("refused") {
+            return ("failed", "the merge was refused".into());
+        }
+        let mut unverified = None;
         for a in &self.agents {
-            let Ok(r) = &a.record else { return "failed" };
+            let r = match &a.record {
+                Ok(r) => r,
+                Err(why) => return ("failed", format!("agent {} has no record: {why}", a.name)),
+            };
             if !r.finished() || r.run().outcome.as_deref() != Some("finished") {
-                return "failed";
+                return ("failed", format!("agent {} did not finish", a.name));
             }
             if r.count(DecisionKind::FinishAccepted, Some("passed")) == 0 {
-                unverified = true;
+                unverified = Some(&a.name);
             }
         }
-        match (self.agents.is_empty(), unverified) {
-            (true, _) => "failed",
-            (false, true) => "finished_unverified",
-            (false, false) => "passed",
+        match unverified {
+            _ if self.agents.is_empty() => ("failed", "the task has no agent".into()),
+            Some(name) => (
+                "finished_unverified",
+                format!("agent {name} finished with no verifier's pass"),
+            ),
+            None => (
+                "passed",
+                "every agent finished and a verifier passed its finish".into(),
+            ),
         }
     }
 }

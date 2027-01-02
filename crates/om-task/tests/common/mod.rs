@@ -4,6 +4,9 @@
 //! Provenance: written in this repository (2027-01-02, crate audit). No source
 //! file is carried; the plan follows `om-harness/tests/trace.rs`.
 
+// Each test file uses the part it needs.
+#![allow(dead_code)]
+
 use om_harness::ir::harness::{CapabilitySet, Digest32};
 use om_harness::ir::harness_loop::{
     ArgValue, CallArgs, CallRef, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ModelReply,
@@ -37,7 +40,11 @@ impl Drop for Temp {
     }
 }
 
-struct Script;
+/// Answers with calls of a tool that is not offered, `left` of them, and
+/// `finish` after.
+struct Script {
+    left: u32,
+}
 
 impl ModelPort for Script {
     fn identity(&self) -> Digest32 {
@@ -50,12 +57,14 @@ impl ModelPort for Script {
 
     fn complete(&mut self, _: &ModelRequest, _: u64) -> Result<ModelReply, ModelError> {
         let raw = b"{\"summary\":\"done\"}".to_vec();
+        let name = if self.left > 0 { "nope" } else { "finish" };
+        self.left = self.left.saturating_sub(1);
         Ok(ModelReply {
             text: Vec::new(),
             calls: vec![NativeCall {
                 call: CallRef {
                     id: b"c1".to_vec(),
-                    name: b"finish".to_vec(),
+                    name: name.as_bytes().to_vec(),
                     raw_arguments: raw.clone(),
                 },
                 args: CallArgs::Parsed {
@@ -155,6 +164,11 @@ fn plan() -> LoopPlan {
 /// of a run with no times log: `plan.bin`, `store/`, `loop.log`, `loop.head`.
 /// Returns the digest of the plan.
 pub fn run(dir: &Path, clock: &[u64]) -> Digest32 {
+    run_after(0, dir, clock)
+}
+
+/// [`run`], with `before` replies that call a tool not offered first.
+pub fn run_after(before: u32, dir: &Path, clock: &[u64]) -> Digest32 {
     std::fs::create_dir_all(dir.join("work")).unwrap();
     let mut store = DirStore::open(dir.join("store")).unwrap();
     let engine = Engine::with_executor(
@@ -168,7 +182,7 @@ pub fn run(dir: &Path, clock: &[u64]) -> Digest32 {
     let plan = plan();
     let done = run_loop(
         &plan,
-        &mut Script,
+        &mut Script { left: before },
         &mut EnginePort::new(&engine),
         &mut Clock(clock, 0),
         &mut store,

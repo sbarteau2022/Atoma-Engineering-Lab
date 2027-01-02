@@ -3,7 +3,6 @@
 //!
 //! Provenance: written in this repository (2027-01-02, crate audit).
 
-#[allow(dead_code)]
 #[path = "../../om-task/tests/common/mod.rs"]
 mod common;
 
@@ -46,6 +45,18 @@ fn a_run_with_no_governed_record_is_listed_as_ungoverned() {
     let (t, ..) = reported("ungoverned");
     let line = line(&t.0, "run.report");
     assert!(line.ends_with("merge=- ungoverned"), "{line}");
+}
+
+/// A report of the earlier form is named as that, not as changed.
+#[test]
+fn a_report_of_an_earlier_form_is_named_and_not_called_broken() {
+    let (t, record, report) = reported("earlier");
+    let task = report.join("task.json");
+    edit(&task, "om-report task v2", "om-report task v1");
+    assert_eq!(check(&record, &[], &report).unwrap_err(), om_task::EARLIER);
+    let line = line(&t.0, "run.report");
+    let named = format!("\tearlier-form ({})\t", om_task::EARLIER);
+    assert!(line.contains(&named), "{line}");
 }
 
 /// RPT-2: a link to equal bytes is not the report's file.

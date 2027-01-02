@@ -37,6 +37,7 @@ fn counts(i: Had<u64>, o: Had<u64>, t: Had<u64>, c: Had<u64>) -> Counts {
         input: i,
         output: o,
         thinking: t,
+        cached_reported: c.clone().unwrap_or(0),
         cached: c,
     }
 }

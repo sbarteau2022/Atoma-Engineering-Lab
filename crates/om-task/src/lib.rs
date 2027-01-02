@@ -78,6 +78,23 @@ pub struct Task {
     pub governed: Result<Verified, String>,
 }
 
+/// `task.json`'s `format`. Version 2: a refused merge is not a pass, and a cost
+/// is absent where any part of it has no price.
+const FORMAT: &str = "om-report task v2";
+
+/// What is said of a report of version 1: it is not compared, being neither
+/// changed nor broken.
+pub const EARLIER: &str = "compiled by an earlier form; compile it again from its record";
+
+/// Whether these are the bytes of a `task.json` of version 1.
+pub fn earlier_form(task_json: &[u8]) -> bool {
+    let format = om_json::parse(task_json).ok().and_then(|task| {
+        let said = task.get("format")?.value.as_str();
+        said.map(str::to_string)
+    });
+    format.as_deref() == Some("om-report task v1")
+}
+
 /// Why a task has no decision log.
 pub const UNGOVERNED: &str = "the task was not governed: no frozen predictions, review or integration were recorded (om-loop dispatch --prereg, om-loop govern review)";
 
@@ -105,7 +122,7 @@ impl Task {
         if let Some(p) = prices {
             out.insert(prices::FILE_PRICES.into(), p.bytes.clone());
         }
-        out.insert("index.html".into(), page::page(self)?.into_bytes());
+        out.insert("index.html".into(), page::page(self, prices)?.into_bytes());
         let mut sums = String::new();
         for (name, bytes) in &out {
             sums += &format!("{}  {name}\n", om_harness::sha256(bytes));
@@ -153,7 +170,7 @@ impl Task {
         };
         let alone = || "one run, not a dispatch".to_string();
         Ok(Json::Obj(vec![
-            ("format", "om-report task v1".into()),
+            ("format", FORMAT.into()),
             ("head", self.head.into()),
             ("merge", self.merge.clone().ok_or_else(alone).into()),
             ("coordinator", self.coordinator.clone().into()),

@@ -147,6 +147,7 @@ pub fn index(root: &Path) -> Result<String, String> {
         } else {
             match crate::check(&record, &[], &report) {
                 Ok(sums) => format!("holds sums={sums}"),
+                Err(why) if why == om_task::EARLIER => format!("earlier-form ({why})"),
                 Err(_) if compiled_with_record(&record, &report) => {
                     "needs-record (compiled with --record; \
                      check it with `om-report check` and its server records)"

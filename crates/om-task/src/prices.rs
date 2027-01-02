@@ -75,6 +75,9 @@ pub struct Counts {
     pub output: Had<u64>,
     pub thinking: Had<u64>,
     pub cached: Had<u64>,
+    /// The cached tokens that replies did report, summed: above zero, some
+    /// input was served from the cache, whatever `cached` can say.
+    pub cached_reported: u64,
 }
 
 impl Prices {
@@ -177,14 +180,15 @@ impl Price {
             // the bill only if none was served from the cache: a reported hit would
             // make that sum too high, so it is refused, not written. A free model
             // costs nothing either way.
-            None => match c.cached {
-                Ok(n) if n > 0 && self.input > 0 => {
+            None => {
+                let n = c.cached_reported;
+                if n > 0 && self.input > 0 {
                     return Err(format!(
                         "the endpoint reported {n} cached input tokens and the list gives no cached price"
-                    ))
+                    ));
                 }
-                _ => mul(input, self.input)?,
-            },
+                mul(input, self.input)?
+            }
             Some(cp) => {
                 let cached = c.cached.clone().map_err(|why| {
                     format!("the list prices cached input apart, and the cached count is not known: {why}")
