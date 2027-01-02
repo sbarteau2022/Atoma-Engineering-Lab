@@ -740,9 +740,45 @@ pub fn other_unit(quote: &str, value: &str, unit: &str) -> Option<String> {
     clash
 }
 
+/// Feet and inches written as words behind a number, as their marks:
+/// "3 ft-6 in" is 3'-6".
+fn marks(text: &str) -> String {
+    const WORDS: [(&str, char); 6] = [
+        ("feet", '\''),
+        ("foot", '\''),
+        ("ft", '\''),
+        ("inches", '"'),
+        ("inch", '"'),
+        ("in", '"'),
+    ];
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(c) = rest.chars().next() {
+        let counted = out.trim_end_matches([' ', '-']);
+        let word = WORDS.iter().find(|(word, _)| {
+            counted.ends_with(|c: char| c.is_ascii_digit())
+                && rest
+                    .strip_prefix(word)
+                    .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+        });
+        match word {
+            Some((word, mark)) => {
+                let kept = counted.len();
+                out.truncate(kept);
+                out.push(*mark);
+                rest = &rest[word.len()..];
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
 /// Lengths in feet and inches, in feet: 12'-6" is 12.5.
 fn feet_and_inches(text: &str) -> Vec<Rat> {
-    let plain: String = whole_numbers(text)
+    let plain: String = marks(&whole_numbers(text))
         .chars()
         .map(|c| match c {
             '\u{2019}' | '\u{2032}' => '\'',
@@ -1869,6 +1905,10 @@ mod tests {
             ("Grade 50 3/8 in plate", "50", true),
             ("Grade 50 3/8 in plate", "0.375", true),
             ("span 12'-6\"", "12.5", true),
+            ("The parapet is 3 ft-6 in high on all sides", "3.5", true),
+            ("height 32 ft-0 in above the floor", "32", true),
+            ("a run of 12 feet 9 inches", "12.75", true),
+            ("3 fittings 6 in stock", "3.5", false),
             ("span 12\u{2032}-6 1/2\u{2033} clear", "12.5416666", false),
             ("GCpi \u{b1}0.55", "-0.55", true),
         ] {
