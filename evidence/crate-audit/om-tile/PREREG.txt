@@ -1,0 +1,22 @@
+om-tile: predictions, written before they were measured.
+Written 2027-01-02 on f79a6b8e.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (TL-1 to TL-4 and the three-machine digest, so not predictions):
+crates/om-tile/.10x/notes/SITREP.md.
+If this layer fails, an atom is placed or found in the wrong cell; its id, its payload and its receipt do not depend on the address.
+
+LIST A. Checked before the fixes are merged.
+
+A1  After TL-1 is mended, on the same 10,000,000 inputs every well `encode` returns is read back by `from_bytes`, and the wells it no longer
+    returns are exactly those `from_parts` refused before. Wrong with one other difference.
+A2  After the mend, x86_64, aarch64 and s390x give one digest. Wrong if any differs.
+A3  The evidence of `evidence/mem/well-probe/` that does not depend on the clock (`scripts/bench/tit/tiled_recall.py` and its
+    trajectories.csv) comes out byte for byte. Wrong with one byte. Not run if its inputs are not in the tree, and said so.
+A4  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+
+LIST B. Two years out. No paper was found in this session on exact integer addresses for hyperbolic memory, and none is cited.
+
+B1  The well lookup is not adopted by this project as built: PR-WH-FIND-1 kills it for at least one of its query kinds, or it is never run
+    because no kept mind reaches 10,000 placed atoms by 31 Dec 2028.                                                 (70 %)
+    Wrong if a run of that block on a mind of 10,000 atoms passes K1 and K2 on all three kinds.
