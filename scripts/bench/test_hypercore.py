@@ -79,6 +79,35 @@ waves = runpy.run_path(str(HERE / "hypercore_wave_budget.py"))
 
 
 class ArchivedTests(unittest.TestCase):
+    def test_observer_comparisons_preserve_reversed_pairs_and_fail_closed(self):
+        reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
+        pairs = reader["paired_rows"]
+        for bits in (4, 8):
+            data = (reader["DATA"] / f"fused-{bits}.csv").read_text()
+            rows = list(csv.DictReader(data.splitlines()))
+            self.assertEqual([(a["position"], b["position"]) for a, b in pairs(rows)],
+                             [("0", "1"), ("3", "2"), ("5", "4"), ("6", "7")])
+            for field, value in [("observer", "mirror"), ("used", "0"), ("p99_step", "64")]:
+                with self.assertRaises(ValueError):
+                    pairs([{**rows[0], field: value}, *rows[1:]])
+            with self.assertRaises(ValueError):
+                pairs(rows[:-1])
+            groups = pairs(rows)
+            groups[1][0]["p99_gap_ms"] = "nan"
+            with self.assertRaises(ValueError):
+                reader["report_pairs"]("test", groups, ["p99_gap_ms"])
+
+    def test_history_worker_requires_sustained_and_reconciled_traffic(self):
+        reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
+        with (reader["DATA"] / "http-worker.csv").open() as source:
+            rows = list(csv.DictReader(source))
+        pairs = reader["paired_rows"]
+        self.assertEqual(len(pairs(rows, disk=True)), 4)
+        for key, value in [("seconds", "6.99"), ("requests", "2"), ("p50_us", "0"),
+                           ("tokens_s", "0"), ("mode", "disk")]:
+            with self.assertRaises(ValueError):
+                pairs([{**rows[0], key: value}, *rows[1:]], disk=True)
+
     def test_ablation_reader_rejects_wrong_arms_and_incomplete_blocks(self):
         reader = runpy.run_path(str(HERE / "hypercore_observer.py"))
         blocks = reader["blocks"]

@@ -58,15 +58,15 @@ impl Row {
 
 // A short session cannot replace a complete baseline. Preserve the original
 // timestamp so a route that never fills again still expires.
-fn retain_window(rows: &mut Rows, row: Row) {
+fn retain_window(rows: &mut Rows, row: Row) -> bool {
     let key = (row.width, row.band);
     if rows
         .get(&key)
         .is_some_and(|old| old.fresh(row.saved_unix_s) && old.samples > row.samples)
     {
-        return;
+        return false;
     }
-    rows.insert(key, row);
+    rows.insert(key, row) != Some(row)
 }
 
 fn decode(bytes: &[u8], key: Digest32, time: u64) -> Option<Rows> {
@@ -168,6 +168,9 @@ impl Writer {
             .spawn(move || {
                 let _lock = lock;
                 let mut last = Vec::new();
+                // Retry the same dirty data on failure. Never renew its TTL
+                // just because the filesystem became writable again.
+                let mut dirty = false;
                 loop {
                     let stop = !matches!(
                         recv.recv_timeout(Duration::from_secs(5)),
@@ -189,11 +192,15 @@ impl Writer {
                                 p99_gap_ns: (s.p99_gap_ns > 0).then_some(s.p99_gap_ns),
                                 saved_unix_s: time,
                             };
-                            retain_window(&mut rows, row);
+                            dirty |= retain_window(&mut rows, row);
                         }
+                        last = live;
+                    }
+                    if dirty {
+                        let time = now();
                         rows.retain(|_, r| r.fresh(time));
                         match save(&file, key, &rows) {
-                            Ok(()) => last = live,
+                            Ok(()) => dirty = false,
                             Err(e) => eprintln!("HyperCore checkpoint failed: {e}"),
                         }
                     }

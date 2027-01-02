@@ -144,3 +144,65 @@ observer-8.csv  +0.58% tokens/s  +33.67% p99 gap
 The 8-bit controls alone varied from 132.47 to 87.07 ms p99. A single
 quartet cannot separate order and host effects from an observer penalty.
 Use both ABBA and BAAB on the fused build and check interior p99 separately.
+
+Hosted M1 observer repeat at 18ec39e8
+
+Run 53260251973, writer-m1, using the same checkpoints and workload as
+the first smoke test. Four adjacent pairs per device, order ABBA BAAB
+with A disabled and B observing with the history mirror. The tests
+replayed 16 processes and required the same tokens and receipts within
+each precision. Each process retained 1984 uses and 32 discarded rows.
+No terminal guard was active. The server checkpoint worker is measured
+separately below. The CI job logs supplied fused-4.csv and fused-8.csv.
+The reader verifies both CRLF hashes against the published job digests.
+
+Run python3 -IB scripts/bench/hypercore_observer.py. Compare the ratio of
+arm means, then the median of the four adjacent paired changes. The tail
+figures summarize process p99s. No single pooled quantile is implied.
+
+                        4-bit mean    paired    8-bit mean    paired
+Tokens/s                   +3.15%    +3.78%         +7.13%    +1.71%
+Time to first token        -8.71%    -4.40%        -13.61%    -5.72%
+Median interior gap        +0.71%    +0.72%         -0.36%    +0.53%
+All-gap p99               -10.99%   -14.77%        -17.94%    -4.80%
+Interior p99               -4.77%   -19.54%         -2.96%   +13.59%
+
+The 8-bit control ran at 101.71 tokens/s in the first process and as
+high as 139.03 in another. The first adjacent pair alone improved by
+32.4%. The 8-bit interior p99 worsened in two pairs. The all-gap p99
+landed in the first three gaps in 12 of 16 processes. The reported
+interior removes only the first and last gap per wave, so the measured
+tail still includes some early steps. There is no controlled evidence
+that the observer accelerates GPU work or that its p99 cost is zero.
+Do not select kernels or widths from these comparisons.
+
+Sustained HTTP worker check
+
+Build the CPU fixture with cargo test -p om-server --test reference --no-run.
+Pass the printed test binary and a scratch directory on the target volume to
+python3 -IB scripts/bench/hypercore_http.py. Reproduction uses Linux cloud,
+the unoptimized test profile without debug symbols, CPUs 1 and 2, temporary
+run logs on tmpfs, and a new owner-only directory on /tmp for each disk arm.
+
+The eight fresh processes use ABBA BAAB. A is the live RAM graph. B adds
+the bounded mirror and background file worker. Each arm warms one wave,
+then measures at least seven seconds of four simultaneous loopback requests
+at a time. Each request generates eight tokens. The number of requests
+varies with throughput. Measure from wave start through completion, with
+each response checked against the oracle. Every B arm requires a nonempty
+checkpoint before shutdown. Verify the run after draining. The measure
+excludes the final flush and replay. The request p99 here covers HTTP
+latency, a different quantity from the GPU step-gap p99.
+
+http-worker.csv contains 9124 measured requests. All eight processes
+matched the oracle and verified replay. All four disk arms wrote a live
+checkpoint. Relative to RAM, mean throughput changed +6.18%, mean request
+p50 changed -14.10%, and mean request p99 changed -17.48%. Median adjacent
+pair changes were +7.51%, -8.65% and +7.54% respectively. Each metric
+favored disk in two of four pairs. RAM alone ranged from 713 to 2009
+tokens/s. This is a functional stress test with an inconclusive timing
+comparison on a shared host. Keep persistence opt-in.
+
+The worker skips replacement when a shorter window leaves stored data
+unchanged. A failed write retains its dirty flag and the measurement
+timestamp for retry. Data older than seven days is ineligible on read.

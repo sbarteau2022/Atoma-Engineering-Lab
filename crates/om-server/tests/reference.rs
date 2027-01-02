@@ -1694,7 +1694,11 @@ async fn hypercore_observes_decode_without_changing_tokens_or_replay() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "manual CPU reference baseline"]
 async fn hypercore_http_baseline() {
-    for live in [1, 4, 8] {
+    // Cross the five-second checkpoint during traffic. The ablation runner
+    // gives each worker a fresh directory so an old file cannot satisfy it.
+    let sustained = std::env::var_os("OM_TEST_HC_SUSTAINED").is_some();
+    let fanout: &[usize] = if sustained { &[4] } else { &[1, 4, 8] };
+    for &live in fanout {
         let srv = start("graph-bench", Options::default()).await;
         let mut cases = Vec::new();
         for k in 1..=8 {
@@ -1704,7 +1708,7 @@ async fn hypercore_http_baseline() {
         }
         let mut times = Vec::new();
         let mut total = std::time::Duration::ZERO;
-        for wave in 0..=(128 / live) {
+        for wave in 0.. {
             let mut jobs = Vec::new();
             let addr = srv.addr;
             let begin = std::time::Instant::now();
@@ -1727,19 +1731,45 @@ async fn hypercore_http_baseline() {
             }
             if wave > 0 {
                 total += begin.elapsed();
+                let enough = if sustained {
+                    total >= Duration::from_secs(7)
+                } else {
+                    times.len() == 128
+                };
+                if enough {
+                    break;
+                }
             }
+        }
+        if sustained {
+            if let Some(path) = std::env::var_os("OM_HYPERCORE_DIR") {
+                assert!(
+                    std::fs::read_dir(path).unwrap().flatten().any(|e| e
+                        .path()
+                        .extension()
+                        .is_some_and(|x| x == "hc")
+                        && e.metadata().unwrap().len() > 32),
+                    "no active checkpoint"
+                );
+            }
+            println!("HTTP_REQUESTS count={}", times.len());
         }
         let (end, dir, spec) = srv.shutdown().await;
         verify(&dir.0, end.record.unwrap().digest, &spec).unwrap();
         times.sort_unstable();
-        assert_eq!(times.len(), 128);
+        let n = times.len();
+        if sustained {
+            assert!(n >= live);
+        } else {
+            assert_eq!(n, 128);
+        }
         println!(
             "HTTP_BASELINE live={live} seconds={:.4} tokens_s={:.2} p50_us={} p99_us={} max_us={}",
             total.as_secs_f64(),
-            1024.0 / total.as_secs_f64(),
-            times[63],
-            times[125],
-            times[127]
+            (8 * n) as f64 / total.as_secs_f64(),
+            times[(n - 1) / 2],
+            times[(n - 1) * 99 / 100],
+            times[n - 1]
         );
     }
 }

@@ -312,6 +312,12 @@ const USAGE: &str =
                   measurements are merged into FILE once its record is
                   written. An absent FILE starts empty; a file of another
                   machine, engine build, model or registry is refused.
+  OM_HYPERCORE_DIR  With --engine, set this environment variable to an
+                  existing private directory (0700) outside the run directory
+                  to keep route timing summaries for seven days. HyperCore
+                  saves changes every five seconds and at shutdown. The
+                  prior_run field in /v1/engine is advisory. Leave unset
+                  for in-memory observation only.
   --step-cost     with --engine: reported, the only value served: each
                   step's cost is the executor's own encode_ns, the input
                   fcfs-lane+width reads. A stated table is refused.

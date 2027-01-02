@@ -63,13 +63,14 @@ fn short_restarts_cannot_erase_or_extend_a_mature_window() {
         saved_unix_s: 1001,
         ..full
     };
-    retain_window(&mut rows, short);
+    assert!(!retain_window(&mut rows, short));
     assert_eq!(rows[&(1, band)], full);
     let later = Row {
         saved_unix_s: 1000 + TTL,
         ..short
     };
-    retain_window(&mut rows, later);
+    assert!(retain_window(&mut rows, later));
+    assert!(!retain_window(&mut rows, later));
     assert_eq!(rows[&(1, band)], later);
 }
 

@@ -1,0 +1,1 @@
+| 2027-01-02 | HyperCore skips unchanged file writes and preserves timestamps on retries. The sustained HTTP comparison exercises live persistence. | `evidence/hypercore/runtime/HISTORY.txt` reports the balanced M1 repeats and the disk worker separately. |

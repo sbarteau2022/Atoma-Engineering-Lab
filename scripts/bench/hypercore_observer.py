@@ -1,5 +1,7 @@
 """Provenance: written here for the HyperCore overhead experiment. Run from the repo root."""
-from math import comb
+import csv
+from hashlib import sha256
+from math import comb, isfinite
 from pathlib import Path
 from statistics import median
 
@@ -40,7 +42,54 @@ def compare(groups):
         summarize(name, ratios)
 
 
+# These are the CRLF digests printed in writer-m1 run 53260251973.
+HOSTED = {
+    4: "fd37947c198992b79e03246fd365803ee55e765468569fc2cda76bab5dac9673",
+    8: "d128bd80eeaa9755aff07d4f866ebf3aecb2f0221c433df79862868e0b5c3276",
+}
+
+
+def paired_rows(rows, disk=False):
+    arms = ("ram", "disk") if disk else ("disabled", "mirror")
+    if len(rows) != 8:
+        raise ValueError("missing quartet")
+    for i, row in enumerate(rows):
+        if int(row["position"]) != i or row["mode" if disk else "observer"] != arms[int(i in (1, 2, 4, 7))]:
+            raise ValueError("wrong order")
+        if disk:
+            n, seconds = int(row["requests"]), float(row["seconds"])
+            if (n <= 0 or n % 4 or not isfinite(seconds) or seconds < 7
+                    or abs(n * 8 / seconds - float(row["tokens_s"])) > 0.1
+                    or not 0 < int(row["p50_us"]) <= int(row["p99_us"]) <= int(row["max_us"])):
+                raise ValueError("invalid HTTP workload")
+        elif ([int(row[k]) for k in ("prompt", "new", "enqueued", "used", "dropped")]
+              != [64, 64, 2016, 1984, 32] or not 1 <= int(row["p99_step"]) <= 63):
+            raise ValueError("invalid hosted workload")
+    # Adjacent runs reverse order. Each pair below is control, candidate.
+    return [(rows[i], rows[j]) for i, j in [(0, 1), (3, 2), (5, 4), (6, 7)]]
+
+
+def report_pairs(label, pairs, names):
+    for name in names:
+        a, b = zip(*[(float(row[name]), float(other[name])) for row, other in pairs])
+        if not all(isfinite(v) and v > 0 for v in (*a, *b)):
+            raise ValueError("invalid timing")
+        print(label, name, "mean change %, median paired change %, faster pairs",
+              round(100 * (sum(b)/sum(a) - 1), 2),
+              round(median(100 * (y/x - 1) for x, y in zip(a, b)), 2),
+              sum(y > x if name == "tokens_s" else y < x for x, y in zip(a, b)), "/ 4")
+
+
 if __name__ == "__main__":
+    for bits, digest in HOSTED.items():
+        data = (DATA / f"fused-{bits}.csv").read_text()
+        if sha256(data.replace("\n", "\r\n").encode()).hexdigest() != digest:
+            raise ValueError("different hosted record")
+        report_pairs(f"M1 {bits}", paired_rows(list(csv.DictReader(data.splitlines()))),
+                     ("tokens_s", "ttft_ms", "middle_ms", "p99_gap_ms", "interior_p99_ms"))
+    with (DATA / "http-worker.csv").open() as source:
+        report_pairs("HTTP disk vs RAM", paired_rows(list(csv.DictReader(source)), disk=True),
+                     ("tokens_s", "p50_us", "p99_us"))
     for name, runs in [("steps", 6), ("fusion", 12)]:
         groups = list(blocks((DATA / f"{name}.txt").read_text().splitlines(), runs))
         if name == "steps":
