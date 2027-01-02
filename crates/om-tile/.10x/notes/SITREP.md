@@ -20,4 +20,6 @@ Checked: 10,000,000 inputs (any bit pattern, moderate values, edges) and random 
 | TL-4 | low | Run by tests alone: `shared_level`, `Local::decode`, `TileWord::face`, and `Ord` on `TileWord` has no user | moved whole from om-reuse | see open question |
 
 **Integers for the codec.** The stored bytes are written and read in integers already. The chart in integers gives the same bytes only if it repeats the float code's two roundings, and takes about 45 lines where `encode` takes 30: not smaller. Not proposed.
-**Open.** `shared_level` is the owner's address hierarchy, described in `evidence/mem/well-probe/README.md` and run by no program. Delete it with its test, or keep it as the codec's stated design? `face` is the one way to read a walk back; kept in this plan.
+**Decided (2027-01-02, by the orchestrator of the sweep).** `shared_level` kept. `face`, `Local::decode` and `Ord` on `TileWord` removed. TL-2 said, no byte changed.
+
+**After the fixes.** TL-1 to TL-4 done. Measured: `evidence/crate-audit/om-tile/RESULTS.txt`.

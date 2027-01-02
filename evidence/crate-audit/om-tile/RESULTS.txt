@@ -1,0 +1,35 @@
+om-tile: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e, on a cloud machine of 4 CPUs.
+
+STATUS: not reviewed by a second reader. Checked by tests, by 10,000,000 inputs on three machines, by the recorded evidence and by planted
+faults.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. On 10,000,000 inputs the old `encode` returned 2,459,883 wells and the new one 2,457,410. The 2,473 it no longer returns are
+    those `from_bytes` refused. The digest of every other result is the same before and after (4add52ae6a59c08d).
+A2  HOLDS. The same digest on x86_64, aarch64 and s390x (the last two under qemu), before and after. The crate's tests pass on the three.
+A3  HOLDS. `tiled_recall.py` on the new codec writes evidence/mem/well-probe/trajectories.csv byte for byte (711 lines).
+A4  HOLDS. See PLANTED FAULTS.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id    Before                                                          After
+TL-1  `encode` made a well that `from_parts` and `from_bytes`         it ends in `from_parts`: such a point has no well
+      refuse, and `to_bytes` wrote it
+TL-2  a small negative coordinate can round up, across zero           said in `encode`'s words; no byte changes
+TL-3  the crate's head said its integer constructor uses no float     it says where floats are used and that only yes or no is taken
+TL-4  `Ord` on `TileWord`, `TileWord::face`, `Local::decode`: no      removed (`shared_level` kept: the owner's address hierarchy)
+      user outside tests, described nowhere
+
+BYTES: version 1 as before; every address written before is read as before.
+SIZE: src 429 lines, now 424; tests/ none, now 36.
+
+MATH CERTIFICATE: none. The chart functions take and give 64-bit floats, so the crate cannot deny clippy::float_arithmetic (17 lines of float
+arithmetic) and is not listed in scripts/checks/crate_math.toml. What is stored is integers, and they are the same on the three machines.
+
+PLANTED FAULTS (this machine, cargo-mutants, crate_faults.sh, the crate's own tests). 156 planted, 152 that build: 4 unnoticed (2.6 %), none
+out of time. The four are in `encode`'s first check of the corner and the height, which since TL-1 the two checks after it repeat: a height that
+is not normal gives a quotient or an octave that is refused, and `from_parts` refuses a corner past the sixth.
+
+LIMITS, stated: `decode` takes wells that `encode` never writes (a 64-bit float holds 53 bits of a cell and its fraction). For a negative
+coordinate the stored fraction can be one unit of 2^-32 above the floor of the exact value.
