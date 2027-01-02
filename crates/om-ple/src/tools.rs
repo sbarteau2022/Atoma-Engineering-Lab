@@ -262,7 +262,7 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     }
     // A subagent is told what it may read and need not look for it.
     if role.is_none() {
-        out.extend([Kind::Find, Kind::Constraints]);
+        out.push(Kind::Find);
     }
     out.push(Kind::Engineering);
     if readers {
@@ -340,6 +340,9 @@ fn allocation(description: &str) -> ParamDecl {
 }
 
 const LONG: u32 = 1 << 20;
+/// The seconds one command may take where the endpoint forgets a prefix after
+/// five minutes: the whole of it is then written and paid for anew.
+const LONGEST_WAIT: u64 = 240;
 const PATH: &str = "The file's path, absolute or relative to the task's working directory.";
 
 fn offer(kind: Kind, limits: &Limits, subagents: u32, packet: Option<&Packet>) -> ToolOffer {
@@ -394,9 +397,9 @@ fn offer(kind: Kind, limits: &Limits, subagents: u32, packet: Option<&Packet>) -
         Kind::Calc => (
             "calc",
             "The calculator: every number you hand in is worked here, never in your head. It keeps a workbook file whose lines never change. \
-Each of `lines` is a given (a value read from a document, with its source), a line (a formula over earlier names; its only bare numbers are 0, 1, 2 and whole powers, so any other number is a given with a source) or a recheck (the same quantity reached another way: the first formula reordered or padded is refused; it must agree, or give `within`, a fraction to 0.1, with `because`). \
-Arithmetic is exact and units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, tan, asin, acos, atan (angles in rad), abs, min, max, floor, ceil and pi are known; interp(x, x0, y0, x1, y1) reads between two rows of a table; ** is a power. \
-A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet, or one that rests on an unchecked line. A correction is a new line under a new name.",
+Each of `lines` is a given (a value read from a document: document, clause, quote; for a lead alone a script looks it up), a line (a formula over earlier names; its only bare numbers are 0, 1, 2 and whole powers, so any other number is a given with a source) or a recheck (the same quantity reached another way: the first formula reordered or padded is refused; it must agree, or give `within`, a fraction to 0.1, with `because`). \
+Units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, tan, asin, acos, atan (angles in rad), abs, min, max, floor, ceil and pi are known; interp(x, x0, y0, x1, y1) reads between two rows of a table; ** is a power. \
+A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet, or one that rests on an unchecked line. A correction gets a new name.",
             vec![
                 param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec(), b"export".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet; export writes the workbooks as an Excel file (.xlsx) at `to`, every number a live formula beside its source."),
                 param("book", text(4096), true, if child {
@@ -413,7 +416,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                         max_items: 200,
                     },
                     false,
-                    "For run, in order; the first refused stops the run, those before it stay. Forms: {\"given\":\"q\",\"value\":\"250\",\"unit\":\"psf\",\"source\":\"loads.csv line 2\"}, {\"line\":\"P\",\"formula\":\"(q + f) * s**2\",\"unit\":\"lb\",\"why\":\"load on one post\"}, {\"recheck\":\"P\",\"formula\":\"q*s*s + f*s*s\"}.",
+                    "For run, in order; the first refused stops the run, those before it stay. Forms: {\"given\":\"q\",\"value\":\"250\",\"unit\":\"psf\",\"document\":\"loads.csv\",\"clause\":\"line 2\",\"quote\":\"roof,250\"}, {\"line\":\"P\",\"formula\":\"(q + f) * s**2\",\"unit\":\"lb\",\"why\":\"load on one post\"}, {\"recheck\":\"P\",\"formula\":\"q*s*s + f*s*s\"}.",
                 ),
                 param(
                     "names",
@@ -579,7 +582,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Library => (
             "library",
-            "Search a small library of public engineering manuals and short practice notes (civil, structural, electrical, mechanical) by words. Ask it how a kind of check or document is done, before you start that part and when a method is in doubt. It holds nothing of this project: the task's documents govern.",
+            "Search a small library of public engineering manuals and short practice notes (civil, structural, electrical, mechanical) by words. Ask it how a kind of check or document is done, before you start that part and when a method is in doubt. Each passage has an @ address; give it as the query to read what stands before and after. It holds nothing of this project: the task's documents govern.",
             vec![
                 param("domain", one_of(&crate::library::DOMAINS), false, "Only this field, when given."),
                 param("query", text(400), true, "Three to ten words of the subject, as a manual would put them."),
@@ -772,6 +775,11 @@ impl PleTools {
         {
             kinds.push(Kind::Candidate);
         }
+        // The list of a lead that designs itself. A lead that gives the work out
+        // keeps its master report, which its engineers and signers are shown.
+        if packet.is_none() && (subagents == 0 || desk.settings.adaptive) {
+            kinds.push(Kind::Constraints);
+        }
         // Those who make the work. Who reads or signs it goes by the project.
         if desk.settings.library.is_some()
             && packet.as_ref().is_none_or(|p| p.role == Role::Engineer)
@@ -865,6 +873,10 @@ impl PleTools {
         let quarter = (left.as_secs() / EXEC_SHARE).max(LEAST_EXEC_SEC);
         let mut most = quarter.min(self.limits.exec_timeout_sec);
         let mut why = "one command may take a quarter of the time left";
+        if self.desk.settings.cache_marks && most > LONGEST_WAIT {
+            most = LONGEST_WAIT;
+            why = "one command may take four minutes here";
+        }
         let late = left < (self.ends - self.started) / 2;
         if late && self.packet.is_none() {
             let missing = missing(&self.desk.session, &self.desk.standing());
@@ -996,6 +1008,67 @@ impl PleTools {
 
     /// One call of the calculator (packet CALC-1) over a workbook file in
     /// the task's container. The numbers are worked here, in om-calc.
+    /// [`Self::calc`], where the lead works alone with each given looked up in
+    /// its document first ([`crate::grounds`]). With a brigade it is the
+    /// master report whose givens are certified.
+    fn grounded(
+        &self,
+        action: om_calc::Action,
+        book: &str,
+        entries: &[om_calc::Entry],
+        names: &[String],
+        bases: &[Option<crate::grounds::Basis>],
+    ) -> Result<String, String> {
+        if action != om_calc::Action::Run || self.packet.is_some() || self.desk.brigade() {
+            let mut entries = entries.to_vec();
+            for (entry, basis) in entries.iter_mut().zip(bases) {
+                if let (None, Some(basis)) = (&entry.source, basis) {
+                    entry.source = Some(basis.words());
+                }
+            }
+            return self.calc(action, book, &entries, names);
+        }
+        let crate::grounds::Admitted {
+            entries,
+            grounds,
+            notes,
+            refused,
+            waiting,
+        } = crate::grounds::admit(&self.desk, entries, bases);
+        let mut worked = Ok(String::new());
+        let mut moved = Vec::new();
+        if !entries.is_empty() || refused.is_empty() {
+            worked = self.calc(action, book, &entries, names);
+            // Only what the workbook took: a value it refused is not in use.
+            moved = crate::grounds::keep(&self.desk, &self.named(book), grounds)?;
+        }
+        let fine = worked.is_ok() && refused.is_empty();
+        let mut said = worked.unwrap_or_else(|why| why);
+        for note in notes {
+            said.push_str(&format!("\nnote: {note}"));
+        }
+        if !moved.is_empty() {
+            said.push_str(&format!(
+                "\nnote: what these rest on is changed as you gave it, and nothing more is to be done for it: {}",
+                moved.join(", ")
+            ));
+        }
+        for why in &refused {
+            said.push_str(&format!("\nrefused: {why}"));
+        }
+        if !waiting.is_empty() {
+            said.push_str(&format!(
+                "\nnot entered, for they read a refused given: {}. Send these again with it; the rest need not be sent again.",
+                waiting.join(", ")
+            ));
+        }
+        if fine {
+            Ok(said)
+        } else {
+            Err(said.trim().to_string())
+        }
+    }
+
     fn calc(
         &self,
         action: om_calc::Action,
@@ -1672,7 +1745,9 @@ impl PleTools {
             Call::View(path) => self.view(path),
             Call::McpFind(query) => self.mcp_find(query),
             Call::InvokeMcp(server, tool, arguments) => self.mcp_call(server, tool, &arguments),
-            Call::Calc(action, book, entries, names) => self.calc(action, book, &entries, &names),
+            Call::Calc(action, book, entries, names, bases) => {
+                self.grounded(action, book, &entries, &names, &bases)
+            }
             Call::Export(to) => self.export(to),
             Call::Delegate(packages, minutes) => delegate(&self.desk, packages, minutes, self.ends),
             Call::SignOff(seats, minutes) => sign_off(&self.desk, seats, minutes, self.ends),

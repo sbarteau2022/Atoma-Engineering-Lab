@@ -19,7 +19,8 @@ import baseline  # noqa: E402
 
 DOCKER = """#!/bin/sh
 [ "$1" = cp ] || { echo "unexpected: $*" >&2; exit 9; }
-exec cp "$BOX${2#*:}" "$3"
+[ "$2" = -L ] && shift
+exec cp -L "$BOX${2#*:}" "$3"
 """
 
 
@@ -79,6 +80,13 @@ class Take(unittest.TestCase):
         self.assertEqual(file.read_bytes(), b"a model\n")
         self.assertEqual(digest, hashlib.sha256(b"a model\n").hexdigest())
         self.assertEqual(where, "/work/model.txt")
+
+    def test_a_link_is_followed(self):
+        (self.box / "work" / "v2.txt").write_bytes(b"a model\n")
+        (self.box / "work" / "model.txt").symlink_to("v2.txt")
+        file, digest, _ = baseline.take("box", ["/work/model.txt"], self.dir / "out")
+        self.assertFalse(file.is_symlink())
+        self.assertEqual(digest, hashlib.sha256(b"a model\n").hexdigest())
 
     def test_nothing_was_written(self):
         self.assertEqual(baseline.take("box", ["/work/model.txt"], self.dir / "out"), (None, None, None))

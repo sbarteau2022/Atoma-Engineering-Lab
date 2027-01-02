@@ -55,7 +55,12 @@ search index under `/opt/harness/library`. The lead and its engineers search it
 by words with the `library` tool. It holds pages of public United States
 government manuals (named with edition, address and SHA-256 in `sources.json`)
 and short practice notes written here (`practice.txt`). Copyrighted codes such
-as ASCE 7, the NEC, AISC and ASHRAE are not in it. Nothing of any task is in it.
+as ASCE 7, the NEC, AISC and ASHRAE are not in it, and no passage that carries
+another owner's notice. It holds no text, value or answer of a task. The notes
+and the advice on registers were written with the titles of the public dev tasks
+in view, and after two runs on two of them: results on the dev set say less for
+it than results on tasks nobody here has seen. A search is by BM25 with a walk
+to the passages beside the best ones; `@ADDRESS` reads on from a passage.
 Every answer says that the task's own documents govern. If the library cannot be
 opened, the tool says so and the run goes on. `scripts/ple/library_build.py`
 makes the passages again from the documents.
@@ -65,6 +70,9 @@ it reads. A script looks for each quote in its document and refuses one that is
 not there; it cannot tell that a constraint is missing or does not apply. The
 list, and the givens of a filed report, are shown again with the pointer that
 takes the place of archived messages, so they outlive a shortened history.
+Each given a lead enters in `calc` while it works alone names its document and
+quotes it, and no line may read it before a script found the words there. One
+that no file holds says so, and is named before the finish.
 Preflight and the first finishes name those not settled.
 
 Preflight also reads requirements registers and names rows that another reader

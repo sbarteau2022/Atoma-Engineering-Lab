@@ -98,6 +98,15 @@ pub(crate) fn field(node: &Node, key: &str) -> String {
     text.trim().to_string()
 }
 
+/// A text that is shown again later on one line, as one line: a break in it
+/// could pass for words of the harness.
+pub(crate) fn line_field(node: &Node, key: &str) -> String {
+    field(node, key)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The source of a value, the task's instructions under their one name
 /// however they are called. A name with a folder or an ending is a file. The
 /// quote is looked for in the instructions, so a file taken for them is found
@@ -613,11 +622,156 @@ fn in_words_or_spaced(text: &str) -> Vec<Rat> {
     out
 }
 
+/// The text with each number as one run of digits: `.5` as `0.5`, and `1 1/2`,
+/// `1-1/2` and `1½` as `1.5`. A point after a letter is none (`No.5`).
+fn whole_numbers(text: &str) -> String {
+    const PARTS: [(char, &str); 7] = [
+        ('½', "1/2"),
+        ('¼', "1/4"),
+        ('¾', "3/4"),
+        ('⅛', "1/8"),
+        ('⅜', "3/8"),
+        ('⅝', "5/8"),
+        ('⅞', "7/8"),
+    ];
+    let mut plain = String::new();
+    for c in text.chars() {
+        match PARTS.iter().find(|(p, _)| *p == c) {
+            Some((_, part)) => {
+                if plain.ends_with(|c: char| c.is_ascii_digit()) {
+                    plain.push(' ');
+                }
+                plain.push_str(part);
+            }
+            None => plain.push(c),
+        }
+    }
+    let all: Vec<char> = plain.chars().collect();
+    let digit = |at: usize| all.get(at).is_some_and(char::is_ascii_digit);
+    let digits = |at: usize| (at..).take_while(|&i| digit(i)).count();
+    let text_of = |at: usize, n: usize| all[at..at + n].iter().collect::<String>();
+    let (mut out, mut at) = (String::new(), 0);
+    while at < all.len() {
+        let fresh = at == 0 || !(all[at - 1].is_alphanumeric() || ".,/".contains(all[at - 1]));
+        let free = at == 0 || !(all[at - 1].is_alphanumeric() || all[at - 1] == '.');
+        if all[at] == '.' && digit(at + 1) && free {
+            out.push('0');
+        }
+        let n = if fresh { digits(at) } else { 0 };
+        if n > 0 && matches!(all.get(at + n), Some(' ' | '-')) {
+            let top = at + n + 1;
+            let t = digits(top);
+            let low = top + t + 1;
+            let l = digits(low);
+            let (over, under) = (
+                text_of(top, t),
+                if l > 0 {
+                    text_of(low, l)
+                } else {
+                    String::new()
+                },
+            );
+            let parts = (over.parse::<u32>(), under.parse::<u32>());
+            if let (Some('/'), (Ok(o), Ok(u))) = (all.get(top + t), parts) {
+                let ends = !all
+                    .get(low + l)
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '/');
+                if ends && o < u && [2, 4, 8, 16, 32, 64].contains(&u) {
+                    // Each of these ends within six places.
+                    let part = format!("{:06}", u64::from(o) * 1_000_000 / u64::from(u));
+                    let whole = text_of(at, n);
+                    let mixed = format!("{whole}.{}", part.trim_end_matches('0'));
+                    // "Grade 50 3/8 in plate" is two numbers, and no rule tells.
+                    if whole.parse::<u32>().is_ok_and(|w| w > 12) {
+                        out.push_str(&format!("{whole} {over}/{under} "));
+                    }
+                    out.push_str(&mixed);
+                    at = low + l;
+                    continue;
+                }
+            }
+        }
+        out.push(all[at]);
+        at += 1;
+    }
+    out
+}
+
+/// The unit a source writes right after a value, where it is one of the table
+/// and none of the places that hold the value agrees with `unit`: then the
+/// value was taken in a unit that is not the source's.
+pub fn other_unit(quote: &str, value: &str, unit: &str) -> Option<String> {
+    let number = Rat::parse(value).ok()?;
+    let text = whole_numbers(quote);
+    let mut clash = None;
+    for (at, _) in text.char_indices() {
+        let starts = text[at..].starts_with(|c: char| c.is_ascii_digit())
+            && !text[..at].ends_with(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
+        if !starts {
+            continue;
+        }
+        let n = text[at..]
+            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+            .unwrap_or(text.len() - at);
+        let figure = text[at..at + n].trim_end_matches(['.', ',']);
+        let same = |t: &str| Rat::parse(t).is_ok_and(|x| x == number || x.abs() == number.abs());
+        if !same(figure) && !same(&figure.replace(',', "")) {
+            continue;
+        }
+        let rest = text[at + figure.len()..].trim_start_matches([' ', '-']);
+        let word: String = rest
+            .chars()
+            .take_while(|c| c.is_alphabetic() || "%°²³⁴/^·".contains(*c) || c.is_ascii_digit())
+            .collect();
+        let word = word.trim_end_matches('/');
+        let table = !word.is_empty() && word.split('/').all(|p| known(p).is_some());
+        if !table {
+            // Nothing says another unit here.
+            return None;
+        }
+        // Another kind of unit is no other scale of this one: the word may be
+        // the first of several (kip-ft, lb per sq ft) or none (4 min.).
+        match (scaled(value, word), scaled(value, unit)) {
+            (Some((a, kind)), Some((b, other))) if kind == other && a != b => {}
+            _ => return None,
+        }
+        clash = Some(word.to_string());
+    }
+    clash
+}
+
+/// Lengths in feet and inches, in feet: 12'-6" is 12.5.
+fn feet_and_inches(text: &str) -> Vec<Rat> {
+    let plain: String = whole_numbers(text)
+        .chars()
+        .map(|c| match c {
+            '\u{2019}' | '\u{2032}' => '\'',
+            '\u{201d}' | '\u{2033}' => '"',
+            c => c,
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (at, _) in plain.match_indices('\'') {
+        let number = |c: char| c.is_ascii_digit() || c == '.';
+        let feet = plain[..at].rsplit(|c| !number(c)).next().unwrap_or("");
+        let rest = plain[at + 1..].trim_start_matches([' ', '-']);
+        let inches: String = rest.chars().take_while(|c| number(*c)).collect();
+        if !rest[inches.len()..].trim_start().starts_with(['"', '\'']) {
+            continue;
+        }
+        if let (Ok(f), Ok(i)) = (Rat::parse(feet), Rat::parse(&inches)) {
+            let part = i.mul(&Rat::ratio(1, 12));
+            out.extend(part.and_then(|p| f.add(&p)).ok());
+        }
+    }
+    out
+}
+
 /// The numbers written in a text.
 fn numbers(text: &str) -> Vec<Rat> {
     // "2.1 × 10^11" and "2.1 x 10¹¹" are read as 2.1e11.
     const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-    let mut flat: String = text
+    let mut flat: String = whole_numbers(text)
         .chars()
         .map(|c| match RAISED.chars().position(|r| r == c) {
             Some(n) => char::from(b'0' + n as u8),
@@ -631,6 +785,7 @@ fn numbers(text: &str) -> Vec<Rat> {
     }
     let row = is_csv_row(&flat);
     let mut out = in_words_or_spaced(&flat);
+    out.extend(feet_and_inches(text));
     let part = |c: char| c.is_ascii_digit() || ".,/eE+-".contains(c);
     for run in flat.split(|c: char| !part(c)) {
         let trim = |t: &str| t.trim_matches(|c: char| !c.is_ascii_digit()).to_string();
@@ -645,6 +800,10 @@ fn numbers(text: &str) -> Vec<Rat> {
                 out.extend(Rat::parse(&format!("-{bare}")));
             }
         }
+    }
+    if text.contains('\u{b1}') || text.contains("+/-") {
+        let below: Vec<Rat> = out.iter().filter_map(|n| Rat::int(0).sub(n).ok()).collect();
+        out.extend(below);
     }
     out
 }
@@ -1689,5 +1848,60 @@ mod tests {
         let two = [reading("5", "m", "a.md"), reading("5", "m", "a.md")];
         let said = stands(&recalled, &two, None, true);
         assert!(matches!(said, Standing::Settled(_)), "{said:?}");
+    }
+
+    #[test]
+    fn a_number_is_read_as_it_is_written_and_in_its_unit() {
+        for (quote, value, is) in [
+            ("gap .5 in", "0.5", true),
+            ("gap .5 in", "5", false),
+            ("B,.0359", "0.0359", true),
+            ("No.5 bar", "5", true),
+            ("plate 1 1/2 in", "1.5", true),
+            ("plate 1 1/2 in", "0.5", false),
+            ("plate 1-1/2 in", "1.5", true),
+            ("plate 2¼ in", "2.25", true),
+            ("3/4 in bolt", "0.75", true),
+            ("ASCE 7-22", "22", true),
+            ("between 14 and 21 ft", "14", true),
+            ("1,250 plf", "1250", true),
+            ("-12.5 psf", "-12.5", true),
+            ("Grade 50 3/8 in plate", "50", true),
+            ("Grade 50 3/8 in plate", "0.375", true),
+            ("span 12'-6\"", "12.5", true),
+            ("span 12\u{2032}-6 1/2\u{2033} clear", "12.5416666", false),
+            ("GCpi \u{b1}0.55", "-0.55", true),
+        ] {
+            assert_eq!(
+                holds(quote, value),
+                is,
+                "{quote} {value}: {:?}",
+                numbers(quote)
+            );
+        }
+        for (quote, value, unit, other) in [
+            ("load 20 psf", "20", "kPa", Some("psf")),
+            ("load 20 psf", "20", "psf", None),
+            ("load 20 psf", "20", "", None),
+            ("span 6.0 m", "6", "ft", Some("m")),
+            ("row B,20,7", "20", "kPa", None),
+            ("20 psf (20 as entered)", "20", "kPa", None),
+            ("limit 5 %", "5", "pct", None),
+            ("1,250 plf", "1250", "lb/ft", None),
+            ("21 panels", "21", "ft", None),
+            ("250 kip-ft", "250", "kip*ft", None),
+            ("204 in.4", "204", "in^4", None),
+            ("20 lb per sq ft", "20", "psf", None),
+            ("4 min. cover", "4", "in", None),
+            ("0.5 W/(m·K)", "0.5", "W/m/K", None),
+            ("12 kip", "12", "lbf", Some("kip")),
+        ] {
+            let said = if unit.is_empty() {
+                None
+            } else {
+                other_unit(quote, value, unit)
+            };
+            assert_eq!(said.as_deref(), other, "{quote} {value} {unit}");
+        }
     }
 }

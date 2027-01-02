@@ -3866,6 +3866,7 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-memory",
+ "om-mind",
  "om-private",
  "om-task",
  "om-tile",

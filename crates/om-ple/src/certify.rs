@@ -149,8 +149,13 @@ pub fn surveyed(desk: &Desk) -> Result<(), String> {
     Ok(())
 }
 
+/// The documents read so far by path, each with the digest of the bytes it was
+/// read from: a file that has changed is read anew.
+pub(crate) type Texts =
+    std::sync::Mutex<BTreeMap<String, (om_harness::ir::harness::Digest32, Arc<Source>)>>;
+
 /// The text of a document, and whether that is all of it.
-struct Source {
+pub(crate) struct Source {
     text: String,
     whole: bool,
 }
@@ -158,7 +163,7 @@ struct Source {
 /// The documents of the task as text, each read once.
 pub struct Sources<'d> {
     desk: &'d Desk,
-    read: BTreeMap<String, Result<Source, String>>,
+    read: BTreeMap<String, Result<Arc<Source>, String>>,
 }
 
 impl<'d> Sources<'d> {
@@ -169,8 +174,27 @@ impl<'d> Sources<'d> {
         }
     }
 
-    fn open(desk: &Desk, path: &str) -> Result<Source, String> {
+    fn open(desk: &Desk, path: &str) -> Result<Arc<Source>, String> {
         let file = desk.session.read_whole(path).map_err(|e| e.to_string())?;
+        let sum = om_harness::sha256(&file.bytes);
+        let held = || desk.sources.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, source)) = held().get(path).filter(|(of, _)| *of == sum) {
+            return Ok(source.clone());
+        }
+        let (source, read) = Self::text_of(desk, path, &file)?;
+        let source = Arc::new(source);
+        // A reader that failed or ran out of time is asked again.
+        if read {
+            held().insert(path.to_string(), (sum, source.clone()));
+        }
+        Ok(source)
+    }
+
+    fn text_of(
+        desk: &Desk,
+        path: &str,
+        file: &crate::session::FileBytes,
+    ) -> Result<(Source, bool), String> {
         let mut source = Source {
             text: String::new(),
             whole: !file.truncated,
@@ -181,7 +205,7 @@ impl<'d> Sources<'d> {
         }
         let Some(readers) = desk.settings.readers.as_ref().filter(|_| source.whole) else {
             source.whole &= !source.text.is_empty();
-            return Ok(source);
+            return Ok((source, true));
         };
         let number = desk.documents.fetch_add(1, Ordering::Relaxed);
         let dir = desk.records.join(format!("source-{number}"));
@@ -193,9 +217,23 @@ impl<'d> Sources<'d> {
         let read = readers.read(&dir, name, &file.bytes, ends);
         // Not there where the reader could not begin.
         let _ = std::fs::remove_dir_all(&dir);
+        let opened = read.is_ok();
         match read {
             Ok(read) => {
-                source.whole = read.pictures.is_empty() && !read.text.contains("\nNOT READ: ");
+                // The lines of a drawing are no words: its texts are all read.
+                let drawing = name.to_lowercase().ends_with(".dxf");
+                let has = |l: &str, all: &[&str]| all.iter().any(|w| l.contains(w));
+                let shapes = |l: &str| {
+                    // A dimension or a table in it has words the reader counts only.
+                    drawing
+                        && has(
+                            l,
+                            &["geometry entities", "not rendered", "linework rendered"],
+                        )
+                        && !has(l, &["DIMENSION", "TABLE", "IMAGE", "LEADER", "INSERT"])
+                };
+                let mut gaps = read.text.lines().filter(|l| l.starts_with("NOT READ: "));
+                source.whole = (drawing || read.pictures.is_empty()) && gaps.all(shapes);
                 // Once with the place before each line, as read_document
                 // shows it, and once without.
                 let _ = write!(source.text, "\n{}\n", read.text);
@@ -208,7 +246,7 @@ impl<'d> Sources<'d> {
             }
             Err(_) => source.whole = !source.text.is_empty(),
         }
-        Ok(source)
+        Ok((source, opened))
     }
 
     /// A machine-evaluated threshold needs an observable quotation even
@@ -239,20 +277,25 @@ impl<'d> Sources<'d> {
             return Ok(());
         }
         if !holds(quote, value) {
-            return Err(format!(
-                "the quote {quote:?} does not hold the value {value:?}"
-            ));
+            return Err(unheld(quote, value));
         }
         if let Some(name) = named(quote, value) {
             return Err(format!(
                 "{value:?} stands in the quote only inside {name:?}: give the value as it is written there, {name:?} with no unit. A number taken out of a name is worked out, not read"
             ));
         }
+        self.stands(document, quote).map(|_| ())
+    }
+
+    /// Whether the words stand in the document: `false` where it could be read
+    /// only in part and they are not in that part. `Err` where they do not, or
+    /// it is no source.
+    pub fn stands(&mut self, document: &str, quote: &str) -> Result<bool, String> {
         let missing =
             format!("the words {quote:?} are not in {document}: copy them as they stand there");
         if document == BRIEF {
             let there = quoted_in(&self.desk.task.instruction, quote);
-            return if there { Ok(()) } else { Err(missing) };
+            return if there { Ok(true) } else { Err(missing) };
         }
         let path = absolute(&self.desk.task.workdir, document);
         let desk = self.desk;
@@ -263,10 +306,15 @@ impl<'d> Sources<'d> {
         let source = source.or_insert_with_key(|path| Sources::open(desk, path));
         match source {
             Err(e) => Err(format!("{document} cannot be read: {e}. Name a file by its path, or write {BRIEF} for the task's instructions, {CALC}, {APPLICATION} or {STANDARD}")),
-            Ok(s) if !s.whole || quoted_in(&s.text, quote) => Ok(()),
+            Ok(s) if quoted_in(&s.text, quote) => Ok(true),
+            Ok(s) if !s.whole => Ok(false),
             Ok(_) => Err(missing),
         }
     }
+}
+
+pub(crate) fn unheld(quote: &str, value: &str) -> String {
+    format!("the quote {quote:?} does not hold the value {value:?}")
 }
 
 /// Why a given cannot go to the auditor yet, if it cannot.
@@ -756,6 +804,7 @@ mod tests {
             ("not json", true),
         ] {
             readers(&mut stand, said);
+            stand.change().sources = Texts::default();
             let mut sources = Sources::new(&stand.desk);
             assert_eq!(sources.show("basis.md", "depth 2 m", "2"), Ok(()), "{said}");
             let other = sources.show("basis.md", "depth 9 m", "9");

@@ -644,6 +644,9 @@ pub fn live(desk: &crate::plan::Desk) -> String {
     for c in board.constraints() {
         let _ = writeln!(out, "Hard constraint {}", c.render());
     }
+    for line in crate::grounds::lines(desk).lines() {
+        let _ = writeln!(out, "Workbook given {line}");
+    }
     out.push_str(&board.render());
     let graph = Graph::lead(desk);
     for signature in graph.nodes.iter().filter(|n| n.kind == Kind::Signature) {

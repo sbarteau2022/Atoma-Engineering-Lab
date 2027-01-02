@@ -451,8 +451,8 @@ fn adaptive_solo_can_complete_a_blind_read_without_engineering() {
                 &id,
                 "calc",
                 json!({"action":"run", "book":"notes/half.jsonl", "lines":[
-                    {"given":"m","value":"9.8","unit":"kg","source":"loads.csv"},
-                    {"given":"sample","value":"4.9","unit":"kg","source":"loads.csv"},
+                    {"given":"m","value":"9.8","unit":"kg","document":"loads.csv","clause":"line 2","quote":"beam,9.8"},
+                    {"given":"sample","value":"4.9","unit":"kg","document":"loads.csv","clause":"line 3","quote":"half-sample,4.9"},
                     {"line":"load","formula":"m/2","unit":"kg"},
                     {"recheck":"load","formula":"sample"}
                 ]}),
@@ -2252,7 +2252,7 @@ fn hard_constraints_outlive_a_shortened_history() {
     let (base, asked) = model(move |n, body| {
         let id = format!("c{n}");
         let refused =
-            answers(body).any(|(_, s)| s.contains("constraints you filed are not settled"));
+            answers(body).any(|(_, s)| s.contains("hard constraints you filed (open: H1)"));
         let settled = answers(body).any(|(_, s)| s.contains("H1 met"));
         let (status, stream) = match n {
             0 => call(
@@ -2264,7 +2264,15 @@ fn hard_constraints_outlive_a_shortened_history() {
                     {"id": "H2", "rule": "deflection", "value": "30", "unit": "mm",
                      "document": "criteria.txt", "clause": "4.2", "quote": "shall not exceed 30 mm"}]}),
             ),
-            1..=14 => call(
+            1 => call(
+                &id,
+                "calc",
+                json!({"action": "run", "book": "notes/b.jsonl", "lines": [
+                    {"given": "lim", "value": "25", "unit": "mm", "document": "criteria.txt",
+                     "clause": "4.2", "quote": "exceed 25 mm"},
+                    {"given": "n", "value": "2", "document": "assumed", "clause": "two supports"}]}),
+            ),
+            2..=14 => call(
                 &id,
                 "bash",
                 json!({"command": format!("echo {n} > out.txt")}),
@@ -2306,16 +2314,23 @@ fn hard_constraints_outlive_a_shortened_history() {
         .collect();
     assert!(pointers.len() > 2, "{logs}");
     assert!(pointers[0].contains(FILED), "{}", pointers[0]);
+    assert!(pointers[0].contains("lim = 25 mm [criteria.txt, 4.2]"));
     // The same bytes until the history is shortened again, for the cache.
     assert!(pointers.iter().all(|p| *p == pointers[0]));
     // The messages it was filed in are gone from the later requests.
     let last = asked.last().unwrap();
     assert!(!results(last).iter().any(|r| r.contains("REFUSED H2")));
     assert!(results(last).iter().any(|r| r.contains("H1 met")), "{logs}");
+    // The given no file holds holds the finish up once, and is then on record.
+    assert!(last["messages"]
+        .to_string()
+        .contains("rest on no file of the task (assumed: n)"));
     let record = records_after(ws, &dir).remove(0);
     let board = std::fs::read_to_string(record.join("board.jsonl")).unwrap();
+    assert!(board.contains("with givens that no file holds (assumed: n)"));
     assert!(board.contains(r#""event":"pinned""#) && board.contains(r#""event":"constraint""#));
     let report = std::fs::read_to_string(record.join("receipts/SITREP.md")).unwrap();
     assert!(report.contains("Hard constraint H1 met"), "{report}");
+    assert!(report.contains("Workbook given n = 2 [assumed, two supports]"));
     om_ple::receipts::replay(&record, None).unwrap();
 }

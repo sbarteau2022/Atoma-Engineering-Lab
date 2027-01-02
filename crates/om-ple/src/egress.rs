@@ -125,8 +125,10 @@ impl Proxies {
 }
 
 /// How long a connection may bring nothing before it is given up. In 1,179
-/// recorded calls no reply let more than 12 s pass (ONE_MIND §8.4.79).
-const PATIENCE: Duration = Duration::from_secs(180);
+/// recorded calls no reply let more than 12 s pass (ONE_MIND §8.4.79). On a
+/// real task (2027-01-02) a model thought for 179 s behind a proxy that drops
+/// the keep-alives, and what it thinks is paid for again when it is asked again.
+const PATIENCE: Duration = Duration::from_secs(600);
 
 /// Posts to one endpoint.
 pub struct Egress {

@@ -101,7 +101,7 @@ def advice(doc, clause, value):
 
 
 def plain(text):
-    return re.sub(r"[^a-z0-9.]+", " ", text.lower()).strip()
+    return re.sub(r"\.(?= |$)|(?<![0-9])\.(?![0-9])", "", re.sub(r"[^a-z0-9.]+", " ", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.lower()))).strip()
 
 
 def has(row, document, value):

@@ -12,10 +12,12 @@ workspace = true
 [features]
 # The engineering library ([`library`], Qdrant Edge: about 300 packages). Off by
 # default, as `edge` of om-memory is; the entry is installed with it.
-library = ["dep:om-memory", "om-memory/edge"]
+library = ["dep:om-memory", "om-memory/edge", "dep:om-mind"]
 
 [dependencies]
 om-memory = { path = "../om-memory", optional = true }
+# The placement rule of a span of a text (CITE-1): the library's passages are placed by it. No engine of its is built.
+om-mind = { path = "../om-mind", optional = true }
 om-tile = { path = "../om-tile" }
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }

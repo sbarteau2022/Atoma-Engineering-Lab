@@ -189,9 +189,9 @@ fn a_model_with_no_eyes_is_offered_none() {
             "edit_file",
             "calc",
             "find_files",
-            "constraints",
             "engineering_verify",
             "graph",
+            "constraints",
             "recall"
         ]
     );
@@ -249,7 +249,7 @@ fn a_run_out_of_time_keeps_its_results_and_its_files_in_the_receipt() {
         }
         let file = json!({"path": "/app/results.json", "content": "{\"P\": 20}"});
         let lines = json!([
-            {"given": "a", "value": "10", "unit": "lb", "source": "brief"},
+            {"given": "a", "value": "10", "unit": "lb", "document": "assumed", "clause": "chosen"},
             {"line": "P", "formula": "2*a", "unit": "lb"},
             {"recheck": "P", "formula": "sqrt(2*a*2*a)"}]);
         match n {
@@ -366,9 +366,9 @@ fn one_command_gets_a_share_of_the_time_left() {
 #[test]
 fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
     let lines = json!([
-        {"given": "q", "value": 250, "unit": "psf", "source": "loads.csv line 2"},
-        {"given": "f", "value": "15", "unit": "psf", "source": "brief"},
-        {"given": "s", "value": "12", "unit": "ft", "source": "plan"},
+        {"given": "q", "value": 250, "unit": "psf", "document": "standard", "clause": "live load table"},
+        {"given": "f", "value": "15", "unit": "psf", "document": "assumed", "clause": "dead load"},
+        {"given": "s", "value": "12", "unit": "ft", "document": "assumed", "clause": "span"},
         {"line": "P", "formula": "(q + f) * s**2", "unit": "lb"}
     ]);
     let (base, asked) = model(move |n, _| match n {

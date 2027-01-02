@@ -155,10 +155,15 @@ fn registers(session: &Session, paths: &[String], held: &str) -> Vec<String> {
     }
 }
 
+/// Findings one answer of preflight shows.
+const MOST_FOUND: usize = 30;
+
 /// Lead-only observation. Coverage is a routing hint, not proof of compliance.
 pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
     let files = result_files(desk);
     let mut findings = Vec::new();
+    // Advice on the rows of registers, after what keeps the work from being done.
+    let mut listed: Vec<String> = Vec::new();
     let mut targets = files.clone();
     if let Ok(made) = desk.made(&desk.templates) {
         targets.extend(made.into_iter().filter(|f| desk.templates.contains(f)));
@@ -185,11 +190,7 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
             findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
             let (broken, unknown) = formats(session, &present);
             findings.extend(broken);
-            findings.extend(registers(
-                session,
-                &present,
-                &crate::constraints::rows(desk),
-            ));
+            listed = registers(session, &present, &crate::constraints::rows(desk));
             let (bad, skipped) = crate::delivery::review(desk, session, &present, false);
             findings.extend(bad);
             findings.extend(
@@ -203,6 +204,9 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
                     .map(|p| format!("Check with its reader: {p}")),
             );
         }
+    }
+    if let Some(why) = crate::grounds::unfiled(desk) {
+        findings.push(format!("Givens that no file holds ({why}): quote a document for each that one holds, and have the deliverable state the rest"));
     }
     if desk.board.constraints().is_empty() {
         if !desk.deliverables.is_empty() {
@@ -254,6 +258,7 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
                 .map(|s| format!("Open decision: {s}")),
         );
     }
+    findings.extend(listed);
     let mut text = format!("{} tracked paths, {} findings. Checks include ZIP member integrity, directory inventories and selected syntax checks. Verify contents and hard constraints independently.", files.len(), findings.len());
     if desk
         .board
@@ -266,9 +271,15 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         text.push('\n');
         text.push_str(&coverage);
     }
-    for finding in findings.iter().take(24) {
+    for finding in findings.iter().take(MOST_FOUND) {
         text.push_str("\n- ");
         text.extend(finding.chars().take(400));
+    }
+    if findings.len() > MOST_FOUND {
+        text.push_str(&format!(
+            "\n{} more findings are not shown.",
+            findings.len() - MOST_FOUND
+        ));
     }
     text
 }
@@ -571,12 +582,10 @@ impl FinishGate {
                 self.waive(&format!("with unresolved requirement evidence: {why}"));
             }
         }
-        if let Some(why) = crate::constraints::unsettled(&desk) {
-            let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
-            if !late && self.may("constraints", REFUSALS) {
-                return Some(format!("The task is not finished: these hard constraints you filed are not settled ({why}). Check each against the files handed in, mend what fails, and file its state with what showed it. One that cannot be met is said plainly in the deliverable and the summary; then call finish again."));
+        if !desk.brigade() {
+            if let Some(why) = self.grounded(&desk) {
+                return Some(why);
             }
-            self.waive(&format!("with hard constraints not settled ({why})"));
         }
         if let Some(why) = self.second(&desk) {
             return Some(why);
@@ -588,6 +597,42 @@ impl FinishGate {
             }
         }
         refusal
+    }
+
+    /// What the lead's own lists still ask: the givens no file holds, and the
+    /// hard constraints ([`crate::grounds`], [`crate::constraints`]).
+    fn grounded(&mut self, desk: &Desk) -> Option<String> {
+        if desk.board.constraints().is_empty()
+            && desk.board.worked() > 0
+            && !desk.deliverables.is_empty()
+            // A filed report names its requirements.
+            && desk.board.sitrep().is_none()
+        {
+            if self.may("no constraint", 1) {
+                return Some("Before the task is finished: you filed no hard constraint. Go through the governing documents once more, file what each sets with constraints, check the files handed in against it, and call finish again. If no document sets any, call finish again.".to_string());
+            }
+            self.waive("with no hard constraint filed");
+        }
+        if let Some(why) = crate::grounds::unfiled(desk) {
+            if self.may("grounds", 1) {
+                return Some(format!("Before the task is finished: these givens rest on no file of the task ({why}). Where a document holds the same value, enter the given again under its name with document and quote; where it holds another, enter that under a new name and work what rests on it anew; say in the deliverable what the rest is and why. Then call finish again."));
+            }
+            self.waive(&format!("with givens that no file holds ({why})"));
+        }
+        if let Some(why) = crate::constraints::open(desk) {
+            let late = self.ends.saturating_duration_since(Instant::now()) < LEAST_LEFT;
+            if !late && self.may("constraints", REFUSALS - 1) {
+                return Some(format!("The task is not finished: nobody has settled these hard constraints you filed ({why}). Check each against the files handed in, mend what fails, and file its state with what showed it: unmet where it cannot be met. Then call finish again."));
+            }
+            self.waive(&format!("with hard constraints not settled ({why})"));
+        }
+        if let Some(why) = crate::constraints::unmet(desk) {
+            if self.may("unmet", 1) {
+                return Some(format!("Before the task is finished: by your own list these hard constraints are not met ({why}). If any can still be met, meet it. Otherwise make sure the deliverable and your summary say so plainly, and call finish again."));
+            }
+            self.waive(&format!("with hard constraints said to be unmet ({why})"));
+        }
+        None
     }
 
     /// What the calculator still has to do with the files handed in: the
@@ -1167,6 +1212,8 @@ mod tests {
         stand.desk.board.book(LEAD, "/b.jsonl", &text);
         stand.desk.board.add_worked(4);
         let mut open = gate(&stand, later());
+        // Numbers were worked and no document's limit was filed.
+        assert!(open.lead().unwrap().contains("filed no hard constraint"));
         let why = open.lead().unwrap();
         assert!(why.contains("no grounded second route: m"), "{why}");
         for _ in 1..REFUSALS {

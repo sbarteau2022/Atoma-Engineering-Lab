@@ -10,8 +10,8 @@ The text of every page is cut into passages and written, with the practice notes
 of crates/om-ple/library/practice.txt, to crates/om-ple/library/passages.jsonl.z
 (zlib). `om-ple library PASSAGES FOLDER` makes the search index from that file.
 
-Only works of the United States government that carry no notice of another
-owner's rights are taken. A passage is the page's own text, never a summary, so
+Only works of the United States government are taken, and of these no passage
+that carries a notice of another owner's rights. A passage is the page's own text, never a summary, so
 what a model is shown can be looked up. Nothing of any task is in the library.
 
 Provenance: written in this repository (2027-01-02).
@@ -30,6 +30,9 @@ import zlib
 
 HERE = pathlib.Path(__file__).resolve().parents[2] / "crates" / "om-ple" / "library"
 MOST, LEAST = 1800, 160
+# A document may hold another owner's figure or text and say so where it stands:
+# such a passage is left out, as is the notice itself.
+RIGHTS = re.compile(r"copyright|\u00a9|all rights reserved|(?:by|with|written) permission|permission of|courtesy\b|adapted from", re.I)
 
 
 def tidy(text):
@@ -78,6 +81,8 @@ def document(source, file):
         if contents(lines):
             continue
         for text in pieces([line for line in lines if line not in often]):
+            if RIGHTS.search(" ".join(text.split())):
+                continue
             yield {"domain": source["domain"], "title": source["title"], "edition": source["edition"],
                    "where": where, "url": source["url"], "text": text}
 

@@ -526,6 +526,8 @@ struct Held {
     surveyed: Vec<String>,
     /// The hard constraints, in the order first filed.
     constraints: Vec<crate::constraints::Constraint>,
+    /// What each given of the lead's workbook rests on, in the order entered.
+    grounds: Vec<(String, crate::grounds::Ground)>,
     /// The givens the auditor is reading now.
     asked: Vec<String>,
     /// What the auditor read for each given, the last one last.
@@ -814,6 +816,33 @@ impl Board {
             None => held.constraints.push(c),
         }
         Ok(())
+    }
+
+    /// Keeps what a given of the lead's workbook rests on.
+    pub(crate) fn ground(&self, name: &str, g: crate::grounds::Ground) -> Result<(), String> {
+        let same = |held: &(String, crate::grounds::Ground)| held.0 == name && held.1 == g;
+        if self.held().grounds.iter().any(same) {
+            return Ok(());
+        }
+        self.note(
+            "ground",
+            &[
+                ("given", name),
+                ("amount", &g.amount),
+                ("document", &g.basis.document),
+                ("clause", &g.basis.clause),
+                ("quote", &g.basis.quote),
+                ("found", if g.found { "yes" } else { "no" }),
+            ],
+        )?;
+        let mut held = self.held();
+        held.grounds.retain(|(n, _)| n != name);
+        held.grounds.push((name.to_string(), g));
+        Ok(())
+    }
+
+    pub(crate) fn grounds(&self) -> Vec<(String, crate::grounds::Ground)> {
+        self.held().grounds.clone()
     }
 
     pub(crate) fn constraints(&self) -> Vec<crate::constraints::Constraint> {

@@ -29,6 +29,7 @@ mod evidence;
 pub mod fit;
 pub mod gate;
 pub mod givens;
+pub mod grounds;
 pub mod library;
 pub mod mcp;
 pub mod meter;
@@ -131,6 +132,7 @@ impl Server {
                 templates: Vec::new(),
                 copies: Default::default(),
                 readbacks: Default::default(),
+                sources: Default::default(),
                 opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),

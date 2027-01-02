@@ -94,7 +94,7 @@ Requirements, readings and margins:
 
 /// Added for the lead, who keeps them ([`crate::constraints`]).
 const HOLD: &str = "
-- Fix the hard constraints before you design. Read every governing document first, and file what each sets with constraints as you read it, with the words of its source: limits, capacities, fixed values, prohibitions, the cost limit, and what notes, schedules, tables and models set. Then check the values you take as givens the same way, against the document and revision that govern. Settle each constraint with what showed it, again after every change of the design, and write any register the task asks for from this list.";
+- Fix the hard constraints before you design. Read every governing document first, and file what each sets with constraints as you read it, with the words of its source: limits, capacities, fixed values, prohibitions, the cost limit, and what notes, schedules, tables and models set. Each given of calc names its document and quotes it, and a script looks the words up before a line may use the value: take it from the document and revision that govern. Settle each constraint with what showed it, again after every change of the design, and write any register the task asks for from this list.";
 
 /// Added where there is a library ([`crate::library`]).
 const SHELF: &str = "
@@ -204,7 +204,12 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
             ""
         };
         let again = if second::wanted(desk) { AGAIN } else { "" };
-        return [SYSTEM, PRACTICE, HOLD, shelf, lead, again].concat();
+        let hold = if desk.settings.subagents == 0 || desk.settings.adaptive {
+            HOLD
+        } else {
+            ""
+        };
+        return [SYSTEM, PRACTICE, hold, shelf, lead, again].concat();
     };
     let seat = match packet.role {
         Role::Engineer => {
@@ -518,6 +523,8 @@ pub struct Desk {
     pub templates: Vec<String>,
     pub copies: crate::delivery::Copies,
     pub(crate) readbacks: crate::evidence::Readbacks,
+    /// The documents a quote was looked for in, as text.
+    pub(crate) sources: crate::certify::Texts,
     /// The working directory as the task was given.
     pub opening: workspace::Opening,
     /// Runs opened so far.

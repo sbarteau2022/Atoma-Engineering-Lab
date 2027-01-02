@@ -229,7 +229,11 @@ fn origin<'a>(
             let input = book.value(key, &g.unit).map_err(|e| e.to_string())?;
             if matches!(g.standing, Standing::Disputed(_))
                 || Rat::parse(&g.value).ok() != Some(input)
-                || row.entry.source.as_deref() != Some(g.document.as_str())
+                || !row
+                    .entry
+                    .source
+                    .as_deref()
+                    .is_some_and(|s| is_of(s, &g.document))
             {
                 return Err(format!(
                     "Reconcile calc input {key} with the current SITREP value and source {}",
@@ -250,7 +254,7 @@ fn origin<'a>(
             && !entry
                 .source
                 .as_deref()
-                .is_some_and(|doc| sources.contains(doc))
+                .is_some_and(|doc| sources.iter().any(|s| is_of(doc, s)))
         {
             return Err(format!(
                 "Input {key} lacks a matching SITREP source. Check for superseded inputs."
@@ -472,6 +476,14 @@ pub(crate) fn issue(desk: &Desk, session: &Session, files: &[String]) -> Option<
         }
     }
     (!problems.is_empty()).then(|| problems.join("\n"))
+}
+
+/// Whether the source of a workbook's given is this document, alone or with the
+/// clause after it, as [`crate::grounds::Basis::words`] writes one.
+fn is_of(source: &str, document: &str) -> bool {
+    source
+        .strip_prefix(document)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
 }
 
 #[cfg(test)]

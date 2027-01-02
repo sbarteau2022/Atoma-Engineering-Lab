@@ -9,6 +9,7 @@ use super::{Desk, Kind};
 use crate::board::{findings, Finding, Package, Seat, Sitrep};
 use crate::constraints::Change;
 use crate::givens::Reading;
+use crate::grounds::Basis;
 use crate::meter::Allocation;
 use crate::team::Ask;
 use om_harness::ir::harness_loop::ArgValue;
@@ -22,7 +23,13 @@ pub(super) enum Call<'a> {
     View(&'a str),
     McpFind(&'a str),
     InvokeMcp(&'a str, &'a str, ArgValue),
-    Calc(om_calc::Action, &'a str, Vec<om_calc::Entry>, Vec<String>),
+    Calc(
+        om_calc::Action,
+        &'a str,
+        Vec<om_calc::Entry>,
+        Vec<String>,
+        Vec<Option<Basis>>,
+    ),
     Export(&'a str),
     Delegate(Vec<(String, Package)>, u64),
     SignOff(Vec<Seat>, u64),
@@ -122,7 +129,8 @@ impl<'a> Envelope<'a> {
                     .map(|line| om_calc::Entry::from_json(line, bytes))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|e| format!("refused: {e}"))?;
-                Call::Calc(action, f.text("book")?, entries, strings("names")?)
+                let bases = f.list("lines")?.iter().map(Basis::read).collect();
+                Call::Calc(action, f.text("book")?, entries, strings("names")?, bases)
             }
             Kind::Delegate => Call::Delegate(
                 crate::packet::read(

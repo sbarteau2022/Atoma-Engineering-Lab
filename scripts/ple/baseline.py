@@ -54,6 +54,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -189,7 +190,8 @@ def take(container, artifacts, out):
     held.mkdir()
     file = held / "file"
     for artifact in artifacts:
-        got = subprocess.run(["docker", "cp", f"{container}:{artifact}", file], capture_output=True, check=False)
+        # -L: what a link names, and not the link.
+        got = subprocess.run(["docker", "cp", "-L", f"{container}:{artifact}", file], capture_output=True, check=False)
         if got.returncode == 0:
             return file, hashlib.sha256(file.read_bytes()).hexdigest(), artifact
     return None, None, None
@@ -205,7 +207,7 @@ def observed(container, out, binaries):
             path = line.split("  ", 1)[1]
             there = out / "handed" / pathlib.PurePosixPath(path).relative_to(facts["workdir"])
             there.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["docker", "cp", f"{container}:{path}", there], capture_output=True, check=True)
+            subprocess.run(["docker", "cp", "-L", f"{container}:{path}", there], capture_output=True, check=True)
         done = subprocess.run([sys.executable, "-I", "-B", LAB / "scripts" / "ple" / "observe.py", record, out / "handed",
                                "--bin", binaries], capture_output=True, text=True, timeout=400, check=False)
         (out / "observability.json").write_text(done.stdout)
@@ -314,6 +316,8 @@ def main():
     ap.add_argument("--plain-image", action="store_true",
                     help="build the task's Dockerfile as it is, where no proxy stands before the package indexes")
     a = ap.parse_args()
+    # Told to stop, it still stops what it started.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     out = a.out.resolve()
     if a.score:
         out.mkdir(parents=True)
@@ -394,6 +398,10 @@ def main():
                 r = json.loads((d / "result.json").read_text())
                 file, r["sha256"], r["artifact"] = take(box, artifacts, d)
                 r["delivered"] = file is not None
+                # A run the payer's own limit ended is not a finished one, whatever the client saw.
+                r["cut_off"] = any(b"spend cap reached" in (d / f).read_bytes() for f in ("serve.log", "transcript.log"))
+                if r["cut_off"]:
+                    print(f"{name}: CUT OFF by the spend cap; not a fair score", flush=True)
                 if name.startswith("rust"):
                     # The telemetry of the run, compiled before anything is graded.
                     r["telemetry"] = observed(box, d, target)
@@ -406,8 +414,12 @@ def main():
         finally:
             for s in servers:
                 s.terminate()
-            for box, _, _ in running.values():
-                subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
+            for name, (box, _, _) in running.items():
+                # The container holds the only copy until the file was taken.
+                done = name in table and table[name]["delivered"]
+                subprocess.run(["docker", *(["rm", "-f"] if done else ["stop", "-t", "1"]), box], stdout=subprocess.DEVNULL, check=False)
+                if not done:
+                    print(f"no file was taken from {name}; its container is kept, with what it left: {box}", flush=True)
         (out / "results.json").write_text(json.dumps(
             {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes,
              "max_output": a.max_output, "library": not a.no_library,

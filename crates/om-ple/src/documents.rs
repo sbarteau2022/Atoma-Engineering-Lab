@@ -23,7 +23,8 @@ const READ_WALL: Duration = Duration::from_secs(180);
 pub const MOST_TAKEN: u64 = 32 << 20;
 /// How much of the end of the readers' error text is looked at.
 const ERROR_TAIL: u64 = 4096;
-const START: &str = "import sys; sys.path.insert(0, sys.argv.pop(1)); from om_read.__main__ import main; sys.exit(main())";
+/// Opened up, a small file can fill the machine it is read on.
+const START: &str = "import resource; resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30)); import sys; sys.path.insert(0, sys.argv.pop(1)); from om_read.__main__ import main; sys.exit(main())";
 
 /// Where the readers are.
 #[derive(Clone, Debug, PartialEq, Eq)]
