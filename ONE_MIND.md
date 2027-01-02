@@ -12244,6 +12244,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2027-01-02 | HyperCore terminal guard. At depth one without drafts, optionally suppress the next whole pass when one row reaches its hard output cap. | Off by default. Matched M1 replay protocol in `evidence/hypercore/twins/BOUNDARY.txt`. |
 | 2027-01-02 | Keep private HyperCore tests inside the certified source tree and run six public memory checks as integration tests. | Math coverage and crate size limits unchanged. |
 | 2027-01-02 | HyperCore guard removed terminal discards across 60 M1 runs but remains opt-in. Linux MLX CPU commits small single-token KV writes inline, with stride checks. | `evidence/hypercore/twins/WRITEBACK.txt` records both experiments separately. |
+| 2027-01-02 | The crate audit's last eight are done (§3.3.2, crates 38 to 45). A report's verdict reads the merge and the governed record and reports are version 2. Energy leaves out the platform zone `psys`. `om-loop index --ask` asks the questions that tests alone could reach. A quote from a paper cuts no word and no number, and a statement's number is matched with its sign, exponent and points. | A task whose merge was refused or never ran could be reported as passed. A package was counted twice beside `psys`. A quote that ended inside a number let a false statement pass. Reports and `om-ple` receipts of an earlier form are compiled again from their records; the frozen pilot PR-DISTILL-X1 runs the code of eb08ff30 and keeps the earlier rule for quotes. |
 
 ---
 
