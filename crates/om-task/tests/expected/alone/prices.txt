@@ -1,0 +1,2 @@
+om-prices v1
+model m read 2026-12-28 source https://example.org/p input 3 output 5 thinking in_output

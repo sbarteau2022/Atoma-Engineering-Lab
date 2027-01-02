@@ -1,0 +1,125 @@
+{
+  "format": "om-report task v2",
+  "head": "0101010101010101010101010101010101010101010101010101010101010101",
+  "merge": "merged",
+  "coordinator": {"absent": "the task had no coordinator"},
+  "agents": [
+    {"agent": "alpha", "log": "agents/alpha.json", "head": "7ad82af91f265fcd768a84e714ce399e06676612b91bfe69c903868294cf297f", "finished": true, "turns": 4, "model_calls": 5, "tool_calls": 13, "outcome": "finished"},
+    {"agent": "beta", "log": "agents/beta.json", "head": "c721480cc5a3f96eea2b8cca3a029d4a7a3fabd2d567af8666a1f5cf5fe9dfc4", "finished": true, "turns": 2, "model_calls": 2, "tool_calls": 0, "outcome": "turn_limit"}
+  ],
+  "summary": {
+    "agents": 2,
+    "time_in_task_ms": {"started_unix": {"absent": "agent beta: the run was not timed (run om-loop with --tap)"}, "finished_unix": {"absent": "agent beta: the run was not timed (run om-loop with --tap)"}, "wall": {"absent": "agent beta: the run was not timed (run om-loop with --tap)"}, "agents_together": {"absent": "agent beta: the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}},
+    "model_calls": 7,
+    "tool_calls": 13,
+    "tool_calls_by_ending": {"passed": 2, "refused_for_form": 3, "refused_for_right": 1, "refused_by_rule": 1, "ran_and_failed": 5, "timed_out": 1},
+    "tokens": {"input": 10200, "output": 102, "thinking": {"absent": "agent alpha: 2 of 4 replies have none: the endpoint did not report it, or the run this one was started from has it"}, "cached": {"absent": "agent alpha: 2 of 4 replies have none: the endpoint did not report it, or the run this one was started from has it"}},
+    "cost": {"prices": "85e0e671c659e18aaef67b8fa35f307cc34505d4913011493db09f2f3dd4c8f7", "pico_usd": {"absent": "agent alpha: the endpoint reported 100 cached input tokens and the list gives no cached price"}, "usd": {"absent": "agent alpha: the endpoint reported 100 cached input tokens and the list gives no cached price"}},
+    "energy_microjoules": {"absent": "each agent's counters read the whole machine, and the agents of a dispatch overlap in time: a sum would count the shared time twice, and the dispatch keeps no energy log of its own yet"},
+    "pass": {"verdict": "failed", "means": "every agent's loop closed with outcome finished and its finish passed a verifier; a dispatch merged; a governed dispatch was reviewed, integrated and not rolled back, and no last review rejects it; a grader's score of the result (om-ple keeps one) is not part of the run's record", "agents_finished": 2, "agents_verified": 1, "gate_passed": 0, "gate_failed": 0}
+  },
+  "decisions": {
+    "record": "0303030303030303030303030303030303030303030303030303030303030303",
+    "prereg": "PR-<1>",
+    "predictions": ["P1", "P2", "P3"],
+    "dispatched": true,
+    "handbacks": 2,
+    "points_to_rule_on": [],
+    "reviews": [
+      {
+        "reviewer": "r1",
+        "reviewer_model": {"absent": "the reviewer named no model"},
+        "verdict": "reject",
+        "dispatch_head": "0202020202020202020202020202020202020202020202020202020202020202",
+        "predictions": [
+          {"id": "P1", "outcome": "held", "evidence": "a.txt"},
+          {"id": "P2", "outcome": "failed", "evidence": "b.txt"},
+          {"id": "P3", "outcome": "untested", "evidence": "c.txt"}
+        ],
+        "attempts": 1,
+        "findings": [
+          {"id": "F1", "blocking": true, "disposition": "open", "evidence": "e.txt"},
+          {"id": "F2", "blocking": false, "disposition": "open", "evidence": "f.txt"},
+          {"id": "F3", "blocking": true, "disposition": "fixed", "evidence": "g.txt"}
+        ],
+        "points": [
+          {"id": "Q1", "settled": true, "evidence": "h.txt"}
+        ]
+      },
+      {
+        "reviewer": "r2",
+        "reviewer_model": "m",
+        "verdict": "accept",
+        "dispatch_head": "0202020202020202020202020202020202020202020202020202020202020202",
+        "predictions": [
+          {"id": "P1", "outcome": "held", "evidence": "a.txt"},
+          {"id": "P2", "outcome": "failed", "evidence": "b.txt"},
+          {"id": "P3", "outcome": "untested", "evidence": "c.txt"}
+        ],
+        "attempts": 1,
+        "findings": [
+          {"id": "F1", "blocking": true, "disposition": "open", "evidence": "e.txt"},
+          {"id": "F2", "blocking": false, "disposition": "open", "evidence": "f.txt"},
+          {"id": "F3", "blocking": true, "disposition": "fixed", "evidence": "g.txt"}
+        ],
+        "points": [
+          {"id": "Q1", "settled": true, "evidence": "h.txt"}
+        ]
+      }
+    ],
+    "integrated": true,
+    "rollbacks": []
+  },
+  "order_is": "each agent's chain in turn: nothing in the record orders one agent's entries against another's",
+  "order": [
+    {"n": 0, "by": "agent", "agent": "alpha", "entry": "open", "receipt": "3f9e8310041516c5b75025a8df4040d82cf04102e4b9a15911c11bfdfbfe3eb8"},
+    {"n": 1, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "93a80ef8aec941fe24a481ccd2f5124669a40e6d637c0bdd46fbca5c1e87bf0a"},
+    {"n": 2, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "950292b01089b8ef1169e6fb9a2a3c189958e7d8a5eaa857b95f23afccf91b40"},
+    {"n": 3, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "ed5fb46dbb8314b3170bcaaa9935e0264d918fc428c21c9d07bda8387c46b35c"},
+    {"n": 4, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "9fe2d1e905759e3a6484249077c71dc6b2f9a9b4a3f07c508f9a10f816925ed9"},
+    {"n": 5, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "e32f43b883da1cfc8108a29af22353c6932afcd719ef5beaef6b6ee7675a6581"},
+    {"n": 6, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "28d7304d532d7328d394b9fa935171e408f3fcf31f233cdd0bdd5738cfda1b06"},
+    {"n": 7, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "dac303c846b68bf37bc7be2e7a2fc2f99a4a861a10652bab3fde5795c562f3ac"},
+    {"n": 8, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "a9e5ba510e4ce796003b6c0ec84e2af76fc5e4789cea8870730d9b2c34df1a83"},
+    {"n": 9, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "38364629892828287996e1978a71976284db55997fd147dc4a5a9b1c9bb27716"},
+    {"n": 10, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "ac0bb96566d906dc25dc462fb1ca754ba0e41dd03b9e4a1c0de1bf88497c015a"},
+    {"n": 11, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "36805eb5ee535e016f566d4582c152bc3ee4ae031582604b98d78fdc538ba4d7"},
+    {"n": 12, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "28df30bc44187e5740a9d0bf556c6ebb44d7667518ad668f2cccfd79f98c37a4"},
+    {"n": 13, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "60af5f649ea99873c45f7b0298b092f36c9d63b1745bd06e8834db01060bc5b1"},
+    {"n": 14, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "5c3314be1548bb377529a6e007a35410aa14cda57e7a08674070fb2f6aa21fa1"},
+    {"n": 15, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "eadc6550d88ae034a88e182ec3a5599801af8a83dc370291f72b1e51e923daaf"},
+    {"n": 16, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "7a7756873b587abdd549dbd3e5588c55e3372d7e7617bb2c44d657401089eba8"},
+    {"n": 17, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "1f5a9256c20370efa0f1841d264bb5caefc78c11576b6448fed491fab319ecb3"},
+    {"n": 18, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "466f52e943ace93a2c0ac264010ef9d2e20e19f53d5e11c9774d0ad48f7fa582"},
+    {"n": 19, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "4edffb814cc1e53e15c97d7df2ab920bc55805e8ae53dc48096e9fe405b08a40"},
+    {"n": 20, "by": "agent", "agent": "alpha", "entry": "turn", "receipt": "e64450c2e0c506cafe0f6630054a365eb001252b0fcbd7c98c0409b848811be3"},
+    {"n": 21, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "43365eeeddbe091aa2edd07d78f5e507ed9640b582b11e4fc2a7589e8e5028ca"},
+    {"n": 22, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "7456dc95410deabe582df48ecd778835fdab59ef5fe75bfd4813396cbc096976"},
+    {"n": 23, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "ac78627c5abddf251b872afc16cf90eb928058f8855c92d02365dbe01cfaf718"},
+    {"n": 24, "by": "agent", "agent": "alpha", "entry": "intent", "receipt": "8fe1c7f33c20f4af3d3732b9c8a03fb52f4a8b4ebf86a05d01dc9a970d52e5b4"},
+    {"n": 25, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "40b01f7dc22b0fecc58fd35d10128c83c83b16755806c170aa0a5fee8a14e094"},
+    {"n": 26, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "2744405d9588c18af4bd623f0637c79474eb799f5242e4bf8b0ac1f7dd59042e"},
+    {"n": 27, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "3f41464bdaf3e687bf6342cff3a7925a9b7cc0e417e9862a53030e7b88101563"},
+    {"n": 28, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "d04d78c2544aed8824616a5edc726e8e77822fc69cb06acc1ad598d411ecef5f"},
+    {"n": 29, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "9dee7edc9fcacb543d4615c58d92c119905ef92942aa02fed9e28f687baf0894"},
+    {"n": 30, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "73c20874e8b4aa92d7f5342bbe72651b2918a89acb164677019598b5f75dc9f4"},
+    {"n": 31, "by": "agent", "agent": "alpha", "entry": "turn", "receipt": "77213c725b81e243a0db035de63679ce86f16eb6a4641d8e9a031f693d0f07d4"},
+    {"n": 32, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "b2dd0e786c77e9397376aea867465ea1eae3648286542c011a5a4393198f530a"},
+    {"n": 33, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "6a2cb848819b71d6c5696e54df2a7fe40476e56888e9c9ff74866a1439d1da97"},
+    {"n": 34, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "fd0bacf0c824127f0c1c1c1548c4bdb69c181a37ff84f2f2d5bf33777989d376"},
+    {"n": 35, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "fd65cb04a10313552207151cbef51aa856b2a883f12c0068448dcd8d169bf5a8"},
+    {"n": 36, "by": "agent", "agent": "alpha", "entry": "turn", "receipt": "a49a2aad2c5fdeb5b173a67a48776a97ac5f7c2fc5e27780344d738376a481ac"},
+    {"n": 37, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "c7257d665524abd7124e599e3d37e7777f267d5b1b2a75c76c82e6b8fc50e95b"},
+    {"n": 38, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "a2e178854ba03840f2048c4760f60af14ffce7ceddfe2c567e665ebcdcb0a216"},
+    {"n": 39, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "3c83fb51510c47f2c7ff4e92b6400e7c446cbc853f2ec020894d5165e1a9da87"},
+    {"n": 40, "by": "agent", "agent": "alpha", "entry": "input", "receipt": "3e060b9a16494c7c4c454a2d70d828ac2a83c4c3e2e6c794fc44e7075a851907"},
+    {"n": 41, "by": "agent", "agent": "alpha", "entry": "turn", "receipt": "844314fe00c3093cb849d19f6a40bcc9498510b6b29aee0a9b7d4c163189255e"},
+    {"n": 42, "by": "agent", "agent": "alpha", "entry": "close", "receipt": "7ad82af91f265fcd768a84e714ce399e06676612b91bfe69c903868294cf297f"},
+    {"n": 43, "by": "agent", "agent": "beta", "entry": "open", "receipt": "39bb8e4c6671ec1acc091893e9247a48e852d7dea3de4cb533aa1fad292c7da0"},
+    {"n": 44, "by": "agent", "agent": "beta", "entry": "input", "receipt": "cee411983d94c0b688a44150377e84921c59af772ab137beb009c2ce52b68e04"},
+    {"n": 45, "by": "agent", "agent": "beta", "entry": "turn", "receipt": "6cb389be181a10346aaede2dcebedf96d56f56a8f21a3c76d494605e02a0b63d"},
+    {"n": 46, "by": "agent", "agent": "beta", "entry": "input", "receipt": "b1444f541b327965fb747d7b4a4775a5c1ee9f3aa1c69eb06467aa663edd9a40"},
+    {"n": 47, "by": "agent", "agent": "beta", "entry": "turn", "receipt": "d9ac670344a709ef639604664f3f45189f42eea3c81d2b0f448bbe397f2ba498"},
+    {"n": 48, "by": "agent", "agent": "beta", "entry": "close", "receipt": "c721480cc5a3f96eea2b8cca3a029d4a7a3fabd2d567af8666a1f5cf5fe9dfc4"}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "format": "om-report agent v2",
+  "agent": "gamma <&\"> a name far too long for a lane",
+  "record": {"head": "eadc6550d88ae034a88e182ec3a5599801af8a83dc370291f72b1e51e923daaf", "plan": "ee36e05682a322c1a365e63e62bea5a7fe37f6ed2bbc244d8cd9ad4d9366b8ec", "model": "be963dc944bdeadfd8b951af67eac227d10249292b315f9acbe33c73547223cd", "entries": 16, "finished": false, "outcome": {"absent": "the run ended in an error before its close"}, "times": "0404040404040404040404040404040404040404040404040404040404040404", "requests_checked": {"absent": "the run did not close and wrote no transcript; om-loop recover keeps the chain and store only"}, "seal_body": {"absent": "no server record was given"}, "started_from": {"absent": "the run began at its first turn"}},
+  "tokens": {"input": {"absent": "no model call was answered"}, "output": {"absent": "no model call was answered"}, "thinking": {"absent": "no model call was answered"}, "cached": {"absent": "no model call was answered"}},
+  "time_to_first_token_ns": {"absent": "no reply came in pieces"},
+  "gap_between_pieces_ns": {"absent": "no reply came in pieces"},
+  "gap_between_token_steps_ns": {"absent": "only our own server's record has it, and none was given"},
+  "time_in_task_ms": {"started_unix": 1700000001000, "finished_unix": 1700000002380, "total": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "model": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "tools": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "waiting": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}, "loop_itself": {"absent": "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)"}},
+  "tool_calls": [],
+  "quality": {"gate_passed": 0, "gate_failed": 0, "finish_refused": 0, "finish_passed_a_verifier": false, "redesigns": 0, "findings": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"}, "rollbacks": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"}},
+  "engineering_decisions": {"absent": "kept for the whole task: task.json `decisions` (the governed record)"},
+  "packages": {"absent": "work packages with versions are not built yet"},
+  "cost": {"prices": "4f0934f8fb905744e5c9575a59d8a15951475f67666dcf4a2ead4ad9d1a000ba", "pico_usd": {"absent": "the run did not record its model's name (om-loop writes model.name since packet ENERGY-1)"}},
+  "energy": {"absent": "the run kept no energy log (om-loop writes energy.log since packet ENERGY-1)"},
+  "model_calls": [],
+  "tool_call_rows": [],
+  "decisions": [
+    {"entry": 0, "turn": {"absent": "taken outside a turn"}, "kind": "open", "choice": "opened", "number": 100000, "at_ms": {"absent": "taken on no reading of the clock"}, "receipt": "3f9e8310041516c5b75025a8df4040d82cf04102e4b9a15911c11bfdfbfe3eb8"},
+    {"entry": 6, "turn": 1, "kind": "intent", "choice": "process", "number": 0, "at_ms": 850, "receipt": "28d7304d532d7328d394b9fa935171e408f3fcf31f233cdd0bdd5738cfda1b06"},
+    {"entry": 9, "turn": 1, "kind": "intent", "choice": "process", "number": 1, "at_ms": 860, "receipt": "38364629892828287996e1978a71976284db55997fd147dc4a5a9b1c9bb27716"},
+    {"entry": 12, "turn": 1, "kind": "intent", "choice": "process", "number": 2, "at_ms": 880, "receipt": "28df30bc44187e5740a9d0bf556c6ebb44d7667518ad668f2cccfd79f98c37a4"},
+    {"entry": 15, "turn": 1, "kind": "intent", "choice": "process", "number": 3, "at_ms": 1380, "receipt": "eadc6550d88ae034a88e182ec3a5599801af8a83dc370291f72b1e51e923daaf"}
+  ]
+}
