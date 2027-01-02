@@ -264,7 +264,7 @@ use crate::ir::harness::{
     CapabilitySet, Digest32, Dispatch, Ended, GrantUse, Reader, RefusalKind, ToolId,
     MAX_CAPABILITIES, MAX_WALL_MILLIS,
 };
-use crate::ir::work_plan::{WorkForm, WorkPlan};
+use crate::ir::work_plan::{Class, WorkForm, WorkPlan};
 use om_ir::text::SpanKind;
 use om_ir::OmError;
 use std::fmt;
@@ -429,6 +429,9 @@ pub const LOOP_PLAN_VERSION_LEAN_RESET: u16 = 24;
 /// layout with that trigger (`u16`, thousandths of the window) after the past
 /// runs.
 pub const LOOP_PLAN_VERSION_TURN_START_RESET: u16 = 25;
+/// PLAN-1: approval-before-work plan-first policy (`RunPolicy::plan_first`,
+/// `ToolTarget::RunPlan`).
+pub const LOOP_PLAN_VERSION_PLAN_FIRST: u16 = 26;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -1001,6 +1004,53 @@ pub enum ToolTarget {
     /// is handed the canonical bytes [`WorkForm::call_bytes`] gives, never
     /// the call's JSON.
     Work { tool: ToolId, form: WorkForm },
+    /// PLAN-1: zero-argument tool executing the exact approved change plan bytes
+    /// through the run's work executor `tool`.
+    RunPlan { tool: ToolId },
+}
+
+/// Three chain facts deciding open tools under PLAN-1 (ONE_MIND.md §8.4.43).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlanFacts {
+    pub approved_waiting: bool,
+    pub last_passed: bool,
+    pub proposal_waiting: bool,
+}
+
+/// Pure gate (PLAN-1: one gate, two readers — loop and chain checker).
+pub fn plan_gate(facts: PlanFacts, target: &ToolTarget, work_class: Option<Class>) -> bool {
+    use ToolTarget as T;
+    match target {
+        T::FileRead
+        | T::SymbolRead
+        | T::SeamWalk
+        | T::GraphWalk
+        | T::LibraryQuery
+        | T::Recall
+        | T::ReportRecall
+        | T::MemoryRecall
+        | T::Research
+        | T::Hypothesis
+        | T::Restate
+        | T::Work {
+            form: WorkForm::Kit(Class::Look),
+            ..
+        } => true,
+        T::Work {
+            form: WorkForm::Sent,
+            ..
+        } => matches!(work_class, Some(Class::Look)),
+        T::Work {
+            form: WorkForm::Kit(Class::Change),
+            ..
+        } => false,
+        T::RunPlan { .. } => facts.approved_waiting,
+        T::Finish | T::MemoryCommit => {
+            facts.last_passed && !facts.approved_waiting && !facts.proposal_waiting
+        }
+        T::Propose => !facts.approved_waiting && !facts.proposal_waiting,
+        T::Process(_) | T::Tool(_) | T::Yield => false,
+    }
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -1847,6 +1897,8 @@ pub struct RunPolicy {
     pub library: Option<LibraryPolicy>,
     /// Packet COORD-1. `Some` makes the plan version 19.
     pub coord: Option<CoordPolicy>,
+    /// PLAN-1 (version 26): approval-before-work tranche size in tokens (`>= 1`).
+    pub plan_first: Option<u64>,
 }
 
 impl RunPolicy {
@@ -1872,6 +1924,7 @@ impl RunPolicy {
             && self.live.is_none()
             && self.library.is_none()
             && self.coord.is_none()
+            && self.plan_first.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1990,6 +2043,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.plan_first.is_some() => LOOP_PLAN_VERSION_PLAN_FIRST,
             _ if p.policy.turn_start_reset.is_some() => LOOP_PLAN_VERSION_TURN_START_RESET,
             _ if p.policy.lean_reset => LOOP_PLAN_VERSION_LEAN_RESET,
             _ if p.policy.acting.is_some() => LOOP_PLAN_VERSION_ACTING,
@@ -2115,11 +2169,21 @@ impl LoopPlan {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.governed));
                 put_u8(&mut out, 0x01 + u8::from(p.policy.acting.is_some()));
             }
+            if version >= LOOP_PLAN_VERSION_PLAN_FIRST {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.lean_reset));
+                put_u8(
+                    &mut out,
+                    0x01 + u8::from(p.policy.turn_start_reset.is_some()),
+                );
+            }
             if let Some(past_runs) = &p.policy.acting {
                 put_digest(&mut out, past_runs);
             }
             if let Some(permille) = p.policy.turn_start_reset {
                 out.extend_from_slice(&permille.to_le_bytes());
+            }
+            if let Some(tranche) = p.policy.plan_first {
+                out.extend_from_slice(&tranche.to_le_bytes());
             }
             if let Some(coord) = &p.policy.coord {
                 put_coord(&mut out, coord);
@@ -2381,7 +2445,8 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_GOVERNED
             | LOOP_PLAN_VERSION_ACTING
             | LOOP_PLAN_VERSION_LEAN_RESET
-            | LOOP_PLAN_VERSION_TURN_START_RESET => {
+            | LOOP_PLAN_VERSION_TURN_START_RESET
+            | LOOP_PLAN_VERSION_PLAN_FIRST => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2497,11 +2562,28 @@ impl LoopPlan {
                             };
                         }
                     }
+                    let mut has_tsr = version == LOOP_PLAN_VERSION_TURN_START_RESET;
+                    if version >= LOOP_PLAN_VERSION_PLAN_FIRST {
+                        for (what, flag) in [
+                            ("plan lean reset", &mut policy.lean_reset),
+                            ("plan turn start reset", &mut has_tsr),
+                        ] {
+                            let (at, tag) = r.tag(what)?;
+                            *flag = match tag {
+                                0x01 => false,
+                                0x02 => true,
+                                other => return Err(r.unknown_tag(what, at, other)),
+                            };
+                        }
+                    }
                     if acting {
                         policy.acting = Some(r.digest("plan past runs")?);
                     }
-                    if version == LOOP_PLAN_VERSION_TURN_START_RESET {
+                    if has_tsr {
                         policy.turn_start_reset = Some(r.u16("plan turn start reset")?);
+                    }
+                    if version >= LOOP_PLAN_VERSION_PLAN_FIRST {
+                        policy.plan_first = Some(r.u64("plan first tranche")?);
                     }
                 }
                 if coord {
@@ -3417,6 +3499,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         live: None,
         library: None,
         coord: None,
+        plan_first: None,
     })
 }
 
@@ -3459,12 +3542,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_ACTING
         && found != LOOP_PLAN_VERSION_LEAN_RESET
         && found != LOOP_PLAN_VERSION_TURN_START_RESET
+        && found != LOOP_PLAN_VERSION_PLAN_FIRST
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING},{LOOP_PLAN_VERSION_LEAN_RESET},{LOOP_PLAN_VERSION_TURN_START_RESET}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING},{LOOP_PLAN_VERSION_LEAN_RESET},{LOOP_PLAN_VERSION_TURN_START_RESET},{LOOP_PLAN_VERSION_PLAN_FIRST}"
             ),
         ));
     }
@@ -3931,11 +4015,26 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                         && text(t, b"ask_text", false, max)
                         && text(w, b"why", true, max)
                 }
+                [a, k, t, ord, sc, sol, w] => {
+                    text(a, b"approach", true, max)
+                        && text(k, b"ask_kind", false, MAX_ASK_KIND_BYTES)
+                        && text(t, b"ask_text", false, max)
+                        && WorkPlan::takes(&[ord.clone(), sc.clone(), sol.clone()])
+                        && text(w, b"why", true, max)
+                }
                 _ => false,
             };
             if !ok {
                 return Err(broken(
-                    "the propose tool takes exactly approach (a required string of at most 16384 bytes), ask_kind (an optional string of at most 16 bytes), ask_text (an optional string of at most 16384 bytes) and why (a required string of at most 16384 bytes)",
+                    "the propose tool takes exactly approach (a required string of at most 16384 bytes), ask_kind (an optional string of at most 16 bytes), ask_text (an optional string of at most 16384 bytes), optional plan (under plan_first) and why (a required string of at most 16384 bytes)",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::RunPlan { .. } => {
+            if !tool.offer.params.is_empty() {
+                return Err(broken(
+                    "the run_plan tool takes no arguments",
                     format!("tool={index}, params={}", tool.offer.params.len()),
                 ));
             }
@@ -4632,6 +4731,16 @@ fn check_coord(p: &LoopPlanParts, propose: usize) -> Result<(), Broken> {
         ));
     }
     let Some(c) = &p.policy.coord else {
+        if p.policy.plan_first.is_some()
+            || p.tools
+                .iter()
+                .any(|t| matches!(t.target, ToolTarget::RunPlan { .. }))
+        {
+            return Err(broken(
+                "plan_first and run_plan require a coordination policy",
+                "coord=none",
+            ));
+        }
         return Ok(());
     };
     if !valid_name(&c.agent) {
@@ -4669,6 +4778,82 @@ fn check_coord(p: &LoopPlanParts, propose: usize) -> Result<(), Broken> {
                 "the propose tool is named a build tool (a redesign refuses build tools until the proposal is taken)",
                 "build_tools holds the propose tool",
             ));
+        }
+    }
+    let run_plans: Vec<ToolId> = p
+        .tools
+        .iter()
+        .filter_map(|t| match t.target {
+            ToolTarget::RunPlan { tool } => Some(tool),
+            _ => None,
+        })
+        .collect();
+    let propose_has_plan = p
+        .tools
+        .iter()
+        .find(|t| matches!(t.target, ToolTarget::Propose))
+        .is_some_and(|t| t.offer.params.len() == 7);
+    match p.policy.plan_first {
+        None => {
+            if !run_plans.is_empty() || propose_has_plan {
+                return Err(broken(
+                    "run_plan or plan-carrying propose requires plan_first",
+                    format!("run_plans={}", run_plans.len()),
+                ));
+            }
+        }
+        Some(tranche) => {
+            if tranche == 0 {
+                return Err(broken("plan_first tranche is 0", "tranche=0"));
+            }
+            if c.on_silence != OnSilence::Close {
+                return Err(broken(
+                    "plan_first refuses silence-as-approval (on_silence must be close)",
+                    "on_silence=own",
+                ));
+            }
+            if c.nudges {
+                return Err(broken("plan_first refuses nudges", "nudges=true"));
+            }
+            if p.policy.turns.is_some() {
+                return Err(broken("plan_first refuses a turn policy", "turns=some"));
+            }
+            if !p.policy.typed_calls {
+                return Err(broken(
+                    "plan_first requires typed_calls",
+                    "typed_calls=false",
+                ));
+            }
+            if p.tools
+                .iter()
+                .any(|t| matches!(t.target, ToolTarget::Process(_) | ToolTarget::Tool(_)))
+            {
+                return Err(broken(
+                    "plan_first refuses process and MCP tools",
+                    "process_or_mcp=true",
+                ));
+            }
+            let work_sent = p.tools.iter().find_map(|t| match t.target {
+                ToolTarget::Work {
+                    tool,
+                    form: WorkForm::Sent,
+                } => Some(tool),
+                _ => None,
+            });
+            if run_plans.len() != 1 || work_sent != run_plans.first().copied() || !propose_has_plan
+            {
+                return Err(broken(
+                    "plan_first requires a work tool, one matching run_plan tool, and a plan-carrying propose tool",
+                    format!("run_plans={}, propose_has_plan={propose_has_plan}", run_plans.len()),
+                ));
+            }
+            let want_ceiling = tranche.checked_mul(1 + u64::from(c.max_redesigns));
+            if want_ceiling.map(TokenCeiling::Limit) != Some(p.budget.tokens) {
+                return Err(broken(
+                    "plan_first token ceiling must equal tranche * (1 + max_redesigns)",
+                    format!("tranche={tranche}, max_redesigns={}", c.max_redesigns),
+                ));
+            }
         }
     }
     Ok(())
@@ -5333,6 +5518,10 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl, typed: bool) {
             put_u8(out, form.tag());
             put_tool(out, tool);
         }
+        ToolTarget::RunPlan { tool } => {
+            put_u8(out, 0x13);
+            put_tool(out, tool);
+        }
     }
 }
 
@@ -5557,6 +5746,9 @@ fn read_tool_decl(r: &mut Reader<'_>, typed: bool) -> Result<ToolDecl, OmError> 
                 form,
             }
         }
+        0x13 => ToolTarget::RunPlan {
+            tool: read_tool(r)?,
+        },
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -6705,6 +6897,9 @@ pub enum CallRefusal {
     /// A propose call when no redesign is due, or after the proposal of
     /// the redesign that is due was sent (packet COORD-1).
     ProposalNotDue,
+    /// PLAN-1: tool call is not open under the current plan-first gate state.
+    /// Not counted as a failed call.
+    NotGranted,
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -7925,6 +8120,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             put_digest(out, earlier);
         }
         CallRefusal::ProposalNotDue => put_u8(out, 0x19),
+        CallRefusal::NotGranted => put_u8(out, 0x1a),
         CallRefusal::CodeRefused { fault, graph } => {
             put_u8(out, 0x15);
             match fault {
@@ -8142,6 +8338,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             )?,
         },
         0x19 => CallRefusal::ProposalNotDue,
+        0x1a => CallRefusal::NotGranted,
         0x15 => {
             let (fat, f) = r.tag("code fault")?;
             let fault = match f {
@@ -10362,7 +10559,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 26;
+        bytes[12] = 27;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -12192,6 +12389,7 @@ mod tests {
             live: None,
             library: None,
             coord: None,
+            plan_first: None,
         };
         p
     }
@@ -14928,11 +15126,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet GOV-ACT made 25 a known version, so the unknown one is 26.)
+        // (Packet PLAN-1 made 26 a known version, so the unknown one is 27.)
         let mut unknown = bytes.clone();
-        unknown[12] = 26;
+        unknown[12] = 27;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=26") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=27") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -15103,12 +15301,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet GOV-ACT made 25 a known version, so the unknown one is 26.)
+        // (Packet PLAN-1 made 26 a known version, so the unknown one is 27.)
         let mut unknown = bytes.clone();
-        unknown[12] = 26;
+        unknown[12] = 27;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=26") && e.contains(",16,17,18,19,20,21,22"),
+            e.contains("version=27") && e.contains(",16,17,18,19,20,21,22"),
             "{e}"
         );
     }

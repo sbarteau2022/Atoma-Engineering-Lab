@@ -2052,6 +2052,7 @@ mod tests {
                 kind: AskKind::Question,
                 text: text.clone(),
             }),
+            grant: None,
         };
         let message = BusMessage {
             agent: agent.clone(),

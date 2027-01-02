@@ -44,10 +44,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use om_coord::{coord_word, loop_word, read_recorded_tap, CoordLog, SeatKind};
-use om_harness::agent::{LoopLog, LoopReceipt};
+use om_harness::agent::{header_bytes, LoopLog, LoopReceipt, MAX_ENTRY_BYTES};
 use om_harness::ir::harness_loop::bus::{CoordKind, Verdict};
-use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind};
-use om_harness::{DeliverableStore, DirStore};
+use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind, ENTRY_MAGIC};
+use om_harness::{sha256, DeliverableStore, DirStore, MAX_OUTPUT_LIMIT};
 use om_ir::digest::{unhex, Digest32};
 
 use crate::events::{verify, EventsLog, Verified};
@@ -57,6 +57,8 @@ use crate::view::{
 
 /// The events log of a run, inside its folder.
 pub const EVENTS_LOG: &str = "edge/events.log";
+/// The WAL journal of a plain `om-loop` run while it is under way (LOOP-WAL).
+pub const LOOP_JOURNAL: &str = "loop.journal";
 
 /// An event as the record fixes it. Its `seq` is the log's to give: a `cut`
 /// event takes one too.
@@ -428,6 +430,155 @@ pub fn so_far(run: &Path) -> Result<Option<(Vec<Shown>, CoordLog)>, String> {
         return Ok(None);
     }
     Ok(Some((walk(run, &log, false)?.events, log)))
+}
+
+const SECTOR: usize = 512;
+const MAX_LOOP_FRAME_BYTES: usize = 4 + MAX_ENTRY_BYTES + 32;
+
+fn stated_len(frame: &[u8]) -> Option<usize> {
+    frame
+        .first_chunk::<4>()
+        .map(|l| u32::from_le_bytes(*l) as usize)
+}
+
+fn starts_whole_loop_frame(bytes: &[u8]) -> bool {
+    let Some(len) = stated_len(bytes).filter(|len| *len <= MAX_ENTRY_BYTES) else {
+        return false;
+    };
+    bytes[4..].starts_with(ENTRY_MAGIC)
+        && bytes
+            .get(4..4 + len + 32)
+            .and_then(|b| b.split_last_chunk::<32>())
+            .is_some_and(|(body, digest)| sha256(body).0 == *digest)
+}
+
+/// Whether `rest` after the last whole frame at `offset` is what one
+/// interrupted append leaves (the same rule as `om-coord` finding COO-1 and
+/// `om-harness-model::journal`).
+fn torn_loop_end(rest: &[u8], offset: usize) -> bool {
+    let Some(len) = stated_len(rest) else {
+        return true;
+    };
+    if rest.len() <= MAX_LOOP_FRAME_BYTES && rest.iter().all(|b| *b == 0) {
+        return true;
+    }
+    if (1..rest.len()).any(|at| starts_whole_loop_frame(&rest[at..])) {
+        return false;
+    }
+    let zeros = rest.iter().take_while(|b| **b == 0).count();
+    if (offset + zeros) / SECTOR > offset / SECTOR && rest.len() <= MAX_LOOP_FRAME_BYTES {
+        return true;
+    }
+    let whole_but_its_length = rest[4..]
+        .split_last_chunk::<32>()
+        .is_some_and(|(body, digest)| sha256(body).0 == *digest);
+    !whole_but_its_length && len <= MAX_ENTRY_BYTES && 4 + len + 32 >= rest.len()
+}
+
+fn read_regular_bounded(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(at(
+                "cannot look at the loop journal",
+                format!("file={}, error=\"{e}\"", path.display()),
+            ))
+        }
+    };
+    if !meta.file_type().is_file() {
+        return Err(at(
+            "the loop journal is not a regular file",
+            format!("file={}", path.display()),
+        ));
+    }
+    if meta.len() > MAX_OUTPUT_LIMIT {
+        return Err(at(
+            "the loop journal is longer than the limit",
+            format!("file={}, len={}", path.display(), meta.len()),
+        ));
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(at(
+            "cannot read the loop journal",
+            format!("file={}, error=\"{e}\"", path.display()),
+        )),
+    }
+}
+
+/// The events of a plain `om-loop` run that may not have closed, as far as its
+/// WAL journal (`loop.journal`, or `loop.log` once renamed at close) stands;
+/// `None` before the first whole entry is written. Every whole frame is
+/// verified from entry 0 via [`LoopLog::decode_verified`], and an interrupted
+/// trailing append is ignored until complete; damage is refused. Reads only.
+pub fn loop_so_far(run: &Path) -> Result<Option<(Vec<Shown>, LoopLog)>, String> {
+    let bytes = match read_regular_bounded(&run.join(LOOP_JOURNAL))? {
+        Some(bytes) => bytes,
+        None => match read_regular_bounded(&run.join("loop.log"))? {
+            Some(bytes) => bytes,
+            None => return Ok(None),
+        },
+    };
+    let header = header_bytes();
+    if bytes.len() < header.len() {
+        return if header.starts_with(&bytes) {
+            Ok(None)
+        } else {
+            Err(at(
+                "the loop journal header is damaged",
+                format!("available={}", bytes.len()),
+            ))
+        };
+    }
+    if &bytes[..header.len()] != header.as_slice() {
+        return Err(at("the loop journal is not a loop log", "offset=0"));
+    }
+    let mut pos = header.len();
+    let mut head = Digest32::ZERO;
+    while pos < bytes.len() {
+        if !starts_whole_loop_frame(&bytes[pos..]) {
+            if torn_loop_end(&bytes[pos..], pos) {
+                break;
+            }
+            return Err(at(
+                "the loop journal is damaged",
+                format!("offset={pos}, rest={}", bytes.len() - pos),
+            ));
+        }
+        let len = stated_len(&bytes[pos..]).unwrap_or(0);
+        let end = pos + 4 + len + 32;
+        let mut d = [0u8; 32];
+        d.copy_from_slice(&bytes[pos + 4 + len..end]);
+        head = Digest32(d);
+        pos = end;
+    }
+    if pos == header.len() {
+        return Ok(None);
+    }
+    let log = LoopLog::decode_verified(&bytes[..pos], head).map_err(|e| e.to_string())?;
+    let events = log
+        .entries()
+        .iter()
+        .map(|e| loop_event(EventSource::Loop, e))
+        .collect();
+    Ok(Some((events, log)))
+}
+
+/// The agent status of a plain `om-loop` run from its verified chain so far.
+pub(crate) fn loop_agent_status(log: &LoopLog) -> AgentStatus {
+    agent_status("loop", &digests(log))
+}
+
+/// The live events of any run under way — coordinated (`coord/coord.log`) or
+/// plain `om-loop` (`loop.journal` / `loop.log`) — as far as its chain stands.
+pub fn live_so_far(run: &Path) -> Result<Option<Vec<Shown>>, String> {
+    if std::fs::symlink_metadata(run.join("coord/coord.log")).is_ok() {
+        Ok(so_far(run)?.map(|(events, _)| events))
+    } else {
+        Ok(loop_so_far(run)?.map(|(events, _)| events))
+    }
 }
 
 fn of_coordinated(run: &Path) -> Result<Record, String> {

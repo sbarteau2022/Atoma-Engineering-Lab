@@ -1142,6 +1142,7 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
             research: None,
             hypothesis: None,
             ask: None,
+            grant: None,
         })),
     }
     .encode()

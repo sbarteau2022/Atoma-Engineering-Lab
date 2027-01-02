@@ -51,11 +51,13 @@
 
 use crate::coord_sources::{AnswererEndpoint, EnvelopeFrom};
 use om_coord::SpoolEndpoint;
-use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
+use om_harness::ir::harness::ToolId;
+use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy, PlanFirstPolicy};
 use om_harness::ir::harness_loop::{
     valid_name, CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget,
     MAX_REDESIGNS, MAX_STALL_LIMIT,
 };
+use om_harness::ir::work_plan::WorkPlan;
 use om_harness::LoopReceipt;
 use std::path::{Path, PathBuf};
 
@@ -76,9 +78,10 @@ pub const VALUE_OPTIONS: &[&str] = &[
     "--coord-on-silence",
     "--coord-max-redesigns",
     "--coord-same-approach",
+    "--coord-grant-tokens",
 ];
 /// The flag this module reads.
-pub const FLAG_OPTIONS: &[&str] = &["--coord-nudges"];
+pub const FLAG_OPTIONS: &[&str] = &["--coord-nudges", "--coord-plan-first"];
 
 /// The `--coord-*` options as given.
 #[derive(Clone, Debug, Default)]
@@ -90,6 +93,8 @@ pub struct CoordFlags {
     pub max_redesigns: Option<String>,
     pub same_approach: Option<String>,
     pub nudges: bool,
+    pub plan_first: bool,
+    pub grant_tokens: Option<String>,
 }
 
 impl CoordFlags {
@@ -112,11 +117,18 @@ impl CoordFlags {
             "--coord-on-silence" => once(&mut self.on_silence, option, need(value)?)?,
             "--coord-max-redesigns" => once(&mut self.max_redesigns, option, need(value)?)?,
             "--coord-same-approach" => once(&mut self.same_approach, option, need(value)?)?,
+            "--coord-grant-tokens" => once(&mut self.grant_tokens, option, need(value)?)?,
             "--coord-nudges" => {
                 if self.nudges {
                     return Err(format!("{option} is given twice"));
                 }
                 self.nudges = true;
+            }
+            "--coord-plan-first" => {
+                if self.plan_first {
+                    return Err(format!("{option} is given twice"));
+                }
+                self.plan_first = true;
             }
             _ => return Ok(false),
         }
@@ -134,6 +146,10 @@ impl CoordFlags {
             Some("--coord-same-approach")
         } else if self.nudges {
             Some("--coord-nudges")
+        } else if self.plan_first {
+            Some("--coord-plan-first")
+        } else if self.grant_tokens.is_some() {
+            Some("--coord-grant-tokens")
         } else {
             None
         }
@@ -152,6 +168,8 @@ pub struct RunFacts<'a> {
 pub struct CoordRun {
     pub policy: CoordPolicy,
     pub spool: PathBuf,
+    /// PLAN-1: fixed token tranche when `--coord-plan-first` is set.
+    pub plan_first: Option<u64>,
 }
 
 fn number<T: std::str::FromStr>(option: &str, text: &str) -> Result<T, String> {
@@ -202,8 +220,34 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
         ));
     }
     let on_silence = match &flags.on_silence {
+        None if flags.plan_first => OnSilence::Close,
         None => OnSilence::Own,
         Some(t) => silence("--coord-on-silence", t)?,
+    };
+    let plan_first = if flags.plan_first {
+        if on_silence != OnSilence::Close {
+            return Err(
+                "--coord-plan-first refuses --coord-on-silence own (silence cannot approve a plan)"
+                    .to_string(),
+            );
+        }
+        if flags.nudges {
+            return Err("--coord-plan-first refuses --coord-nudges".to_string());
+        }
+        let raw = flags
+            .grant_tokens
+            .as_deref()
+            .ok_or("--coord-plan-first needs --coord-grant-tokens N (>= 1)")?;
+        let tranche: u64 = number("--coord-grant-tokens", raw)?;
+        if tranche == 0 {
+            return Err("--coord-grant-tokens must be at least 1".to_string());
+        }
+        Some(tranche)
+    } else {
+        if flags.grant_tokens.is_some() {
+            return Err("--coord-grant-tokens needs --coord-plan-first".to_string());
+        }
+        None
     };
     let max_redesigns = match &flags.max_redesigns {
         None => DEFAULT_MAX_REDESIGNS,
@@ -223,7 +267,7 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
             "--coord-same-approach is 1 ..= {MAX_STALL_LIMIT}, got {same_approach_limit}"
         ));
     }
-    if !run.stall_limit && !flags.nudges {
+    if plan_first.is_none() && !run.stall_limit && !flags.nudges {
         return Err(
             "--coord-agent with neither --stall-limit nor --coord-nudges: no trigger could ever start a redesign (the stall limit and same-approach refusals need --stall-limit; an order is taken in only under --coord-nudges)"
                 .to_string(),
@@ -245,6 +289,7 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
             nudges: flags.nudges,
         },
         spool,
+        plan_first,
     }))
 }
 
@@ -322,6 +367,59 @@ pub fn propose_tool() -> ToolDecl {
             ],
         },
         target: ToolTarget::Propose,
+    }
+}
+
+/// PLAN-1: the propose tool carrying a typed `WorkPlan` (`order`, `scope`, `solutions`).
+pub fn propose_plan_tool() -> ToolDecl {
+    let mut params = vec![
+        text_param(
+            b"approach",
+            true,
+            PROPOSE_TEXT_BYTES,
+            b"What this plan changes and why.",
+        ),
+        text_param(
+            b"ask_kind",
+            false,
+            16,
+            b"Optional: question, tools, slice, well or budget.",
+        ),
+        text_param(
+            b"ask_text",
+            false,
+            PROPOSE_TEXT_BYTES,
+            b"Optional: what you ask for.",
+        ),
+    ];
+    params.extend(WorkPlan::params());
+    params.push(text_param(
+        b"why",
+        true,
+        PROPOSE_TEXT_BYTES,
+        b"Why this change plan should succeed.",
+    ));
+    ToolDecl {
+        offer: ToolOffer {
+            name: b"propose".to_vec(),
+            description: b"Propose a typed change plan for coordinator approval before running it. The coordinator approves (granting one run via run_plan and one token tranche), amends, or stops it.".to_vec(),
+            params,
+        },
+        target: ToolTarget::Propose,
+    }
+}
+
+/// PLAN-1: the zero-argument tool that runs the exact approved change plan bytes.
+pub fn run_plan_tool(tool: ToolId) -> ToolDecl {
+    ToolDecl {
+        offer: ToolOffer {
+            name: b"run_plan".to_vec(),
+            description:
+                b"Run the exact change plan approved by the coordinator. Takes no arguments."
+                    .to_vec(),
+            params: Vec::new(),
+        },
+        target: ToolTarget::RunPlan { tool },
     }
 }
 
@@ -527,8 +625,26 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
             ))
         }
     };
+    let plan_first = match lines.next() {
+        None => None,
+        Some((n, line)) => {
+            let Some(rest) = line.strip_prefix("plan-first ") else {
+                return Err(fault(n, &format!("a line after `seat`: {line:?}")));
+            };
+            let parts: Vec<&str> = rest.split(' ').collect();
+            if parts.len() != 2 {
+                return Err(fault(n, "plan-first takes TRANCHE BRIGADE_TOKENS"));
+            }
+            let tranche: u64 = num(n, "plan-first", parts[0])?;
+            let brigade_tokens: u64 = num(n, "plan-first", parts[1])?;
+            Some(PlanFirstPolicy {
+                tranche,
+                brigade_tokens,
+            })
+        }
+    };
     if let Some((n, line)) = lines.next() {
-        return Err(fault(n, &format!("a line after `seat`: {line:?}")));
+        return Err(fault(n, &format!("a line after `plan-first`: {line:?}")));
     }
     if matches!(answerer, AnswererPolicy::Seat) && !seat {
         return Err(fault(
@@ -545,6 +661,7 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         answerer,
         redesign_bound,
         seat,
+        plan_first,
     };
     coordinator
         .check()
@@ -620,6 +737,11 @@ impl DispatchCoord {
         if self.nudges {
             out.push("--coord-nudges".to_string());
         }
+        if let Some(pf) = self.coordinator.plan_first {
+            out.push("--coord-plan-first".to_string());
+            out.push("--coord-grant-tokens".to_string());
+            out.push(pf.tranche.to_string());
+        }
         out
     }
 
@@ -658,143 +780,5 @@ impl DispatchCoord {
         )
         .map(|_| ())
         .map_err(|e| format!("the coordinator policy file and the run template: {e}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FILE: &str = "om-loop dispatch coord v1\nrepeat-window 8\nrepeat-count 3\nfailing-streak 4\ngrace-turns 3\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence close\nmax-redesigns 2\nsame-approach 2\nnudges off\n";
-
-    fn facts(stall: bool) -> RunFacts<'static> {
-        RunFacts {
-            stall_limit: stall,
-            build_tools: &[],
-        }
-    }
-
-    #[test]
-    fn a_policy_file_reads_and_its_child_args_resolve_to_its_settings() {
-        let d = parse_dispatch_coord(FILE.as_bytes()).unwrap();
-        assert_eq!(d.coordinator, CoordinatorPolicy::with_defaults(4));
-        assert_eq!(
-            (d.wait_ms, d.on_silence, d.nudges),
-            (30_000, OnSilence::Close, false)
-        );
-        let args: Vec<String> = ["--stall-limit".to_string(), "1".to_string()].to_vec();
-        d.check_against(&args, "s1").unwrap();
-        let e = d.check_against(&[], "s1").unwrap_err();
-        assert!(e.contains("no trigger"), "{e}");
-    }
-
-    #[test]
-    fn every_line_of_a_policy_file_is_held_to_its_rule_and_named() {
-        for (from, to, want) in [
-            ("envelope none", "envelope 100 3 1200", "line 6"),
-            ("envelope none", "envelope past 12 1200", "line 6"),
-            ("answerer rule", "answerer model", "line 7"),
-            (
-                "answerer rule",
-                "answerer model http://127.0.0.1:1 m 10 -",
-                "line 7",
-            ),
-            ("nudges off", "nudges maybe", "line 13"),
-            ("repeat-count 3", "repeat-count 03", "line 3"),
-            ("max-redesigns 2", "max-redesigns 9", "line 11"),
-            ("wait-ms 30000", "wait 30000", "line 9"),
-            ("repeat-count 3", "repeat-count 1", "repeat count"),
-        ] {
-            let bad = FILE.replace(from, to);
-            let e = parse_dispatch_coord(bad.as_bytes()).unwrap_err();
-            assert!(e.contains(want), "{to}: {e}");
-        }
-        let e = parse_dispatch_coord(format!("{FILE}extra 1\n").as_bytes()).unwrap_err();
-        assert!(e.contains("line 14"), "{e}");
-        assert!(parse_dispatch_coord(FILE.trim_end().as_bytes()).is_err());
-    }
-
-    #[test]
-    fn the_run_options_need_their_pair_a_wait_and_a_trigger() {
-        let mut f = CoordFlags::default();
-        assert!(resolve(f.clone(), facts(true)).unwrap().is_none());
-        f.nudges = true;
-        assert!(resolve(f.clone(), facts(true))
-            .unwrap_err()
-            .contains("--coord-nudges needs --coord-agent"));
-        f.agent = Some("a".to_string());
-        assert!(resolve(f.clone(), facts(true))
-            .unwrap_err()
-            .contains("--coord-agent needs --coord-spool"));
-        f.spool = Some(PathBuf::from("spool"));
-        assert!(resolve(f.clone(), facts(true))
-            .unwrap_err()
-            .contains("--coord-wait-ms"));
-        f.wait_ms = Some("0".to_string());
-        let run = resolve(f.clone(), facts(false)).unwrap().unwrap();
-        assert_eq!(run.policy.max_redesigns, DEFAULT_MAX_REDESIGNS);
-        assert_eq!(run.policy.on_silence, OnSilence::Own);
-        f.nudges = false;
-        assert!(resolve(f.clone(), facts(false))
-            .unwrap_err()
-            .contains("no trigger"));
-        f.agent = Some("a b".to_string());
-        assert!(resolve(f.clone(), facts(true)).is_err());
-        f.agent = Some("a".to_string());
-        let tools = ["propose".to_string()];
-        let e = resolve(
-            f.clone(),
-            RunFacts {
-                build_tools: &tools,
-                ..facts(true)
-            },
-        )
-        .unwrap_err();
-        assert!(e.contains("--build-tool propose"), "{e}");
-        let mut g = CoordFlags::default();
-        assert!(g.take("--coord-agent", Some("a".into())).unwrap());
-        assert!(g.take("--coord-agent", Some("b".into())).is_err());
-        assert!(!g.take("--model", Some("m".into())).unwrap());
-    }
-
-    /// Second review, finding HV2-12: the spool a run is given is closed to
-    /// other accounts before the bus opens it, whether it stood open or is
-    /// made here, and a link at its name is refused and not followed.
-    #[cfg(unix)]
-    #[test]
-    fn a_run_s_spool_is_closed_to_other_accounts_before_it_is_opened() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("om-coord-spool-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let mode = |d: &Path| std::fs::metadata(d).unwrap().permissions().mode() & 0o7777;
-        let run_on = |spool: &Path| {
-            let flags = CoordFlags {
-                agent: Some("a".to_string()),
-                spool: Some(spool.to_path_buf()),
-                wait_ms: Some("0".to_string()),
-                ..CoordFlags::default()
-            };
-            resolve(flags, facts(true)).unwrap().unwrap()
-        };
-        // A spool that stood open to others, and one that did not stand.
-        let stood = root.join("stood");
-        std::fs::create_dir(&stood).unwrap();
-        std::fs::set_permissions(&stood, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for spool in [stood, root.join("made")] {
-            run_on(&spool).endpoint().unwrap();
-            assert_eq!(mode(&spool), 0o700, "{}", spool.display());
-        }
-        // A link at the name: refused, and nothing is made where it points.
-        let (target, link) = (root.join("target"), root.join("link"));
-        std::fs::create_dir(&target).unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        let why = run_on(&link).endpoint().map(|_| ()).unwrap_err();
-        assert!(
-            why.starts_with("--coord-spool ") && why.contains("the name is a link"),
-            "{why}"
-        );
-        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

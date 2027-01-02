@@ -139,3 +139,161 @@ fn a_reading_is_not_made_again_before_its_time() {
     assert!(!f.said, "it was read before its time");
     std::fs::remove_dir_all(&run).unwrap();
 }
+
+#[test]
+fn an_uncoordinated_loop_run_is_followed_entry_by_entry_to_closed_parity() {
+    use crate::record::{check, fill, loop_agent_status, loop_so_far, LOOP_JOURNAL};
+    use om_harness::agent::{header_bytes, LoopLog};
+    use om_ir::digest::unhex;
+    use std::io::Write;
+    use std::path::Path;
+
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/harness/three-step");
+    let head_hex = std::fs::read_to_string(src.join("loop.head")).unwrap();
+    let head = om_ir::digest::Digest32(unhex(head_hex.trim()).unwrap());
+    let whole_log = LoopLog::read_verified(&src.join("loop.log"), head).unwrap();
+    assert!(whole_log.len() >= 4);
+
+    let run = std::env::temp_dir().join(format!(
+        "om-ares-live-loop-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).unwrap();
+
+    let feed = Arc::new(Feed::default());
+    let told = Arc::new(Told::default());
+    let mut stream = feed.follow(0);
+    let mut f = Follower::new(run.clone(), &feed);
+
+    // Before journal exists: nothing emitted, no error.
+    f.look();
+    assert!(!f.said);
+    assert_eq!(drain(&mut stream, &told), (vec![], false));
+
+    // Header only: still no whole entry, no error.
+    let journal = run.join(LOOP_JOURNAL);
+    std::fs::write(&journal, header_bytes()).unwrap();
+    f.next = Instant::now();
+    f.look();
+    assert!(!f.said);
+    assert_eq!(drain(&mut stream, &told), (vec![], false));
+
+    let mut received: Vec<RunEvent> = Vec::new();
+    let waker = Waker::from(told.clone());
+    let mut cx = Context::from_waker(&waker);
+
+    // Grow loop.journal one entry at a time, testing a mid-write torn frame before each complete frame.
+    for (idx, receipt) in whole_log.entries().iter().enumerate() {
+        let frame = receipt.frame();
+        let half = frame.len() / 2;
+
+        // Write partial frame (simulating mid-append): must not fail and must not emit.
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&journal)
+                .unwrap();
+            file.write_all(&frame[..half]).unwrap();
+        }
+        f.next = Instant::now();
+        f.look();
+        assert!(!f.said, "torn tail at entry {idx} should not fail");
+        assert!(matches!(stream.poll_next(&mut cx), Poll::Pending));
+
+        // Finish writing the rest of the frame.
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&journal)
+                .unwrap();
+            file.write_all(&frame[half..]).unwrap();
+        }
+        f.next = Instant::now();
+        f.look();
+        assert!(!f.said, "complete frame at entry {idx} should succeed");
+
+        // Exactly one new event is delivered in sequential order.
+        let got = match stream.poll_next(&mut cx) {
+            Poll::Ready(Some(e)) => e,
+            other => panic!("expected event {idx}, got {other:?}"),
+        };
+        assert_eq!(got.seq, idx as u64);
+        assert_eq!(got.source, EventSource::Loop);
+        assert_eq!(got.receipt, Digest(receipt.digest().0));
+        received.push(got);
+        assert!(matches!(stream.poll_next(&mut cx), Poll::Pending));
+
+        // Live agent status matches the prefix so far.
+        let (_, so_far_log) = loop_so_far(&run).unwrap().unwrap();
+        let status = loop_agent_status(&so_far_log);
+        assert_eq!(status.name, "loop");
+        assert_eq!(status.entries, (idx + 1) as u64);
+        assert_eq!(status.chain_head, Digest(receipt.digest().0));
+    }
+
+    // Close the run: rename loop.journal -> loop.log, write loop.head, drop follower, fill & close.
+    drop(f);
+    std::fs::rename(&journal, run.join("loop.log")).unwrap();
+    std::fs::write(run.join("loop.head"), &head_hex).unwrap();
+
+    let filled = fill(&run).unwrap();
+    assert_eq!(filled.held, whole_log.len());
+    assert_eq!(filled.added, 1, "only the End event remains at close");
+    let checked = check(&run).unwrap();
+    assert_eq!(checked.missing, 0);
+
+    feed.close(checked.log.events.clone());
+
+    // Stream delivers the final End event and closes cleanly.
+    let end_event = match stream.poll_next(&mut cx) {
+        Poll::Ready(Some(e)) => e,
+        other => panic!("expected End event, got {other:?}"),
+    };
+    assert_eq!(end_event.seq, whole_log.len() as u64);
+    assert_eq!(
+        end_event.body,
+        EventBody::End {
+            head: Digest(head.0)
+        }
+    );
+    received.push(end_event);
+    assert!(matches!(stream.poll_next(&mut cx), Poll::Ready(None)));
+
+    // Full parity between live-followed events and the closed record's verified events log.
+    assert_eq!(received, checked.log.events);
+
+    std::fs::remove_dir_all(&run).unwrap();
+}
+
+#[test]
+fn a_damaged_loop_journal_is_refused_by_live_follower() {
+    use crate::record::{loop_so_far, LOOP_JOURNAL};
+    use std::path::Path;
+
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/harness/three-step");
+    let mut bytes = std::fs::read(src.join("loop.log")).unwrap();
+    // Corrupt a byte inside the first frame's body (not a torn tail: valid frames follow).
+    bytes[24] ^= 0xff;
+
+    let run = std::env::temp_dir().join(format!(
+        "om-ares-live-damaged-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(run.join(LOOP_JOURNAL), &bytes).unwrap();
+
+    let err = loop_so_far(&run).unwrap_err();
+    assert!(err.contains("damaged"), "{err}");
+
+    let feed = Feed::default();
+    let mut f = Follower::new(run.clone(), &feed);
+    f.look();
+    assert!(f.said);
+    assert!(feed.events().is_empty());
+
+    std::fs::remove_dir_all(&run).unwrap();
+}

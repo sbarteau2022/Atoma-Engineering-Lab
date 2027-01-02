@@ -559,6 +559,7 @@ fn only_what_a_person_can_answer_is_shown_as_open() {
                 research: None,
                 hypothesis: None,
                 ask: None,
+                grant: None,
             })),
         };
         a.send(&proposal.encode().unwrap()).unwrap();
@@ -968,7 +969,11 @@ fn a_run_without_a_coordinator_is_not_followed_and_is_waited_for() {
         .body(String::new())
         .unwrap();
     let resp = now(served(&edge, req)).unwrap_or_else(Response::from);
-    assert_eq!(resp.status().as_u16(), 409);
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(
+        resp.headers().get(CONTENT_TYPE).unwrap(),
+        "text/event-stream; charset=utf-8"
+    );
     edge.stopping();
     edge.end_runs();
     assert_eq!(edge.live().count, 0);

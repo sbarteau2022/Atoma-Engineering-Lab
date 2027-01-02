@@ -13,8 +13,9 @@
 //!
 //! What no `end` event follows has not been held against a closed record: the
 //! chains were read from their first entry, and that nothing was cut at
-//! their end is not known yet. A plain `om-loop` run writes its log when it
-//! closes, so there is nothing of it to follow (hole `H-EDGE-LIVE-01`).
+//! their end is not known yet. Both coordinated runs (`coord/coord.log`) and
+//! plain `om-loop` runs (`loop.journal` via LOOP-WAL, renamed to `loop.log`
+//! at close) are followed entry by entry as their chain grows.
 //!
 //! Provenance: written in this repository (packet EDGE-5, 2026-12-25). No
 //! source file is carried.
@@ -26,7 +27,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use crate::events::EventsLog;
-use crate::record::{so_far, stands, EVENTS_LOG};
+use crate::record::{live_so_far, stands, EVENTS_LOG, LOOP_JOURNAL};
 use crate::view::RunEvent;
 
 /// A reading takes the whole of the chains, so the next one waits this many
@@ -150,6 +151,15 @@ impl<'a> Follower<'a> {
         }
     }
 
+    fn chain_len(&self) -> u64 {
+        for name in ["coord/coord.log", LOOP_JOURNAL, "loop.log"] {
+            if let Ok(m) = std::fs::symlink_metadata(self.run.join(name)) {
+                return m.len();
+            }
+        }
+        0
+    }
+
     /// Reads what is new, when something is and the last reading is long
     /// enough ago. A reading that fails ends nothing: it is said, once until one
     /// succeeds, and tried again, and the closed record decides.
@@ -158,9 +168,8 @@ impl<'a> Follower<'a> {
         if since < self.next {
             return;
         }
-        let chain = self.run.join("coord/coord.log");
         // The length first: what is written while it is read makes it longer.
-        let long = std::fs::symlink_metadata(chain).map_or(0, |m| m.len());
+        let long = self.chain_len();
         if long == self.read {
             return;
         }
@@ -179,7 +188,7 @@ impl<'a> Follower<'a> {
     }
 
     fn take(&mut self) -> Result<(), String> {
-        let Some((all, _)) = so_far(&self.run)? else {
+        let Some(all) = live_so_far(&self.run)? else {
             return Ok(());
         };
         let given = stands(&self.feed.events(), &all)?;

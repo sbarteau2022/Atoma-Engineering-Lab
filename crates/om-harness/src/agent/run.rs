@@ -287,20 +287,22 @@ use crate::ir::harness::{
     Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall,
 };
 use crate::ir::harness_loop::bus::{
-    Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
-    MAX_PROPOSAL_LIST,
+    Ask, AskKind, BusBody, BusMessage, CallAt, PlanGrant, PlanPrior, Proposal, Trigger, Verdict,
+    MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
 };
 use crate::ir::harness_loop::{
-    decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
-    AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
-    CoordPolicy, Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint,
-    LibraryFault, LivePolicy, LoopOutcome, LoopPlan, LoopPoint, MemoryAnswer, MemoryOp, Message,
-    ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
-    OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
-    SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_DEFINITIONS,
-    MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
+    decode_span, encode_note, encode_span, note_fields, plan_gate, tool_dispatch, ArchivePolicy,
+    ArgValue, AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault,
+    Confinement, CoordPolicy, Disposition, EntryKind, GateResult, GraphFault, HandedBody,
+    InputPoint, LibraryFault, LivePolicy, LoopOutcome, LoopPlan, LoopPoint, MemoryAnswer, MemoryOp,
+    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole,
+    NoticeWhen, OnSilence, ParamType, PathFault, PlanFacts, ReplyRecord, ResetBody, ResetMemory,
+    ResetPolicy, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling,
+    ToolDecl, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext,
+    MAX_SYMBOL_DEFINITIONS, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS,
+    REPORT_BYTES_PER_TOKEN,
 };
+use crate::ir::work_plan::{WorkForm, WorkPlan};
 use crate::store::DeliverableStore;
 use crate::tool::args_digest;
 use om_ir::OmError;
@@ -627,6 +629,22 @@ struct Coord<'a> {
     /// Packet COORD-3: why the tap could not take an entry; the next read
     /// of the bus stops the run with it.
     tap_fault: Option<String>,
+    /// PLAN-1 state: approvals, pending/approved plan bytes, last pass, proposed plan digests.
+    approvals: u32,
+    pending_plan: Option<Vec<u8>>,
+    approved_plan: Option<Vec<u8>>,
+    last_plan_passed: bool,
+    proposed_plans: Vec<(Digest32, Digest32)>,
+}
+
+impl Coord<'_> {
+    fn plan_facts(&self) -> PlanFacts {
+        PlanFacts {
+            approved_waiting: self.approved_plan.is_some(),
+            last_passed: self.last_plan_passed,
+            proposal_waiting: self.due.as_ref().is_some_and(|d| d.sent.is_some()),
+        }
+    }
 }
 
 /// A redesign in progress.
@@ -1061,7 +1079,46 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         exhausted: false,
         tapped: 0,
         tap_fault: None,
+        approvals: 0,
+        pending_plan: None,
+        approved_plan: None,
+        last_plan_passed: false,
+        proposed_plans: Vec::new(),
     });
+    // PLAN-1: under plan_first, a plan is due at the start of the run.
+    let mut coord = coord;
+    if parts.policy.plan_first.is_some() {
+        let trigger = Trigger::PlanDue {
+            prior: PlanPrior::None,
+        };
+        let propose_name = parts
+            .tools
+            .iter()
+            .find(|t| matches!(t.target, ToolTarget::Propose))
+            .map(|t| t.offer.name.as_slice())
+            .unwrap_or_default();
+        if let Some(c) = coord.as_mut() {
+            c.redesigns = 1;
+            c.due = Some(Due {
+                number: 1,
+                marks: (0, 0),
+                sent: None,
+            });
+            c.notices.push_back((
+                NoticeRole::Redesign(1),
+                shown::redesign_text(1, &trigger, propose_name).into_bytes(),
+            ));
+        }
+        log.mint(EntryKind::Redesign { number: 1, trigger });
+        if let Err(error) = journal_last(&mut journal, &log) {
+            return Err(Box::new(LoopAbort {
+                error,
+                log,
+                turns: 0,
+                faults: Vec::new(),
+            }));
+        }
+    }
     // Packet HAR-TURN: under a turn policy the task is user turn 1, received
     // at open; its entry comes right after `Open`.
     let user_turn = match &parts.policy.turns {
@@ -2211,9 +2268,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let untyped: Vec<String> = misfits.iter().flatten().map(|(_, t)| t.clone()).collect();
         let assistant = self.assistant_message(reply, &misfits);
         self.messages.push(assistant);
-        let ceiling_hit = match parts.budget.tokens {
-            TokenCeiling::Unlimited => false,
-            TokenCeiling::Limit(limit) => self.tokens >= limit,
+        let ceiling_hit = match (parts.policy.plan_first, parts.budget.tokens) {
+            (Some(tranche), _) => {
+                let approvals = self.coord.as_ref().map_or(0, |c| c.approvals);
+                self.tokens >= tranche.saturating_mul(1 + u64::from(approvals))
+            }
+            (None, TokenCeiling::Unlimited) => false,
+            (None, TokenCeiling::Limit(limit)) => self.tokens >= limit,
         };
 
         let mut finished = false;
@@ -2639,7 +2700,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 Disposition::Refused(
                     CallRefusal::RedesignDue { .. }
                     | CallRefusal::SameProposal { .. }
-                    | CallRefusal::ProposalNotDue,
+                    | CallRefusal::ProposalNotDue
+                    | CallRefusal::NotGranted,
                 ) => false,
                 Disposition::Refused(_)
                 | Disposition::Gated { .. }
@@ -2788,10 +2850,35 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 ));
             }
         }
-        // Packet COORD-1: while a redesign is due or its proposal awaits
-        // its answer, what builds, runs or ends is refused; reading and
-        // thinking stay open.
-        if let Some(due) = self.coord.as_ref().and_then(|c| c.due.as_ref()) {
+        // PLAN-1: under plan_first, one pure gate decides what is open.
+        if plan.parts().policy.plan_first.is_some() {
+            if let Some(c) = self.coord.as_ref() {
+                let facts = c.plan_facts();
+                let work_class = match (&decl.target, &native.args) {
+                    (
+                        ToolTarget::Work {
+                            form: WorkForm::Sent,
+                            ..
+                        },
+                        CallArgs::Parsed { values, .. },
+                    ) => WorkPlan::from_args(values)
+                        .ok()
+                        .and_then(|wp| wp.check().ok()),
+                    _ => None,
+                };
+                if !plan_gate(facts, &decl.target, work_class) {
+                    return Ok(refused(
+                        CallRefusal::NotGranted,
+                        raw,
+                        shown::not_granted_text(facts.approved_waiting, facts.last_passed)
+                            .to_string(),
+                    ));
+                }
+            }
+        } else if let Some(due) = self.coord.as_ref().and_then(|c| c.due.as_ref()) {
+            // Packet COORD-1: while a redesign is due or its proposal awaits
+            // its answer, what builds, runs or ends is refused; reading and
+            // thinking stay open.
             let closed = matches!(
                 decl.target,
                 ToolTarget::Finish
@@ -3937,13 +4024,27 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     process.max_output_bytes,
                 )
             }
-            ToolTarget::Tool(tool_id) | ToolTarget::Work { tool: tool_id, .. } => {
+            ToolTarget::Tool(tool_id)
+            | ToolTarget::Work { tool: tool_id, .. }
+            | ToolTarget::RunPlan { tool: tool_id } => {
+                let is_run_plan = matches!(decl.target, ToolTarget::RunPlan { .. });
                 // A work tool's executor gets the plan's own encoding, not
-                // the model's text (packet KIT-3).
+                // the model's text (packet KIT-3). `run_plan` runs the exact
+                // approved plan bytes (PLAN-1).
                 let bytes = match &decl.target {
                     ToolTarget::Work { form, .. } => form
                         .call_bytes(values)
                         .map_err(|e| refuse("a call passed its type and has no encoding", e))?,
+                    ToolTarget::RunPlan { .. } => self
+                        .coord
+                        .as_mut()
+                        .and_then(|c| c.approved_plan.take())
+                        .ok_or_else(|| {
+                            refuse(
+                                "run_plan passed the gate with no approved plan waiting",
+                                format!("turn={}", self.turn_number()),
+                            )
+                        })?,
                     _ => forward.clone(),
                 };
                 let args_len = bytes.len() as u64;
@@ -4011,14 +4112,17 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 // A plan's own failure is an answer. No answer means the
                 // harness failed, which ends the run: it is not the model's
                 // to work around (as a finish verifier's failure).
-                if matches!(decl.target, ToolTarget::Work { .. }) {
+                if matches!(
+                    decl.target,
+                    ToolTarget::Work { .. } | ToolTarget::RunPlan { .. }
+                ) {
                     dispatched = match dispatched {
                         Dispatched::Failed(e) => return Err(e),
                         done => done,
                     };
                 }
                 self.after_tool(index)?;
-                self.after_dispatch(
+                let out = self.after_dispatch(
                     index,
                     id,
                     name,
@@ -4029,7 +4133,30 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     true,
                     (wall, grant.max_wall_millis),
                     grant.max_output_bytes,
-                )
+                )?;
+                if is_run_plan {
+                    let passed = matches!(
+                        out.0.disposition,
+                        Disposition::Ran {
+                            ended: Ended::ToolReturned,
+                            ..
+                        }
+                    );
+                    if let Some(c) = self.coord.as_mut() {
+                        c.last_plan_passed = passed;
+                        let prior = if passed {
+                            PlanPrior::Passed
+                        } else {
+                            PlanPrior::Failed
+                        };
+                        if c.redesigns < c.policy.max_redesigns {
+                            c.trigger = Some(Trigger::PlanDue { prior });
+                        } else if !passed {
+                            c.exhausted = true;
+                        }
+                    }
+                }
+                Ok(out)
             }
         }
     }
@@ -4419,19 +4546,39 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.cancelled {
             return Ok(Some(LoopOutcome::Cancelled));
         }
+        let plan_first = self.plan.parts().policy.plan_first.is_some();
         match verdict {
             Some(Verdict::Stop(_)) => Ok(Some(LoopOutcome::Halted)),
             Some(Verdict::Approve) => {
+                if plan_first {
+                    if let Some(c) = self.coord.as_mut() {
+                        c.approvals += 1;
+                        c.approved_plan = c.pending_plan.take();
+                    }
+                }
                 self.proceed();
                 Ok(None)
             }
             Some(Verdict::Amend(text)) => {
+                if plan_first {
+                    if let Some(c) = self.coord.as_mut() {
+                        c.pending_plan = None;
+                    }
+                }
                 self.proceed();
                 if let Some(c) = self.coord.as_mut() {
                     c.notices.push_back((
                         NoticeRole::Answer(number),
                         shown::answer_text(number, &text).into_bytes(),
                     ));
+                }
+                if plan_first {
+                    self.hard_trigger(Trigger::PlanDue {
+                        prior: PlanPrior::Amended,
+                    })?;
+                    if self.coord.as_ref().is_some_and(|c| c.exhausted) {
+                        return Ok(Some(LoopOutcome::Stalled));
+                    }
                 }
                 Ok(None)
             }
@@ -4645,6 +4792,38 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 shown::same_proposal_text(earlier),
             )));
         }
+        let grant = match parts.policy.plan_first {
+            Some(tranche) => {
+                let entries: Vec<_> = values
+                    .iter()
+                    .filter(|(k, _)| matches!(k.as_slice(), b"order" | b"scope" | b"solutions"))
+                    .cloned()
+                    .collect();
+                let wp = WorkPlan::from_args(&entries).map_err(|m| {
+                    refuse(
+                        "a plan-first propose call passed the schema check with an invalid plan",
+                        m,
+                    )
+                })?;
+                let plan_bytes = wp.encode();
+                let plan_digest = sha256(&plan_bytes);
+                if let Some((_, earlier)) = c.proposed_plans.iter().find(|(p, _)| *p == plan_digest)
+                {
+                    return Ok(Err((
+                        CallRefusal::SameProposal { earlier: *earlier },
+                        shown::same_proposal_text(earlier),
+                    )));
+                }
+                Some((
+                    plan_digest,
+                    PlanGrant {
+                        plan: plan_bytes,
+                        tranche,
+                    },
+                ))
+            }
+            None => None,
+        };
         // The chain's lists, the most recent at their bound.
         let last = |list: Vec<Digest32>| {
             let skip = list.len().saturating_sub(MAX_PROPOSAL_LIST);
@@ -4687,6 +4866,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 research,
                 hypothesis,
                 ask,
+                grant: grant.as_ref().map(|(_, g)| g.clone()),
             })),
         };
         let bytes = message.encode()?;
@@ -4708,6 +4888,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         c.sent += 1;
         let seq = c.sent;
         c.proposals.push((approach_digest, digest));
+        if let Some((plan_digest, g)) = grant {
+            c.proposed_plans.push((plan_digest, digest));
+            c.pending_plan = Some(g.plan);
+        }
         c.outbox = Some((digest, seq));
         if let Some(due) = c.due.as_mut() {
             due.sent = Some(digest);

@@ -896,21 +896,20 @@ pub struct FcfsReuse;
 
 /// The name of the reuse policy.
 pub const REUSE_POLICY_NAME: &str = "fcfs-reuse";
-/// The version of the reuse policy. Version 3 (packet SC-1c) ranks by
-/// Laplace's rule again, as version 1 did; version 2 (packet SC-1b) ranked
-/// by the calibrated cells, which lost to Laplace's rule on the SC-1b
-/// stand-in trace. The choice between the two predictors is the
-/// regulator's (model selection by surprise, `om-drive`).
-pub const REUSE_POLICY_VERSION: u32 = 3;
+/// The version of the reuse policy. Version 4 (SC-1 D4 re-admission
+/// hardening) adds the D4 re-admission guard (a re-admitted victim does not
+/// preempt another running sequence while the step holds one) and holds a
+/// requeued victim until its whole recompute fits while any sequence runs.
+pub const REUSE_POLICY_VERSION: u32 = 4;
 
 /// The rules of [`FcfsReuse`]. Every constant the code reads is stated.
 pub const REUSE_RULES: &str = "\
-admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; \
+admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; while any sequence runs, a request put back by a preemption is admitted only iff pages_free after eviction covers its whole prompt (prompt_pages), else it is held; \
 evict: lowest predicted reuse first, where the predicted reuse of a cached page is the exact ratio (hits + 1) / (hits + age + 2) with age = the scheduler's access counter now minus the page's last access, compared exactly as integers; ties by least recently used, then by page index; a hashed page asked for a host tier; \
 calibration (read by no rule of this policy, handed to the view for a regulator): counts per cell (bit length of hits, bit length of age) of settled evictions and of those asked again; an eviction settles when its block is cached again (asked again) or when page_count later evictions have passed it (not asked again); every settled eviction is reported with both predictions, Laplace's rule above and the cell's (r + 1) / (e + 2), the rule above when the cell is empty, each read when the block was evicted; \
 take: decode takes 1 token, prefill takes min(pending, chunk, budget left) where chunk is page_tokens on a recurrent model, and on a recurrent model with a prefix cache a chunk is trimmed to the last page boundary it crosses, the first sequence of a step takes at least 1 token whatever the budget; under the typed-DAG prefix index prefill takes the planned chunk the core names, never trimmed, and the core skips it when it does not fit; \
 shrink: when a prefill of a model without recurrent layers and without a planned chunk is still short of pages after eviction, it takes the most query tokens below its take that the free pages and the pages it holds cover (at least 1), instead of preempting; the order of moves is evict cached pages, then shrink, then preempt; \
-preempt: among the running sequences other than the one that needs pages, a sequence preempted before is protected for 8 steps after its re-admission (steps it has completed since it was last admitted below 8); among the unprotected, or among all when every one is protected, the lowest expected loss = computed tokens x (times preempted + 1); ties go to the most recently admitted; \
+preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence; otherwise, among the running sequences other than the one that needs pages, a sequence preempted before is protected for 8 steps after its re-admission (steps it has completed since it was last admitted below 8); among the unprotected, or among all when every one is protected, the lowest expected loss = computed tokens x (times preempted + 1); ties go to the most recently admitted; \
 budget: one unit per query token";
 
 impl FcfsReuse {
@@ -959,6 +958,9 @@ impl Policy for FcfsReuse {
     }
 
     fn admission(&self, view: &AdmissionView) -> Admission {
+        if view.requeued && view.running > 0 && view.pages_free < view.prompt_pages {
+            return Admission::Hold;
+        }
         FcfsLazyLru.admission(view)
     }
 
@@ -982,6 +984,9 @@ impl Policy for FcfsReuse {
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
+        if protected(&view.grower) && !view.step_empty {
+            return None;
+        }
         let all_protected = view.candidates.iter().all(protected);
         let mut best: Option<(usize, u64)> = None;
         for (i, c) in view.candidates.iter().enumerate() {
@@ -1039,7 +1044,7 @@ admission of a recompute: while any sequence runs, a request put back by a preem
 admission preemption: when the request the order names first (and not yet held in the pass) cannot be admitted, because max_running sequences run or because it was held, one running sequence is preempted for it iff one is eligible, and the request is asked again; eligible: a class rank above the waiting request's, not protected (preempted before and fewer than 8 steps completed since its re-admission), and preempted fewer than 8 times in all; among the eligible, the highest class rank present, then the lowest expected loss = computed tokens x (times preempted + 1), ties to the most recently admitted; so a background request loses its slot to an admission at most 8 times, and waiting it is overtaken at most 8 times before it is the barrier; \
 take order: inside each phase of a step (decodes, then prefills) the running sequences are offered the budget by class rank, admission order within a class; \
 preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence (it is left out of the step, short of pages); otherwise, among the running sequences other than the one that needs pages, only those of the highest class rank present (the least urgent) are candidates, and among them fcfs-reuse's preempt rule chooses; when the victim so chosen is of the class rank of the sequence that needs pages and its expected loss exceeds that sequence's own, nobody is preempted while the step already holds another sequence (the cheaper loss is the one that waits); \
-every other point, and these points where the text above does not replace them, as fcfs-reuse version 3, whose rules are: ";
+every other point, and these points where the text above does not replace them, as fcfs-reuse version 4, whose rules are: ";
 
 impl FcfsLane {
     /// The admission order of `LANE_OWN_RULES`: the barrier alone, else
@@ -1073,11 +1078,7 @@ impl Policy for FcfsLane {
     }
 
     fn admission(&self, view: &AdmissionView) -> Admission {
-        // Version 2: a recompute is admitted only when it fits whole.
-        if view.requeued && view.running > 0 && view.pages_free < view.prompt_pages {
-            return Admission::Hold;
-        }
-        FcfsLazyLru.admission(view)
+        FcfsReuse.admission(view)
     }
 
     fn admission_order(&self, view: &WaitingView<'_>) -> Option<Vec<usize>> {
@@ -1127,11 +1128,6 @@ impl Policy for FcfsLane {
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
-        // The re-admission guard: the same predicate and window as the
-        // anti-thrash protection, applied to the grower.
-        if protected(&view.grower) && !view.step_empty {
-            return None;
-        }
         let top = view.candidates.iter().map(|c| c.class).max()?;
         let idx: Vec<usize> = (0..view.candidates.len())
             .filter(|&i| view.candidates[i].class == top)
@@ -1943,8 +1939,8 @@ mod tests {
     #[test]
     fn the_lane_digest_is_its_own_and_follows_reuse_rules() {
         assert_eq!(FcfsLane.rules(), format!("{LANE_OWN_RULES}{REUSE_RULES}"));
-        assert!(LANE_OWN_RULES.contains("as fcfs-reuse version 3"));
-        assert_eq!(REUSE_POLICY_VERSION, 3, "update LANE_OWN_RULES");
+        assert!(LANE_OWN_RULES.contains("as fcfs-reuse version 4"));
+        assert_eq!(REUSE_POLICY_VERSION, 4, "update LANE_OWN_RULES");
         let d = policy_digest(&FcfsLane);
         assert_ne!(d, policy_digest(&FcfsReuse));
         assert_ne!(d, policy_digest(&FcfsLazyLru));

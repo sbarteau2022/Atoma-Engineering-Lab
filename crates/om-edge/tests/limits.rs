@@ -41,7 +41,7 @@ macro_rules! millis {
 }
 
 /// Every field with the least and the most `check` takes.
-fn bounds() -> [(LimitField, Set, u64, u64); 18] {
+fn bounds() -> [(LimitField, Set, u64, u64); 19] {
     let all = u64::from(u32::MAX);
     let window = 2_147_483_647;
     [
@@ -71,6 +71,7 @@ fn bounds() -> [(LimitField, Set, u64, u64); 18] {
         millis!(H2KeepAliveInterval, h2_keep_alive_interval),
         millis!(H2KeepAliveTimeout, h2_keep_alive_timeout),
         millis!(SseKeepAlive, sse_keep_alive),
+        millis!(StreamStallTimeout, stream_stall_timeout),
         millis!(BodyReadTimeout, body_read_timeout),
         count!(BodyBudgetBytes, body_budget_bytes, 1, all * BODY_UNIT),
     ]
@@ -88,7 +89,7 @@ fn each_field_is_refused_one_past_what_it_takes() {
     let fields: Vec<_> = table.iter().map(|row| row.0).collect();
     assert_eq!(fields, LimitField::ALL);
     let names: BTreeSet<_> = LimitField::ALL.iter().map(|f| f.name()).collect();
-    assert_eq!(names.len(), 18);
+    assert_eq!(names.len(), 19);
     assert_eq!(EdgeLimits::STATED.check(BODY), Ok(()));
     assert_eq!(EdgeLimits::STATED.get(LimitField::BodyReadTimeout), 30_000);
 
@@ -162,9 +163,9 @@ fn the_budget_holds_at_least_one_whole_body() {
 #[test]
 fn every_field_is_shown_by_its_name_with_its_number() {
     let shown: Vec<_> = EdgeLimits::STATED.shown().collect();
-    assert_eq!(shown.len(), 18);
+    assert_eq!(shown.len(), 19);
     assert_eq!(shown[0], ("max_connections", 256));
-    assert_eq!(shown[17], ("body_budget_bytes", 64 * 1024 * 1024));
+    assert_eq!(shown[18], ("body_budget_bytes", 64 * 1024 * 1024));
 }
 
 #[tokio::test]

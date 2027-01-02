@@ -17,6 +17,7 @@
 #include "tests/rt_test.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -199,7 +200,11 @@ RT_TEST(the_rope_tables_are_the_committed_ones_and_near_long_double) {
     CHECK(std::string(hex) == RTFX_ROPE_DIGEST_TEXT);
     CHECK(read_file("native/rt/fx_digests.txt").find(std::string("rope_ift ") + RTFX_ROPE_DIGEST_TEXT) !=
           std::string::npos);
-    CHECK(worst < 2.0L);  // long double's pow is the looser side
+    // On 80-bit x86 long double (LDBL_MANT_DIG >= 64), pow() is within 2 units of 2^-62.
+    // On 64-bit arm64 long double (LDBL_MANT_DIG == 53), double rounding at 2^60 is 256 units of 2^-62;
+    // the exact 62-bit table bits are already pinned by RTFX_ROPE_DIGEST_TEXT above.
+    const long double table_tol = LDBL_MANT_DIG >= 64 ? 2.0L : std::ldexp(2.0L, 62 - LDBL_MANT_DIG);
+    CHECK(worst < table_tol);
     // The first frozen pair is Qwen3.5-0.8B's: theta 1e7, 64 rotated dims.
     CHECK(thetas[0] == 10000000 && dims[0] == 64);
 }
@@ -219,13 +224,22 @@ RT_TEST(rope_refuses_by_name) {
 }
 
 // RoPE of xm 2^xe in long double, both pair layouts, the dims past rope_dims passed through.
-std::vector<long double> rope_ref(const std::vector<int32_t>& xm, int xe, int D, int rd, bool inter, long double theta,
-                                  long long pos) {
+std::vector<long double> rope_ref(const rt::FxRope& spec, const std::vector<int32_t>& xm, int xe, int D, int rd,
+                                  bool inter, long double theta, long long pos) {
     std::vector<long double> y(static_cast<size_t>(D));
     for (int i = 0; i < D; ++i) y[size_t(i)] = std::ldexp((long double)xm[size_t(i)], xe);
     for (int i = 0; i < rd / 2; ++i) {
         const int a = inter ? 2 * i : i, b = inter ? 2 * i + 1 : i + rd / 2;
-        const long double ang = (long double)pos * std::pow(theta, -(long double)(2 * i) / rd);
+        long double ang;
+        if constexpr (LDBL_MANT_DIG >= 64) {
+            ang = (long double)pos * std::pow(theta, -(long double)(2 * i) / rd);
+        } else {
+            // 53-bit long double (arm64) loses ~31 bits of phase at pos ~ 2^31; reduce exact 62-bit
+            // turns mod 2 in 128-bit integer arithmetic so the CORDIC/scaling bound stays tight.
+            const unsigned __int128 prod = (unsigned __int128)(uint64_t)pos * (unsigned __int128)spec.ift[i];
+            const uint64_t rem = (uint64_t)(prod & ((1ULL << 63) - 1));
+            ang = std::ldexp((long double)rem, -62) * kPi;
+        }
         const long double c = std::cos(ang), s = std::sin(ang);
         const long double x0 = std::ldexp((long double)xm[size_t(a)], xe), x1 = std::ldexp((long double)xm[size_t(b)], xe);
         y[size_t(a)] = x0 * c - x1 * s;
@@ -258,7 +272,7 @@ RT_TEST(rope_is_within_half_a_step_and_its_stated_error) {
         rt::fx_rope(spec, xm.data(), xe, uint32_t(pos), ym.data(), &ye);
         const int tb = top_bit(ym.data(), c.D);
         CHECK(tb == 29 || tb == 30);
-        const std::vector<long double> want = rope_ref(xm, xe, c.D, c.rd, inter, (long double)c.theta, pos);
+        const std::vector<long double> want = rope_ref(spec, xm, xe, c.D, c.rd, inter, (long double)c.theta, pos);
         long double xmax = 0;
         for (int32_t v : xm) xmax = std::max(xmax, std::fabs(std::ldexp((long double)v, xe)));
         const long double step = std::ldexp(1.0L, ye);

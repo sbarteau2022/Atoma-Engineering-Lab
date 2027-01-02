@@ -296,18 +296,19 @@ pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use crate::ir::harness_loop::bus::{
-    Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
-    MAX_PROPOSAL_LIST,
+    Ask, AskKind, BusBody, BusMessage, CallAt, PlanGrant, PlanPrior, Proposal, Trigger, Verdict,
+    MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
 };
 use crate::ir::harness_loop::{
-    decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
-    CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
-    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
-    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, RunPolicy, SchemaWhy, SkipCause,
-    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
-    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
+    decode_note, decode_span, encode_note, note_fields, plan_gate, ArgFault, ArgValue,
+    AttemptFault, CallArgs, CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition,
+    EntryKind, GateResult, GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome,
+    LoopPlan, LoopPoint, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
+    ModelRequest, NativeCall, NoteKind, OnSilence, ParamType, PathFault, PlanFacts, ResetMemory,
+    RunPolicy, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom,
+    TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
+use crate::ir::work_plan::{WorkForm, WorkPlan};
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::digest::hex;
 use om_ir::OmError;
@@ -1199,6 +1200,7 @@ fn command_bytes(
     call: &crate::ir::harness_loop::NativeCall,
     record: &CallRecord,
     dispatch: &Dispatch,
+    approved_plan: Option<&[u8]>,
     at: &At,
 ) -> Result<CommandBytes, OmError> {
     let place = |what: &str| refuse(what, format!("entry={}, args={}", at.seq, record.args));
@@ -1242,13 +1244,19 @@ fn command_bytes(
             }
         }
         (
-            ToolTarget::Tool(tool) | ToolTarget::Work { tool, .. },
+            ToolTarget::Tool(tool) | ToolTarget::Work { tool, .. } | ToolTarget::RunPlan { tool },
             Dispatch::Tool { tool: sent, .. },
         ) => {
-            let forward = match &decl.target {
-                ToolTarget::Work { form, .. } => &form
-                    .call_bytes(values)
-                    .map_err(|e| place(&format!("a work call that ran is not one: {e}")))?,
+            let owned;
+            let forward: &[u8] = match &decl.target {
+                ToolTarget::Work { form, .. } => {
+                    owned = form
+                        .call_bytes(values)
+                        .map_err(|e| place(&format!("a work call that ran is not one: {e}")))?;
+                    &owned
+                }
+                ToolTarget::RunPlan { .. } => approved_plan
+                    .ok_or_else(|| place("a run_plan call ran with no approved plan waiting"))?,
                 _ => forward,
             };
             if tool != sent {
@@ -1263,7 +1271,7 @@ fn command_bytes(
             }
             CommandBytes::Tool {
                 tool: *tool,
-                forward: forward.clone(),
+                forward: forward.to_vec(),
             }
         }
         _ => {
@@ -1869,6 +1877,22 @@ struct CoordWalk {
     /// A stop was taken; a pause ended in silence under the close rule.
     halted: bool,
     silence_closed: bool,
+    /// PLAN-1 state derived from the chain.
+    pending_plan: Option<Vec<u8>>,
+    approved_plan: Option<Vec<u8>>,
+    last_plan_passed: bool,
+    proposed_plans: Vec<(Digest32, Digest32)>,
+    plan_prior_due: Option<PlanPrior>,
+}
+
+impl CoordWalk {
+    fn plan_facts(&self) -> PlanFacts {
+        PlanFacts {
+            approved_waiting: self.approved_plan.is_some(),
+            last_passed: self.last_plan_passed,
+            proposal_waiting: self.due.as_ref().is_some_and(|d| d.sent.is_some()),
+        }
+    }
 }
 
 /// A redesign in progress, in the walk.
@@ -1924,6 +1948,7 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                     CallRefusal::RedesignDue { .. }
                         | CallRefusal::SameProposal { .. }
                         | CallRefusal::ProposalNotDue
+                        | CallRefusal::NotGranted
                 )
         ) {
             return Err(place(
@@ -1960,21 +1985,83 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
         let marks = *d.marks.get_or_insert((research_len, hypotheses_len));
         (d.number, marks, d.sent, d.trigger)
     });
-    match disposition {
-        Disposition::Refused(CallRefusal::RedesignDue { redesign }) => {
-            if !closed || due.map(|d| d.0) != Some(*redesign) {
+    let plan_first = c.plan.parts().policy.plan_first;
+    if plan_first.is_some() {
+        let facts = co.plan_facts();
+        let work_class = match (decl.map(|d| &d.target), &c.native.args) {
+            (
+                Some(ToolTarget::Work {
+                    form: WorkForm::Sent,
+                    ..
+                }),
+                CallArgs::Parsed { values, .. },
+            ) => WorkPlan::from_args(values)
+                .ok()
+                .and_then(|wp| wp.check().ok()),
+            _ => None,
+        };
+        let open = decl.is_none_or(|d| plan_gate(facts, &d.target, work_class));
+        match disposition {
+            Disposition::Refused(CallRefusal::NotGranted) => {
+                if open {
+                    return Err(place(
+                        "a not-granted refusal of a tool open under plan_gate",
+                    ));
+                }
+            }
+            Disposition::Refused(CallRefusal::RedesignDue { .. }) => {
                 return Err(place(
-                    "a redesign-due refusal of a tool a redesign leaves open, or when that redesign was not in progress",
+                    "a redesign-due refusal under plan_first (must be NotGranted)",
                 ));
             }
+            Disposition::Refused(_) => {}
+            _ if !open => {
+                return Err(place(
+                    "a call closed by plan_gate was not refused NotGranted",
+                ));
+            }
+            _ => {}
         }
-        Disposition::Refused(_) => {}
-        _ if closed && due.is_some() => {
-            return Err(place(
-                "a call the redesign in progress closes was not refused",
-            ));
+        if decl.is_some_and(|d| matches!(d.target, ToolTarget::RunPlan { .. }))
+            && !matches!(disposition, Disposition::Refused(_))
+        {
+            co.approved_plan = None;
+            let passed = matches!(
+                disposition,
+                Disposition::Ran {
+                    ended: Ended::ToolReturned,
+                    ..
+                }
+            );
+            co.last_plan_passed = passed;
+            co.plan_prior_due = Some(if passed {
+                PlanPrior::Passed
+            } else {
+                PlanPrior::Failed
+            });
         }
-        _ => {}
+    } else {
+        match disposition {
+            Disposition::Refused(CallRefusal::NotGranted) => {
+                return Err(place(
+                    "a not-granted refusal under a plan without plan_first",
+                ));
+            }
+            Disposition::Refused(CallRefusal::RedesignDue { redesign }) => {
+                if !closed || due.map(|d| d.0) != Some(*redesign) {
+                    return Err(place(
+                        "a redesign-due refusal of a tool a redesign leaves open, or when that redesign was not in progress",
+                    ));
+                }
+            }
+            Disposition::Refused(_) => {}
+            _ if closed && due.is_some() => {
+                return Err(place(
+                    "a call the redesign in progress closes was not refused",
+                ));
+            }
+            _ => {}
+        }
     }
     if matches!(
         disposition,
@@ -2005,7 +2092,8 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                     CallRefusal::NotYetOffered { .. }
                     | CallRefusal::ReadbackDue { .. }
                     | CallRefusal::ArgsMalformed(_)
-                    | CallRefusal::Schema { .. },
+                    | CallRefusal::Schema { .. }
+                    | CallRefusal::NotGranted,
                 ),
                 _,
             ) => {}
@@ -2025,13 +2113,35 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
             }
             (Disposition::Refused(CallRefusal::SameProposal { earlier }), Some(_)) => {
                 let sha = approach.map(sha256);
-                if !co
+                let plan_sha = if plan_first.is_some() {
+                    if let CallArgs::Parsed { values, .. } = &c.native.args {
+                        let entries: Vec<_> = values
+                            .iter()
+                            .filter(|(k, _)| {
+                                matches!(k.as_slice(), b"order" | b"scope" | b"solutions")
+                            })
+                            .cloned()
+                            .collect();
+                        WorkPlan::from_args(&entries)
+                            .ok()
+                            .map(|wp| sha256(&wp.encode()))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let ok = co
                     .proposals
                     .iter()
                     .any(|(a, m)| Some(*a) == sha && m == earlier)
-                {
+                    || co
+                        .proposed_plans
+                        .iter()
+                        .any(|(p, m)| Some(*p) == plan_sha && m == earlier);
+                if !ok {
                     return Err(place(
-                        "a same-proposal refusal names no earlier proposal with this approach",
+                        "a same-proposal refusal names no earlier proposal with this approach or plan",
                     ));
                 }
             }
@@ -2095,6 +2205,29 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                     .collect();
                 known.extend(c.research.iter().map(|n| n.record));
                 known.extend(c.hypotheses.iter().map(|n| n.record));
+                let grant = match plan_first {
+                    Some(tranche) => {
+                        let CallArgs::Parsed { values, .. } = &c.native.args else {
+                            return Err(place("a plan-first proposal has unparsed args"));
+                        };
+                        let entries: Vec<_> = values
+                            .iter()
+                            .filter(|(k, _)| {
+                                matches!(k.as_slice(), b"order" | b"scope" | b"solutions")
+                            })
+                            .cloned()
+                            .collect();
+                        let wp = WorkPlan::from_args(&entries)
+                            .map_err(|_| place("a plan-first proposal has invalid plan"))?;
+                        let plan_bytes = wp.encode();
+                        let plan_sha = sha256(&plan_bytes);
+                        if co.proposed_plans.iter().any(|(p, _)| *p == plan_sha) {
+                            return Err(place("a plan-first proposal repeated an earlier plan"));
+                        }
+                        Some((plan_sha, PlanGrant { plan: plan_bytes, tranche }))
+                    }
+                    None => None,
+                };
                 let expected = BusMessage {
                     agent: cp.agent.clone(),
                     run: c.run_id,
@@ -2112,6 +2245,7 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                         research,
                         hypothesis,
                         ask,
+                        grant: grant.as_ref().map(|(_, g)| g.clone()),
                     })),
                 };
                 let stored = load(store, message, "proposal", c.at)?;
@@ -2122,6 +2256,10 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                 }
                 co.sent += 1;
                 co.proposals.push((approach_sha, *message));
+                if let Some((plan_sha, g)) = grant {
+                    co.proposed_plans.push((plan_sha, *message));
+                    co.pending_plan = Some(g.plan);
+                }
                 co.outbox_due = Some((*message, co.sent));
                 if let Some(due) = co.due.as_mut() {
                     due.sent = Some(*message);
@@ -2139,7 +2277,8 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
         Disposition::Refused(
             CallRefusal::RedesignDue { .. }
             | CallRefusal::SameProposal { .. }
-            | CallRefusal::ProposalNotDue,
+            | CallRefusal::ProposalNotDue
+            | CallRefusal::NotGranted,
         ) => false,
         Disposition::Refused(_)
         | Disposition::Gated { .. }
@@ -2506,12 +2645,25 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         };
         if !matches!(&entry.body().kind, EntryKind::Inbox { .. }) {
             if let (Some(cp), Some(verdict)) = (coord, co.pause.take()) {
+                let is_pf = plan.parts().policy.plan_first.is_some();
                 let proceed = match verdict {
                     Some(Verdict::Stop(_)) => {
                         co.halted = true;
                         false
                     }
-                    Some(Verdict::Approve | Verdict::Amend(_)) => true,
+                    Some(Verdict::Approve) => {
+                        if is_pf {
+                            co.approved_plan = co.pending_plan.take();
+                        }
+                        true
+                    }
+                    Some(Verdict::Amend(_)) => {
+                        if is_pf {
+                            co.pending_plan = None;
+                            co.plan_prior_due = Some(PlanPrior::Amended);
+                        }
+                        true
+                    }
                     None => match cp.on_silence {
                         OnSilence::Own => {
                             co.settled_by_silence = co.due.as_ref().and_then(|d| d.sent);
@@ -2561,7 +2713,11 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             }
         }
         match &entry.body().kind {
-            EntryKind::Open { .. } => {}
+            EntryKind::Open { .. } => {
+                if plan.parts().policy.plan_first.is_some() {
+                    co.plan_prior_due = Some(PlanPrior::None);
+                }
+            }
             EntryKind::Redesign { number, trigger } => {
                 let place =
                     |what: &str| refuse(what, format!("entry={}, redesign={number}", at.seq));
@@ -2584,6 +2740,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         *refusals == co.same_refusals && *refusals >= cp.same_approach_limit
                     }
                     Trigger::Ordered { order } => co.order_pending.take() == Some(*order),
+                    Trigger::PlanDue { prior } => {
+                        plan.parts().policy.plan_first.is_some()
+                            && co.plan_prior_due.take() == Some(*prior)
+                    }
                 };
                 if !fired {
                     return Err(place(
@@ -3356,7 +3516,14 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 turn: t.turn,
                                 index,
                                 args: record.args,
-                                command: command_bytes(plan, native, record, dispatch, &at)?,
+                                command: command_bytes(
+                                    plan,
+                                    native,
+                                    record,
+                                    dispatch,
+                                    co.approved_plan.as_deref(),
+                                    &at,
+                                )?,
                                 intent_at: intent.4,
                                 at,
                             });
@@ -4859,6 +5026,7 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             e.digest(earlier);
         }
         CallRefusal::ProposalNotDue => e.u8(0x19),
+        CallRefusal::NotGranted => e.u8(0x1a),
         CallRefusal::CodeRefused { fault, graph } => {
             e.u8(0x15);
             match fault {
@@ -6162,6 +6330,7 @@ fn refusal_name(r: &CallRefusal) -> String {
             format!("same_proposal (earlier proposal sha256={earlier})")
         }
         CallRefusal::ProposalNotDue => "proposal_not_due".to_string(),
+        CallRefusal::NotGranted => "not_granted".to_string(),
         CallRefusal::CodeRefused { fault, graph } => format!(
             "code_refused {} (code graph sha256={graph})",
             match fault {

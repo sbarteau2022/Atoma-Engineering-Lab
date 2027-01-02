@@ -391,6 +391,7 @@ mod tests {
                 research: None,
                 hypothesis: None,
                 ask: None,
+                grant: None,
             };
             of(n, BusBody::Proposal(Box::new(p)))
         };

@@ -430,7 +430,7 @@ impl Backend {
                 ingress,
                 max_positions,
                 faults,
-                edge: std::sync::Mutex::new(edge),
+                edge: Arc::new(std::sync::Mutex::new(edge)),
                 closed,
             },
             stopped,
@@ -634,7 +634,7 @@ struct Bridge {
     max_positions: Option<u32>,
     faults: Arc<Faults>,
     /// The edge's admission log (packet SEAL). Only the bridge task appends.
-    edge: std::sync::Mutex<EdgeWriter>,
+    edge: Arc<std::sync::Mutex<EdgeWriter>>,
     /// Set when `edge` can take no more.
     closed: RecordClosed,
 }
@@ -708,14 +708,15 @@ fn cache_salt(run: &[u8], owner: Option<CredentialDigest>) -> Vec<u8> {
 }
 
 /// The engine side of the seam: takes the edge's submissions in order and
-/// hands each to the driver.
+/// hands each to the driver, group-committing ready admissions to `edge.log`.
 async fn bridge(
     mut submissions: mpsc::Receiver<Submission>,
     b: Bridge,
     mut stopped: oneshot::Receiver<()>,
 ) {
+    let mut batch = Vec::with_capacity(64);
     loop {
-        let sub = tokio::select! {
+        let first = tokio::select! {
             biased;
             _ = &mut stopped => break,
             sub = submissions.recv() => match sub {
@@ -723,7 +724,17 @@ async fn bridge(
                 None => break,
             },
         };
-        submit_one(&b, sub).await;
+        batch.push(first);
+        // Only the bridge appends. Leave overflow queued for the next
+        // pass so a short final batch can consume the last available slots.
+        let limit = b.edge.lock().map_or(0, |w| w.batch_limit());
+        while batch.len() < limit {
+            let Ok(sub) = submissions.try_recv() else {
+                break;
+            };
+            batch.push(sub);
+        }
+        submit_batch(&b, &mut batch).await;
     }
     // No more submissions: whatever is queued never reaches the driver.
     submissions.close();
@@ -740,94 +751,87 @@ async fn bridge(
     }
 }
 
-async fn submit_one(b: &Bridge, sub: Submission) {
-    let Submission {
-        request,
-        events,
-        asked,
-        owner,
-        ticket,
-        id,
-    } = sub;
-    // A client that left before its turn is not submitted: there is nothing
-    // to cancel and nothing to run.
-    if events.is_closed() {
+async fn submit_batch(b: &Bridge, batch: &mut Vec<Submission>) {
+    let mut admitted = Vec::with_capacity(batch.len());
+    let mut entries = Vec::with_capacity(batch.len());
+    for sub in batch.drain(..) {
+        if sub.events.is_closed() {
+            continue;
+        }
+        let req = sub.request;
+        if let Some(max) = b.max_positions {
+            let positions =
+                (req.prompt_tokens.len() as u64 + u64::from(req.max_new_tokens)).saturating_sub(1);
+            if positions > u64::from(max) {
+                let e = OmError::Invalid(format!(
+                    "server.backend: the request is longer than one sequence's share of the page pool \
+                     (prompt_tokens={}, max_new_tokens={}, max_positions={max})",
+                    req.prompt_tokens.len(),
+                    req.max_new_tokens
+                ));
+                tell(&sub.events, Event::Error(e), &b.faults).await;
+                continue;
+            }
+        }
+        if !b.record_takes() {
+            let msg = "server.edge_log: the run record takes no more requests; the server's error output says why".into();
+            tell(&sub.events, Event::EngineFault(msg), &b.faults).await;
+            continue;
+        }
+        let prompt = req.prompt_tokens.clone();
+        let spec = SubmitSpec {
+            prompt: req.prompt_tokens,
+            max_new_tokens: req.max_new_tokens,
+            sampling: req
+                .forced
+                .map_or(RequestSampling::Greedy, RequestSampling::Forced),
+            stop_tokens: req.stop_tokens,
+            cache_salt: cache_salt(&b.salt, sub.owner),
+            deadline: None,
+            spans: if b.typed { req.spans } else { None },
+            lane: req.lane,
+        };
+        let stream = match b.handle.submit_async(spec).await {
+            Ok(stream) => stream,
+            Err(e) => {
+                tell(&sub.events, event_of_submit_error(&e, b.ingress), &b.faults).await;
+                continue;
+            }
+        };
+        entries.push((sub.id, stream.ticket(), sub.asked, prompt));
+        admitted.push((stream, sub.events, sub.ticket));
+    }
+    if admitted.is_empty() {
         return;
     }
-    if let Some(max) = b.max_positions {
-        // The last new token is never fed back, so it takes no position.
-        let positions = (request.prompt_tokens.len() as u64 + u64::from(request.max_new_tokens))
-            .saturating_sub(1);
-        if positions > u64::from(max) {
-            let e = OmError::Invalid(format!(
-                "server.backend: the request is longer than one sequence's share of the page pool \
-                 (prompt_tokens={}, max_new_tokens={}, max_positions={max})",
-                request.prompt_tokens.len(),
-                request.max_new_tokens
-            ));
-            tell(&events, Event::Error(e), &b.faults).await;
-            return;
-        }
-    }
-    // Nothing is run that the record could not place.
-    if !b.record_takes() {
-        let words = "server.edge_log: the run record takes no more requests; the server's error output says why";
-        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
-        return;
-    }
-    let prompt = request.prompt_tokens.clone();
-    let spec = SubmitSpec {
-        prompt: request.prompt_tokens,
-        max_new_tokens: request.max_new_tokens,
-        sampling: match request.forced {
-            None => RequestSampling::Greedy,
-            Some(tokens) => RequestSampling::Forced(tokens),
-        },
-        stop_tokens: request.stop_tokens,
-        cache_salt: cache_salt(&b.salt, owner),
-        deadline: None,
-        spans: if b.typed { request.spans } else { None },
-        lane: request.lane,
-    };
-    // Awaited to its answer: the bridge takes the next submission only after
-    // this one is applied, so the driver's input log is the edge's order.
-    let stream = match b.handle.submit_async(spec).await {
-        Ok(stream) => stream,
-        Err(e) => {
-            tell(&events, event_of_submit_error(&e, b.ingress), &b.faults).await;
-            return;
-        }
-    };
-    // Packet SEAL: the admission is on disk before the request's first token
-    // can reach its client. A log that cannot be written ends the request
-    // (dropping its stream cancels it): a reply the record cannot place is
-    // not served.
-    let appended = match b.edge.lock() {
-        Ok(mut w) => w.append(id, stream.ticket(), asked, &prompt),
-        Err(_) => Err(OmError::Refused(
-            "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
-        )),
-    };
-    // Noted here too, so that `/healthz` says it before the next request.
+    let edge = Arc::clone(&b.edge);
+    let appended = tokio::task::spawn_blocking(move || {
+        let poison = || OmError::Refused("server.edge_log: lock poisoned".into());
+        edge.lock().map_err(|_| poison())?.append_batch(&entries)
+    })
+    .await
+    .map_err(|e| OmError::Refused(format!("server.edge_log: task failed ({e})")))
+    .and_then(|r| r);
     b.record_takes();
     if let Err(e) = appended {
-        drop(stream);
         eprintln!("om-server: {e}");
         let words = "server.edge_log: the request could not be written to the run record and is not served; the server's error output says why";
-        tell(&events, Event::EngineFault(words.to_string()), &b.faults).await;
+        for (stream, events, _) in admitted {
+            drop(stream);
+            tell(&events, Event::EngineFault(words.into()), &b.faults).await;
+        }
         return;
     }
-    // Set once, here; the edge reads it only after the first event, which is
-    // the next line. The channel is new and holds at least one, so it is not
-    // full; a client that has left is the follower's to settle.
-    let _ = ticket.set(stream.ticket());
-    let _ = events.try_send(Event::Admitted);
-    tokio::spawn(follow(
-        b.handle.clone(),
-        stream,
-        events,
-        Arc::clone(&b.faults),
-    ));
+    for (stream, events, ticket) in admitted {
+        let _ = ticket.set(stream.ticket());
+        let _ = events.try_send(Event::Admitted);
+        tokio::spawn(follow(
+            b.handle.clone(),
+            stream,
+            events,
+            Arc::clone(&b.faults),
+        ));
+    }
 }
 
 /// Sends the last word to a client. A refusal or a fault for a client that

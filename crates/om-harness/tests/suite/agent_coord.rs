@@ -341,6 +341,7 @@ fn kinds(run: &LoopRun) -> Vec<String> {
                     Trigger::StallLimit { stalled } => format!("stall {stalled}"),
                     Trigger::SameApproach { refusals } => format!("same {refusals}"),
                     Trigger::Ordered { .. } => "ordered".to_string(),
+                    Trigger::PlanDue { prior } => format!("plan_due {}", prior.word()),
                 }
             )),
             EntryKind::Outbox { seq, .. } => Some(format!("outbox {seq}")),

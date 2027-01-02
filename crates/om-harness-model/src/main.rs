@@ -36,7 +36,7 @@
 //!                 [--library-timeout-ms N]]
 //!                [--coord-agent NAME --coord-spool DIR --coord-wait-ms N
 //!                 [--coord-on-silence own|close] [--coord-max-redesigns N]
-//!                 [--coord-same-approach N] [--coord-nudges]]
+//!                 [--coord-same-approach N] [--coord-nudges | --coord-plan-first --coord-grant-tokens N]]
 //!                TASKFILE
 //! ```
 //!
@@ -1316,7 +1316,7 @@ fn usage(why: &str) -> ExitCode {
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
-         [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges]] TASKFILE\n\
+         [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges | --coord-plan-first --coord-grant-tokens N]] TASKFILE\n\
          \n\
          The plan has the live policy (of version 11) because a provider that returns reasoning_content refuses every later request that leaves it out, \
          the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
@@ -1347,6 +1347,8 @@ fn usage(why: &str) -> ExitCode {
          --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
          --verifier handback        a governed child: the finish is its handback, held against --contract FILE and --contract-base DIR; --contract-brief FILE is put behind the task (om-loop dispatch --prereg gives all four)\n  \
+         --coord-plan-first        require approval before running a work plan (needs --work-plans and --coord-grant-tokens N, closes on silence)\n  \
+         --coord-grant-tokens N    token grant per approved plan (N >= 1)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n  \
          --keep-steps               keep the files of OUT/work and the shell's TMPDIR as they stood before each model call, so the finished run can be opened at any turn and a run started from there\n  \
          --from RUN --from-turn N   go on from the start of turn N of the finished run RUN, which kept its steps: the same options and task, a new OUT (packet STEP)\n  \
@@ -2182,7 +2184,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             build_tools: &build_tools,
         },
     )?;
-    // Packet CITE-1: the judge's options are held to their rules here,
+    if coord.as_ref().is_some_and(|c| c.plan_first.is_some()) && !work_plans {
+        return Err("--coord-plan-first needs --work-plans".to_string());
+    }
     // before anything is written.
     if cite_judge.is_some() && papers.is_none() {
         return Err(
@@ -2974,9 +2978,23 @@ fn plan_for(
             target: ToolTarget::LibraryQuery,
         });
     }
-    // Packet COORD-3: a coordinated plan declares exactly one propose tool.
-    if args.coord.is_some() {
-        tools.push(coord_run::propose_tool());
+    // Packet COORD-3 / PLAN-1: a coordinated plan declares exactly one propose tool,
+    // and under --coord-plan-first also the zero-argument run_plan tool.
+    if let Some(c) = &args.coord {
+        if c.plan_first.is_some() {
+            tools.push(coord_run::propose_plan_tool());
+            if let Some(id) = work.iter().find_map(|d| match d.target {
+                ToolTarget::Work {
+                    tool,
+                    form: om_harness::ir::work_plan::WorkForm::Sent,
+                } => Some(tool),
+                _ => None,
+            }) {
+                tools.push(coord_run::run_plan_tool(id));
+            }
+        } else {
+            tools.push(coord_run::propose_tool());
+        }
     }
     // Packets KIT-1 and KIT-3: `work`, the kit's `skill` tool and its tools,
     // last, so a plan without them keeps its bytes. None may take a name the
@@ -3026,6 +3044,7 @@ fn plan_for(
         // Packet COORD-3: `--coord-agent` gives the run a spool bus and a
         // coordinated plan; without it the plan is the one of before.
         coord: args.coord.as_ref().map(|c| c.policy.clone()),
+        plan_first: args.coord.as_ref().and_then(|c| c.plan_first),
     };
     // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
     // message names neither a scratch directory nor a call that ends the

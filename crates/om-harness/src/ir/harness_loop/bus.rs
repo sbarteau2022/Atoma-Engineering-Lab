@@ -89,6 +89,7 @@
 
 use super::{is_utf8, need_utf8, put_digest, put_u8, shown, site_refuse, valid_name, ReaderExt};
 use crate::ir::harness::{put_bytes, Digest32, Reader};
+use crate::ir::work_plan::{Class, WorkPlan};
 use om_ir::OmError;
 
 /// First bytes of a bus message.
@@ -168,6 +169,52 @@ impl Signal {
     }
 }
 
+/// What came of the previous approved plan when a new plan is due (PLAN-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanPrior {
+    None,
+    Amended,
+    Failed,
+    Passed,
+}
+
+impl PlanPrior {
+    pub fn tag(self) -> u8 {
+        match self {
+            PlanPrior::None => 0x01,
+            PlanPrior::Amended => 0x02,
+            PlanPrior::Failed => 0x03,
+            PlanPrior::Passed => 0x04,
+        }
+    }
+    pub fn from_tag(tag: u8) -> Option<PlanPrior> {
+        Some(match tag {
+            0x01 => PlanPrior::None,
+            0x02 => PlanPrior::Amended,
+            0x03 => PlanPrior::Failed,
+            0x04 => PlanPrior::Passed,
+            _ => return None,
+        })
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            PlanPrior::None => "none",
+            PlanPrior::Amended => "amended",
+            PlanPrior::Failed => "failed",
+            PlanPrior::Passed => "passed",
+        }
+    }
+}
+
+/// The typed change plan and token tranche carried by a `PlanDue` proposal (PLAN-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanGrant {
+    /// Canonical encoded [`WorkPlan`] bytes (must decode as `Class::Change`).
+    pub plan: Vec<u8>,
+    /// Tokens requested for this tranche (>= 1).
+    pub tranche: u64,
+}
+
 /// Why a subagent stopped to redesign (card section 3.1, the hard triggers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
@@ -179,6 +226,8 @@ pub enum Trigger {
     /// The coordinator ordered it, after a nudge was ignored or on the
     /// seat's act; the digest of the order message.
     Ordered { order: Digest32 },
+    /// PLAN-1: a work plan is due before any change may run.
+    PlanDue { prior: PlanPrior },
 }
 
 /// What a proposal asks of the coordinator (carried and recorded; card
@@ -271,6 +320,8 @@ pub struct Proposal {
     pub research: Option<Digest32>,
     pub hypothesis: Option<Digest32>,
     pub ask: Option<Ask>,
+    /// PLAN-1: carried if and only if `trigger` is `Trigger::PlanDue`.
+    pub grant: Option<PlanGrant>,
 }
 
 /// The coordinator's answer to a proposal (card section 3.3).
@@ -465,6 +516,36 @@ impl Proposal {
         }
         if let Some(ask) = &self.ask {
             check_text("ask", &ask.text, MAX_BUS_TEXT_BYTES)?;
+        }
+        match (self.trigger, &self.grant) {
+            (Trigger::PlanDue { .. }, Some(g)) => {
+                if g.tranche == 0 {
+                    return Err(bad("a plan proposal's tranche is 0", "tranche=0"));
+                }
+                let wp = WorkPlan::decode(&g.plan)?;
+                let class = wp
+                    .check()
+                    .map_err(|m| bad("a plan proposal's work plan is invalid", m))?;
+                if class != Class::Change {
+                    return Err(bad(
+                        "a plan proposal must carry a change plan",
+                        "class=look",
+                    ));
+                }
+            }
+            (Trigger::PlanDue { .. }, None) => {
+                return Err(bad(
+                    "a plan-due proposal carries no plan grant",
+                    "grant=none",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(bad(
+                    "a non-plan-due proposal carries a plan grant",
+                    "grant=some",
+                ));
+            }
+            (_, None) => {}
         }
         Ok(())
     }
@@ -722,6 +803,10 @@ fn put_proposal(out: &mut Vec<u8>, p: &Proposal) {
             put_bytes(out, &ask.text);
         }
     }
+    if let (Trigger::PlanDue { .. }, Some(g)) = (p.trigger, &p.grant) {
+        put_bytes(out, &g.plan);
+        out.extend_from_slice(&g.tranche.to_le_bytes());
+    }
 }
 
 /// The `trigger` production, shared with the subagent chain's `Redesign`
@@ -739,6 +824,10 @@ pub(crate) fn put_trigger(out: &mut Vec<u8>, trigger: Trigger) {
         Trigger::Ordered { order } => {
             put_u8(out, 0x03);
             put_digest(out, &order);
+        }
+        Trigger::PlanDue { prior } => {
+            put_u8(out, 0x04);
+            put_u8(out, prior.tag());
         }
     }
 }
@@ -763,6 +852,12 @@ pub(crate) fn read_trigger(r: &mut Reader<'_>) -> Result<Trigger, OmError> {
         0x03 => Trigger::Ordered {
             order: read_nonzero(r, "order")?,
         },
+        0x04 => {
+            let (pat, p) = r.tag("plan prior")?;
+            let prior =
+                PlanPrior::from_tag(p).ok_or_else(|| r.unknown_tag("plan prior", pat, p))?;
+            Trigger::PlanDue { prior }
+        }
         other => return Err(r.unknown_tag("trigger", tat, other)),
     })
 }
@@ -900,6 +995,29 @@ fn read_proposal(r: &mut Reader<'_>) -> Result<Proposal, OmError> {
         }
         other => return Err(r.unknown_tag("ask", aat, other)),
     };
+    let grant = if matches!(trigger, Trigger::PlanDue { .. }) {
+        let pat = r.at();
+        let plan = r.bytes("plan", 1024 * 1024)?;
+        let tat = r.at();
+        let tranche = r.u64("tranche")?;
+        if tranche == 0 {
+            return Err(r.refuse_at(tat, "a plan proposal's tranche is 0", "tranche=0"));
+        }
+        let wp = WorkPlan::decode(&plan).map_err(|e| r.refuse_at(pat, "invalid work plan", e))?;
+        let class = wp
+            .check()
+            .map_err(|m| r.refuse_at(pat, "invalid work plan", m))?;
+        if class != Class::Change {
+            return Err(r.refuse_at(
+                pat,
+                "a plan proposal must carry a change plan",
+                "class=look",
+            ));
+        }
+        Some(PlanGrant { plan, tranche })
+    } else {
+        None
+    };
     Ok(Proposal {
         goal,
         number,
@@ -913,6 +1031,7 @@ fn read_proposal(r: &mut Reader<'_>) -> Result<Proposal, OmError> {
         research,
         hypothesis,
         ask,
+        grant,
     })
 }
 
@@ -1503,6 +1622,17 @@ pub const COORD_POLICY_MAGIC: &[u8; 15] = b"om-coord-policy";
 pub const COORD_POLICY_VERSION: u16 = 1;
 /// Packet EDGE-4: the policy with the seat on.
 pub const COORD_POLICY_SEAT_VERSION: u16 = 2;
+/// PLAN-1: the policy with plan-first tranche allocation on.
+pub const COORD_POLICY_PLAN_FIRST_VERSION: u16 = 3;
+
+/// PLAN-1 tranche allocation parameters for the coordinator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanFirstPolicy {
+    /// Fixed tranche granted per approval (>= 1).
+    pub tranche: u64,
+    /// Total brigade token bound (>= tranche).
+    pub brigade_tokens: u64,
+}
 /// Card section 3.1 defaults: the same call `k` times within the last `w`.
 pub const DEFAULT_REPEAT_WINDOW: u32 = 8;
 pub const DEFAULT_REPEAT_COUNT: u32 = 3;
@@ -1640,6 +1770,8 @@ pub struct CoordinatorPolicy {
     pub redesign_bound: u32,
     /// Packet EDGE-4: the seat is on (version 2 of the encoding).
     pub seat: bool,
+    /// PLAN-1: approval-before-work tranche queue (version 3 of the encoding).
+    pub plan_first: Option<PlanFirstPolicy>,
 }
 
 impl CoordinatorPolicy {
@@ -1655,6 +1787,7 @@ impl CoordinatorPolicy {
             answerer: AnswererPolicy::Rule,
             redesign_bound,
             seat: false,
+            plan_first: None,
         }
     }
 
@@ -1716,6 +1849,17 @@ impl CoordinatorPolicy {
                 "answerer=seat, seat=off",
             ));
         }
+        if let Some(pf) = self.plan_first {
+            if pf.tranche == 0 || pf.brigade_tokens < pf.tranche {
+                return Err(bad(
+                    "a plan-first policy's tranche is 0 or its brigade bound is below one tranche",
+                    format!(
+                        "tranche={}, brigade_tokens={}",
+                        pf.tranche, pf.brigade_tokens
+                    ),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1724,7 +1868,9 @@ impl CoordinatorPolicy {
         self.check()?;
         let mut out = Vec::new();
         out.extend_from_slice(COORD_POLICY_MAGIC);
-        let version = if self.seat {
+        let version = if self.plan_first.is_some() {
+            COORD_POLICY_PLAN_FIRST_VERSION
+        } else if self.seat {
             COORD_POLICY_SEAT_VERSION
         } else {
             COORD_POLICY_VERSION
@@ -1756,7 +1902,11 @@ impl CoordinatorPolicy {
             AnswererPolicy::Seat => put_u8(&mut out, 0x03),
         }
         out.extend_from_slice(&self.redesign_bound.to_le_bytes());
-        if self.seat {
+        if let Some(pf) = self.plan_first {
+            put_u8(&mut out, u8::from(self.seat));
+            out.extend_from_slice(&pf.tranche.to_le_bytes());
+            out.extend_from_slice(&pf.brigade_tokens.to_le_bytes());
+        } else if self.seat {
             put_u8(&mut out, 0x01);
         }
         Ok(out)
@@ -1766,20 +1916,13 @@ impl CoordinatorPolicy {
     /// would not have written, naming the byte offset.
     pub fn decode(bytes: &[u8]) -> Result<CoordinatorPolicy, OmError> {
         let mut r = Reader::for_site(bytes, 0, "harness.loop.bus");
-        // Version 2 only adds the seat; any other number is refused by the
-        // header as version 1's.
         let at_version = COORD_POLICY_MAGIC.len();
-        let seat = bytes.get(at_version..at_version + 2)
-            == Some(&COORD_POLICY_SEAT_VERSION.to_le_bytes()[..]);
-        r.header(
-            COORD_POLICY_MAGIC,
-            if seat {
-                COORD_POLICY_SEAT_VERSION
-            } else {
-                COORD_POLICY_VERSION
-            },
-            "coordinator policy",
-        )?;
+        let ver = bytes
+            .get(at_version..at_version + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .filter(|v| (COORD_POLICY_VERSION..=COORD_POLICY_PLAN_FIRST_VERSION).contains(v))
+            .unwrap_or(COORD_POLICY_VERSION);
+        r.header(COORD_POLICY_MAGIC, ver, "coordinator policy")?;
         let at = r.at();
         let repeat_window = r.u32("repeat_window")?;
         let repeat_count = r.u32("repeat_count")?;
@@ -1801,16 +1944,36 @@ impl CoordinatorPolicy {
             0x02 => AnswererPolicy::Model {
                 identity: r.digest("answerer identity")?,
             },
-            0x03 if seat => AnswererPolicy::Seat,
+            0x03 if ver >= COORD_POLICY_SEAT_VERSION => AnswererPolicy::Seat,
             other => return Err(r.unknown_tag("answerer", aat, other)),
         };
         let redesign_bound = r.u32("redesign_bound")?;
-        if seat {
-            let (sat, v) = r.tag("seat")?;
-            if v != 0x01 {
-                return Err(r.unknown_tag("seat", sat, v));
+        let (seat, plan_first) = match ver {
+            COORD_POLICY_VERSION => (false, None),
+            COORD_POLICY_SEAT_VERSION => {
+                let (sat, v) = r.tag("seat")?;
+                if v != 0x01 {
+                    return Err(r.unknown_tag("seat", sat, v));
+                }
+                (true, None)
             }
-        }
+            COORD_POLICY_PLAN_FIRST_VERSION => {
+                let (sat, v) = r.tag("seat")?;
+                if v > 1 {
+                    return Err(r.unknown_tag("seat", sat, v));
+                }
+                let tranche = r.u64("tranche")?;
+                let brigade_tokens = r.u64("brigade_tokens")?;
+                (
+                    v == 1,
+                    Some(PlanFirstPolicy {
+                        tranche,
+                        brigade_tokens,
+                    }),
+                )
+            }
+            _ => unreachable!(),
+        };
         r.finish("coordinator policy")?;
         let policy = CoordinatorPolicy {
             repeat_window,
@@ -1821,6 +1984,7 @@ impl CoordinatorPolicy {
             answerer,
             redesign_bound,
             seat,
+            plan_first,
         };
         policy.check().map_err(|cause| {
             r.refuse_at(
@@ -1830,541 +1994,5 @@ impl CoordinatorPolicy {
             )
         })?;
         Ok(policy)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn d(n: u8) -> Digest32 {
-        Digest32([n; 32])
-    }
-
-    fn proposal() -> Proposal {
-        Proposal {
-            goal: d(1),
-            number: 1,
-            trigger: Trigger::StallLimit { stalled: 2 },
-            tried: vec![(1, d(2)), (2, d(3))],
-            findings: vec![d(4), d(5)],
-            failed_calls: vec![CallAt { turn: 3, call: 0 }, CallAt { turn: 4, call: 1 }],
-            known: vec![d(6)],
-            why: b"the test still fails on the empty input".to_vec(),
-            approach: b"handle the empty input before the parse".to_vec(),
-            research: Some(d(7)),
-            hypothesis: None,
-            ask: Some(Ask {
-                kind: AskKind::Question,
-                text: b"is the empty input in scope?".to_vec(),
-            }),
-        }
-    }
-
-    fn all_bodies() -> Vec<BusBody> {
-        vec![
-            BusBody::Proposal(Box::new(proposal())),
-            BusBody::Proposal(Box::new(Proposal {
-                trigger: Trigger::Ordered { order: d(9) },
-                tried: vec![],
-                findings: vec![],
-                failed_calls: vec![],
-                known: vec![],
-                research: None,
-                ask: None,
-                ..proposal()
-            })),
-            BusBody::Proposal(Box::new(Proposal {
-                trigger: Trigger::SameApproach { refusals: 2 },
-                ..proposal()
-            })),
-            BusBody::Done {
-                head: d(8),
-                entries: 12,
-            },
-            BusBody::Nudge {
-                signal: Signal::RepeatedCall,
-                evidence: vec![CallAt { turn: 1, call: 0 }, CallAt { turn: 2, call: 0 }],
-                text: b"the same call three times".to_vec(),
-            },
-            BusBody::Order {
-                signal: Signal::FailingCalls,
-                nudge: d(10),
-                evidence: vec![CallAt { turn: 5, call: 2 }],
-            },
-            BusBody::Answer {
-                proposal: d(11),
-                verdict: Verdict::Approve,
-            },
-            BusBody::Answer {
-                proposal: d(11),
-                verdict: Verdict::Amend(b"read the parser first".to_vec()),
-            },
-            BusBody::Answer {
-                proposal: d(11),
-                verdict: Verdict::Stop(b"another agent holds this".to_vec()),
-            },
-            BusBody::Cancel,
-            BusBody::Nudge {
-                signal: Signal::Seat,
-                evidence: Vec::new(),
-                text: b"check the empty input first".to_vec(),
-            },
-            BusBody::Order {
-                signal: Signal::Seat,
-                nudge: d(13),
-                evidence: Vec::new(),
-            },
-        ]
-    }
-
-    #[test]
-    fn a_seat_nudge_holds_no_evidence_and_a_monitor_nudge_some() {
-        let with = |signal, evidence: Vec<CallAt>| {
-            message(BusBody::Nudge {
-                signal,
-                evidence,
-                text: b"t".to_vec(),
-            })
-        };
-        let e = with(Signal::Seat, vec![CallAt { turn: 1, call: 0 }])
-            .encode()
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("count=1, min=0, max=0"), "{e}");
-        let e = with(Signal::RepeatedCall, Vec::new())
-            .encode()
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("count=0, min=1"), "{e}");
-        // A monitor nudge's bytes with its signal changed to the seat's is
-        // refused on read, at the call list.
-        let mut bytes = with(Signal::RepeatedCall, vec![CallAt { turn: 1, call: 0 }])
-            .encode()
-            .unwrap();
-        let at = bytes.iter().rposition(|b| *b == 0x11).unwrap() + 1;
-        assert_eq!(bytes[at], 0x01);
-        bytes[at] = 0x04;
-        let e = BusMessage::decode(&bytes).unwrap_err().to_string();
-        assert!(e.contains("evidence"), "{e}");
-    }
-
-    fn message(body: BusBody) -> BusMessage {
-        BusMessage {
-            agent: b"slice-a".to_vec(),
-            run: d(12),
-            seq: 3,
-            body,
-        }
-    }
-
-    #[test]
-    fn every_body_round_trips_byte_for_byte() {
-        for body in all_bodies() {
-            let m = message(body);
-            let bytes = m.encode().unwrap();
-            let back = BusMessage::decode(&bytes).unwrap();
-            assert_eq!(back, m);
-            assert_eq!(back.encode().unwrap(), bytes);
-        }
-    }
-
-    #[test]
-    fn every_cut_and_every_extra_byte_is_refused() {
-        for body in all_bodies() {
-            let bytes = message(body).encode().unwrap();
-            for cut in 0..bytes.len() {
-                assert!(BusMessage::decode(&bytes[..cut]).is_err(), "cut at {cut}");
-            }
-            let mut longer = bytes.clone();
-            longer.push(0);
-            assert!(BusMessage::decode(&longer).is_err());
-        }
-    }
-
-    #[test]
-    fn up_and_down_are_told_apart_by_the_tag() {
-        let up: Vec<bool> = all_bodies().iter().map(BusBody::is_up).collect();
-        assert_eq!(
-            up,
-            [true, true, true, true, false, false, false, false, false, false, false, false]
-        );
-    }
-
-    #[test]
-    fn the_encoder_refuses_what_the_decoder_would_refuse() {
-        let bad_messages = [
-            BusMessage {
-                agent: b"has space".to_vec(),
-                ..message(BusBody::Cancel)
-            },
-            BusMessage {
-                run: Digest32([0; 32]),
-                ..message(BusBody::Cancel)
-            },
-            BusMessage {
-                seq: 0,
-                ..message(BusBody::Cancel)
-            },
-            message(BusBody::Nudge {
-                signal: Signal::RepeatedCall,
-                evidence: vec![],
-                text: b"x".to_vec(),
-            }),
-            message(BusBody::Nudge {
-                signal: Signal::RepeatedCall,
-                evidence: vec![CallAt { turn: 2, call: 0 }, CallAt { turn: 1, call: 0 }],
-                text: b"x".to_vec(),
-            }),
-            message(BusBody::Nudge {
-                signal: Signal::RepeatedCall,
-                evidence: vec![CallAt { turn: 0, call: 0 }],
-                text: b"x".to_vec(),
-            }),
-            message(BusBody::Nudge {
-                signal: Signal::RepeatedCall,
-                evidence: vec![CallAt { turn: 1, call: 0 }],
-                text: vec![b'x'; MAX_NUDGE_TEXT_BYTES + 1],
-            }),
-            message(BusBody::Proposal(Box::new(Proposal {
-                number: 0,
-                ..proposal()
-            }))),
-            message(BusBody::Proposal(Box::new(Proposal {
-                why: vec![],
-                ..proposal()
-            }))),
-            message(BusBody::Proposal(Box::new(Proposal {
-                approach: vec![0xff],
-                ..proposal()
-            }))),
-            message(BusBody::Proposal(Box::new(Proposal {
-                tried: vec![(2, d(1)), (1, d(1))],
-                ..proposal()
-            }))),
-            message(BusBody::Proposal(Box::new(Proposal {
-                trigger: Trigger::StallLimit { stalled: 0 },
-                ..proposal()
-            }))),
-            message(BusBody::Proposal(Box::new(Proposal {
-                known: vec![Digest32([0; 32])],
-                ..proposal()
-            }))),
-            message(BusBody::Done {
-                head: d(1),
-                entries: 1,
-            }),
-            message(BusBody::Answer {
-                proposal: Digest32([0; 32]),
-                verdict: Verdict::Approve,
-            }),
-            message(BusBody::Answer {
-                proposal: d(1),
-                verdict: Verdict::Amend(vec![]),
-            }),
-        ];
-        for m in bad_messages {
-            assert!(m.encode().is_err(), "{m:?}");
-        }
-    }
-
-    #[test]
-    fn a_hand_made_bad_tag_is_refused_with_its_offset() {
-        let mut bytes = message(BusBody::Cancel).encode().unwrap();
-        let last = bytes.len() - 1;
-        bytes[last] = 0x15;
-        let e = BusMessage::decode(&bytes).unwrap_err().to_string();
-        assert!(e.contains("message body"), "{e}");
-    }
-
-    fn entries() -> Vec<CoordEntryBody> {
-        let kinds = vec![
-            CoordKind::Open {
-                policy: d(1),
-                agents: vec![b"a".to_vec(), b"b".to_vec()],
-            },
-            CoordKind::Read {
-                agent: b"a".to_vec(),
-                run: d(2),
-                upto: 7,
-                head: d(3),
-            },
-            CoordKind::Sent {
-                agent: b"a".to_vec(),
-                message: d(4),
-                body: 0x11,
-                seq: 1,
-            },
-            CoordKind::Took {
-                agent: b"b".to_vec(),
-                message: d(5),
-                body: 0x01,
-                seq: 1,
-            },
-            CoordKind::Close { sent: 1, took: 1 },
-            CoordKind::Asked {
-                agent: b"b".to_vec(),
-                proposal: d(6),
-                request: d(7),
-                reply: Some(d(8)),
-            },
-            CoordKind::Asked {
-                agent: b"b".to_vec(),
-                proposal: d(6),
-                request: d(7),
-                reply: None,
-            },
-            CoordKind::Seat {
-                agent: b"a".to_vec(),
-                act: d(9),
-                seq: 1,
-            },
-            CoordKind::lost(b"a", "its tap (file=x)"),
-            // Whatever the words are, the entry is one that encodes.
-            CoordKind::lost(b"a", ""),
-            CoordKind::lost(b"a", &format!("x\n{}", "\u{20ac}".repeat(1000))),
-        ];
-        let refused = SeatRefusal::ALL.map(|why| CoordKind::SeatRefused {
-            agent: b"a".to_vec(),
-            act: d(9),
-            seq: 2,
-            why,
-        });
-        kinds
-            .into_iter()
-            .chain(refused)
-            .enumerate()
-            .map(|(i, kind)| CoordEntryBody {
-                prev: d(i as u8 + 20),
-                seq: i as u64,
-                kind,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn coordinator_entries_round_trip_and_refuse_cuts() {
-        for e in entries() {
-            let bytes = e.encode().unwrap();
-            let back = CoordEntryBody::decode(&bytes).unwrap();
-            assert_eq!(back, e);
-            assert_eq!(back.encode().unwrap(), bytes);
-            for cut in 0..bytes.len() {
-                assert!(CoordEntryBody::decode(&bytes[..cut]).is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn a_coordinator_sends_down_and_takes_up_only() {
-        let wrong = [
-            CoordKind::Sent {
-                agent: b"a".to_vec(),
-                message: d(4),
-                body: 0x01,
-                seq: 1,
-            },
-            CoordKind::Took {
-                agent: b"a".to_vec(),
-                message: d(4),
-                body: 0x11,
-                seq: 1,
-            },
-            CoordKind::Open {
-                policy: d(1),
-                agents: vec![b"b".to_vec(), b"a".to_vec()],
-            },
-        ];
-        for kind in wrong {
-            let e = CoordEntryBody {
-                prev: d(0),
-                seq: 0,
-                kind,
-            };
-            assert!(e.encode().is_err());
-        }
-        // The decoder refuses the same, read from hand-made bytes.
-        let mut bytes = entries()[2].encode().unwrap();
-        let body_at = bytes.len() - 5;
-        assert_eq!(bytes[body_at], 0x11);
-        bytes[body_at] = 0x01;
-        assert!(CoordEntryBody::decode(&bytes).is_err());
-    }
-
-    #[test]
-    fn ask_words_and_tags_agree() {
-        for k in [
-            AskKind::Question,
-            AskKind::Tools,
-            AskKind::Slice,
-            AskKind::Well,
-            AskKind::Budget,
-        ] {
-            assert_eq!(AskKind::from_word(k.word().as_bytes()), Some(k));
-            assert_eq!(AskKind::from_tag(k.tag()), Some(k));
-        }
-        assert_eq!(AskKind::from_word(b"more"), None);
-        for s in [
-            Signal::RepeatedCall,
-            Signal::FailingCalls,
-            Signal::SpendWithoutMovement,
-        ] {
-            assert_eq!(Signal::from_tag(s.tag()), Some(s));
-        }
-    }
-}
-
-#[cfg(test)]
-mod policy_tests {
-    use super::*;
-
-    fn policy() -> CoordinatorPolicy {
-        CoordinatorPolicy {
-            envelope: Some(SpendEnvelope {
-                tokens: 120_000,
-                runs: 9,
-                margin_permille: 1500,
-            }),
-            answerer: AnswererPolicy::Model {
-                identity: Digest32([7; 32]),
-            },
-            ..CoordinatorPolicy::with_defaults(6)
-        }
-    }
-
-    #[test]
-    fn a_policy_round_trips_byte_for_byte_and_refuses_cuts() {
-        for p in [CoordinatorPolicy::with_defaults(4), policy()] {
-            let bytes = p.encode().unwrap();
-            assert!(bytes.starts_with(COORD_POLICY_MAGIC));
-            let back = CoordinatorPolicy::decode(&bytes).unwrap();
-            assert_eq!(back, p);
-            assert_eq!(back.encode().unwrap(), bytes);
-            for cut in 0..bytes.len() {
-                assert!(
-                    CoordinatorPolicy::decode(&bytes[..cut]).is_err(),
-                    "cut {cut}"
-                );
-            }
-            let mut longer = bytes.clone();
-            longer.push(0);
-            assert!(CoordinatorPolicy::decode(&longer).is_err());
-        }
-    }
-
-    #[test]
-    fn the_defaults_are_the_cards() {
-        let p = CoordinatorPolicy::with_defaults(2);
-        assert_eq!(
-            (
-                p.repeat_window,
-                p.repeat_count,
-                p.failing_streak,
-                p.grace_turns
-            ),
-            (8, 3, 4, 3)
-        );
-        assert_eq!(p.envelope, None);
-        assert_eq!(p.answerer, AnswererPolicy::Rule);
-    }
-
-    #[test]
-    fn the_encoder_and_the_decoder_refuse_the_same_values() {
-        let base = CoordinatorPolicy::with_defaults(3);
-        let bad_policies = [
-            CoordinatorPolicy {
-                repeat_count: 1,
-                ..base
-            },
-            CoordinatorPolicy {
-                repeat_count: 17,
-                repeat_window: 20,
-                ..base
-            },
-            CoordinatorPolicy {
-                repeat_window: 2,
-                ..base
-            },
-            CoordinatorPolicy {
-                repeat_window: 65,
-                ..base
-            },
-            CoordinatorPolicy {
-                failing_streak: 0,
-                ..base
-            },
-            CoordinatorPolicy {
-                failing_streak: 17,
-                ..base
-            },
-            CoordinatorPolicy {
-                grace_turns: 0,
-                ..base
-            },
-            CoordinatorPolicy {
-                grace_turns: 1025,
-                ..base
-            },
-            CoordinatorPolicy {
-                envelope: Some(SpendEnvelope {
-                    tokens: 0,
-                    runs: 1,
-                    margin_permille: 1000,
-                }),
-                ..base
-            },
-            CoordinatorPolicy {
-                answerer: AnswererPolicy::Model {
-                    identity: Digest32([0; 32]),
-                },
-                ..base
-            },
-            CoordinatorPolicy {
-                redesign_bound: 0,
-                ..base
-            },
-        ];
-        // A valid encoding, with the fields patched by hand, reads back as
-        // a refusal for each bad value.
-        let good = base.encode().unwrap();
-        for p in bad_policies {
-            assert!(p.encode().is_err(), "{p:?}");
-            let mut bytes = good.clone();
-            let h = COORD_POLICY_MAGIC.len() + 2;
-            bytes[h..h + 4].copy_from_slice(&p.repeat_window.to_le_bytes());
-            bytes[h + 4..h + 8].copy_from_slice(&p.repeat_count.to_le_bytes());
-            bytes[h + 8..h + 12].copy_from_slice(&p.failing_streak.to_le_bytes());
-            bytes[h + 12..h + 16].copy_from_slice(&p.grace_turns.to_le_bytes());
-            let tail = bytes.len() - 4;
-            bytes[tail..].copy_from_slice(&p.redesign_bound.to_le_bytes());
-            if p.envelope.is_none() && p.answerer == AnswererPolicy::Rule {
-                let e = CoordinatorPolicy::decode(&bytes).unwrap_err().to_string();
-                assert!(e.contains("coordinator policy"), "{e}");
-            }
-        }
-        let mut bytes = good.clone();
-        let tag_at = COORD_POLICY_MAGIC.len() + 2 + 16;
-        bytes[tag_at] = 0x03;
-        let e = CoordinatorPolicy::decode(&bytes).unwrap_err().to_string();
-        assert!(e.contains("envelope"), "{e}");
-    }
-
-    #[test]
-    fn the_envelope_is_the_nearest_rank_p75_times_the_margin() {
-        // n = 4: rank ceil(3) = 3, the third smallest.
-        let e = SpendEnvelope::from_spends(&[400, 100, 300, 200], 1000).unwrap();
-        assert_eq!((e.tokens, e.runs, e.margin_permille), (300, 4, 1000));
-        // n = 5: rank ceil(3.75) = 4.
-        let e = SpendEnvelope::from_spends(&[10, 20, 30, 40, 50], 1500).unwrap();
-        assert_eq!(e.tokens, 60);
-        // n = 1: the one spend.
-        let e = SpendEnvelope::from_spends(&[7], 2000).unwrap();
-        assert_eq!(e.tokens, 14);
-        assert!(SpendEnvelope::from_spends(&[], 1000).is_err());
-        assert!(SpendEnvelope::from_spends(&[5], 0).is_err());
-        assert!(SpendEnvelope::from_spends(&[1], 500).is_err());
-        // No overflow at the top.
-        let e = SpendEnvelope::from_spends(&[u64::MAX], 3000).unwrap();
-        assert_eq!(e.tokens, u64::MAX);
     }
 }

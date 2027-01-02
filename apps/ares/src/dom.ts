@@ -56,6 +56,37 @@ export function digest(of: string): HTMLElement {
   return code;
 }
 
+/** A compact status badge pill. */
+export function badge(kind: string, text: string): HTMLElement {
+  return el("span", `badge ${kind}`, text);
+}
+
+/** Copies `value` to the clipboard when available, showing brief confirmation. */
+export function copyButton(value: string, label = "Copy"): HTMLButtonElement {
+  let reset = 0;
+  const b = button("copy quiet", label, () => {
+    const clip = navigator.clipboard;
+    if (clip === undefined) {
+      return;
+    }
+    void clip.writeText(value).then(() => {
+      b.textContent = "Copied";
+      clearTimeout(reset);
+      reset = window.setTimeout(() => {
+        b.textContent = label;
+      }, 1500);
+    }, () => {
+      b.textContent = "Copy failed";
+      clearTimeout(reset);
+      reset = window.setTimeout(() => {
+        b.textContent = label;
+      }, 1500);
+    });
+  });
+  b.setAttribute("aria-label", `${label} ${value.slice(0, 12)}`);
+  return b;
+}
+
 /** A labelled field; the label is the field's name for a screen reader too. */
 export function field(text: string, input: HTMLInputElement | HTMLTextAreaElement): HTMLElement {
   return el("label", "field", el("span", "", text), input);
