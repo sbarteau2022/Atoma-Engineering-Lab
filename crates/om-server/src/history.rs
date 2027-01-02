@@ -56,6 +56,19 @@ impl Row {
     }
 }
 
+// A short session cannot replace a complete baseline. Preserve the original
+// timestamp so a route that never fills again still expires.
+fn retain_window(rows: &mut Rows, row: Row) {
+    let key = (row.width, row.band);
+    if rows
+        .get(&key)
+        .is_some_and(|old| old.fresh(row.saved_unix_s) && old.samples > row.samples)
+    {
+        return;
+    }
+    rows.insert(key, row);
+}
+
 fn decode(bytes: &[u8], key: Digest32, time: u64) -> Option<Rows> {
     let (digest, data) = bytes.split_at_checked(32)?;
     if digest
@@ -143,8 +156,8 @@ impl Writer {
         let file = dir.join(format!("{key}.hc"));
         let (lock, _) = om_private::append_own(&file.with_extension("lock"))?;
         lock.try_lock().map_err(|e| e.to_string())?;
-        let mut rows = match file.try_exists() {
-            Ok(false) if file.symlink_metadata().is_err() => Rows::new(),
+        let mut rows = match file.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Rows::new(),
             _ => decode(&om_private::read_own(&file, 65536)?, key, now()).ok_or("invalid cache")?,
         };
         let prior = Prior(Arc::new(rows.clone()));
@@ -176,7 +189,7 @@ impl Writer {
                                 p99_gap_ns: (s.p99_gap_ns > 0).then_some(s.p99_gap_ns),
                                 saved_unix_s: time,
                             };
-                            rows.insert((row.width, row.band), row);
+                            retain_window(&mut rows, row);
                         }
                         rows.retain(|_, r| r.fresh(time));
                         match save(&file, key, &rows) {

@@ -557,3 +557,34 @@ fn hypercore_reuses_the_attached_bindings_across_requests_and_replays() {
     let rec = d.finish(&dir.file("run")).unwrap();
     verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
+
+#[test]
+fn fused_observer_excludes_mixed_octaves_and_preserves_committed_tokens() {
+    let f = Fixture::new(false);
+    for (a, b, expect_route) in [(4, 8, false), (8, 8, true)] {
+        let mut oracle = None;
+        for enabled in [false, true] {
+            let mut d = open_serial(
+                &f,
+                Shape {
+                    prefix_cache: false,
+                    ..Shape::small()
+                },
+                Mode::Shadow,
+            );
+            if !enabled {
+                d.disable_observation_for_test();
+            }
+            d.submit(request(1, prompt(1, a), 6)).unwrap();
+            d.submit(request(2, prompt(2, b), 6)).unwrap();
+            run_checked(&mut d).unwrap();
+            assert_eq!(
+                d.hypercore().routes().any(|r| r.width == 2),
+                enabled && expect_route
+            );
+            let tokens = d.take_produced();
+            assert_eq!(tokens.len(), 12);
+            assert_eq!(oracle.get_or_insert_with(|| tokens.clone()), &tokens);
+        }
+    }
+}

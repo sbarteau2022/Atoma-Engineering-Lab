@@ -968,29 +968,12 @@ impl Pipeline {
         self.rec.handoff_ns
     }
 
-    /// Attribute only whole, homogeneous decode steps. A mixed pass has no
-    /// separate timers for its component shapes.
-    pub(crate) fn decode_shape(&self, plan: &StepPlan) -> Option<crate::hypercore::Shape> {
-        use om_engine_ir::kernel::ContextOctave;
-        let width = u32::try_from(plan.seqs().len()).ok()?;
-        if width > 8 {
-            return None;
-        }
-        let context = plan.seqs().first()?.context_len.checked_add(1)?;
-        for s in plan.seqs() {
-            if s.draft_count != 0
-                || s.embed_count != 0
-                || s.context_len == 0
-                || ContextOctave::of(s.context_len.checked_add(1)?) != ContextOctave::of(context)
-                || !self
-                    .rec
-                    .is_decode_step(s.seq_id, s.context_len, s.query_len)
-                    .ok()?
-            {
-                return None;
-            }
-        }
-        Some(crate::hypercore::Shape { width, context })
+    pub(crate) fn observe_decode(&mut self, enabled: bool) {
+        self.rec.observe_decode = enabled;
+    }
+
+    pub(crate) fn decode_shape(&self) -> Option<crate::hypercore::Shape> {
+        self.rec.decode_shape
     }
 
     /// The digest of the identity the run is opened under.

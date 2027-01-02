@@ -320,6 +320,8 @@ pub(crate) struct PreRead {
 
 pub(crate) struct Recorder {
     pub(crate) handoff_ns: u64,
+    pub(crate) observe_decode: bool,
+    pub(crate) decode_shape: Option<crate::hypercore::Shape>,
     log: LogWriter,
     /// How steps fall into passes, for a run that binds kernels.
     rule: Option<PassRule>,
@@ -375,6 +377,8 @@ impl Recorder {
         };
         Ok(Recorder {
             handoff_ns: 0,
+            observe_decode: false,
+            decode_shape: None,
             log: LogWriter::open(identity.clone(), binding, StateScheme::default())?,
             rule,
             identity,
@@ -789,6 +793,15 @@ impl Recorder {
     ) -> Result<Vec<(u64, u32)>, OmError> {
         let pt = u64::from(self.page_tokens);
         self.handoff_ns = 0;
+        // Use the same phase as each receipt. A mixed, dropped or failed
+        // pass cannot be charged to a single homogeneous decode route.
+        self.decode_shape = None;
+        let width = plan.seqs().len();
+        let mut homogeneous = self.observe_decode
+            && (1..=8).contains(&width)
+            && dropped.is_empty()
+            && report.seqs.len() == width;
+        let mut context = 0;
         let mut produced = Vec::new();
         // Packet ASYNC-1: with a capture, every page the step wrote is
         // digested from the copy the engine took as the step finished, by its
@@ -803,6 +816,7 @@ impl Recorder {
         };
         for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
             if got.status != RT_OK {
+                homogeneous = false;
                 self.failed(s.seq_id);
                 continue;
             }
@@ -1009,6 +1023,20 @@ impl Recorder {
             } else {
                 Phase::PrefillChunk
             };
+            if homogeneous {
+                use om_engine_ir::kernel::ContextOctave;
+                let next = s.context_len.saturating_add(1);
+                if i == 0 {
+                    context = next;
+                }
+                homogeneous = phase == Phase::Decode
+                    && s.query_len == 1
+                    && s.draft_count == 0
+                    && s.embed_count == 0
+                    && s.context_len != 0
+                    && s.context_len != u32::MAX
+                    && ContextOctave::of(next) == ContextOctave::of(context);
+            }
             // The band of the pass the rows ran in (K-R3), for a run that
             // binds kernels: the joint decode pass, else the sequence alone
             // (`alone_band`). The receipt's own phase and rows stay what was
@@ -1064,28 +1092,29 @@ impl Recorder {
                 // Packet SYS-1: what the request generated is what the core
                 // committed: under teacher forcing the forced tokens at these
                 // indexes, not the engine's (those are the step's outputs).
-                let committed: Vec<u32> = match l.sampling.forced() {
-                    None => got.tokens.clone(),
+                let committed: &[u32] = match l.sampling.forced() {
+                    None => &got.tokens,
                     Some(f) => {
                         let at = l.generated.len();
-                        f.get(at..at + got.tokens.len())
-                            .ok_or_else(|| {
-                                refuse(
-                                    "drive.record",
-                                    "a forced request generated past its forced reply",
-                                    format!(
-                                        "request={id}, generated={at}, step_tokens={}, forced={}",
-                                        got.tokens.len(),
-                                        f.len()
-                                    ),
-                                )
-                            })?
-                            .to_vec()
+                        f.get(at..at + got.tokens.len()).ok_or_else(|| {
+                            refuse(
+                                "drive.record",
+                                "a forced request generated past its forced reply",
+                                format!(
+                                    "request={id}, generated={at}, step_tokens={}, forced={}",
+                                    got.tokens.len(),
+                                    f.len()
+                                ),
+                            )
+                        })?
                     }
                 };
-                l.generated.extend_from_slice(&committed);
+                l.generated.extend_from_slice(committed);
                 if let Some(o) = l.open.as_mut() {
                     o.known += committed.len() as u32;
+                }
+                if produced.is_empty() {
+                    produced.reserve(width);
                 }
                 produced.extend(committed.iter().map(|&t| (id, t)));
             }
@@ -1097,6 +1126,12 @@ impl Recorder {
                 .or_insert_with(|| self.identity.tag_page(bytes));
         }
         self.captured.extend(fresh);
+        if homogeneous && produced.len() == width {
+            self.decode_shape = Some(crate::hypercore::Shape {
+                width: width as u32,
+                context,
+            });
+        }
         Ok(produced)
     }
 

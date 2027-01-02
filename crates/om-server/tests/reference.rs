@@ -1780,5 +1780,23 @@ async fn hypercore_cold_restart() {
         "{graph}"
     );
     assert_eq!(graph["advice"], "collect");
+    if std::env::var("OM_TEST_HC_CHILD").unwrap() == "first" {
+        // Prove the first durable checkpoint exists while the engine is still
+        // serving. A flush implemented only at shutdown would fail this test.
+        let path = std::env::var_os("OM_HYPERCORE_DIR").unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if std::fs::read_dir(&path).unwrap().flatten().any(|e| {
+                    e.path().extension().is_some_and(|x| x == "hc")
+                        && e.metadata().unwrap().len() > 32
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
     let _ = srv.shutdown().await;
 }

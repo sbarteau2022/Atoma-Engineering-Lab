@@ -72,19 +72,25 @@ def observer_tail(text, arm):
             last[wave] = at
     if len(last) != 4 or len(gaps) != 252 or min(gaps) <= 0:
         raise ValueError("incomplete observer trace")
-    return sorted(gaps)[(len(gaps) - 1) * 99 // 100] / 1e6
+    # Keep the slow boundary gaps in the headline p99. Report the interior
+    # separately to locate drains and record the wave position of the tail.
+    index = sorted(range(len(gaps)), key=gaps.__getitem__)[(len(gaps) - 1) * 99 // 100]
+    interior = sorted(g for i, g in enumerate(gaps) if i % 63 not in (0, 62))
+    return [gaps[index] / 1e6, index % 63 + 1, interior[(len(interior)-1)*99//100] / 1e6]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "model", "out"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--observer", action="store_true", help="ABBA observer overhead with fixed overlap")
+    parser.add_argument("--observer", action="store_true", help="ABBA and BAAB observer overhead with fixed overlap")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     rows = []
     cases = [(64, 64)] if args.observer else [(64, 64), (62, 64), (66, 64), (64, 62), (64, 66)]
     arms = ("disabled", "mirror", "mirror", "disabled") if args.observer else ("on", "guard", "off", "off", "guard", "on")
+    if args.observer:
+        arms += ("mirror", "disabled", "disabled", "mirror")
     for prompt, new in cases:
         identities = set()
         for i, arm in enumerate(arms):
@@ -108,7 +114,7 @@ def main():
             if len(identities) != 1:
                 raise ValueError(f"token or receipt mismatch at {path}")
             if args.observer:
-                values.append(observer_tail(text, arm))
+                values.extend(observer_tail(text, arm))
             rows.append([prompt, new, i, arm, *values])
             print("verified", *rows[-1], flush=True)
     with (args.out / "diagnostic.csv").open("w", newline="") as out:
@@ -116,7 +122,7 @@ def main():
         header = "prompt new position overlap first_ms middle_ms last_ms enqueued used dropped ttft_ms tokens_s".split()
         if args.observer:
             header[3] = "observer"
-            header.append("p99_gap_ms")
+            header.extend(["p99_gap_ms", "p99_step", "interior_p99_ms"])
         writer.writerow(header)
         writer.writerows(rows)
 
