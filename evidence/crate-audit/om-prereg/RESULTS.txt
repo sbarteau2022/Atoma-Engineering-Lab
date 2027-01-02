@@ -6,11 +6,12 @@ STATUS. No fault found. The crate got tests of its own for each refusal.
 PREDICTIONS
 A1  HOLDS. 100,000 documents and freeze files, 929 freeze files and 6,524 blocks accepted, no panic, every accepted freeze file
     printed back to the same text.
-A2  HOLDS. 56 planted faults tried, 1 not noticed (1.8 %): || for && in the date check. A test for it was added after; the
-    faults were not run again.
+A2  HOLDS. First measured here: 56 planted faults tried, 1 not noticed (1.8 %). GitHub run 53242119798: 74 tried, 1 not
+    noticed, - for + in the year, which only a year of the first century tells apart. A test for 0004-02-29 was added and the
+    fault run again: none is left.
 
 FIXES: none. BYTES: nothing changed. One check_date is now also what holds the day a price was read (om-task).
-SIZE: src 187 lines before, 184 now (its one test moved); tests/ 173. The two block assertions of om-freeze's tests that
+SIZE: src 187 lines before, 184 now (its one test moved); tests/ 174. The two block assertions of om-freeze's tests that
 tested this crate alone moved here.
 
 MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Not run on ARM64 or big-endian here.

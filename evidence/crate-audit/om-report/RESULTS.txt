@@ -8,10 +8,12 @@ PREDICTIONS
 A1  HOLDS. 1,002 reports with one random change (a bit, a file added, removed or exchanged): check refused every one.
 A2  HOLDS. 10,000 random and mutated times logs, half to times and half to compile: no panic. Measured again on the joined
     head, after the table's formulas were put back: 10,000 mutated logs, every exit 0 or 1.
-A3  FAILS, as measured before the fix round (not run again here). 146 planted faults. om-report's own tests did not notice 80 at first and 31 now (21 %). With the report tests of
-    om-harness-model also, 18 are not noticed (12 %). Two of the 18 change nothing that is printed (a sign of zero). The other
-    16 are in the join of a sealed call to the server's steps (times from admission and between steps are compared to nothing)
-    and in the words for a coordinator's entries. Both need a served or coordinated run, which only om-harness-model builds.
+A3  FAILED as first measured (146 planted faults; om-report's own tests did not notice 80 at first and 31 after its first
+    fixes, 21 %). HOLDS now. GitHub run 53242119798, om-report's own tests: 137 tried, 29 not noticed (21 %). After tests for
+    the coordinator's words and for the join of a sealed call to a server's record, those 29 were run again: 3 are not noticed
+    (2.2 % of 137). All 3 are in lib.rs, dispatched (whether a slice with a head is read, and which slices are named as not
+    succeeded). om-report's tests can record no dispatch; each of the 3, planted by hand, fails om-harness-model's test of a
+    failed slice.
 
 FIXES
 Id     Before                                                     After
@@ -40,7 +42,7 @@ FIX ROUND
 - index lists a report whose name is not UTF-8.
 - Pipes at times.log, energy.log, plan.bin and loop.head no longer hold a compile; see om-task's A3.
 
-SIZE: src 1,093 lines before, 1,207 now; tests/ 0 and 726.
+SIZE: src 1,093 lines before, 1,325 now, its unit tests among them; tests/ 0 and 885.
 TIME: each file of a report is now synced with its folder. On this machine: 4 files 4 ms, 32 files 14 ms, 256 files 164 ms,
 1,000 files 431 ms.
 
