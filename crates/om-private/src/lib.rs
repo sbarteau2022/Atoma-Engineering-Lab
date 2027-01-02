@@ -16,6 +16,8 @@
 //! holds every directory on the way to it to a rule of its own. [`own`] holds
 //! a name inside to the same, [`append_own`], [`new_own`], [`write_new_own`]
 //! and [`read_own`] do it for a file, and [`random_32`] draws a secret.
+//! [`read_regular`] reads a record any account may have written: a regular
+//! file, no link, up to a bound.
 //! [`keep_again`] closes again what a command may have opened; a process that
 //! runs commands holds the directory from the start ([`hold`]), since a
 //! command can take its name away. An owner with no account in this process's
@@ -46,6 +48,8 @@ mod folder;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
+mod read;
+#[cfg(unix)]
 mod rights;
 
 #[cfg(unix)]
@@ -54,6 +58,8 @@ pub use file::{append_own, new_own, own, read_own, sync_parent, write_new_own};
 pub use folder::{hold, keep, keep_again, keep_empty, would_keep, Again, Held, Lost, NotKept};
 #[cfg(unix)]
 pub use process::{hide_from_other_processes, random_32, user};
+#[cfg(unix)]
+pub use read::{open_regular, open_to_read, read_regular};
 
 /// The mode a kept directory has: its owner may list, enter and write, and
 /// nobody else may do anything.
