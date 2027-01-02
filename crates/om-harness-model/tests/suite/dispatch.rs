@@ -662,6 +662,16 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
     let page = std::fs::read_to_string(report.join("index.html")).unwrap();
     let why = "merge is not-run, not merged; slices not succeeded: packet-b";
     assert!(page.contains(why), "{page}");
+    // BOARD-1 (night review 2027-01-02): the words of each agent are read
+    // from its own slice's run.
+    let words = dir.path().join("words.html");
+    om_report::board_alone(&first, &[], true, &words).unwrap();
+    let words: String = std::fs::read_to_string(&words)
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let each = words.matches(r#""words":{"calls":"#).count();
+    assert_eq!(each, 2, "{words}");
     let head1 = head_of(&first);
     let first_record = record(&first);
 

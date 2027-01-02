@@ -9,6 +9,7 @@
 //! OUT/task.json          the whole task: its agents, what became of it, and
 //!                        every entry of every chain in one order
 //! OUT/index.html         the same as pictures and tables, in one file
+//! OUT/board.html         the same as a board that replays the record
 //! OUT/SHA256SUMS         the digest of each file above
 //! ```
 //!
@@ -44,11 +45,15 @@
 //! Provenance: written in this repository (packet REPORT, 2026-12-25). No
 //! source file is carried.
 
+mod board;
 pub mod index;
 pub mod ledger;
 mod served;
 
+pub use board::FILE_BOARD;
 pub use om_task::prices::{Prices, FILE_PRICES};
+
+const SUMS: &str = "SHA256SUMS";
 
 /// Reads and parses a price list (packet ENERGY-1).
 pub fn read_prices(path: &Path) -> Result<Prices, String> {
@@ -117,14 +122,89 @@ fn word(kind: &CoordKind) -> String {
 /// Reads the finished task in `dir`, with the server records that served
 /// it when they are given. Reads only.
 pub fn read(dir: &Path, records: &[PathBuf]) -> Result<Task, String> {
-    let servers: Vec<ServerRun> = records
-        .iter()
-        .map(|d| ServerRun::open(d).map_err(|e| e.to_string()))
-        .collect::<Result<_, _>>()?;
+    task_of(dir, &opened(records)?)
+}
+
+fn opened(records: &[PathBuf]) -> Result<Vec<ServerRun>, String> {
+    let open = |d: &PathBuf| ServerRun::open(d).map_err(|e| e.to_string());
+    records.iter().map(open).collect()
+}
+
+/// The report's files: what the task says of itself and the board over it.
+fn files(
+    dir: &Path,
+    records: &[PathBuf],
+    prices: Option<&Prices>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let servers = opened(records)?;
+    let task = task_of(dir, &servers)?;
+    let mut files = task.files_priced(prices)?;
+    let times = servers.iter().map(|s| s.times.as_ref());
+    let board = board::board(&task, &files, times, None)?;
+    files.insert(FILE_BOARD.into(), board);
+    summed(&mut files);
+    Ok(files)
+}
+
+/// Writes the listing again over the files that are there now.
+fn summed(files: &mut BTreeMap<String, Vec<u8>>) {
+    files.remove(SUMS);
+    let sums = om_task::sums(files);
+    files.insert(SUMS.into(), sums);
+}
+
+/// The board alone, as one new file `out`: of the run or dispatch in `dir`,
+/// with the words of it when `text`, or of a server's record or benchmark
+/// that holds a `times.log` and no run.
+pub fn board_alone(
+    dir: &Path,
+    records: &[PathBuf],
+    text: bool,
+    out: &Path,
+) -> Result<Digest32, String> {
+    outside(dir, records, out)?;
+    let there = |f: &str| std::fs::symlink_metadata(dir.join(f)).is_ok();
+    let run = ["loop.head", "loop.partial.head", "dispatch.record"];
+    let page = if !run.iter().any(|f| there(f)) && there("times.log") {
+        if text || !records.is_empty() {
+            return Err(fault(
+                "a server's times log holds no text and takes no --record",
+                dir.display(),
+            ));
+        }
+        let times = om_times::read(dir).map_err(|e| e.to_string())?;
+        let times = times.ok_or_else(|| fault("no times log", dir.display()))?;
+        board::of_server(&times)?
+    } else {
+        let servers = opened(records)?;
+        let task = task_of(dir, &servers)?;
+        let one = std::fs::symlink_metadata(dir.join("dispatch.record")).is_err();
+        let of = |a: &Agent| match one {
+            true => dir.to_path_buf(),
+            false => dir.join("slices").join(&a.name).join("run"),
+        };
+        let times = servers.iter().map(|s| s.times.as_ref());
+        board::board(
+            &task,
+            &task.files()?,
+            times,
+            text.then_some(&of as &dyn Fn(&Agent) -> PathBuf),
+        )?
+    };
+    om_private::write_new_own(out, &page).map_err(|e| {
+        fault(
+            "cannot write the board",
+            format!("file={}, error=\"{e}\"", out.display()),
+        )
+    })?;
+    Ok(om_harness::sha256(&page))
+}
+
+fn task_of(dir: &Path, servers: &[ServerRun]) -> Result<Task, String> {
     let recorded = |at: &Path| -> Result<Recorded, String> {
         let mut r = Recorded::read(at)?;
         if !servers.is_empty() {
-            served::join(&mut r, at, &servers)?;
+            served::join(&mut r, at, servers)?;
         }
         Ok(r)
     };
@@ -297,7 +377,7 @@ pub fn compile_priced(
     out: &Path,
 ) -> Result<Digest32, String> {
     outside(dir, records, out)?;
-    let files = read(dir, records)?.files_priced(prices)?;
+    let files = files(dir, records, prices)?;
     om_private::keep_empty(out).map_err(|e| match e {
         om_private::NotKept::Holds => fault("--out holds something already", out.display()),
         om_private::NotKept::Refused(why) => why,
@@ -311,7 +391,6 @@ pub fn compile_priced(
 /// written, those this call made are removed, so the next compile is not
 /// refused.
 fn write(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
-    const SUMS: &str = "SHA256SUMS";
     let first = files.keys().map(String::as_str).filter(|n| *n != SUMS);
     let mut made = Vec::new();
     for name in first.chain([SUMS]) {
@@ -343,8 +422,14 @@ pub fn check(dir: &Path, records: &[PathBuf], out: &Path) -> Result<Digest32, St
         Err(_) => None,
         Ok(_) => Some(read_prices(&kept)?),
     };
-    let files = read(dir, records)?.files_priced(prices.as_ref())?;
+    let mut files = files(dir, records, prices.as_ref())?;
     let found = names(out, "")?;
+    // A report made before packet BOARD-1 has no board and its listing names
+    // none: one whose board was taken away is told by its listing.
+    if !found.iter().any(|n| n == FILE_BOARD) {
+        files.remove(FILE_BOARD);
+        summed(&mut files);
+    }
     if let Some(extra) = found.iter().find(|n| !files.contains_key(*n)) {
         return Err(fault("the report holds a file it did not write", extra));
     }

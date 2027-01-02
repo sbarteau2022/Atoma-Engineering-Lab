@@ -36,6 +36,7 @@ use om_harness_model::govern::Verified;
 use om_ir::digest::Digest32;
 use std::collections::BTreeMap;
 
+pub use page::allowed;
 pub use served::Served;
 
 /// Who wrote an entry.

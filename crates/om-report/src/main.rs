@@ -6,7 +6,13 @@
 //! om-report check   RUN --out DIR [--record SERVER_DIR]...
 //! om-report index   ROOT
 //! om-report times   SERVER_DIR
+//! om-report board   RUN|SERVER_DIR --out FILE [--record SERVER_DIR]... [--text]
 //! ```
+//!
+//! `board` (packet BOARD-1) writes the report's board as one page of its own.
+//! Of a folder with a server's `times.log` and no run it shows the server's
+//! side alone. `--text` puts the run's replies, arguments and results in it:
+//! such a page is for who may read the run, and is in no report.
 //!
 //! `index` (packet AGG-2) lists every report in ROOT, each held to the
 //! record beside it, one line each ([`om_report::index`]).
@@ -30,7 +36,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]... [--prices FILE]\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT\n       om-report times   SERVER_DIR";
+const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]... [--prices FILE]\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT\n       om-report times   SERVER_DIR\n       om-report board   RUN|SERVER_DIR --out FILE [--record SERVER_DIR]... [--text]";
 
 struct Args {
     check: bool,
@@ -78,6 +84,21 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
     })
 }
 
+/// `board`'s own arguments, and what it does.
+fn board(args: &[OsString]) -> Result<Result<String, String>, String> {
+    let text = args.iter().any(|a| a == "--text");
+    let rest: Vec<OsString> = ["compile".into()]
+        .into_iter()
+        .chain(args.iter().filter(|a| *a != "--text").cloned())
+        .collect();
+    let a = parse(&rest)?;
+    if a.prices.is_some() {
+        return Err("board takes no --prices".into());
+    }
+    let done = om_report::board_alone(&a.run, &a.records, text, &a.out);
+    Ok(done.map(|d| format!("board: {d}\n")))
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if let Some(verb @ ("index" | "times")) = args
@@ -103,6 +124,22 @@ fn main() -> ExitCode {
             Err(why) => {
                 eprintln!("om-report: {why}");
                 ExitCode::from(1)
+            }
+        };
+    }
+    if args.first().is_some_and(|a| a == "board") {
+        return match board(&args[1..]) {
+            Ok(Ok(line)) => {
+                print!("{line}");
+                ExitCode::SUCCESS
+            }
+            Ok(Err(why)) => {
+                eprintln!("om-report: {why}");
+                ExitCode::from(1)
+            }
+            Err(why) => {
+                eprintln!("om-report: {why}\n{USAGE}");
+                ExitCode::from(2)
             }
         };
     }

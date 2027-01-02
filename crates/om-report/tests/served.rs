@@ -157,3 +157,90 @@ fn a_record_that_does_not_fit_the_seal_is_refused() {
         assert!(why.contains("never admitted"), "{why}");
     }
 }
+
+/// BOARD-1: with the server's record the board holds its frames, each at the
+/// log's own reading; with an untimed one it says not recorded, and with none
+/// no access.
+#[test]
+fn the_board_holds_the_servers_frames_or_says_which_kind_of_lack() {
+    let t = TempDir::new("report-board");
+    let (a, one) = server(&t.0, "a");
+    let ticket = ticket(&one);
+    let at = times(
+        &a,
+        &[
+            (2, admitted(ticket)),
+            (3, step(1, &[(ticket, 1)])),
+            (3, step(2, &[(ticket, 3)])),
+            (1, What::Ended { ticket }),
+        ],
+    );
+    let run = t.0.join("loop");
+    write_loop(&run, &[one]);
+    let page = |name: &str, records: &[PathBuf]| {
+        let out = t.0.join(name);
+        compile(&run, records, &out).unwrap();
+        check(&run, records, &out).unwrap();
+        let text = std::fs::read_to_string(out.join("board.html")).unwrap();
+        text.split_whitespace().collect::<String>()
+    };
+    let records = [a.clone()];
+    let text = page("timed", &records);
+    let request = format!("[[{ticket},{},{},{},4]]", at[0], at[1], at[3]);
+    let steps = format!("[[{},[0,1],[]],[{},[0,3],[]]]", at[1], at[2]);
+    assert!(text.contains(&format!(r#""requests":{request}"#)), "{text}");
+    assert!(text.contains(&format!(r#""steps":{steps}"#)), "{text}");
+    assert!(page("none", &[]).contains(r#""servers":{"no_access":"#));
+    std::fs::remove_file(a.join("times.log")).unwrap();
+    assert!(page("untimed", &records).contains(r#""servers":[{"not_recorded":"#));
+}
+
+/// BOARD-1 (night review 2027-01-02): a step the engine ran stands with its
+/// three engine times, each the gap between two stamps, and the memory held
+/// after it with every reading, the most ever in use included.
+#[test]
+fn the_board_holds_the_engine_times_and_the_memory_of_a_step() {
+    let t = TempDir::new("report-board-engine");
+    let (a, one) = server(&t.0, "a");
+    let ticket = ticket(&one);
+    let ran = What::Step {
+        plan: 1,
+        status: 0,
+        engine: Some(om_times::EngineStamps {
+            submit: 10,
+            start: 13,
+            exec_end: 20,
+            done: 26,
+        }),
+        tokens: vec![(ticket, 2)],
+    };
+    let held = What::Memory(om_times::Held {
+        active: Some(5),
+        cache: None,
+        peak: Some(99),
+        pages_used: 1,
+        pages: 8,
+        states_used: 2,
+        states: 4,
+    });
+    let at = times(
+        &a,
+        &[
+            (2, admitted(ticket)),
+            (2, ran),
+            (1, held),
+            (1, What::Ended { ticket }),
+        ],
+    );
+    let run = t.0.join("loop");
+    write_loop(&run, &[one]);
+    let out = t.0.join("report");
+    let records = [a.clone()];
+    compile(&run, &records, &out).unwrap();
+    let text = std::fs::read_to_string(out.join("board.html")).unwrap();
+    let text: String = text.split_whitespace().collect();
+    let steps = format!(r#""steps":[[{},[0,2],[3,7,6]]]"#, at[1]);
+    assert!(text.contains(&steps), "{text}");
+    let held = format!(r#""held":[[{},1,8,2,4,5,-1,99]]"#, at[2]);
+    assert!(text.contains(&held), "{text}");
+}

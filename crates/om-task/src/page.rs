@@ -55,7 +55,8 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn allowed(text: &str) -> String {
+/// `text` as a page's content policy names it: by its digest.
+pub fn allowed(text: &str) -> String {
     use sha2::Digest as _;
     format!(
         "'sha256-{}'",
