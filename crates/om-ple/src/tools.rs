@@ -81,6 +81,10 @@ use std::time::{Duration, Instant};
 pub const TOOLS_SCHEME: &str = "om-ple-tools-v10";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
+/// Calls a lone lead has for reading before it must file what its result is
+/// held to, and how often it is turned back for that.
+const READING: u32 = 20;
+const TURNS: u32 = 3;
 /// The place of a finding that says only that a signer did not verify something.
 const UNVERIFIED: &str = "not verified";
 /// The largest picture sent to a model, before base64.
@@ -733,6 +737,8 @@ pub struct PleTools {
     checked: Option<workspace::Checked>,
     /// Calls made, and how often a deliverable was sent to the brigade instead.
     calls: u32,
+    /// Times turned back for filing no hard constraint.
+    turned_back: u32,
     sent_out: u32,
     /// Commands the lead ran with nothing given out, and how often it was
     /// told so.
@@ -810,6 +816,7 @@ impl PleTools {
             watch,
             checked: None,
             calls: 0,
+            turned_back: 0,
             sent_out: 0,
             invited: false,
             alone: 0,
@@ -1561,9 +1568,35 @@ impl PleTools {
         })
     }
 
+    /// Why a lone lead may not work on yet: it has read for [`READING`] calls
+    /// and filed nothing its result is held to. Said so often and no more:
+    /// a task whose documents set nothing must be able to go on.
+    fn unfounded(&mut self, call: &Call<'_>) -> Option<String> {
+        if self.packet.is_some()
+            || self.desk.brigade()
+            || self.calls <= READING
+            || self.turned_back == TURNS
+            || !matches!(call, Call::Bash(..) | Call::Write(..) | Call::Edit(..))
+            || self.desk.deliverables.is_empty()
+            || !self.desk.board.constraints().is_empty()
+            || self.desk.board.sitrep().is_some()
+        {
+            return None;
+        }
+        self.turned_back += 1;
+        self.desk.session.log(&format!(
+            "om-ple: call {} turned back: no hard constraint is filed",
+            self.calls
+        ));
+        Some(format!("not run: after {} calls no hard constraint is filed. Before the design goes on, call constraints with every limit, capacity, criterion, fixed value and prohibition the governing documents set, and every value your programs take from them: each with its document, clause and exact words, which a script looks up. Where it refuses one, go back to the document and correct your programs too. Then make this call again.", self.calls - 1))
+    }
+
     /// Why the lead of a brigade may not make this call yet, if it may not.
     fn hold(&mut self, call: &Call<'_>) -> Option<String> {
         self.calls += 1;
+        if let Some(why) = self.unfounded(call) {
+            return Some(why);
+        }
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
         }
@@ -2013,6 +2046,37 @@ mod tests {
             case["givens"]["bound"]["source"] = serde_json::Value::Null;
             assert_ne!(run(&case)["status"], "pass");
         }
+    }
+
+    /// A lone lead that only works is sent to its sources, a few times and no
+    /// more; one that has filed a constraint is left to work.
+    #[test]
+    fn a_lone_lead_files_its_constraints_before_it_works_on() {
+        let mut stand = crate::stand::desk("Write out.txt: the load is 5 kN at most.");
+        let change = stand.change();
+        change.settings.subagents = 0;
+        change.deliverables = vec!["/w/out.txt".to_string()];
+        let bash = Call::Bash("true", None);
+        let read = Call::Read("a", None, None);
+        let mut solo = tools(&stand, None, HOUR);
+        for _ in 0..READING {
+            assert_eq!(solo.hold(&bash), None);
+        }
+        assert_eq!(solo.hold(&read), None);
+        for _ in 0..TURNS {
+            assert!(solo.hold(&bash).unwrap().contains("call constraints"));
+        }
+        assert_eq!(solo.hold(&bash), None);
+
+        let mut files = tools(&stand, None, HOUR);
+        files.calls = READING;
+        assert!(files.hold(&bash).is_some());
+        let first = crate::constraints::Constraint {
+            id: "H1".into(),
+            ..Default::default()
+        };
+        files.desk.board.constrain(first).unwrap();
+        assert_eq!(files.hold(&bash), None);
     }
 
     fn tools(stand: &Stand, packet: Option<Packet>, ends: Duration) -> PleTools {
