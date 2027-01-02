@@ -306,7 +306,8 @@ const agent = ({ log, clock, words: text }) => {
   const who = panel("Who did what, when", "", "w12 tall");
   const asked = decided.filter((x) => x.d.kind === "user_turn");
   const [you, youN] = asked.length ? lane(who, "You") : [el("div"), el("span")], [model, modelN] = lane(who, "Model"), [cmd, cmdN] = lane(who, "Tools"), draw = [];
-  for (const x of asked) draw.push(block(you, "you", x.at, Math.min(a1, x.at + span * .008), a0, span));
+  // A person's turn opens the turn its request is in, so it was there when that turn began.
+  for (const x of asked) draw.push(block(you, "you", x.low, Math.min(a1, x.low + span * .008), a0, span));
   for (const x of calls) {
     const most1 = x.kind === 1 ? "most" : "", bad = typeof x.c.output !== "number", on1 = block(model, most1, x.from, x.to, a0, span), off = bad && block(model, "bad " + most1, x.from, x.to, a0, span);
     draw.push((now) => { on1(bad && now >= x.to ? -1 : now); if (bad) off(now >= x.to ? now : -1); });
@@ -316,7 +317,7 @@ const agent = ({ log, clock, words: text }) => {
     const wait = block(cmd, "wait", x.from, x.to, a0, span), end = block(cmd, `${open ? "open" : x.what[1]} ${x.kind === 1 ? "most" : ""}`, x.from, x.to, a0, span);
     draw.push((now) => { wait(now < x.to ? now : -1); end(now >= x.to ? now : -1); });
   }
-  on(() => { for (const d of draw) d(t); put(youN, `${asked.filter((x) => x.at <= t).length} turns`); put(modelN, `${known(calls).length} calls`); put(cmdN, `${known(tools).length} calls`); });
+  on(() => { for (const d of draw) d(t); put(youN, `${asked.filter((x) => x.low <= t).length} turns`); put(modelN, `${known(calls).length} calls`); put(cmdN, `${known(tools).length} calls`); });
   key(who, ...(asked.length ? [["you", "You"]] : []), ["", "Model"], ["good", "Ran and passed"], ["bad", "Failed or did not run"], ["open", "End not read"]);
 
   const fast = panel("Reply speed", ""), fastest = figure(fast, "");
@@ -384,7 +385,7 @@ const agent = ({ log, clock, words: text }) => {
 
   const dl = panel("Decision log", `${decided.length} in the chain`, "w12"), dAt = decided.map((x) => x.at);
   rowsOf(dl, ["Between", "Turn", "Decision", "Choice", "Receipt"], () => decided.slice(0, upto(dAt, t)).map(({ d, low, at }) => [
-    [low === at ? ms(at - a0) : `${ms(low - a0)} and ${ms(at - a0)}`, "m"], [why(d.turn) === undefined ? String(d.turn) : "–", "m"], [words(d.kind)], [words(d.choice) + (typeof d.number === "number" && d.number ? ` (${num(d.number)})` : ""), /fail|refus|gated|cancel|gave_up/.test(d.kind + d.choice) ? "bad" : "live"],
+    [ms(low - a0) === ms(at - a0) ? ms(at - a0) : `${ms(low - a0)} and ${ms(at - a0)}`, "m"], [why(d.turn) === undefined ? String(d.turn) : "–", "m"], [words(d.kind)], [words(d.choice) + (typeof d.number === "number" && d.number ? ` (${num(d.number)})` : ""), /fail|refus|gated|cancel|gave_up/.test(d.kind + d.choice) ? "bad" : "live"],
     [d.receipt.slice(0, 12), "m", null, d.receipt]]));
 
   const qa = panel("Question the run", D.text ? "with its text" : "", "w12"), bar = el("div", "ask"), find = el("input");
