@@ -14,14 +14,23 @@ fn list(read: &str, source: &str) -> Result<Prices, String> {
 #[test]
 fn a_day_of_no_month_and_an_address_of_no_host_are_refused_by_line() {
     assert!(list("2026-12-31", "https://example.org/p").is_ok());
-    for read in ["2026-13-01", "2026-00-10", "2026-12-32", "2026-12-00"] {
+    for read in ["2026-13-01", "2026-00-10", "2026-12-32", "2026-02-31"] {
         let why = list(read, "https://example.org/p").unwrap_err();
         assert!(
             why.contains("line 2") && why.contains("read"),
             "{read}: {why}"
         );
     }
-    for source in ["https://", "https:///p"] {
+    assert!(list("2026-12-31", "https://1.example/p").is_ok());
+    for source in [
+        "https://",
+        "https:///p",
+        "https://?q",
+        "https://.example.org",
+        "https://-x",
+        "https://:443/p",
+        "https://@example.org",
+    ] {
         let why = list("2026-12-31", source).unwrap_err();
         assert!(
             why.contains("line 2") && why.contains("source"),

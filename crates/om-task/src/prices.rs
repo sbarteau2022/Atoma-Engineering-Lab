@@ -132,7 +132,7 @@ impl Prices {
             om_prereg::check_date(read).map_err(|e| bad(&format!("read is not a day: {e}")))?;
             let source = take("source")?;
             let host = source.strip_prefix("https://");
-            if host.is_none_or(|h| h.is_empty() || h.starts_with('/')) {
+            if !host.is_some_and(|h| h.starts_with(|c: char| c.is_ascii_alphanumeric())) {
                 return Err(bad("source is not an https address"));
             }
             let thinking = match take("thinking")? {
