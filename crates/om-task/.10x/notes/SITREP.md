@@ -30,4 +30,4 @@ Predictions: `evidence/crate-audit/om-task/PREREG.txt`.
 
 **Open for the owner.** Whether the page should also show the summary (cost, energy, verdict), which only `task.json` has.
 
-**After the fixes** (`evidence/crate-audit/om-task/RESULTS.txt`): TSK-1 to TSK-7 fixed; the page shows the summary; reports are version 2. Left: plan.bin, loop.head, times.log and energy.log are opened by other crates and a pipe there still holds the compile until those readers are fixed.
+**After the fixes** (`evidence/crate-audit/om-task/RESULTS.txt`): TSK-1 to TSK-8 fixed; the page shows the summary; reports are version 2, and the verdict covers a dispatch's merge and its governed record. On the joined head no pipe in a run or dispatch folder that was tried holds the compile. The second copy of the lines that make `SHA256SUMS` is gone (`om_task::sums`). The down-message words are still in two places: one source would make `om-report` a new dependent of `om-telemetry`.

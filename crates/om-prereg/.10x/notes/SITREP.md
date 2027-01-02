@@ -9,8 +9,8 @@ Crate-by-crate audit, set I. Written on `f79a6b8e`. Call graph: `graph.txt` besi
 
 **Findings.** No fault found by reading all of it: a repeated marker, an end before its begin, a CR, a missing last newline, a second line for an id and a malformed field are refused, and nothing indexes a text by a position that was not checked. No float.
 **Gap.** The crate has one test of its own. The rest of its behaviour is tested in `om-freeze`, so a run of planted faults on this crate alone would not see them.
-**Stated limit.** A day is not held to its month's length (`2026-02-30` passes), as the function says.
+**Was a stated limit.** A day was not held to its month's length (`2026-02-30` passed). It is now, with leap years.
 **Kept.** All of it: each public name has a user outside the crate.
 **Open for the owner.** None.
 
-**After** (`evidence/crate-audit/om-prereg/RESULTS.txt`): the crate has tests of its own; nothing else changed.
+**After** (`evidence/crate-audit/om-prereg/RESULTS.txt`): the crate has tests of its own, and `check_date` holds a day to its month.

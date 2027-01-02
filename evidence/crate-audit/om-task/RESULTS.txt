@@ -1,17 +1,18 @@
 om-task: what the predictions became, and what the fixes showed. 2027-01-02.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
 
-STATUS. TSK-1 to TSK-7 fixed. TSK-8 fixed for the transcript, run.txt and from.txt; its other files are opened by other crates
-(see A3). Each fix has a test that was seen failing on the old code.
+STATUS. TSK-1 to TSK-8 fixed. Each fix has a test that was seen failing on the old code. A fix round followed the independent
+review and the runs on GitHub; what it changed is under FIX ROUND.
 
 PREDICTIONS
 A1  HOLDS. 70,000 decisions compile in 0.24 s in a release build (13.8 s before).
 A2  HOLDS before report version 2 and FAILS with it. Before that commit every .json of every recorded report was the same bytes.
-    With it each .json differs in its format line, and task.json of a dispatch whose merge was refused also in its verdict.
-    Version 2 was decided after the prediction was written.
-A3  FAILS on this branch. A coordinated dispatch: 81 file names replaced by a pipe, 4 compiles ran past 5 s, on energy.log and
-    times.log of each slice. One run: also plan.bin and loop.head. om-energy, om-times and om-telemetry open those, and are
-    fixed at their root in another part of this audit, which was not here to be measured.
+    With it each .json differs in its format line, and task.json of a dispatch whose merge is not merged, or whose governed
+    record refuses or is not integrated, also in its verdict. Version 2 was decided after the prediction was written.
+A3  FAILED when first measured (4 of 81 pipes held the compile, on energy.log and times.log of each slice; also plan.bin and
+    loop.head of one run). HOLDS on the joined head, measured again: a coordinated dispatch, 81 file names replaced by a pipe,
+    none ran past 5 s; one run, a pipe at run.txt, from.txt, times.log, energy.log, model.name, loop.log, loop.head or
+    plan.bin, and a link to /dev/zero at four of them, each refused by name.
 A4  HOLDS. 100,000 price lists, 3,137 accepted, no panic, no date with a month over 12 or a day over 31.
 
 FIXES
@@ -23,19 +24,35 @@ TSK-4  compile grew with the square of the decisions              binary search
 TSK-5  a replaced or deleted energy.log was accepted              held to energy_head in run.txt; a record with none reads as before
 TSK-6  a clock near the largest number panicked a debug build     refused: a time in the record is beyond any clock
 TSK-7  read 2099-13-99 and source https:// were accepted          the one date check of om-prereg; a source needs a host
-TSK-8  a pipe or /dev/zero at run.txt or the transcript           refused as not a regular file
+TSK-8  a pipe or /dev/zero at a file of the record                refused by name
 
 BYTES: report version 2 ("om-report task v2", "om-report agent v2"), in a commit of its own that can be left out whole. Every kind
-of kept record was compiled by main (0fe30401) and by this build: an om-loop run, plain and with a tap and sealed with a server
+of kept record was compiled by main (0fe30401) and by this build as it stood before the fix round: an om-loop run, plain and with a tap and sealed with a server
 record, a dispatch, a moved base, a governed dispatch, a run priced with a list, four om-ple records. Only these differ: the
 format lines, SHA256SUMS, the verdict of the refused merge, and in index.html the new section, its style and digest, and the
 old cost sentence removed. A priced report is compiled again from its record and the prices.txt the report keeps. Check and index
 of a report of version 1, and om-ple replay of its receipts, say it is of an earlier form and do not say it changed.
 NEWLY REFUSED: a replaced or deleted energy.log, a time beyond any clock, a price list with an impossible day or a source with no
 host, a run.txt or transcript that is not a regular file.
-SIZE: src .rs 3,064 lines before, 3,084 now (limit 3,100); tests/ 0 and 566.
-PAGE: Chromium at 390 and 1280 wide: no sideways overflow, no console message.
+
+FIX ROUND
+- A dispatch passes only when its merge is merged. A governed record that was rolled back or whose last review rejects fails
+  the task; one that is not integrated gives at most finished_unverified.
+- A date is a day of the calendar (month lengths, leap years). A price source's host begins with a letter or digit. The 28
+  entries om-freeze verifies and evidence/prices still pass.
+- A line quoted in a run's error is not read as the run's own: an honest errored run was refused, and a quoted "summary ("
+  line cut the named head off.
+- Items no other crate calls are pub(crate).
+
+SIZE: src .rs 3,064 lines before, 3,154 now, over the limit of 3,100; tests/ 0 and 1,981.
+PAGE: Chromium at 390 and 1280 wide, before the fix round: no sideways overflow, no console message.
 
 MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Not run on ARM64 or big-endian here.
 
-PLANTED FAULTS: to be run on GitHub. Not run here.
+PLANTED FAULTS: the run on GitHub tried 519 and did not notice 306 with this crate's own tests. Those 306 were run again here
+after tests were added (rich records held to kept bytes and to numbers worked out by hand): 4 are still not noticed (0.8 %).
+- agent.rs, Recorded::read, > for >= : differs only for a reading of exactly 2^48 ms.
+- agent.rs, Recorded::not_asked returns 0: differs only for a run whose last calls the loop could not render.
+- agent.rs, spans, && for || : a chain the loop writes has before_call before every after_tool, so both answer the same.
+- page.rs, base64, ^ for | : the same value, as the bits joined do not overlap.
+The check that holds the elapsed reading of from.txt to the limit cannot be reached alone: Origin::read holds it to the chain.

@@ -10,9 +10,10 @@ A2  HOLDS. 56 planted faults tried, 1 not noticed (1.8 %): || for && in the date
     faults were not run again.
 
 FIXES: none. BYTES: nothing changed. One check_date is now also what holds the day a price was read (om-task).
-SIZE: src 187 lines before, 177 now (its one test moved); tests/ 153. The two block assertions of om-freeze's tests that
+SIZE: src 187 lines before, 184 now (its one test moved); tests/ 173. The two block assertions of om-freeze's tests that
 tested this crate alone moved here.
 
 MATH CERTIFICATE: no float (clippy::float_arithmetic is denied). Not run on ARM64 or big-endian here.
 
-LIMITS, stated: a day is not held to its month's length (2026-02-30 passes).
+LATER, in the fix round: a day is now held to its month's length, with leap years (2026-02-30 is refused). Every date the
+repository passes through check_date still passes: om-freeze verify (28 entries) and evidence/prices.
