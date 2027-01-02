@@ -47,7 +47,7 @@
 //! carried.
 
 use om_harness::ir::harness::{Capability, Digest32, ToolId};
-use om_harness::ir::harness_loop::{ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget};
+use om_harness::ir::harness_loop::{ParamType, ToolDecl, ToolOffer, ToolTarget};
 use om_harness::tool::{tool_id, ToolTransport, TransportReply};
 use om_harness::{sha256, CallLimits, Executor, ToolExecutor};
 use om_ir::OmError;
@@ -62,25 +62,25 @@ pub const FILE_TASK: &str = "task.txt";
 /// The judge's run folder in [`DIR_JUDGE`].
 pub const DIR_RUN: &str = "run";
 /// The first line of an items file.
-pub const FIRST_LINE: &str = "om-judge-items 1";
+const FIRST_LINE: &str = "om-judge-items 1";
 /// The scheme of the executor's identity.
-pub const JUDGE_SCHEME: &str = "om-harness-model-judge-v1";
+const JUDGE_SCHEME: &str = "om-harness-model-judge-v1";
 /// The tool's name.
-pub const VERDICT: &str = "verdict";
+const VERDICT: &str = "verdict";
 /// The most items one judge run is asked about.
-pub const MAX_ITEMS: usize = 64;
+const MAX_ITEMS: usize = 64;
 /// The longest reason, in bytes.
-pub const MAX_WHY: usize = 300;
+const MAX_WHY: usize = 300;
 /// The wall of one call, in milliseconds.
-pub const WALL_MILLIS: u64 = 30_000;
+const WALL_MILLIS: u64 = 30_000;
 /// The most bytes a call answers.
-pub const MAX_OUTPUT: u64 = 256;
+const MAX_OUTPUT: u64 = 256;
 
 const VERDICT_SCHEMA: &str = "verdict(item:int[1..64],supported:bool,why:str[300])";
 const VERDICT_ABOUT: &str = "Give the verdict of one item. `item` is its number. `supported` is true only when the quoted words alone support the whole statement. `why` is one sentence of reason, at most 300 bytes. The first verdict of an item stands; a second is refused.";
 
 /// The words every judge's task begins with.
-pub const TASK_HEAD: &str = "You are the second reader of statements. Each item below is a statement and the exact words of a text that are said to support it. You are shown nothing else of the text and nothing of who wrote the statement, and you need neither.\n\nFor each item decide one thing: do the quoted words alone support the statement? It is supported when a careful reader who has only the quote would accept every claim the statement makes. It is not supported when the statement says more than the quote, changes what the quote means, or needs knowledge the quote does not give. Do not use what you know of the subject, and do not look anything up.\n\nCall `verdict` once for each item, with its number, your answer and one sentence of reason. When every item has its verdict, call `finish`.\n";
+const TASK_HEAD: &str = "You are the second reader of statements. Each item below is a statement and the exact words of a text that are said to support it. You are shown nothing else of the text and nothing of who wrote the statement, and you need neither.\n\nFor each item decide one thing: do the quoted words alone support the statement? It is supported when a careful reader who has only the quote would accept every claim the statement makes. It is not supported when the statement says more than the quote, changes what the quote means, or needs knowledge the quote does not give. Do not use what you know of the subject, and do not look anything up.\n\nCall `verdict` once for each item, with its number, your answer and one sentence of reason. When every item has its verdict, call `finish`.\n";
 
 /// One statement and the quote it is judged against.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +122,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Item>, String> {
     if !body.is_empty() && !body.ends_with('\n') {
         return Err("the items file's last line does not end in a line feed".to_string());
     }
-    let lines: Vec<&str> = body.lines().collect();
+    // Line feeds alone, as `encode` writes: a carriage return is a control.
+    let lines: Vec<&str> = body.split_terminator('\n').collect();
     let mut items = Vec::with_capacity(lines.len() / 2);
     for pair in lines.chunks(2) {
         let at = items.len() + 1;
@@ -207,7 +208,7 @@ impl JudgeTransport {
 }
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
-    OmError::Refused(format!("harness.judge: {what} ({detail})"))
+    crate::refusal("judge", what, detail)
 }
 
 impl ToolTransport for JudgeTransport {
@@ -233,8 +234,7 @@ impl ToolTransport for JudgeTransport {
         }
         // The loop sends the one canonical JSON object of a call it has
         // already checked against the tool's parameters.
-        let node =
-            om_json::parse(arguments).map_err(|e| refuse("the arguments are not JSON", e))?;
+        let node = crate::args("judge", arguments)?;
         let item = node
             .get("item")
             .and_then(|m| m.value.as_i64())
@@ -288,20 +288,12 @@ pub fn offer(bytes: &[u8]) -> Result<Offered, String> {
     let transport = JudgeTransport::new(bytes)?;
     let count = transport.count as usize;
     let executor = ToolExecutor::new(transport).map_err(|e| e.to_string())?;
-    let param = |name: &str, ty: ParamType, about: &str| ParamDecl {
-        name: name.as_bytes().to_vec(),
-        ty,
-        description: about.as_bytes().to_vec(),
-        required: true,
-        default: None,
-        format: None,
-    };
     let decl = ToolDecl {
         offer: ToolOffer {
             name: VERDICT.as_bytes().to_vec(),
             description: VERDICT_ABOUT.as_bytes().to_vec(),
             params: vec![
-                param(
+                crate::param(
                     "item",
                     ParamType::Int {
                         lo: 1,
@@ -309,12 +301,12 @@ pub fn offer(bytes: &[u8]) -> Result<Offered, String> {
                     },
                     "The item's number.",
                 ),
-                param(
+                crate::param(
                     "supported",
                     ParamType::Bool,
                     "True only when the quote alone supports the whole statement.",
                 ),
-                param(
+                crate::param(
                     "why",
                     ParamType::Str {
                         max_bytes: MAX_WHY as u32,

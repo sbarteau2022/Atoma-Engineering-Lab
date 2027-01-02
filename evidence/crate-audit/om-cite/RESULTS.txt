@@ -1,0 +1,56 @@
+om-cite: what the predictions became, and what the fixes showed. 2027-01-02.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f79a6b8e. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: not reviewed by a second reader. Checked by tests, by a second reading of the rule written apart from it (by the same author) and by
+planted faults. No model was asked anything.
+
+WHICH BUILD ENROLS A RUN MADE AT eb08ff30
+The rule for a quote and its numbers is the same at the freeze commit of PR-DISTILL-X1 (eb08ff30) and at f79a6b8e (the crate differs in comments
+alone). So a run made at eb08ff30 is enrolled under the rule it was made under by any build from eb08ff30 to f79a6b8e. A later build applies the
+tighter rule of CT-1 and CT-2, and refuses the whole enrolment of a run one of whose recorded citations cuts a word or a number, or states a
+number that the quote does not write. Placement (`om-place 1`) was built after eb08ff30: to place such a run's atoms takes a build of that range
+that has it, f79a6b8e for one.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 100,000 random spans: `cite` and a second reading of the rule in Python agree on every one (17,552 accepted, 54,845 refused at the
+    beginning, 21,890 at the end, 5,713 for a number of the statement).
+A2  HOLDS. `Library::open` on 20,000 papers: 24 ms median, 28 ms at most (2.1 s before); 500 papers 0.5 ms (1.5 ms).
+A3  HOLDS. 600 MiB at a text's name: peak memory grew by 0 KiB, refused in 16 us (617 MB before). A pipe at the manifest, at a text and at
+    papers.txt is refused in microseconds (before: waited without end).
+A4  HOLDS. See PLANTED FAULTS.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id    Before                                                          After
+CT-1  a quote could begin or end inside a word or a number:           refused, with the word or the number named; one place of the quote
+      "significant" from "insignificant", "1.5" from "91.5"           that cuts nothing is enough
+CT-2  "-3" passed for "+3", "1e5" for 1 and 5, ".5" for 5,            sign, exponent, leading point and every point are part of a number
+      "3.5" from "3.5.1"
+CT-3  a pipe held the reader without end; a link was followed;        a regular file, no link, read no further than its bound; a manifest
+      a file was read whole before its length was looked at           that gives a text over 64 MiB is refused
+CT-4  opening walked every text for every title                       a set
+CT-5  an items file with CR LF was read                               refused (`encode` writes no CR: it refuses controls)
+CT-6  dead code, two copies of two helpers, public items no other     removed, one copy, private
+      crate names
+
+BYTES: the manifest and items formats, the scheme names, the three tool schemas, the judge's task text and the answer line of `cite` are as
+before, so executor and tool identities and atom ids are as before. The description `cite` is offered with has changed (it states the new
+rule), which changes the request bytes of a new run. Nothing in the tree pins it. What is accepted has changed: less.
+SIZE: src 1,588 lines, now 1,804 (quote.rs, 232 of them, holds the rule); tests/ none, now 669. Inline tests of the number reader moved out.
+TIME: one cite on a text of 700 KB 1.2 ms found, 1.6 ms absent, 8 ms in the worst case tried. On 16 MB 26 ms found, 38 ms absent and 206 ms when
+every place of the quote cuts a word (48 ms was the worst tried before). Linear in the text.
+
+MATH CERTIFICATE: no float; the crate now says `#![cfg_attr(not(test), deny(clippy::float_arithmetic))]`. All tests pass on x86_64, and on ARM64 and
+big-endian s390x under qemu.
+
+PLANTED FAULTS (this machine, cargo-mutants, crate_faults.sh, the crate's own tests). 395 planted, 363 that build. The first run left 69
+unnoticed and 3 out of time. Tests were added, and those 72 places tried again: 6 unnoticed (1.7 % of 363), 7 out of time (a loop that does not
+end). The six change nothing a caller can see: four move the start or the end of a line by a byte onto or past its line feed, which is no letter
+and no digit; one keeps the line feed in the text a cut is judged on; one is the bound on a file that grows while it is read. The second run
+tried only the places of the first run's list, not the whole crate again.
+
+LIMITS, stated: a number in words, in superscripts or as one character is not seen; units and the percent sign are not held. "1 024" is two
+numbers, "3,100" is 3100. A quote of whole words may leave out a "not" before it. A word is a run of letters and digits, so a quote may end at
+"can" of "can't" or begin at "significant" of "non-significant", and an en dash written for a minus is not read as a sign. In text without
+spaces between words (Chinese, Japanese) a quote can begin and end only at punctuation. U+2028 and an order in a statement reach the judge.
