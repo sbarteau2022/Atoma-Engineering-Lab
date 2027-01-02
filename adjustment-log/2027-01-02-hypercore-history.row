@@ -1,1 +1,0 @@
-| 2027-01-02 | HyperCore maintains exact rolling costs, excludes terminal drains and optionally persists isolated owner timing summaries across server restarts. | See `evidence/hypercore/runtime/HISTORY.txt` for the observer ablation, failure boundaries and replay checks. |
