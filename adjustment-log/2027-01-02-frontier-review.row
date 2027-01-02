@@ -1,1 +1,0 @@
-| 2027-01-02 | Review of #352. Bound edge.log batches by remaining space before driver admission, check full group bytes and torn recovery, independently derive both width pins against reuse v4 and include PLAN-1 options in usage. | No change to the receipt writer or kernel dispatch. |
