@@ -658,16 +658,16 @@ fn a_run_ends_at_its_wall_or_with_its_edge_and_no_more_than_four_are_open() {
     );
     let more = refused(s.post(ANN, &ask(&s.plan("long"), "x")));
     assert_eq!((more.0, more.1.as_str()), (429, "runs"));
-    // What is under way is not replayed, and of one agent alone not followed;
-    // and another may start.
-    let hole = Some("H-EDGE-LIVE-01".to_string());
-    for (who, line, hole) in [
-        (VIEWER, format!("GET /v1/runs/{}/events", long[0]), hole),
-        (ANN, format!("POST /v1/runs/{}/replay", long[0]), None),
-    ] {
-        let got = refused(s.ask(who, &line, "", b""));
-        assert_eq!(got, (409, "not_closed".into(), hole));
-    }
+    // A viewer can follow a plain run's journal while the model stalls.
+    // Only a closed run can be replayed.
+    let mut stream = s.follow(VIEWER, &long[0], None);
+    assert_eq!(stream.status, 200);
+    let seen = stream.to(r#""entry":"open""#);
+    assert!(seen.contains(r#""kind":"loop_entry""#), "{seen}");
+    assert!(!seen.contains(r#""kind":"end""#), "{seen}");
+    drop(stream);
+    let got = refused(s.ask(ANN, &format!("POST /v1/runs/{}/replay", long[0]), "", b""));
+    assert_eq!(got, (409, "not_closed".into(), None));
     s.start(BOB, "long");
     assert_eq!(s.over(&wall), RunState::Stopped { by: StopBy::Wall });
     let got = refused(s.ask(VIEWER, &format!("GET /v1/runs/{wall}/events"), "", b""));
