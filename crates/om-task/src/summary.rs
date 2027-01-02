@@ -70,7 +70,7 @@ fn span(task: &Task) -> Had<(u64, u64)> {
 
 impl Task {
     /// The task in one place: its agents, time, model and tool calls, tokens, cost, energy and verdict.
-    pub fn summary(&self, prices: Option<&Prices>) -> Result<Json, String> {
+    pub(crate) fn summary(&self, prices: Option<&Prices>) -> Result<Json, String> {
         let span = span(self);
         let mut ends = Vec::new();
         for (e, key, _) in ENDINGS {

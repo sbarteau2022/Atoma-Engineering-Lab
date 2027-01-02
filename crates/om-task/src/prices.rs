@@ -43,7 +43,7 @@ const FIRST_LINE: &str = "om-prices v1";
 
 /// How thinking tokens are billed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Thinking {
+pub(crate) enum Thinking {
     InOutput,
     Apart(u64),
 }
@@ -56,7 +56,7 @@ pub struct Price {
     pub input: u64,
     pub output: u64,
     pub cached: Option<u64>,
-    pub thinking: Thinking,
+    pub(crate) thinking: Thinking,
 }
 
 /// A price list, and the digest of its bytes (which the report names).
