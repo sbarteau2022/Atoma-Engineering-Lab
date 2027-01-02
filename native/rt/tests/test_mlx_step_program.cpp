@@ -11,6 +11,7 @@
 // M1 runs it again with Metal and the paged read (MC-T-S1a step 1).
 #include "rt_abi.h"
 #include "rt_mlx_device.h"
+#include "rt_mlx_copy.h"
 #include "rt_step_driver.h"
 #include "rt_testing.h"
 #include "tests/rt_test.h"
@@ -548,6 +549,64 @@ RT_TEST(profiled_rows_follow_a_reordered_pass_then_abandon_it_on_pool_change) {
     rt_overlap_stats stats{};
     CHECK(rt_engine_overlap_get(d.engine(), &stats, &err) == RT_OK);
     CHECK(stats.used == 6 && stats.dropped == 2 && stats.held == 2);
+    for (const Seq& s : seqs) {
+        CHECK(s.emitted == want.emitted[s.id - 1]);
+        std::vector<uint8_t> bytes(kStateBytes);
+        CHECK(rt_snapshot_read_raw(d.engine(), s.snap, bytes.data(), bytes.size(), &err) == RT_OK);
+        CHECK(bytes == want.state[s.id - 1]);
+    }
+}
+
+RT_TEST(small_kv_and_state_writes_preserve_strides_and_byte_order) {
+#if defined(RT_MLX_DEVICE_CPU) && defined(__linux__)
+    CHECK(rt::rt_serial_kv(1, 8192));
+#else
+    CHECK(!rt::rt_serial_kv(1, 8192));
+#endif
+    CHECK(!rt::rt_serial_kv(1, 8193));
+    CHECK(!rt::rt_serial_kv(2, 1));
+    auto a = mx::reshape(mx::arange(24), {2, 3, 4});
+    auto b = mx::transpose(a, {0, 2, 1});
+    mx::eval(a, b);
+    std::vector<uint8_t> actual{77};
+    rt::rt_append_bytes_at(a, {1, 1}, actual);
+    rt::rt_append_bytes_at(b, {0}, actual);
+    rt::rt_append_bytes_at(a, {1, 2, 3}, actual);
+    const int32_t expected[] = {16, 17, 18, 19, 0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11, 23};
+    CHECK(actual.size() == 1 + sizeof(expected));
+    CHECK(actual[0] == 77 && !std::memcmp(actual.data() + 1, expected, sizeof(expected)));
+}
+
+RT_TEST(holding_a_successor_consumes_the_current_pass_and_rearms) {
+    if (rt::kMlxMetal) return;
+    const std::string shard = write_checkpoint(23);
+    Open o(shard);
+    Driver plain(o.model, kPageTokens, o.factory());
+    const Outcome want = run(o, plain, {{1, 2}}, 5, 5);
+    Driver d(o.model, kPageTokens, o.factory());
+    rt_error err{};
+    CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> seqs(2);
+    for (size_t i = 0; i < seqs.size(); ++i) {
+        seqs[i].id = i + 1;
+        seqs[i].next = prompt((i + 1) * 7919, 5, kVocab);
+        seqs[i].sample.kind = RT_SAMPLE_GREEDY;
+    }
+    StepBuf b;
+    for (uint64_t step = 0; step <= 5; ++step) {
+        const bool hold = step == 2 || step == 5;
+        CHECK(rt_engine_hold_ahead(d.engine(), hold, &err) == RT_OK);
+        d.build(b, seqs, 1 + step, 0);
+        d.run(b, rt_collect);
+        for (Seq& s : seqs) s.snap = {};
+        d.advance(b, seqs);
+        rt_overlap_stats stats{};
+        CHECK(rt_engine_overlap_get(d.engine(), &stats, &err) == RT_OK);
+        CHECK(stats.held == (step == 0 || hold ? 0u : 2u));
+        CHECK(stats.dropped == 0);
+        CHECK(stats.enqueued == stats.used + stats.held);
+        if (step == 5) CHECK(stats.used == 6);
+    }
     for (const Seq& s : seqs) {
         CHECK(s.emitted == want.emitted[s.id - 1]);
         std::vector<uint8_t> bytes(kStateBytes);

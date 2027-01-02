@@ -1,0 +1,72 @@
+HyperCore | boundary and writeback results | 2027-01-02
+Provenance: written here. Actions 53225414662 at 1d52d0ff for M1.
+Separate Linux CPU copy microbenchmark below.
+
+Decision
+
+Retain the terminal guard as opt-in. The final interval improved in all
+ten precision/length cells. Throughput improved in eight, but fell 3.53%
+at 4-bit (64,64) and 2.64% at 8-bit (66,64). These short, instrumented
+runs give no p99 or sustained-throughput promotion evidence.
+
+M1 | checkpoint and runner setup in .github/workflows/writer-m1.yml
+
+The two jobs ran the BOUNDARY.txt protocol, 60 processes total. Each
+replayed a closed run and the reader checked token and core receipt
+identities within each workload. Every ordinary-overlap process discarded
+32 speculative rows. The guard discarded zero, preserving all used rows.
+That removes 640 unused row computations in the 20 guarded processes.
+No terminal overhead estimate includes a saving from earlier writer work.
+
+boundary-4.csv and boundary-8.csv reproduce the logged diagnostic.csv files
+with LF line endings. The reader reconstructs CRLF for the hosted SHA-256
+checks. It also checks the order, number of rows, counters and clocks.
+Run python3 -IB scripts/bench/hypercore_results.py from the repository root.
+
+For each measure, compare the mean of two guard positions against the
+mean of the two ordinary positions in the same precision/length cell.
+The median of the five cell changes at each precision is shown below.
+Negative times are improvements. TTFT is time to first token.
+
+bits    first gap   middle gaps   last gap     TTFT     tokens/s
+   4       -3.67%       -0.18%    -23.42%    -7.06%       +3.03%
+   8       +0.27%       -0.54%    -22.20%    +0.02%       +0.77%
+
+At (64,64), removing overlap altogether shortened the first interval but
+slowed the interior and left a long last interval. All modes still had a
+long first gap. Per-plan speculation begins only after a single-token
+step. The guard removes successor work on the final step. It cannot
+directly remove prefill work. Variations in first-token latency warrant
+more replication. Prompt offsets also change prefill work. Neither page
+allocation nor launch overhead was isolated as the sole cause.
+
+Linux CPU | writeback.csv
+
+On this AMD EPYC 9V74 cloud VM (two CPU quota, GCC 14.2.0, MLX CPU 0.32.5),
+a fork/join per sequence started fresh threads for tiny writes. For one
+token through 16 KiB of bf16 K/V use the same scatter on the caller on
+Linux CPU. Other backends and larger writes keep their parallel path.
+Contiguous state suffixes also bypass a temporary index vector, and the
+snapshot reserves two parts per layer. These last two changes are not
+measured by the copy benchmark.
+
+This is a hot microbenchmark on synthetic evaluated MLX tensors, with
+guard bytes and independent per-element stride checks. Six cells, twelve
+alternating ABBA/BAAB blocks per cell, 32 copies per timed position.
+Serial beat parallel in all 72 blocks. For six layers and a 12 KiB write,
+median time per copy was 136.17 versus 0.30 microseconds (parallel versus
+serial) and 183.39 versus 2.79 microseconds with stride two. Thread
+launch and copying are included. Model execution, cache pressure from
+other steps and journaling are outside the benchmark. No end-to-end
+result follows from the ratio. Do not add it to the M1 results.
+
+Reproduce on Linux x86-64 from the repository root using a fresh directory
+
+  d=$(mktemp -d)
+  root=$(scripts/verify/mlx_cpu_root.sh "$d/mlx")
+  g++ -std=c++20 -O3 -Wall -Wextra -Werror -pthread -DRT_MLX_DEVICE_CPU \
+      -Inative/rt -isystem "$root/include" scripts/bench/hypercore_writeback.cpp \
+      -L"$root/lib" -Wl,-rpath,"$root/lib" -lmlx -o "$d/writeback"
+  "$d/writeback" > "$d/writeback.csv"
+  OM_MLX_ROOT="$root" OUT_DIR="$d/tests" native/rt/tests/run_tests.sh \
+      test_mlx_model_executor test_mlx_step_program

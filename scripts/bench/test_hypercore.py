@@ -115,6 +115,22 @@ class ArchivedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(bad, 66, 4, "on")
 
+    def test_guard_and_copy_records_reject_missing_work(self):
+        readers = runpy.run_path(str(HERE / "hypercore_results.py"))
+        for name, reader, field, count in (
+                ("boundary-4", "boundaries", "used", 5),
+                ("boundary-8", "boundaries", "dropped", 5),
+                ("writeback", "copies", "calls", 6)):
+            with (DATA.parent / "twins" / (name + ".csv")).open() as source:
+                rows = list(csv.DictReader(source))
+            check = readers[reader]
+            self.assertEqual(len(list(check(rows))), count)
+            with self.assertRaises(ValueError):
+                list(check(rows[:-1]))
+            rows[1][field] = "-1"
+            with self.assertRaises(ValueError):
+                list(check(rows))
+
     def test_bad_wave_or_close_is_refused(self):
         with tarfile.open(waves["ROOT"] / "traces-4bit.tar.xz", "r:xz") as archive:
             text = archive.extractfile("writer-4bit/b4-w8-p01-base.txt").read().decode()

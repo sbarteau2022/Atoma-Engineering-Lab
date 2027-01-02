@@ -48,6 +48,38 @@ void rt_parallel_for(size_t n, F&& f) {
 #endif
 }
 
+// On Linux CPU the parallel path creates a thread team per sequence.
+// Only the one-token bf16 copies through 16 KiB have been measured here.
+inline constexpr bool rt_serial_kv(uint32_t tokens, uint64_t elements_per_token) {
+#if defined(RT_MLX_DEVICE_CPU) && defined(__linux__)
+    return tokens == 1 && elements_per_token <= 8192;
+#else
+    (void)tokens;
+    (void)elements_per_token;
+    return false;
+#endif
+}
+
+// Host row write helpers. Sources are evaluated arrays in unified memory (any strides); destinations are the
+// persistent pool rows owned by PagePool / SnapshotStore. bf16 -> bf16 is a bit copy.
+// dst[(i * Hkv + h) * D + d] = src[0][h][t0 + i][d] for i in [0, count); src is [1, Hkv, L, D] with any strides.
+inline void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t t0, uint32_t count, uint16_t* dst) {
+    const uint16_t* base = src.data<uint16_t>();
+    const auto& st = src.strides();
+    const int64_t sh = st[1], sl = st[2], sd = st[3];
+    for (uint32_t i = 0; i < count; ++i) {
+        for (uint32_t h = 0; h < Hkv; ++h) {
+            const uint16_t* p = base + int64_t(h) * sh + int64_t(t0 + i) * sl;
+            uint16_t* q = dst + (uint64_t(i) * Hkv + h) * D;
+            if (sd == 1) {
+                std::memcpy(q, p, size_t(D) * sizeof(uint16_t));
+                continue;
+            }
+            for (uint32_t d = 0; d < D; ++d) q[d] = p[int64_t(d) * sd];
+        }
+    }
+}
+
 // Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
 inline float rt_to_f32(float v) { return v; }
 inline float rt_to_f32(uint16_t b) {  // bfloat16 bits: the high half of a float32
@@ -102,6 +134,11 @@ inline void rt_append_bytes_at(const mx::array& a, std::initializer_list<int> le
     int outer = int(a.ndim());
     int64_t run = 1;
     while (outer > first && (a.shape(outer - 1) == 1 || a.strides(outer - 1) == run)) run *= a.shape(--outer);
+    // A contiguous suffix needs no index vector, including a scalar.
+    if (outer == first) {
+        out.insert(out.end(), p, p + run * esz);
+        return;
+    }
     std::vector<int> idx(size_t(outer), 0);
     for (;;) {
         int64_t off = 0;

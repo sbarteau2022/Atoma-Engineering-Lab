@@ -243,26 +243,6 @@ static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs, std::unor
     return n;
 }
 
-// Host row write helpers. Sources are evaluated arrays in unified memory (any strides); destinations are the
-// persistent pool rows owned by PagePool / SnapshotStore. bf16 -> bf16 is a bit copy.
-// dst[(i * Hkv + h) * D + d] = src[0][h][t0 + i][d] for i in [0, count); src is [1, Hkv, L, D] with any strides.
-void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t t0, uint32_t count, uint16_t* dst) {
-    const uint16_t* base = src.data<uint16_t>();
-    const auto& st = src.strides();
-    const int64_t sh = st[1], sl = st[2], sd = st[3];
-    for (uint32_t i = 0; i < count; ++i) {
-        for (uint32_t h = 0; h < Hkv; ++h) {
-            const uint16_t* p = base + int64_t(h) * sh + int64_t(t0 + i) * sl;
-            uint16_t* q = dst + (uint64_t(i) * Hkv + h) * D;
-            if (sd == 1) {
-                std::memcpy(q, p, size_t(D) * sizeof(uint16_t));
-                continue;
-            }
-            for (uint32_t d = 0; d < D; ++d) q[d] = p[int64_t(d) * sd];
-        }
-    }
-}
-
 // The RT_NORM_ROLE_* of a tensor name under RT_TENSORS_SAFETENSORS_V1 (rt_abi.h), or -1. The names are the
 // naming scheme's, not a model's: which roles take an offset is rt_weight_conventions.norm_offset.
 bool ends_with(const std::string& s, const std::string& suffix);
@@ -3067,7 +3047,7 @@ private:
             std::vector<uint16_t*> page_row(size_t(last_b - first_b) + 1);
             for (uint32_t b = first_b; b <= last_b; ++b)
                 page_row[b - first_b] = static_cast<uint16_t*>(pages.host_row(blocks[b].index));
-            rt_parallel_for(kv_out.size(), [&](size_t oi) {
+            auto write_layer = [&](size_t oi) {
                 const KvOut& o = kv_out[oi];
                 const rt_layer_desc& Ld = layers_[o.layer];
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
@@ -3084,7 +3064,12 @@ private:
                     rt_scatter_kv_rows(o.k, Hkv, D, local_start, count, r + k_off);
                     rt_scatter_kv_rows(o.v, Hkv, D, local_start, count, r + v_off);
                 }
-            });
+            };
+            if (rt_serial_kv(commit_len, layout_.page_floats() / P)) {
+                for (size_t i = 0; i < kv_out.size(); ++i) write_layer(i);
+            } else {
+                rt_parallel_for(kv_out.size(), std::move(write_layer));
+            }
         }
         if (!st_out.empty()) {
             std::vector<std::pair<mx::array, mx::array>> commits;  // {state, conv}
@@ -3111,6 +3096,7 @@ private:
             }
             // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
             HeldState held;
+            held.parts.reserve(2 * st_out.size());
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
                 held.parts.push_back({off, commits[ci].first, st_out[ci].in});
